@@ -57,8 +57,6 @@ spec:
             {{- include "firecell-nms.acs.clientEnv" . | nindent 12 }}
             - name: FIRECELL_NMS_NG_ALARM_WEBHOOK_TOKEN_FILE
               value: {{ printf "%s/token" (include "firecell-nms.backend.alarmWebhookTokenDir" .) | quote }}
-            - name: FIRECELL_NMS_NG_SEALING_PUBLIC_DIR
-              value: {{ include "firecell-nms.backend.sealingPublicDir" . | quote }}
             {{- with include "firecell-nms.backend.authEnv" . }}
             {{- . | nindent 12 }}
             {{- end }}
@@ -85,9 +83,6 @@ spec:
             - name: alarm-webhook-token
               mountPath: {{ include "firecell-nms.backend.alarmWebhookTokenDir" . }}
               readOnly: true
-            - name: sealing-public
-              mountPath: {{ include "firecell-nms.backend.sealingPublicDir" . }}
-              readOnly: true
             {{- with include "firecell-nms.backend.authMounts" . }}
             {{- . | nindent 12 }}
             {{- end }}
@@ -103,11 +98,6 @@ spec:
             secretName: {{ $be.alarmWebhookToken.secretName }}
             optional: true
             defaultMode: 0440
-        - name: sealing-public
-          configMap:
-            name: {{ $be.snmp.sealingPublicConfigMap }}
-            optional: true
-            defaultMode: 0444
         {{- with include "firecell-nms.backend.authVolumes" . }}
         {{- . | nindent 8 }}
         {{- end }}
