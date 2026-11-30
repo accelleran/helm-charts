@@ -159,6 +159,12 @@ jobs:
       - name: Add helm repositories
         run: ./bin/add-repos
 
+      # ubuntu-26.04 does not apply /etc/sysctl.conf at boot, so inotify stays
+      # at kernel defaults and kind/ct install hit "too many open files".
+      # https://github.com/actions/runner-images/issues/15108#issuecomment-6447301229
+      - name: Restore kernel parameters
+        run: sudo sysctl -w fs.inotify.max_user_instances=1280 fs.inotify.max_user_watches=655360 vm.mmap_rnd_bits=28
+
       - name: Create kind cluster
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
 
