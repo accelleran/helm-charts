@@ -169,9 +169,10 @@ backend:
   o1:
     netconf:
       # -- Existing Secret in the NMS namespace (a quoted string) with keys
-      # `username` (optional; missing: netconf) and `password`, the same
-      # values as the RAN namespace's Secret (Secrets are namespaced, so it is
-      # a copy). Rendered as O1_NETCONF_USER and O1_NETCONF_PASSWORD into the
+      # `username` and `password`, the same values as the RAN namespace's
+      # Secret (Secrets are namespaced, so it is a copy). A missing Secret or
+      # key leaves the backend default netconf/netconf, which the elements
+      # then refuse (UNREACHABLE, authentication failure); the pods still start. Rendered as O1_NETCONF_USER and O1_NETCONF_PASSWORD into the
       # API, worker and control plane; do not also set those in extraEnv.
       # Read at start only: restart the backend after changing the Secret.
       # Empty: what extraEnv sets, else the backend default netconf/netconf.

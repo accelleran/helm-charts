@@ -143,7 +143,7 @@ done
 ```
 
 - **Two Secrets, one credential.** Secrets are namespaced: the Secret must exist in the NMS release namespace, with the same `username` and `password` as the RAN namespace's Secret. The chart reads neither and cannot compare them; a mismatch shows as failed NETCONF logins.
-- **Keys.** `password` is required: without it (or without the Secret) the backend pods do not start, instead of falling back to `netconf`/`netconf`. `username` is optional: without it both sides use `netconf`.
+- **Keys.** Both keys are optional for the pods, which also run core, subscriber and alarm management and so start without them. A missing `password` (or a missing Secret) leaves the backend default `netconf`/`netconf`, which elements with an accelleran/ocudu#724 image and a Secret refuse: they show UNREACHABLE with an authentication failure. Check the Secret first. Without `username` both sides use `netconf`.
 - **Password login only.** The shared Secret must hold the clear password, not a `$6$`/`$5$` crypt hash (the element accepts one; the backend would send the hash itself as the password), and no `authorized_keys`: an element given keys too uses only the keys.
 - **One login for every element.** An element on an image without accelleran/ocudu#724 (RC2 or older) ignores its Secret and keeps `netconf`/`netconf`, which the NMS no longer uses. Move every element first.
 - **Not in `extraEnv` too.** With `backend.o1.netconf.existingSecret` set, the chart refuses `O1_NETCONF_USER` or `O1_NETCONF_PASSWORD` in `backend.extraEnv`.

@@ -79,9 +79,10 @@ Usage: include "firecell-nms.backend.secretEnv" (list . (dict "DATABASE_URL" "da
 {{/*
 O1 NETCONF login of the RAN elements (KI-026) from backend.o1.netconf.existingSecret,
 keys username and password as in the firecell-du / firecell-cu Secret. Nothing
-when unset. username is optional (a Secret without it means netconf, on both
-sides); password is not, so a Secret without one stops the pod instead of
-falling back to netconf/netconf.
+when unset. Both keys are optional: these pods also run core, subscriber and
+alarm management, so a missing Secret or key must not stop them. It leaves the
+backend default netconf/netconf, which elements with the Secret refuse: they
+show UNREACHABLE with an authentication failure.
 */}}
 {{- define "firecell-nms.backend.o1NetconfEnv" -}}
 {{- $o1 := .Values.backend.o1 | default dict -}}
@@ -116,6 +117,7 @@ falling back to netconf/netconf.
     secretKeyRef:
       name: {{ . | quote }}
       key: password
+      optional: true
 {{- end }}
 {{- end }}
 
