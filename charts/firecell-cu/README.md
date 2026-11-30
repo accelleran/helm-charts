@@ -39,6 +39,9 @@ The NMS and the CU can be installed in either order: the bindings grant nothing 
 
 Every install and upgrade also writes ConfigMap `<release>-release-info` (label `firecell.io/release-info: "true"`) in the release namespace, for the NMS support bundles and drift checks, since the NMS reads no Helm release Secret. `release.json` holds the release, namespace, chart (`<name>-<version>`), appVersion, revision, render time (`renderedAt`, UTC), a SHA-256 digest of the values (`valuesDigest`) and the image of every container the chart renders (`images`, keyed `<workload>/<container>`, taken from the rendered pods themselves). `history.json` keeps up to 20 earlier `release.json` records, newest first, read back from the live ConfigMap with `lookup`; it starts empty after `helm template` or a client-side dry run. Neither holds any values content or anything from a Secret. `helm rollback` reapplies the stored manifest of the target revision, so the record and its history roll back with it.
 
+### 2.2 Upgrading to a post-sync ocudu image
+Ocudu images built after the firecell-dev sync (ocudu 8ff0794e45; the first ran release after 0.2.0) need `cu_up.supported_plmns` on a split CU-UP: without it the CU-UP stops at start with `cu_up.supported_plmns is not set` and crash-loops. Set `cuUp.supportedPlmns: true` when you move the CU-UP to such an image; the chart then renders the list from `gnb.plmn` and `gnb.slices`. Keep `false` (the default) for `ran` 0.2.0 and older images: they refuse the key as unknown (`INI was not able to parse cu_up.supported_plmns`). A co-located CU or gNB fills the list from the CU-CP config and is not affected.
+
 ## 3. Node prerequisites
 - Multus with the macvlan and static IPAM plugins when `cuUp.n3.enabled`.
 - SCTP enabled in the cluster (F1-C, E1, N2).
@@ -88,7 +91,7 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 | cuUp.o1.yangSearchPath | string | `"/usr/local/yang"` |  |
 | cuUp.resources | object | `{}` |  |
 | cuUp.rpsCpus | string | `""` | RPS CPU mask, quoted hex as in /sys/class/net/*/queues/rx-*/rps_cpus (e.g. "3c003c" = CPUs 2-5,18-21), set on the N3 veth at start. Needs n3.cniType bridge (CU-UP next to a generic-XDP UPF); RPS has no effect on macvlan (F1-U, macvlan N3), whose receive runs in the parent NIC's softirq: pin that NIC's IRQs on the host. Use the host's NIC IRQ cores. Empty leaves RPS off. |
-| cuUp.supportedPlmns | bool | `false` | Render cu_up.supported_plmns from gnb.plmn and gnb.slices (sst, sd): the PLMN and slices the CU-UP advertises in its E1 Setup (TS 37.483 9.2.1.4), the same as the CU-CP sends at NG Setup. Needs an ocuup that knows the option: it refuses to start without it, while older images refuse it as an unknown key, so keep false for those. |
+| cuUp.supportedPlmns | bool | `false` | Render cu_up.supported_plmns from gnb.plmn and gnb.slices (sst, sd): the PLMN and slices the CU-UP advertises in its E1 Setup (TS 37.483 9.2.1.4), the same as the CU-CP sends at NG Setup. Set true with an ocudu image built after the firecell-dev sync (ocudu 8ff0794e45; the first ran release after 0.2.0): its split CU-UP refuses to start without the list ("cu_up.supported_plmns is not set"). Keep false for ran 0.2.0 and older images, which refuse the key as unknown. A co-located CU or gNB is not affected. |
 | cuUp.tolerations | list | `[]` |  |
 | global.image | string | `"docker.io/accelleran/ran:0.2.0"` | Ocudu runtime image. Components may override it. |
 | global.imagePullPolicy | string | `"IfNotPresent"` | Pull policy for the Ocudu image. Use Never for images imported into containerd. |
