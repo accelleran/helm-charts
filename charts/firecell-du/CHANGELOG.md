@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/accelleran/helm-charts/compare/firecell-du-0.2.1...firecell-du-0.2.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **firecell-du:** Turn OFH busy waiting off by default (KI-001) ([d35295e](https://github.com/accelleran/helm-charts/commit/d35295ebacb9c0e34eb265f5eca153bebb69eb58))
+
 ## [0.2.1](https://github.com/accelleran/helm-charts/compare/firecell-du-0.2.0...firecell-du-0.2.1) (2026-11-25)
 
 
