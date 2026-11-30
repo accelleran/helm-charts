@@ -7,6 +7,13 @@ Components:
 {{- if .Values.cuUp.enabled }}
   cu-up   E1 -> {{ include "firecell-cu.cuCpAddress" . }}
 {{- end }}
+{{- if and .Values.cuUp.enabled (not .Values.cuUp.supportedPlmns) }}
+
+Note: cuUp.supportedPlmns is false, so the CU-UP config has no cu_up.supported_plmns.
+  With an ocudu image built after the firecell-dev sync (the first ran release after 0.2.0), the CU-UP
+  does not start without it ("cu_up.supported_plmns is not set"): set cuUp.supportedPlmns: true for
+  such an image. Keep false for ran 0.2.0 and older, which refuse the key as unknown.
+{{- end }}
 {{- if .Values.cuCp.enabled }}
 
 Attach DUs with one firecell-du release each, in this namespace:
