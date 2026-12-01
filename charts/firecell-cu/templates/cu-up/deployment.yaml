@@ -103,16 +103,41 @@ spec:
             privileged: true
             capabilities:
               add: [SYS_NICE, SYS_PTRACE, NET_ADMIN]
+          {{- $o2Port := dig "o2" "port" 9094 $c.extraConfig }}
+          {{- if dig "o2" "enabled" false $c.extraConfig }}
+          # Ready once E1 is set up (/o2/ready); alive while the O2 endpoint answers (/o2/health).
           readinessProbe:
             exec:
               command:
                 - bash
                 - -c
-                - ss -H -A sctp | grep -q ESTAB || ss -l -H -A tcp 'sport = :{{ dig "o2" "port" 9094 $c.extraConfig }}' | grep -q .
+                - curl -sf -m 2 http://127.0.0.1:{{ $o2Port }}/o2/ready >/dev/null
             initialDelaySeconds: 8
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 24
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - curl -sf -m 2 http://127.0.0.1:{{ $o2Port }}/o2/health >/dev/null
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          {{- else }}
+          readinessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - ss -H -A sctp | grep -q ESTAB
+            initialDelaySeconds: 8
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          {{- end }}
           {{- with $c.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
