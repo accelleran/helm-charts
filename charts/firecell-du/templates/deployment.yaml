@@ -128,16 +128,36 @@ spec:
             privileged: true
             capabilities:
               add: [SYS_NICE, SYS_PTRACE, NET_ADMIN]
+          # Ready while the DU serves: F1 set up and at least one cell in service (/o2/ready). Alive while its O2
+          # endpoint answers (/o2/health); the start-up probe gives an M-plane RU time to activate its carriers.
           readinessProbe:
             exec:
               command:
                 - bash
                 - -c
-                - curl -sf -m 2 http://127.0.0.1:{{ $o2Port }}/o2/health >/dev/null
+                - curl -sf -m 2 http://127.0.0.1:{{ $o2Port }}/o2/ready >/dev/null
             initialDelaySeconds: 15
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 36
+          startupProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - curl -sf -m 2 http://127.0.0.1:{{ $o2Port }}/o2/health >/dev/null
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - curl -sf -m 2 http://127.0.0.1:{{ $o2Port }}/o2/health >/dev/null
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
           resources:
             {{- $res := $i.resources | default dict }}
             requests:
