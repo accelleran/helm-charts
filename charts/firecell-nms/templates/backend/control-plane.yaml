@@ -111,6 +111,7 @@ spec:
             - {name: kubeconfig, mountPath: /etc/firecell-nms/kubeconfig, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             {{- include "firecell-nms.acs.clientMount" . | nindent 12 }}
+            {{- with (include "firecell-nms.backend.o1KeyMount" .) }}{{ . | nindent 12 }}{{- end }}
       volumes:
         - name: kubeconfig
           configMap:
@@ -118,3 +119,4 @@ spec:
             defaultMode: 0444
         - {name: tmp, emptyDir: {}}
         {{- include "firecell-nms.acs.clientVolume" . | nindent 8 }}
+        {{- with (include "firecell-nms.backend.o1KeyVolume" .) }}{{ . | nindent 8 }}{{- end }}
