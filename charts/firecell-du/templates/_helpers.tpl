@@ -273,6 +273,9 @@ firecell.io/vf: {{ $dev | quote }}
 {{- if and $i.mplane.enabled $i.mplane.dhcp.enabled }}
 firecell.io/mplane-dhcp: {{ toString $i.mplane.parentInterface | quote }}
 {{- end }}
+{{- if $i.o1.enabled }}
+firecell.io/o1-state: {{ include "firecell-du.o1StatePath" $i | quote }}
+{{- end }}
 {{- end }}
 
 {{/*
@@ -438,6 +441,11 @@ they run on install/upgrade against a cluster and are skipped by helm template.
 {{- $theirs := splitList "," (get $a "firecell.io/cpus" | default "") }}
 {{- range $myCpus }}
 {{- if has . $theirs }}{{ fail (printf "%s: CPU %s is already used by DU %s" $n . $other) }}{{ end }}
+{{- end }}
+{{- with (get $mine "firecell.io/o1-state") }}
+{{- if eq (get $a "firecell.io/o1-state" | default "") . }}
+{{- fail (printf "%s: O1 state directory %s is already used by DU %s on this node; set o1.statePath" $n . $other) }}
+{{- end }}
 {{- end }}
 {{- with (get $mine "firecell.io/mplane-dhcp") }}
 {{- if eq (get $a "firecell.io/mplane-dhcp" | default "") . }}
