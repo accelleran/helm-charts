@@ -1062,17 +1062,30 @@ Load balancer provider for type LoadBalancer Services: "metallb" (default) or
 {{- end -}}
 
 {{/*
-Pod placement (nodeSelector, tolerations) for one NF's pod spec. The NF's own
-values win; when empty, global.nodeSelector / global.tolerations apply.
-Renders nothing when both are empty, so the default render is unchanged.
+Pod placement for one pod spec: nodeSelector, tolerations, affinity and
+topologySpreadConstraints. Each of the four keys is taken from the first of
+these that has it: the NF's own block (nf), the parent block (parent: ims for
+the Kamailio IMS pods), then global. A key that is present but empty ({} or
+[]) counts as set: it keeps that pod out of the global value, e.g.
+udsf.redis.tolerations: [] or mysql.affinity: {}. A key set to null counts as
+not set. affinity and topologySpreadConstraints are used as written (no merge
+with the global value). Renders nothing when no key is set anywhere, so the
+default render is unchanged.
 Usage (pod spec at indent 6):
   {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
+  {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "pcscf" dict $.Values.ims) "parent" $.Values.ims "indent" 6) }}
 */}}
 {{- define "firecell-5gc.placement" -}}
-{{- $nf := .nf | default dict -}}
-{{- $g := .root.Values.global -}}
+{{- $sources := list (.nf | default dict) (.parent | default dict) (.root.Values.global | default dict) -}}
 {{- $out := dict -}}
-{{- with (dig "nodeSelector" nil $nf | default $g.nodeSelector) }}{{- $_ := set $out "nodeSelector" . -}}{{- end -}}
-{{- with (dig "tolerations" nil $nf | default $g.tolerations) }}{{- $_ := set $out "tolerations" . -}}{{- end -}}
+{{- range $key := list "nodeSelector" "tolerations" "affinity" "topologySpreadConstraints" -}}
+{{- $found := false -}}
+{{- range $src := $sources -}}
+{{- if and (not $found) (kindIs "map" $src) (hasKey $src $key) (not (kindIs "invalid" (index $src $key))) -}}
+{{- $found = true -}}
+{{- with (index $src $key) }}{{- $_ := set $out $key . -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if $out }}{{- toYaml $out | nindent (int .indent) }}{{- end -}}
 {{- end -}}

@@ -888,6 +888,15 @@ With `upf.hostNetwork: true`, each entry of `upf.instances[]` renders its own UP
 
 **Per-NF log level (all NFs, not only the UPF):** `coreConfig.logLevelPerNf` (a map, e.g. `{smf: debug}`) adds `log_level.<nf>` next to `log_level.general` in the shared NF config; the OAI NFs take their own key over `general`. Keys: `amf`, `ausf`, `nrf`, `pcf`, `smf`, `udm`, `udr`, `upf` (each hostNetwork UPF config gets the `upf` key only; the NSSF has `nssf.config.logLevel`). Levels: `debug`, `info`, `warning`, `error`, `off`. Use it instead of `coreConfig.logLevel: debug`, which dumps key material from every NF.
 
+### 4.2 Pod placement (`nodeSelector`, `tolerations`, `affinity`, `topologySpreadConstraints`)
+Every NF Deployment and the MySQL StatefulSet (not the UPF, not the hook Jobs) takes these four pod spec keys from the first block that has the key: its own block (`<nf>.*`; `udsf.redis.*`, `mysql.*`, `fcAcsAgent.*`, `extDn.*`; for the Kamailio IMS pods `ims.pcscf.*`, `ims.icscf.*`, `ims.scscf.*`, `ims.cxGateway.*`, `ims.rxN5Iwf.*`, `ims.pcscf.alternative.*`), then `ims.*` (Kamailio IMS pods only), then `global.*`. Nothing is rendered when no block has the key, so value sets without these keys render as before.
+
+- **Opt out of a global value:** a key that is present but empty (`{}` or `[]`) counts as set. Example: `udsf.redis.tolerations: []` keeps the UDSF Redis out of `global.tolerations`. A key set to `null` counts as not set.
+- **No merging:** `affinity` and `topologySpreadConstraints` are copied as written; an NF's `affinity` replaces `global.affinity`. Helm itself merges maps across `-f` files, so a `global.nodeSelector` key from one file stays when a later file adds another key.
+- **Spread label:** every core NF pod carries `firecell.io/role: core-nf` (MySQL and the UDSF Redis do not). Use it as the `labelSelector` of a spread constraint over all core NFs; with one replica per NF a constraint that selects only the NF's own `app` label does nothing.
+- **UPF:** unchanged. `upf.instances[].*`, then `upf.*`; `nodeSelector` and `tolerations` then fall back to `global.*`, `affinity` does not, and an empty value counts as not set (section 4.1).
+- **Example:** `examples/values-fcha-round2.yaml` places a two-core-node site with a witness node (the fc-ha lab): core NFs on nodes labelled `firecell.io/core=true`, 60 s eviction tolerations, data stores and IMS pinned to `site=central`, AMF/SMF/UDSF preferred on central, the other NFs preferred on edge. A required anti-affinity between UPFs goes on each `upf.instances[]` entry, not on `upf.affinity`: the hook Jobs read `upf.affinity` and must run next to a UPF. One replica per NF: it is not active-active, and the file lists what a node loss still takes down.
+
 ## 5. Maintenance & Troubleshooting
 - **Check Release Status:**
   ```bash

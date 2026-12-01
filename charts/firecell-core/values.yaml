@@ -10,12 +10,42 @@ global:
   # The busybox used by every initContainer in this chart. Composed from
   # imageRegistry when unset; name it in full to pull it from anywhere else.
   busyboxImage: docker.io/library/busybox:1.38.0-glibc
-  # Pod placement for every NF Deployment/StatefulSet (not the hook Jobs).
-  # An NF's own <nf>.nodeSelector / <nf>.tolerations (udsf.redis.* for the
-  # UDSF Redis, ims.* for all IMS pods) replaces these when set. Empty renders
-  # nothing, so pods go wherever the scheduler puts them. Example, a
-  # multi-node site that keeps the core on its central node:
+  # Pod placement for every NF Deployment/StatefulSet except the UPF (not the
+  # hook Jobs). Four keys: nodeSelector, tolerations, affinity,
+  # topologySpreadConstraints. Each pod takes each key from the first block
+  # that has it:
+  #   1. its own block: <nf>.* (amf, smf, nrf, ...), udsf.redis.* for the UDSF
+  #      Redis, mysql.*, fcAcsAgent.*, extDn.*; for the Kamailio IMS pods
+  #      ims.pcscf.*, ims.icscf.*, ims.scscf.*, ims.cxGateway.*, ims.rxN5Iwf.*,
+  #      ims.pcscf.alternative.* (ims.* for the Asterisk IMS pod);
+  #   2. ims.* (Kamailio IMS pods only);
+  #   3. global.*.
+  # A key that is present but empty ({} or []) counts as set: use it to keep
+  # one pod out of a global value, e.g. udsf.redis.tolerations: []. A key set
+  # nowhere renders nothing and the scheduler decides. affinity and
+  # topologySpreadConstraints are copied as written: an NF's affinity replaces
+  # the global one, the two are not merged.
+  # The UPF keeps its own rule: upf.instances[].*, then upf.*; nodeSelector and
+  # tolerations then fall back to global.*, affinity does not; an empty value
+  # there counts as not set.
+  # Example, a multi-node site that keeps the core on its central node:
   #   nodeSelector: {site: central}
+  # Example, core NFs on any node labelled firecell.io/core=true, evicted from
+  # a lost node after 60 s instead of the Kubernetes default of 300 s:
+  #   nodeSelector: {firecell.io/core: "true"}
+  #   tolerations:
+  #     - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  #     - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  # Example, spread the core NF pods over the nodes. Every core NF pod carries
+  # the label firecell.io/role: core-nf (MySQL and the UDSF Redis do not):
+  #   topologySpreadConstraints:
+  #     - maxSkew: 1
+  #       topologyKey: kubernetes.io/hostname
+  #       whenUnsatisfiable: ScheduleAnyway
+  #       labelSelector: {matchLabels: {firecell.io/role: core-nf}}
+  # affinity and topologySpreadConstraints have no default key in this file, so
+  # existing value sets render unchanged; examples/values-fcha-round2.yaml
+  # shows a full overlay.
   nodeSelector: {}
   tolerations: []
   imagePullPolicy: IfNotPresent
