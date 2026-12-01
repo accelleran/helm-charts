@@ -1,6 +1,12 @@
 {{- if .Values.cuUp.enabled }}
 {{- $c := .Values.cuUp }}
 {{- $o1 := $c.o1 | default dict }}
+{{- $cpO1 := .Values.cuCp.o1 | default dict }}
+{{- if and .Values.cuCp.enabled $cpO1.enabled $o1.enabled }}
+{{- if eq ($cpO1.statePath | default "/var/lib/firecell/ocudu/cu-cp") ($o1.statePath | default "/var/lib/firecell/ocudu/cu-up") }}
+{{- fail (printf "cuCp.o1.statePath and cuUp.o1.statePath are both %s: the CU-CP and the CU-UP each need their own O1 state directory" ($o1.statePath | default "/var/lib/firecell/ocudu/cu-up")) }}
+{{- end }}
+{{- end }}
 {{- $img := include "firecell-cu.image" (dict "root" $ "image" $c.image) }}
 apiVersion: apps/v1
 kind: Deployment
