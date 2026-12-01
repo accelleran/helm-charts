@@ -67,7 +67,7 @@ tests:
         - {name: O1_NETCONF_PASSWORD, value: secret}
     asserts:
       - failedTemplate:
-          errorMessage: "backend.extraEnv sets O1_NETCONF_PASSWORD, which backend.o1.netconf.existingSecret also sets: remove it from extraEnv"
+          errorMessage: "backend.extraEnv sets O1_NETCONF_PASSWORD, which backend.o1.netconf also sets: remove it from extraEnv"
 
   - it: refuses O1_NETCONF_USER in extraEnv as well
     template: templates/backend/worker.yaml
@@ -76,7 +76,7 @@ tests:
         - {name: O1_NETCONF_USER, value: nms}
     asserts:
       - failedTemplate:
-          errorMessage: "backend.extraEnv sets O1_NETCONF_USER, which backend.o1.netconf.existingSecret also sets: remove it from extraEnv"
+          errorMessage: "backend.extraEnv sets O1_NETCONF_USER, which backend.o1.netconf also sets: remove it from extraEnv"
 
   - it: keeps O1_NETCONF_* in extraEnv when no Secret is named
     template: templates/backend/api.yaml
@@ -98,7 +98,7 @@ tests:
       backend.o1.netconf.existingsecret: o1-netconf
     asserts:
       - failedTemplate:
-          errorMessage: "backend.o1.netconf.existingsecret: unknown key (known: existingSecret)"
+          errorMessage: "backend.o1.netconf.existingsecret: unknown key (known: defaultFallback, existingSecret, hostKeyStore, keySecret)"
 
   - it: refuses a Secret name that is not a string
     template: templates/backend/worker.yaml

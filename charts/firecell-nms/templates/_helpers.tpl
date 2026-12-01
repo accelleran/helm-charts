@@ -92,19 +92,25 @@ show UNREACHABLE with an authentication failure.
 {{- end }}
 {{- end }}
 {{- $n := $o1.netconf | default dict -}}
+{{- $known := list "defaultFallback" "existingSecret" "hostKeyStore" "keySecret" }}
 {{- range $k := keys $n | sortAlpha }}
-{{- if ne $k "existingSecret" }}
-{{- fail (printf "backend.o1.netconf.%s: unknown key (known: existingSecret)" $k) }}
+{{- if not (has $k $known) }}
+{{- fail (printf "backend.o1.netconf.%s: unknown key (known: %s)" $k (join ", " $known)) }}
+{{- end }}
+{{- end }}
+{{- $owned := list }}
+{{- if $n.existingSecret }}{{ $owned = concat $owned (list "O1_NETCONF_USER" "O1_NETCONF_PASSWORD" "O1_NETCONF_PASSWORD_PREVIOUS") }}{{ end }}
+{{- if $n.keySecret }}{{ $owned = append $owned "O1_NETCONF_KEY_FILE" }}{{ end }}
+{{- if not (kindIs "invalid" $n.defaultFallback) }}{{ $owned = append $owned "O1_NETCONF_DEFAULT_FALLBACK" }}{{ end }}
+{{- if $n.hostKeyStore }}{{ $owned = append $owned "O1_NETCONF_HOSTKEY_STORE" }}{{ end }}
+{{- range $e := $.Values.backend.extraEnv }}
+{{- if and (kindIs "map" $e) (has $e.name $owned) }}
+{{- fail (printf "backend.extraEnv sets %s, which backend.o1.netconf also sets: remove it from extraEnv" $e.name) }}
 {{- end }}
 {{- end }}
 {{- with $n.existingSecret }}
 {{- if not (kindIs "string" .) }}
 {{- fail (printf "backend.o1.netconf.existingSecret must be a string; quote it (got %v)" .) }}
-{{- end }}
-{{- range $e := $.Values.backend.extraEnv }}
-{{- if and (kindIs "map" $e) (has $e.name (list "O1_NETCONF_USER" "O1_NETCONF_PASSWORD")) }}
-{{- fail (printf "backend.extraEnv sets %s, which backend.o1.netconf.existingSecret also sets: remove it from extraEnv" $e.name) }}
-{{- end }}
 {{- end }}
 - name: O1_NETCONF_USER
   valueFrom:
@@ -118,6 +124,56 @@ show UNREACHABLE with an authentication failure.
       name: {{ . | quote }}
       key: password
       optional: true
+- name: O1_NETCONF_PASSWORD_PREVIOUS
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: previous-password
+      optional: true
+{{- end }}
+{{- with $n.keySecret }}
+{{- if not (kindIs "string" .) }}
+{{- fail (printf "backend.o1.netconf.keySecret must be a string; quote it (got %v)" .) }}
+{{- end }}
+- name: O1_NETCONF_KEY_FILE
+  value: /etc/firecell-nms/o1-netconf-key/private-key
+{{- end }}
+{{- if not (kindIs "invalid" $n.defaultFallback) }}
+{{- if not (kindIs "bool" $n.defaultFallback) }}
+{{- fail (printf "backend.o1.netconf.defaultFallback must be true or false (got %v)" $n.defaultFallback) }}
+{{- end }}
+- name: O1_NETCONF_DEFAULT_FALLBACK
+  value: {{ $n.defaultFallback | quote }}
+{{- end }}
+{{- with $n.hostKeyStore }}
+{{- if not (has . (list "db" "tmp")) }}
+{{- fail (printf "backend.o1.netconf.hostKeyStore must be db or tmp (got %v)" .) }}
+{{- end }}
+- name: O1_NETCONF_HOSTKEY_STORE
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+The NMS's private key for key-based O1 NETCONF login (backend.o1.netconf.keySecret, key private-key).
+optional: a missing Secret leaves an empty folder; the backend then logs an ERROR and logs in with the
+password candidates instead of failing to start.
+*/}}
+{{- define "firecell-nms.backend.o1KeyMount" -}}
+{{- with ((.Values.backend.o1 | default dict).netconf | default dict).keySecret }}
+- {name: o1-netconf-key, mountPath: /etc/firecell-nms/o1-netconf-key, readOnly: true}
+{{- end }}
+{{- end }}
+
+{{- define "firecell-nms.backend.o1KeyVolume" -}}
+{{- with ((.Values.backend.o1 | default dict).netconf | default dict).keySecret }}
+- name: o1-netconf-key
+  secret:
+    secretName: {{ . | quote }}
+    optional: true
+    items:
+      - {key: private-key, path: private-key}
+    defaultMode: 0440
 {{- end }}
 {{- end }}
 
