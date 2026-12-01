@@ -476,6 +476,20 @@ other tag (pr-*, edge, a digest, a later release) passes.
 {{- end }}
 
 {{/*
+"true" when the image (a string) has one of the o1NetconfPreSecretTags tags, so it
+predates accelleran/ocudu#724; "" otherwise (a digest, no tag, any other tag).
+*/}}
+{{- define "firecell-du.o1NetconfPreSecretImage" -}}
+{{- $img := toString . -}}
+{{- $tag := "" -}}
+{{- if not (contains "@" $img) -}}
+{{- $last := last (splitList "/" $img) -}}
+{{- if contains ":" $last }}{{ $tag = last (splitList ":" $last) }}{{ end -}}
+{{- end -}}
+{{- if has $tag (include "firecell-du.o1NetconfPreSecretTags" . | fromJsonArray) }}true{{ end -}}
+{{- end }}
+
+{{/*
 "true", "false" or "" (unset) for an O1 NETCONF switch: a bool, or the string
 true/false in any case. Pass (dict "v" <value> "key" <values path>).
 */}}
@@ -600,12 +614,7 @@ not left waiting in the Secret. */}}
 {{- range $k, $v := $n }}{{ if include "firecell-du.isSet" $v }}{{ $set = true }}{{ end }}{{ end }}
 {{- if $set }}
 {{- $img := toString .image }}
-{{- $tag := "" }}
-{{- if not (contains "@" $img) }}
-{{- $last := last (splitList "/" $img) }}
-{{- if contains ":" $last }}{{ $tag = last (splitList ":" $last) }}{{ end }}
-{{- end }}
-{{- if has $tag (include "firecell-du.o1NetconfPreSecretTags" . | fromJsonArray) }}
+{{- if include "firecell-du.o1NetconfPreSecretImage" $img }}
 {{- fail (printf "%s needs an image with accelleran/ocudu#724 (RC3 or later); image %s ignores it and keeps netconf/netconf with NACM off" $p $img) }}
 {{- end }}
 {{- end }}
