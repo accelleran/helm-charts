@@ -368,7 +368,9 @@ udsf:
           timeoutSeconds: 1
         timeouts:
           connect: 1s
-          check: 1s
+          # HAProxy "timeout check" (LLD-REDIS-HA §7.2, RH-23): 300ms, so a
+          # hung primary is marked DOWN within inter x fall + 0.3 s.
+          check: 300ms
           # client/server idle timeout, above the go-redis pool IdleTimeout (5 min).
           idle: 10m
         resources:

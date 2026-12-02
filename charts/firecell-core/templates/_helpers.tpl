@@ -404,7 +404,7 @@ instances, auth that cannot work).
 {{- end -}}
 {{- /* RH-2 and RH-7 are outside this chart; the operator states them. */ -}}
 {{- if ne ($s.writeFenceAcknowledged | toString) "true" -}}
-{{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.writeFenceAcknowledged: true. Set it only when (1) every Redis instance runs min-replicas-to-write >= 1 with min-replicas-max-lag (LLD-REDIS-HA RH-2), so an isolated old primary refuses writes, and (2) the UDSF build runs WAIT after the lease scripts (LLD-REDIS-HA RH-7). Without both, a sidecar can route to an isolated old primary and accept lease writes that are lost after the failover" -}}
+{{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.writeFenceAcknowledged: true. Set it only when (1) every Redis instance runs min-replicas-to-write >= 1 with min-replicas-max-lag (LLD-REDIS-HA RH-2), so an isolated old primary refuses writes, and (2) the UDSF build runs WAIT after the lease scripts (LLD-REDIS-HA RH-7). Without both, a sidecar can route to an isolated old primary and accept lease writes that are lost after the failover. Note: the sidecar check needs min_slaves_good_slaves >= 1 (RH-23), and Redis prints that field only when min-replicas-to-write is set, so without RH-2 no instance passes and the sidecar is never ready (fail-closed)" -}}
 {{- end -}}
 {{- else if ne $mode "standalone" -}}
 {{- fail (printf "udsf.redis.mode %q is unknown: use standalone, external or sentinel-sidecar (sentinel-client is not supported yet)" $mode) -}}
