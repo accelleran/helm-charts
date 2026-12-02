@@ -115,6 +115,11 @@ spec:
               ) }}
               {{- end }}
               {{- range $idx, $inst := $instances }}
+              {{- if include "firecell-5gc.upfHaOn" $inst }}
+              # UPF HA item: its pods run on ha.nodes with the host macvlans (galaxy), not on
+              # this hook's node, so its interfaces are not checked here.
+              echo "[pre-flight]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item (runs on ha.nodes, host macvlans)"
+              {{- else }}
               N3_IF="{{ coalesce $inst.n3Interface $.Values.upf.n3Interface }}"
               N6_IF="{{ coalesce $inst.n6Interface $.Values.upf.n6Interface $inst.n3Interface $.Values.upf.n3Interface }}"
               N4_IF="{{ coalesce $inst.n4Interface $.Values.upf.n4Interface }}"
@@ -160,6 +165,7 @@ spec:
               fi
               {{- end }}
               {{- end }}
+              {{- end }}
 
               {{- if and .Values.smf.enabled (or (.Values.smf.hostNetwork | default false) (.Values.smf.multus.enabled | default false)) }}
               SMF_PARENT="{{ coalesce .Values.smf.pfcpParentInterface .Values.smf.multus.masterInterface }}"
@@ -178,7 +184,8 @@ spec:
               {{- end }}
               {{- range $idx, $inst := $gwInstances }}
               {{- $instGw := coalesce $inst.remoteN6Gw $n6gw "" | toString | trim }}
-              {{- if $instGw }}
+              {{- /* UPF HA items: the N6 gateway is reached from ha.nodes, not from this node. */}}
+              {{- if and $instGw (not (include "firecell-5gc.upfHaOn" $inst)) }}
               N6_GW="{{ $instGw }}"
               echo "[pre-flight] 4/4 Verifying N6 gateway (${N6_GW}) reachability..."
               GW_OK=0
