@@ -55,10 +55,19 @@ spec:
                 values:
                   {{- range (.Values.upf.instances | default (list (dict))) }}
                   - {{ printf "oai-upf%s" (.suffix | default "" | toString) | quote }}
+                  {{- if and (include "firecell-5gc.upfHaOn" .) (eq (toString (dig "ha" "mode" "" .)) "takeover") }}
+                  - {{ printf "oai-upf%s-takeover" (.suffix | default "" | toString) | quote }}
+                  {{- end }}
                   {{- end }}
         {{- $n4ips := list }}
-        {{- range (.Values.upf.instances | default (list (dict "hostPfcpMacvlan" .Values.upf.hostPfcpMacvlan "hostPfcpIP" .Values.upf.hostPfcpIP))) }}
-        {{- if and .hostPfcpMacvlan .hostPfcpIP }}{{ $n4ips = append $n4ips (.hostPfcpIP | toString) }}{{ end }}
+        {{- range $idx, $inst := (.Values.upf.instances | default (list (dict "hostPfcpMacvlan" .Values.upf.hostPfcpMacvlan "hostPfcpIP" .Values.upf.hostPfcpIP))) }}
+        {{- if include "firecell-5gc.upfHaOn" $inst }}
+        {{- /* UPF HA: the item's PFCP (N4) address, a pair member's own or the lease-moved
+               vips.n4 of single/takeover; hostPfcpMacvlan is empty or refused there. */}}
+        {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson }}
+        {{- $n4ips = append $n4ips (toString $h.pfcpAddr) }}
+        {{- else if and $inst.hostPfcpMacvlan $inst.hostPfcpIP }}{{ $n4ips = append $n4ips ($inst.hostPfcpIP | toString) }}
+        {{- end }}
         {{- end }}
         {{- range ($n4ips | uniq) }}
         - ipBlock:
