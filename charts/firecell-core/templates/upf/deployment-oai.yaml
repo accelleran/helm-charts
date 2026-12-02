@@ -76,6 +76,11 @@
 {{- $haPeer = $h.node }}
 {{- end }}
 ---
+{{- if and $haOn (has $h.mode (list "pair" "takeover")) }}
+# UPF HA group {{ $h.group }} ({{ $h.mode }}): this Deployment and the other one of the
+# group roll at the same time on an upgrade that changes the pod template; the chart
+# has no order between them (chart NOTES, firecell-5gc.upfHaRolloutNote; LLD §15.7).
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
