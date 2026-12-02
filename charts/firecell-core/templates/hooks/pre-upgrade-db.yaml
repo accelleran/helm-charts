@@ -4,7 +4,13 @@ scripts run only on an empty data directory, so an existing oai_db misses what l
 versions add. Before the NFs of the new release start, this Job:
 - widens the callback URI columns of older schemas to varchar(255) (only columns still narrower;
   the post-flight hook keeps the same step as a fallback when this Job is off);
-- creates MbsSubscriptionData (sql/oai_db-5mbs.sql, CREATE TABLE IF NOT EXISTS).
+- creates MbsSubscriptionData (sql/oai_db-5mbs.sql, CREATE TABLE IF NOT EXISTS);
+- adds PRIMARY KEY (object id columns, `index`) to the 12 PCF ODB container tables that older
+  schemas created without one (sql/pcf-provisioning, cn5g-pcf database/*.sql since
+  accelleran/cn5g-pcf#69; Percona XtraDB Cluster strict mode refuses DML on tables without a
+  primary key). Only tables that exist and have no primary key are altered. If any of them holds
+  two rows with the same key, the Job stops before the first ALTER and names the tables; it never
+  deletes rows (the choice of which PCC rule reference to keep is the operator's).
 Every statement is a no-op on a database that already has them. Upgrades only (an install
 gets a fresh data directory and the init scripts), and only with the chart's MySQL.
 */}}
@@ -76,5 +82,46 @@ spec:
               mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
 {{ .Files.Get "sql/oai_db-5mbs.sql" | replace "USE oai_db;" "-- (database: mysql.database, selected on the command line)" | indent 14 }}
               FIRECELL_DB_UPGRADE_SQL
+              # <table>:<key columns>, as in sql/pcf-provisioning/*.sql (accelleran/cn5g-pcf#69).
+              PCF_PK_TABLES="DnnPolicyDecision_PccRuleIds:object_id,index
+                PccRuleODB_RefQosData:object_id,index
+                PccRuleODB_RefAltQosParams:object_id,index
+                PccRuleODB_RefTcData:object_id,index
+                PccRuleODB_RefChgData:object_id,index
+                PccRuleODB_RefChgN3gData:object_id,index
+                PccRuleODB_RefUmData:object_id,index
+                PccRuleODB_RefUmN3gData:object_id,index
+                PccRuleODB_RefQosMon:object_id,index
+                SlicePolicyDecision_PccRuleIds:object_id_Sst,object_id_Sd,object_id_SdIsSet,index
+                SupiPolicyDecision_PccRuleIds:object_id,index
+                SliceDnnPolicyDecision_PccRuleIds:object_id_Snssai_Sst,object_id_Snssai_Sd,object_id_Snssai_SdIsSet,object_id_Dnn,index"
+              echo "[db-upgrade] Checking the primary keys of the PCF ODB container tables"
+              PK_TODO=""
+              PK_DUP=""
+              for spec in ${PCF_PK_TABLES}; do
+                t="${spec%%:*}"
+                KL="\`$(echo "${spec#*:}" | sed 's/,/`, `/g')\`"
+                N=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='${t}';")
+                [ "${N}" = "1" ] || continue
+                N=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema='${MYSQL_DB}' AND table_name='${t}' AND constraint_type='PRIMARY KEY';")
+                [ "${N}" = "0" ] || continue
+                N=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM (SELECT 1 FROM \`${t}\` GROUP BY ${KL} HAVING COUNT(*) > 1) AS dup_keys;")
+                if [ "${N}" != "0" ]; then
+                  echo "[db-upgrade] ERROR: ${t} has no primary key and ${N} (${KL}) value(s) held by more than one row" >&2
+                  PK_DUP="${PK_DUP} ${t}"
+                else
+                  PK_TODO="${PK_TODO} ${spec}"
+                fi
+              done
+              if [ -n "${PK_DUP}" ]; then
+                echo "[db-upgrade] FATAL: duplicate keys in${PK_DUP}; no primary key was added and no row was deleted. Find them with SELECT <key columns>, COUNT(*) FROM <table> GROUP BY <key columns> HAVING COUNT(*) > 1, remove the extra rows, then run the upgrade again" >&2
+                exit 1
+              fi
+              for spec in ${PK_TODO}; do
+                t="${spec%%:*}"
+                KL="\`$(echo "${spec#*:}" | sed 's/,/`, `/g')\`"
+                echo "[db-upgrade] Adding PRIMARY KEY (${KL}) to ${t}"
+                mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "ALTER TABLE \`${t}\` ADD PRIMARY KEY (${KL});"
+              done
               echo "[db-upgrade] OK"
 {{- end }}
