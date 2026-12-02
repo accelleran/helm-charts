@@ -85,6 +85,7 @@ spec:
               echo "[smf-pfcp-init] done"
         {{- end }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.smf "indent" 6) }}
+      {{- $readyMarker := (.Values.smf.readyMarker | default dict).enabled | default false }}
       containers:
         - name: smf
           image: {{ .Values.smf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.smf.image "imageTag" .Values.smf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -147,6 +148,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.uid
+            {{- if $readyMarker }}
+            # Q2 ready marker (accelleran/cn5g-smf#180): the SMF publishes this file only
+            # while it serves; the readiness probe reads the sidecar's /ready.
+            - name: NF_READY_FILE
+              value: /run/nf-ready/ready
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}
@@ -177,6 +184,10 @@ spec:
             - name: common-config
               mountPath: {{ .Values.smf.configMountPath }}
               subPath: {{ if $smfHostNet }}basic_nrf_config_ebpf_smf_hostnet.yaml{{ else }}basic_nrf_config_ebpf_qos.yaml{{ end }}
+            {{- if $readyMarker }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
             - name: cm-state
               mountPath: {{ .Values.smf.fcaps.datastore.mountPath }}
               {{- if and .Values.smf.fcaps.enabled (eq .Values.smf.fcaps.intentMode "configmap") }}
@@ -188,14 +199,14 @@ spec:
           {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $smfHealthPort) | nindent 10 }}
           readinessProbe:
             httpGet:
-              path: /health
+              path: {{ ternary "/ready" "/health" $readyMarker }}
               port: {{ $smfHealthPort }}
             initialDelaySeconds: 0
             periodSeconds: 1
             failureThreshold: 3
             timeoutSeconds: 1
           {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet) | nindent 8 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}
 {{ . | indent 8 }}
@@ -220,6 +231,9 @@ spec:
             claimName: oai-smf-cm-state
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- if $readyMarker }}
+        {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

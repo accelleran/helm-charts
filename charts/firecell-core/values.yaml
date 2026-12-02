@@ -733,6 +733,14 @@ nssf:
 amf:
   enabled: true
   image: cn5g-amf
+  # Fast-recovery Q2 "ready means serving": the AMF publishes a marker file
+  # (NF_READY_FILE, in an in-memory emptyDir) only while it serves: UDSF restore
+  # done and writer lease held. The readiness probe then reads the healthz
+  # sidecar's /ready (listener checks AND marker); startup and liveness stay on
+  # /health. Needs an image with accelleran/cn5g-amf#239: an older image never
+  # writes the marker and the pod never turns Ready. Default off.
+  readyMarker:
+    enabled: false
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -808,6 +816,14 @@ amf:
 smf:
   enabled: true
   image: cn5g-smf
+  # Fast-recovery Q2 "ready means serving": the SMF publishes a marker file
+  # (NF_READY_FILE, in an in-memory emptyDir) only while it serves: UDSF restore
+  # done and writer lease held. The readiness probe then reads the healthz
+  # sidecar's /ready (listener checks AND marker); startup and liveness stay on
+  # /health. Needs an image with accelleran/cn5g-smf#180: an older image never
+  # writes the marker and the pod never turns Ready. Default off.
+  readyMarker:
+    enabled: false
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.

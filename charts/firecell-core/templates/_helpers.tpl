@@ -310,6 +310,15 @@ Runs /scripts/check.sh every 2 s; /health returns 200 if it exited 0, 404 otherw
 
 Optional dict key healthPort — required when multiple hostNetwork pods share a node.
 
+Optional dict key readyFile (fast-recovery Q2, "ready means serving"): the marker
+file the NF publishes while it serves (env NF_READY_FILE in the NF container,
+the nf-ready emptyDir mounted in both containers). The sidecar also publishes
+/ready: check.sh passed AND, when readyFile is set, the marker exists. Without
+readyFile /ready mirrors /health. Only the readiness probe should read /ready;
+the startup and liveness probes stay on /health, so a pod that is up but not
+serving (lease not held yet, demotion, shutdown) leaves the Service endpoints
+without being restarted.
+
 Usage:
   {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health") | nindent 8 }}
 */}}
@@ -324,6 +333,10 @@ Usage:
       value: {{ .nfName | quote }}
     - name: HEALTH_PATH
       value: {{ .healthPath | quote }}
+    {{- with .readyFile }}
+    - name: READY_FILE
+      value: {{ . | quote }}
+    {{- end }}
   command:
     - /bin/sh
     - -c
@@ -337,8 +350,14 @@ Usage:
         while true; do
           if sh /scripts/check.sh >/dev/null 2>&1; then
             echo OK > /tmp/www/.health && mv /tmp/www/.health /tmp/www/health
+            # /ready: healthy AND (no marker configured OR the NF published it)
+            if [ -z "${READY_FILE:-}" ] || [ -e "${READY_FILE}" ]; then
+              echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
+            else
+              rm -f /tmp/www/ready
+            fi
           else
-            rm -f /tmp/www/health
+            rm -f /tmp/www/health /tmp/www/ready
           fi
           # 1 s (was 2 s): with the 1 s readiness probe the pod is Ready within
           # about 2 s of the NF being healthy (fast-recovery R2).
@@ -355,6 +374,11 @@ Usage:
   volumeMounts:
     - name: healthz-scripts
       mountPath: /scripts
+    {{- if .readyFile }}
+    - name: nf-ready
+      mountPath: {{ dir .readyFile }}
+      readOnly: true
+    {{- end }}
   resources:
     requests:
       memory: 4Mi
@@ -362,6 +386,18 @@ Usage:
     limits:
       memory: 8Mi
       cpu: 10m
+{{- end }}
+
+{{/*
+Ready-marker emptyDir shared by the NF and its healthz sidecar (fast-recovery Q2).
+In memory and tiny: it holds one marker file. It survives a container restart;
+the NF removes a stale marker at start.
+*/}}
+{{- define "firecell-5gc.nfReadyVolume" -}}
+- name: nf-ready
+  emptyDir:
+    medium: Memory
+    sizeLimit: 1Mi
 {{- end }}
 
 {{/*

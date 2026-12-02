@@ -39,6 +39,7 @@ spec:
         {{- include "firecell-5gc.waitForUdsf" . | nindent 8 }}
         {{- end }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
+      {{- $readyMarker := (.Values.amf.readyMarker | default dict).enabled | default false }}
       containers:
         - name: amf
           image: {{ .Values.amf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.amf.image "imageTag" .Values.amf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -55,6 +56,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.uid
+            {{- if $readyMarker }}
+            # Q2 ready marker (accelleran/cn5g-amf#239): the AMF publishes this file only
+            # while it serves; the readiness probe reads the sidecar's /ready.
+            - name: NF_READY_FILE
+              value: /run/nf-ready/ready
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.amf.fcaps.datastore.mountPath .Values.amf.fcaps.datastore.file | quote }}
             {{- if .Values.amf.fcaps.enabled }}
@@ -77,6 +84,10 @@ spec:
             - name: common-config
               mountPath: {{ .Values.amf.configMountPath }}
               subPath: basic_nrf_config_ebpf_qos.yaml
+            {{- if $readyMarker }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
             - name: cm-state
               mountPath: {{ .Values.amf.fcaps.datastore.mountPath }}
               {{- if and .Values.amf.fcaps.enabled (eq .Values.amf.fcaps.intentMode "configmap") }}
@@ -87,14 +98,14 @@ spec:
           {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
             httpGet:
-              path: /health
+              path: {{ ternary "/ready" "/health" $readyMarker }}
               port: 9090
             initialDelaySeconds: 0
             periodSeconds: 1
             failureThreshold: 3
             timeoutSeconds: 1
           {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health") | nindent 8 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "amf")) }}
 {{ . | indent 8 }}
@@ -119,6 +130,9 @@ spec:
             claimName: oai-amf-cm-state
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- if $readyMarker }}
+        {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
