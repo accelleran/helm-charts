@@ -40,15 +40,7 @@ spec:
           labelSelector:
             matchLabels:
               app: nms-api
-      affinity:
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                topologyKey: kubernetes.io/hostname
-                labelSelector:
-                  matchLabels:
-                    app: nms-api
+      {{- with (include "firecell-nms.spreadAffinity" (dict "root" . "app" "nms-api" "keep" true) | trim) }}{{ . | nindent 6 }}{{- end }}
       initContainers:
         {{- include "firecell-nms.backend.schemaCheck" (dict "root" . "name" "wait-for-schema" "untilHead" true) | nindent 8 }}
       containers:
@@ -108,3 +100,5 @@ spec:
     app: nms-api
   ports:
     - {name: http, port: 8080, targetPort: http}
+
+{{- include "firecell-nms.spreadPdb" (dict "root" . "app" "nms-api" "replicas" .Values.backend.api.replicas) }}

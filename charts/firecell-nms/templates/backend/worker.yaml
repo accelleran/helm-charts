@@ -36,6 +36,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with (include "firecell-nms.spreadAffinity" (dict "root" . "app" "nms-worker" "keep" false) | trim) }}{{ . | nindent 6 }}{{- end }}
       initContainers:
         {{- include "firecell-nms.backend.schemaCheck" (dict "root" . "name" "wait-for-schema" "untilHead" true) | nindent 8 }}
       containers:
@@ -78,3 +79,5 @@ spec:
         - name: bundles
           emptyDir:
             sizeLimit: {{ .Values.supportLogs.bundles.scratchSizeLimit | quote }}
+
+{{- include "firecell-nms.spreadPdb" (dict "root" . "app" "nms-worker" "replicas" .Values.backend.worker.replicas) }}
