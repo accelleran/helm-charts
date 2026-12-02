@@ -312,6 +312,11 @@
 {{- if or (not (regexMatch "^[A-Za-z0-9_.-]{1,15}$" $tun)) (has $tun (list "." "..")) -}}
 {{- fail (printf "%s.tunDevice %q is not a netdev name (1-15 of A-Z a-z 0-9 _ . -)" $where $tun) -}}
 {{- end -}}
+{{- /* UP-10 (cn5g-upf, not merged yet): in pair mode the UPF refuses tun_device tun0 and
+       the peer's own default name tun-m<1-member_id>. */ -}}
+{{- if and (eq $mode "pair") (has $tun (list "tun0" (printf "tun-m%d" (sub 1 $member)))) -}}
+{{- fail (printf "%s.tunDevice %q: in pair mode the UPF refuses tun0 and the peer member's default name (UP-10); leave ha.tunDevice empty or use another name" $where $tun) -}}
+{{- end -}}
 {{- range $k, $d := dict "n3" $n3 "n4" $n4 "n6" $n6 "n9" $n9 -}}
 {{- if eq $d $tun -}}
 {{- fail (printf "%s.tunDevice %q is also the %s interface" $where $tun $k) -}}
