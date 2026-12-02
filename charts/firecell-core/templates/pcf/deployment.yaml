@@ -26,6 +26,7 @@ spec:
         {{- include "firecell-5gc.configChecksum" . | nindent 8 }}
     spec:
       priorityClassName: {{ .Values.pcf.priorityClassName }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.pcf "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
         {{- if .Values.pcf.waitForMysql }}

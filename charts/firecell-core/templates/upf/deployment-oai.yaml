@@ -107,22 +107,20 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- /* hostNetwork: ClusterFirstWithHostNet gives the pod the cluster DNS (ClusterFirst alone
+             falls back to the node's resolv.conf). upf.dnsServers / upf.dnsSearchDomains and
+             ndots:2 are the chart's base dnsConfig here; global.dnsConfig / upf.dnsConfig are
+             merged over it (firecell-5gc.podDnsConfig). */}}
+      {{- $upfDnsBase := dict }}
       {{- if $.Values.upf.hostNetwork }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       {{- if $.Values.upf.dnsServers }}
-      dnsConfig:
-        nameservers:
-          {{- toYaml $.Values.upf.dnsServers | nindent 10 }}
-        {{- if $.Values.upf.dnsSearchDomains }}
-        searches:
-          {{- toYaml $.Values.upf.dnsSearchDomains | nindent 10 }}
-        {{- end }}
-        options:
-          - name: ndots
-            value: "2"
+      {{- $upfDnsBase = dict "nameservers" $.Values.upf.dnsServers "options" (list (dict "name" "ndots" "value" "2")) }}
+      {{- with $.Values.upf.dnsSearchDomains }}{{ $_ := set $upfDnsBase "searches" . }}{{ end }}
       {{- end }}
       {{- end }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.upf "base" $upfDnsBase "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" $ | nindent 8 }}
         {{- if $upfMultus }}

@@ -25,6 +25,7 @@ spec:
     spec:
       hostNetwork: {{ include "firecell-5gc.flag" (list .Values.ims.cxGateway.hostNetwork true) }}
       dnsPolicy: ClusterFirstWithHostNet
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.ims.cxGateway "parent" $.Values.ims "indent" 6) }}
       securityContext:
         # The image runs as uid 10001; the group lets it read the 0440 secret files.
         fsGroup: 10001

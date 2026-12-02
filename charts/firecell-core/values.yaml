@@ -107,6 +107,33 @@ global:
       # Lifetime of a token issued by the NRF (60..86400; NRF default 3600).
       tokenValiditySeconds: 3600
 
+  # Pod dnsConfig (Kubernetes PodDNSConfig: nameservers, searches, options) for every 5GC
+  # workload of this chart: the NFs, the UDSF and its Redis, MySQL, the IMS pods, ext-dn and the
+  # ACS agent (not the hook Jobs). Empty (the default): no dnsConfig is rendered and each pod gets
+  # the resolv.conf of its dnsPolicy, as before. A workload's own dnsConfig (<nf>.dnsConfig; for
+  # the IMS pods also ims.dnsConfig above ims.pcscf.dnsConfig etc.) replaces this one, and
+  # <nf>.dnsConfig: {} turns it off for that workload. Workload keys: the NF names, udsf.redis,
+  # mysql, extDn, fcAcsAgent, ims, ims.pcscf, ims.pcscf.alternative, ims.icscf, ims.scscf,
+  # ims.cxGateway, ims.rxN5Iwf.
+  # The kubelet merges it into the resolv.conf of the dnsPolicy (ClusterFirst; the hostNetwork
+  # pods use ClusterFirstWithHostNet, which keeps the cluster DNS): nameservers and searches are
+  # appended, options are merged by name with these winning (ndots:2 replaces the ClusterFirst
+  # ndots:5). At most 3 nameservers. The hostNetwork UPF already renders a dnsConfig from
+  # upf.dnsServers / upf.dnsSearchDomains with ndots:2; this one is merged over it.
+  # Why (fast-recovery review 2 Dec, R12): when a node dies its CoreDNS replica stays a Service
+  # endpoint until the node is NotReady (~50 s); with the glibc defaults (timeout 5 s, attempts 2,
+  # resolv.h RES_TIMEOUT / RES_DFLRETRY) a lookup sent to it stalls for seconds, and the AMF/SMF
+  # lost their UDSF lease that way (AA-PLAT-12/13). Suggested, not lab-tested (target AA-DNS-02):
+  #   dnsConfig:
+  #     options:
+  #       - name: timeout
+  #         value: "1"
+  #       - name: attempts
+  #         value: "2"
+  #       - name: ndots
+  #         value: "2"
+  dnsConfig: {}
+
 # --- Namespace Management ---
 # Set create: false when using `helm upgrade --install --create-namespace` or when
 # the namespace is pre-created externally (e.g., to hold registry pull secrets).

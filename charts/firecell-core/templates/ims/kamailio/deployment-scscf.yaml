@@ -27,6 +27,7 @@ spec:
       priorityClassName: {{ .Values.ims.priorityClassName | default .Values.ims.priorityClassName }}
       hostNetwork: {{ include "firecell-5gc.flag" (list .Values.ims.scscf.hostNetwork true) }}
       dnsPolicy: ClusterFirstWithHostNet
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.ims.scscf "parent" $.Values.ims "indent" 6) }}
       initContainers:
         {{- if .Values.ims.cxGateway.enabled }}
         {{- include "firecell-5gc.waitForMysql" . | nindent 8 }}
