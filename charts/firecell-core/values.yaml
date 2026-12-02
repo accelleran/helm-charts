@@ -251,12 +251,66 @@ udsf:
   sbiPort: 8080
   healthPath: /nudsf-data-mgmt/v1/healthz
   redis:
+    # Where the UDSF finds Redis (LLD-REDIS-HA §9.1 / RH-14):
+    #   standalone       (default) the chart's udsf-redis Deployment + Service
+    #                    (image, persistence and resources below apply only here).
+    #   external         one master-only Redis at external.host:port, outside
+    #                    this chart.
+    #   sentinel-sidecar an HAProxy sidecar in the UDSF pod on 127.0.0.1:port
+    #                    forwards to the instance of sentinel.instances that
+    #                    reports role:master (RH-4 option b3). The Redis/Sentinel
+    #                    StatefulSet is not in this chart (RH-11).
+    #   sentinel-client  not supported yet: needs the UDSF Sentinel client.
+    # Only standalone renders udsf-redis (Deployment, Service, PVC).
+    mode: standalone
     image: redis:7-alpine
     # Full image reference, winning over the verbatim image above.
     # Same escape hatch every workload has: without it a registry mirror
     # or retag cannot be named.
     imageOverride: ""
+    # The port the UDSF dials (DB_PORT). standalone: the udsf-redis port;
+    # external: the port of external.host; sentinel-sidecar: the sidecar's
+    # listen port on 127.0.0.1.
     port: 6379
+    # Redis AUTH for the UDSF (env DB_PASSWORD) and the sidecar health check.
+    # existingSecret "" = no AUTH (today). Not allowed with standalone: the
+    # chart's udsf-redis has no requirepass.
+    auth:
+      existingSecret: ""
+      passwordKey: password
+    # mode external: a single master-only Redis (host name or IP, no port).
+    external:
+      host: ""
+    # modes sentinel-*.
+    sentinel:
+      # Used by sentinel-client (not supported yet); the sidecar does not ask
+      # the Sentinels, it checks each instance's role.
+      masterName: udsf
+      # host:port of each Redis instance (the sidecar backends), e.g. the
+      # per-instance ClusterIPs of RH-13. Host names must resolve when the
+      # sidecar starts (HAProxy resolves them once, at start).
+      instances: []
+      # host:port of each Sentinel (sentinel-client, not supported yet).
+      sentinels: []
+      sidecar:
+        # Official HAProxy image, an LTS branch (docs.haproxy.org, 2 Dec 2026:
+        # 3.4 and 3.2 are LTS). Verbatim: a mirror goes here as a full reference.
+        image: haproxy:3.2-alpine
+        # Health check interval (HAProxy "inter"); fall 2, rise 1.
+        checkInterval: 500ms
+        maxconn: 1024
+        timeouts:
+          connect: 1s
+          check: 1s
+          # client/server idle timeout, above the go-redis pool IdleTimeout (5 min).
+          idle: 10m
+        resources:
+          requests:
+            memory: 32Mi
+            cpu: 10m
+          limits:
+            memory: 128Mi
+            cpu: 200m
     # Redis persistence (fast-recovery R4 / FR-8): with enabled true, Redis keeps
     # an append-only file on a PVC, so a Redis pod restart no longer wipes every
     # UE/session context and writer lease in the UDSF (AA-UDSF-03). Off by
