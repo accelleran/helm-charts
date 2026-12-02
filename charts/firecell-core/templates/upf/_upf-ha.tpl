@@ -8,13 +8,19 @@
     ordinary UPF to the SMF (own suffix, own N4 address, own upfs[] entry); the pair
     shares the N3/N6/N9 VIPs (ha.vips), which only the HA agent adds, under the
     witness role lease (§4.1, §4.3, §4.6). Each member is pinned to ha.nodes[member].
-  - takeover (UF-25, §15.7): one item, two Deployments of the same UPF with the same
-    config (Node ID, N4, N3/N6/N9 addresses): oai-upf<suffix> on ha.nodes[0] and
+  - takeover (UF-25, §15.7 rev 3a): one item, two Deployments of the same UPF with the
+    same config (Node ID, N4, N3/N6/N9 addresses): oai-upf<suffix> on ha.nodes[0] and
     oai-upf<suffix>-takeover on ha.nodes[1]. Both agents wait fenced (no address, no
-    XDP; the UPF process does not start) and claim only after proof of death: the
-    witness confirms the lease of the other instance expired (UP-3 + UP-5b), or, as a
-    lab interim only, the platform node watcher's proof (LLD-NODE-WATCHER-SELF-FENCE).
-    Then DAD, add the addresses, start the UPF (§15.6, §15.7; agent mode UP-13).
+    XDP; the UPF process does not start). An instance claims only while it holds the
+    UPF's single-mode lease: the witness grants epoch n+1 for the UPF identity under
+    the expiry rule (holder silent for witness_dead_ms, plus upf_dead_fence_ms for a
+    process death; never while relocated), one epoch per UPF, so of the two
+    instances only one wins (§15.7 item 2). Then DAD, add the addresses, attach XDP,
+    seed the TEIDs from the witness, start the UPF (§15.7 item 3, F-17). A returning
+    instance at epoch n gets superseded(n+1), stays fenced and removes its addresses.
+    There is no variant without the witness lease (the rev 3 node-watcher stand-in is
+    withdrawn). Takeover needs UP-3, UP-5b, UP-13 and SM-8 (§15.7 item 8); with one
+    witness, losing it stops the UPF (§15.7 item 4b, expected fail).
   - single (§4.13): one item, one Deployment on ha.nodes[0]; the agent holds the
     UPF's own service addresses under a single-member lease (claim before start).
 */ -}}
