@@ -344,24 +344,33 @@ no ready marker (the NF removes a stale marker at start and publishes it only
 while it holds the lease and serves), so that pod is not Ready and gets no
 traffic although the Service selects it.
 FIXME(limitation): the kubelet rewrites the downward-API file on its pod sync,
-so the file can lag the API object by up to the kubelet sync period
-(--sync-frequency, default 1 min) plus its cache delay. This is safe only if
-the NF brackets the label with the marker: it publishes the ready marker
-BEFORE it sets firecell.io/lease=holder, and removes the label (and the
-deletion-cost annotation) BEFORE it removes the marker. Then, while the file
-lags:
-  - label just set, file still without it: the pod has the marker and serves,
-    and it is Ready by either rule;
-  - label just removed, file still with it: the Service no longer selects the
-    pod; at worst it shows not Ready for one sync period (a rollout waits,
-    no traffic goes wrong).
-Residual: a pod that is labelled in the API, whose file does not show the label
-yet, and that loses the marker without removing the label first (crash or
-API unreachable within one sync period after it set the label) is Ready while
-alive and selected, but does not serve. This lasts until the earliest of: the
-NF removes its own label at restart, the next holder strips every other pod's
-label before it labels itself, the kubelet refreshes the file. With a second
-replica alive the new holder bounds it at about one lease TTL plus a poll.
+so the file can lag the API object (measured in kind v1.37: 1.8 s after a
+label add, 0.7 s after a removal; the bound is the kubelet sync period,
+--sync-frequency, default 1 min, plus its cache delay). Order required of the
+NF (agreed for the NF side):
+  - on grant: publish the ready marker first, then set the label and the
+    deletion-cost annotation (one JSON merge patch);
+  - on lease loss, demotion or SIGTERM: (1) AM-3 (1)-(3) locally: delete the
+    N2 address, clear the ready marker, close the listener; (2) then the JSON
+    merge patch that sets the label and annotation to null (about 1 s, best
+    effort); (3) then release the lease.
+The successor strips another pod's label with the same null merge patch, so a
+key that is already gone is a no-op update, not an error.
+With that order, once the file shows the holder line (any holder for longer
+than the file lag) clearing the marker makes the pod not Ready at once (the
+readiness probe reads a local file, failureThreshold 1 in warm-standby mode),
+before the label PATCH lands. Between clearing the marker and the EndpointSlice
+update (PATCH plus controller, about 1-2 s) the pod is still selected but not
+Ready, which matters only for a Service with publishNotReadyAddresses true;
+the chart renders it false on oai-amf-n2 in warm-standby mode unless the user
+set it explicitly.
+Residual: a pod that loses the lease within the file lag after it set the
+label (the file does not show the holder line yet) falls back to the /alive
+rule and stays Ready, and selected, until the label PATCH or the file refresh
+lands, whichever is first (about 1-2 s). If that PATCH also fails (API server
+unreachable), it lasts until the next holder strips the label (about one lease
+TTL plus a poll), the NF removes its own label at restart, or the file catches
+up.
 
 Usage:
   {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health") | nindent 8 }}
@@ -530,8 +539,9 @@ Warm standby W3H: env for the NF container. The NF that holds the UDSF writer
 lease sets the label NF_LEASE_LABEL=holder (and the annotation
 controller.kubernetes.io/pod-deletion-cost "1000") on its own pod POD_NAME in
 POD_NAMESPACE, after it first removes that label from every other pod matching
-NF_LEASE_SELECTOR; it removes both on lease loss or SIGTERM. The Services
-select only that pod. Input: dict app (oai-amf, oai-smf).
+NF_LEASE_SELECTOR; it removes both on lease loss, demotion or SIGTERM (JSON
+merge patches that set the keys to null; order in firecell-5gc.healthzSidecar).
+The Services select only that pod. Input: dict app (oai-amf, oai-smf).
 */}}
 {{- define "firecell-5gc.leaseLabelEnv" -}}
 - name: POD_NAME
@@ -563,17 +573,43 @@ Policy: for pod UPDATE requests by this ServiceAccount only:
     present its value is "holder";
   - annotations: only controller.kubernetes.io/pod-deletion-cost may be added,
     changed or removed, and when present its value is "1000";
+  - adding the label or the annotation is allowed only on the caller's own pod:
+    the bound ServiceAccount token's user extra
+    authentication.kubernetes.io/pod-name and pod-uid must name the target pod
+    (projected tokens carry them since Kubernetes 1.30); without them the add
+    is denied. Removing both from ANOTHER pod stays allowed: the new holder
+    strips the old holder's label. A merge patch that nulls an absent key is
+    a no-op update and passes;
   - spec, finalizers and ownerReferences are unchanged.
-The NF also removes the label from the other replica (stale label after a
-takeover), so the policy does not restrict the target to the caller's own pod.
 The policy and binding are cluster-scoped, so their names carry the namespace.
 The ServiceAccount has no other pod verbs (no create, delete, subresources).
+
+Order (fail closed): Helm creates release resources in its kind order
+(ServiceAccount, Role, RoleBinding, ..., Deployment) and kinds it does not know,
+such as ValidatingAdmissionPolicy, last; if the policy create failed, the Role
+would already be bound without the policy. So the policy and binding are
+rendered twice:
+  - "<ns>-<app>-lease-gate": pre-install and pre-upgrade hooks (weights -20,
+    -19, delete policy before-hook-creation). Helm (and Flux, which runs
+    Helm install/upgrade) creates them before any release resource; if that
+    fails, the install or upgrade stops before the Role exists;
+  - "<ns>-<app>-lease": normal release resources, so the policy is tracked,
+    drift-checked by Flux, removed on uninstall, and stays in force while the
+    gate copy is deleted and recreated on every upgrade.
+Both copies are identical; a request must pass both.
+Cost of the hook copy: it is not part of the release manifest (helm get
+manifest, Flux drift detection), helm uninstall leaves it (cluster-scoped; it
+only restricts this ServiceAccount, so a leftover fails closed), turning warm
+standby off leaves it in place for the same reason, and --no-hooks skips it
+(then only the normal copy exists, created after the Role).
+FIXME(limitation): a new policy is enforced once the API server's policy
+informer has it (normally well under a second); the NF pods start later
+(image pull, init waits, lease acquire), so the grant is not used before.
 */}}
 {{- define "firecell-5gc.leaseLabelRbac" -}}
 {{- $root := .root -}}
 {{- $ns := $root.Values.global.namespace -}}
 {{- $sa := printf "%s-lease" .app -}}
-{{- $pol := printf "%s-%s-lease" $ns .app -}}
 {{- /* Against a live API server Helm's APIVersions lists group/version/Kind
        entries (v1/Pod is always there), so the VAP kind must be listed. An
        offline render (helm template or lint without a cluster) lists only
@@ -588,6 +624,8 @@ The ServiceAccount has no other pod verbs (no create, delete, subresources).
 {{- if not $vapOk -}}
 {{- fail (printf "%s warm standby (W3H) needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30 or later) to narrow the pod-patch RBAC of ServiceAccount %s; the target API server (Kubernetes %s) does not offer it" .app $sa $caps.KubeVersion.Version) -}}
 {{- end }}
+{{ include "firecell-5gc.leaseLabelPolicy" (dict "root" $root "app" .app "name" (printf "%s-%s-lease-gate" $ns .app) "hook" true) }}
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -628,13 +666,30 @@ roleRef:
   kind: Role
   name: {{ $sa }}
 ---
+{{ include "firecell-5gc.leaseLabelPolicy" (dict "root" $root "app" .app "name" (printf "%s-%s-lease" $ns .app) "hook" false) }}
+{{- end }}
+
+{{/*
+The ValidatingAdmissionPolicy and binding of firecell-5gc.leaseLabelRbac.
+Input: dict root, app, name, hook (true: pre-install/pre-upgrade hook copy).
+*/}}
+{{- define "firecell-5gc.leaseLabelPolicy" -}}
+{{- $root := .root -}}
+{{- $ns := $root.Values.global.namespace -}}
+{{- $sa := printf "%s-lease" .app -}}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: {{ $pol }}
+  name: {{ .name }}
   labels:
     {{- include "firecell-5gc.labels" $root | nindent 4 }}
     app: {{ .app }}
+  {{- if .hook }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -658,6 +713,11 @@ spec:
       expression: "object.metadata.?annotations.orValue({})"
     - name: oldAnnotations
       expression: "oldObject.metadata.?annotations.orValue({})"
+    # Bound ServiceAccount token: the pod the token belongs to.
+    - name: ownPod
+      expression: >-
+        request.userInfo.?extra[?'authentication.kubernetes.io/pod-name'].orValue([]) == [object.metadata.name] &&
+        request.userInfo.?extra[?'authentication.kubernetes.io/pod-uid'].orValue([]) == [object.metadata.uid]
   validations:
     - expression: {{ printf "variables.oldLabels[?'app'].orValue('') == '%s'" .app | quote }}
       message: {{ printf "%s may only update pods with the label app=%s" $sa .app | quote }}
@@ -671,6 +731,9 @@ spec:
     - expression: "!('firecell.io/lease' in variables.newLabels) || variables.newLabels['firecell.io/lease'] == 'holder'"
       message: "the label firecell.io/lease may only have the value holder"
       reason: Forbidden
+    - expression: "!('firecell.io/lease' in variables.newLabels) || 'firecell.io/lease' in variables.oldLabels || variables.ownPod"
+      message: {{ printf "%s may add the label firecell.io/lease only to its own pod (bound token pod-name and pod-uid)" $sa | quote }}
+      reason: Forbidden
     - expression: >-
         variables.newAnnotations.all(k, k == 'controller.kubernetes.io/pod-deletion-cost' ||
         (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k])) &&
@@ -679,6 +742,9 @@ spec:
       reason: Forbidden
     - expression: "!('controller.kubernetes.io/pod-deletion-cost' in variables.newAnnotations) || variables.newAnnotations['controller.kubernetes.io/pod-deletion-cost'] == '1000'"
       message: "the annotation controller.kubernetes.io/pod-deletion-cost may only have the value 1000"
+      reason: Forbidden
+    - expression: "!('controller.kubernetes.io/pod-deletion-cost' in variables.newAnnotations) || 'controller.kubernetes.io/pod-deletion-cost' in variables.oldAnnotations || variables.ownPod"
+      message: {{ printf "%s may add the annotation controller.kubernetes.io/pod-deletion-cost only to its own pod (bound token pod-name and pod-uid)" $sa | quote }}
       reason: Forbidden
     - expression: >-
         object.spec == oldObject.spec &&
@@ -690,12 +756,18 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: {{ $pol }}
+  name: {{ .name }}
   labels:
     {{- include "firecell-5gc.labels" $root | nindent 4 }}
     app: {{ .app }}
+  {{- if .hook }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-19"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
 spec:
-  policyName: {{ $pol }}
+  policyName: {{ .name }}
   validationActions: [Deny]
   matchResources:
     namespaceSelector:

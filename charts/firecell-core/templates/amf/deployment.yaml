@@ -21,6 +21,14 @@ spec:
   selector:
     matchLabels:
       app: oai-amf
+  {{- if $amfWarm }}
+  # W3H (M2): a new pod counts as available only after it has been Ready this
+  # long, so a rollout deletes the old holder only after the new standby has
+  # stayed alive. 40 s covers the 30 s /alive window: a standby that touched
+  # its standby file once (after a UDSF answer) and then hung goes not Ready
+  # at about 34 s.
+  minReadySeconds: {{ int (dig "minReadySeconds" 40 (.Values.amf.warmStandby | default dict)) }}
+  {{- end }}
   strategy:
     {{- if $amfWarm }}
     # Warm standby (WS-6, W3H): replace one pod at a time, never a third pod (the
@@ -136,7 +144,10 @@ spec:
               port: 9090
             initialDelaySeconds: 0
             periodSeconds: 1
-            failureThreshold: 3
+            {{- /* W3H: 1, so a holder that clears its ready marker on a lease loss
+                   (no SIGTERM) leaves the endpoints within about 1 s; the probe
+                   reads a static file the sidecar writes, so 1 is not flaky. */}}
+            failureThreshold: {{ ternary 1 3 $amfWarm }}
             timeoutSeconds: 1
           {{- include "firecell-5gc.nfLivenessProbe" (dict "path" (ternary "/alive" "/health" $amfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $amfWarm)) | nindent 8 }}

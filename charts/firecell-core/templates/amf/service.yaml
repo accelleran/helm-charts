@@ -72,7 +72,15 @@ metadata:
     firecell.io/purpose: n2-ngap
 spec:
   clusterIP: None
-  publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}true{{ end }}
+  {{- if and $amfWarm (hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses") }}
+  # W3H: amf.headlessN2.publishNotReadyAddresses is set explicitly, so it is kept.
+  # With true, a pod that still has the holder label but is not Ready (stale
+  # label, or the 1-2 s between clearing the ready marker and the label PATCH)
+  # stays in the N2 DNS answer.
+  {{- end }}
+  {{- /* Unset: true without warm standby (as before), false with it (W3H: a
+         labelled pod that is not Ready must leave the N2 DNS answer). */}}
+  publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}{{ not $amfWarm }}{{ end }}
   selector:
     app: oai-amf
     {{- if $amfWarm }}

@@ -760,17 +760,29 @@ amf:
   # while it waits or starts is at most 30 s old (a hung wait loop is restarted).
   # The chart adds ServiceAccount oai-amf-lease (pods get/list/patch in the core
   # namespace) and a ValidatingAdmissionPolicy that lets it change only that
-  # label and annotation on oai-amf pods (Kubernetes 1.30 or later), and the
-  # NF env POD_NAME, POD_NAMESPACE, NF_LEASE_LABEL, NF_LEASE_SELECTOR.
+  # label and annotation on oai-amf pods, add them only on its own pod (bound
+  # token) and remove them from any oai-amf pod; the policy is also created as
+  # a pre-install/pre-upgrade hook copy so it exists before the Role. NF env:
+  # POD_NAME, POD_NAMESPACE, NF_LEASE_LABEL, NF_LEASE_SELECTOR. The readiness
+  # probe uses failureThreshold 1 (3 without warm standby).
   # Needs: UDSF, readyMarker.enabled, images with accelleran/cn5g-amf#241
   # (wait forever), #239 (ready marker) and the holder-label handling
   # (FIXME: link the cn5g-amf PR; an image without it never labels the holder,
   # so the AMF Services have no endpoint).
   # NMS impact: accelleran/cn5g-amf#240, plus the Service selectors and the
   # pod label firecell.io/lease (the standby pod is Ready but serves no MnS).
+  # Kubernetes: ValidatingAdmissionPolicy v1 needs 1.30 or later; the chart
+  # refuses to render warm standby below that. firecell-6 (firecell-6-ansible,
+  # firecell-6-flux, fc-ha) runs k3s v1.35.8+k3s1; galaxy vanilla k3s
+  # (ci-scripts/fs/firecell-5gc-nms-k8s-vanilla) pins v1.29.2+k3s1, where warm
+  # standby does not render until that pin is raised.
+  # minReadySeconds (default 40): a new pod counts as available only after it
+  # has been Ready this long, so a rollout deletes the old holder only after
+  # the new standby stayed alive past the 30 s /alive window.
   # Default off (product chart, WS-10).
   warmStandby:
     enabled: false
+    minReadySeconds: 40
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -784,7 +796,10 @@ amf:
   headlessN2:
     enabled: false
     serviceName: oai-amf-n2
-    publishNotReadyAddresses: true
+    # Unset: true, or false with amf.warmStandby.enabled (W3H: a pod that still
+    # has the holder label but is not Ready must leave the N2 DNS answer).
+    # Set it to keep that value in both modes.
+    # publishNotReadyAddresses: true
   priorityClassName: firecell-prio-crit
   command:
     - /openair-amf/bin/oai_amf
@@ -873,8 +888,11 @@ smf:
   # while it waits or starts is at most 30 s old (a hung wait loop is restarted).
   # The chart adds ServiceAccount oai-smf-lease (pods get/list/patch in the core
   # namespace) and a ValidatingAdmissionPolicy that lets it change only that
-  # label and annotation on oai-smf pods (Kubernetes 1.30 or later), and the
-  # NF env POD_NAME, POD_NAMESPACE, NF_LEASE_LABEL, NF_LEASE_SELECTOR.
+  # label and annotation on oai-smf pods, add them only on its own pod (bound
+  # token) and remove them from any oai-smf pod; the policy is also created as
+  # a pre-install/pre-upgrade hook copy so it exists before the Role. NF env:
+  # POD_NAME, POD_NAMESPACE, NF_LEASE_LABEL, NF_LEASE_SELECTOR. The readiness
+  # probe uses failureThreshold 1 (3 without warm standby).
   # Needs: UDSF, readyMarker.enabled, images with accelleran/cn5g-smf#181
   # (wait forever), #180 (ready marker) and the holder-label handling
   # (FIXME: link the cn5g-smf PR; an image without it never labels the holder,
@@ -882,9 +900,18 @@ smf:
   # Service has fixed Endpoints, the chart refuses the combination.
   # NMS impact: accelleran/cn5g-amf#240, plus the Service selectors and the
   # pod label firecell.io/lease (the standby pod is Ready but serves no MnS).
+  # Kubernetes: ValidatingAdmissionPolicy v1 needs 1.30 or later; the chart
+  # refuses to render warm standby below that. firecell-6 (firecell-6-ansible,
+  # firecell-6-flux, fc-ha) runs k3s v1.35.8+k3s1; galaxy vanilla k3s
+  # (ci-scripts/fs/firecell-5gc-nms-k8s-vanilla) pins v1.29.2+k3s1, where warm
+  # standby does not render until that pin is raised.
+  # minReadySeconds (default 40): a new pod counts as available only after it
+  # has been Ready this long, so a rollout deletes the old holder only after
+  # the new standby stayed alive past the 30 s /alive window.
   # Default off (product chart, WS-10).
   warmStandby:
     enabled: false
+    minReadySeconds: 40
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
