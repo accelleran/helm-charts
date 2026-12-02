@@ -271,6 +271,11 @@
 {{- if not (include "firecell-5gc.upfHaFqdnOk" $nodeId) -}}
 {{- fail (printf "%s.pfcpNodeId %q is neither an IPv4 address nor an FQDN the UPF accepts (3 to 253 characters, labels of 1 to 63 letters, digits or '-', not at either end, last label not all digits)" $where $nodeId) -}}
 {{- end -}}
+{{- $cd := toString (dig "ha" "clusterDomain" "cluster.local" $v.upf | default "cluster.local") | trimSuffix "." | lower -}}
+{{- $lc := lower $nodeId -}}
+{{- if or (hasSuffix ".svc" $lc) (eq $lc $cd) (hasSuffix (printf ".%s" $cd) $lc) -}}
+{{- fail (printf "%s.pfcpNodeId %q is a cluster DNS name (.svc, or upf.ha.clusterDomain %s): it resolves to a ClusterIP or a pod IP, neither of which the UPF owns as a stable N4 address; use a name that resolves to its N4 address (UF-37)" $where $nodeId $cd) -}}
+{{- end -}}
 {{- $nodeIdFqdn = $nodeId -}}
 {{- end -}}
 {{- $smfHost := $nodeId -}}
@@ -307,18 +312,21 @@
 {{- range $r, $key := dict "primary" "pin" "takeover" "takeoverPin" -}}
 {{- $p := get $ha $key -}}
 {{- if and $p (not (kindIs "map" $p)) -}}
-{{- fail (printf "%s.%s must be a map {upfImage, agentImage, config, checksums: {config, healthz}} (got %v)" $where $key $p) -}}
+{{- fail (printf "%s.%s must be a map {upfImage, agentImage, config} (got %v)" $where $key $p) -}}
 {{- end -}}
 {{- if $p -}}
 {{- if and (eq $r "takeover") (ne $mode "takeover") -}}
 {{- fail (printf "%s.takeoverPin is only for mode takeover (got mode %s); ha.pin holds this item's pod" $where $mode) -}}
 {{- end -}}
 {{- range $pk, $_ := $p -}}
-{{- if not (has $pk (list "upfImage" "agentImage" "config" "checksums")) -}}
-{{- fail (printf "%s.%s.%s is not a pin key (upfImage, agentImage, config, checksums)" $where $key $pk) -}}
+{{- if eq $pk "checksums" -}}
+{{- fail (printf "%s.%s.checksums is not a pin key any more: an HA pod carries no checksum/config or checksum/healthz (only checksum/oai-upf-hostnet, which follows from %s.config)" $where $key $key) -}}
+{{- end -}}
+{{- if not (has $pk (list "upfImage" "agentImage" "config")) -}}
+{{- fail (printf "%s.%s.%s is not a pin key (upfImage, agentImage, config)" $where $key $pk) -}}
 {{- end -}}
 {{- end -}}
-{{- range $pk := list "upfImage" "agentImage" "config" "checksums" -}}
+{{- range $pk := list "upfImage" "agentImage" "config" -}}
 {{- if not (get $p $pk) -}}
 {{- fail (printf "%s.%s.%s is required: a pin holds the pod at the values of its live Deployment and ConfigMap, all of them (values.yaml, upf.instances[].ha.pin)" $where $key $pk) -}}
 {{- end -}}
@@ -328,24 +336,10 @@
 {{- fail (printf "%s.%s.%s %q is not an image reference" $where $key $pk (toString (get $p $pk))) -}}
 {{- end -}}
 {{- end -}}
-{{- $cs := get $p "checksums" -}}
-{{- if not (kindIs "map" $cs) -}}
-{{- fail (printf "%s.%s.checksums must be a map {config, healthz} (got %v)" $where $key $cs) -}}
-{{- end -}}
-{{- range $ck, $_ := $cs -}}
-{{- if not (has $ck (list "config" "healthz")) -}}
-{{- fail (printf "%s.%s.checksums.%s is not a pinned checksum (config, healthz; checksum/oai-upf-hostnet follows from %s.config)" $where $key $ck $key) -}}
-{{- end -}}
-{{- end -}}
-{{- range $ck := list "config" "healthz" -}}
-{{- if not (regexMatch "^[0-9a-f]{64}$" (toString (get $cs $ck | default ""))) -}}
-{{- fail (printf "%s.%s.checksums.%s must be the 64 hex digits of the live pod template's checksum/%s annotation (got %q)" $where $key $ck $ck (toString (get $cs $ck | default ""))) -}}
-{{- end -}}
-{{- end -}}
 {{- if not (kindIs "string" (get $p "config")) -}}
 {{- fail (printf "%s.%s.config must be the text of the live hostnet ConfigMap (key basic_nrf_config_ebpf_oai_upf_hostnet.yaml)" $where $key) -}}
 {{- end -}}
-{{- $_ := set $pins $r (dict "key" $key "upfImage" (toString $p.upfImage) "agentImage" (toString $p.agentImage) "config" $p.config "checksums" (dict "config" (toString $cs.config) "healthz" (toString $cs.healthz))) -}}
+{{- $_ := set $pins $r (dict "key" $key "upfImage" (toString $p.upfImage) "agentImage" (toString $p.agentImage) "config" $p.config) -}}
 {{- end -}}
 {{- end -}}
 {{- /* Witness: host:port list. */ -}}
@@ -551,6 +545,17 @@
 {{- $live := dig "ha" "liveFingerprints" dict $v.upf | default dict -}}
 {{- if not (kindIs "map" $live) -}}
 {{- fail (printf "upf.ha.liveFingerprints must be a map of Deployment name to the firecell.io/upf-ha-pod-template annotation of the live Deployment (got %v)" $live) -}}
+{{- end -}}
+{{- range $n, $e := $live -}}
+{{- if kindIs "map" $e -}}
+{{- range $k, $_ := $e -}}
+{{- if not (has $k (list "podTemplate" "pinned" "available")) -}}
+{{- fail (printf "upf.ha.liveFingerprints.%s.%s is not a key (podTemplate, pinned, available)" $n $k) -}}
+{{- end -}}
+{{- end -}}
+{{- else if not (or (kindIs "string" $e) (kindIs "invalid" $e)) -}}
+{{- fail (printf "upf.ha.liveFingerprints.%s must be the annotation string or {podTemplate, pinned, available} (got %v)" $n $e) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -791,10 +796,12 @@ affinity:
   value is at or after it and not later than now + 2 s (a future or epoch value
   fails), and, when maxAge > 0, not older than maxAge seconds. A missing or
   malformed agent.start or marker fails. Whole seconds: a marker written in the same
-  second as agent.start passes (by design). dict keys: file, maxAge.
+  second as agent.start passes (by design). A file without a trailing newline is read
+  like one with it (read returns non-zero at EOF but sets the value). dict keys: file,
+  maxAge.
 */ -}}
 {{- define "firecell-5gc.upfHaBoottimeTest" -}}
-read -r n _ < /proc/uptime && n=${n%.*} && read -r s _ < /run/upf-ha/agent.start && case "$s" in ''|*[!0-9.]*) exit 1;; esac && s=${s%.*} && [ "$s" -le $(( n + 2 )) ] && read -r a _ < {{ .file }} && case "$a" in ''|*[!0-9.]*) exit 1;; esac && a=${a%.*} && [ "$a" -ge "$s" ] && [ "$a" -le $(( n + 2 )) ]{{ if gt (int .maxAge) 0 }} && [ $(( n - a )) -le {{ int .maxAge }} ]{{ end }}
+read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.start || [ -n "$s" ]; } && case "$s" in ''|*[!0-9.]*) exit 1;; esac && s=${s%.*} && [ "$s" -le $(( n + 2 )) ] && { read -r a _ < {{ .file }} || [ -n "$a" ]; } && case "$a" in ''|*[!0-9.]*) exit 1;; esac && a=${a%.*} && [ "$a" -ge "$s" ] && [ "$a" -le $(( n + 2 )) ]{{ if gt (int .maxAge) 0 }} && [ $(( n - a )) -le {{ int .maxAge }} ]{{ end }}
 {{- end -}}
 
 {{- /*
@@ -865,10 +872,12 @@ read -r n _ < /proc/uptime && n=${n%.*} && read -r s _ < /run/upf-ha/agent.start
     #   second;
     # - every write is atomic (a temporary file in /run/upf-ha, then rename);
     # - agent.start, agent.ready, agent.alive and claimed each hold a CLOCK_BOOTTIME
-    #   value in seconds (/proc/uptime format) taken when written.
-    # The probes accept a value only from this container's start (PID 1 start time) to
-    # now + 2 s, so a file left by the previous agent container, a future or an
-    # epoch value fails.
+    #   value in seconds (/proc/uptime format) taken when written;
+    # - claimed is written only after the service addresses are added (DAD done, every
+    #   address of UPF_HA_ADDRESSES on its device, LLD §15.7 step 3), never before.
+    # The probes and the claim wait accept a value only from agent.start (the current
+    # agent's start) to now + 2 s, so a file left by the previous agent container, a
+    # future or an epoch value fails.
     - name: UPF_HA_START_FILE
       value: /run/upf-ha/agent.start
     - name: UPF_HA_READY_FILE
@@ -902,7 +911,7 @@ read -r n _ < /proc/uptime && n=${n%.*} && read -r s _ < /run/upf-ha/agent.start
   resources:
     {{- toYaml $a.resources | nindent 4 }}
   {{- $pt := $a.probeTimeoutSeconds | default 3 | int }}
-  # Ready: agent.ready holds a value from this agent container's start on.
+  # Ready: agent.ready holds a value from agent.start (this agent's start) on.
   startupProbe:
     exec:
       command:
@@ -914,8 +923,8 @@ read -r n _ < /proc/uptime && n=${n%.*} && read -r s _ < /run/upf-ha/agent.start
     timeoutSeconds: {{ $pt }}
   {{- $lv := $a.liveness | default dict }}
   {{- if dig "enabled" true $lv }}
-  # Hung agent: its alive value is older than maxAgeSeconds (or from before this
-  # container started).
+  # Hung agent: its alive value is older than maxAgeSeconds (or older than
+  # agent.start).
   livenessProbe:
     exec:
       command:
@@ -1154,11 +1163,22 @@ ha_agent:
     ha.takeoverPin) normally keeps its fingerprint; if it still changes (a chart
     version that changes the UPF pod template itself, or a value the pin does not hold)
     the render fails all the same, so a pin cannot hide a group restart.
+  - pin removal (lane12 low 4): a pod whose live Deployment carries
+    firecell.io/upf-ha-pinned, is not pinned in this release and changes, restarts now;
+    the render fails while another pod of its group is not fully available (live
+    Deployment: availableReplicas and updatedReplicas >= replicas, observedGeneration
+    >= generation), unless upf.ha.allowPairRestart is true. Availability is not "in
+    sync": the chart cannot see the pair's mirror state (pair: check the standby is in
+    sync before removing the pin).
   Limits: under helm template, helm install --dry-run=client or helm lint, lookup
   returns nothing and, without upf.ha.liveFingerprints, the guard checks nothing (the
-  NOTES warning stays); a hand-edited live pod template is not seen (the annotation
-  is what the chart wrote).
-  Returns JSON {<Deployment>: {fp, pinned}} for the HA Deployments. Context: root.
+  NOTES warning stays); a liveFingerprints entry given as a plain string carries no
+  pin mark and no availability, so the pin-removal check is skipped for it (give
+  {podTemplate, pinned, available}); a hand-edited live pod template is not seen (the
+  annotation is what the chart wrote). helm rollback (and Flux rollback remediation)
+  re-applies a stored release without rendering, so the guard does not run at all
+  (firecell-5gc.upfHaRolloutNote).
+  Returns JSON {<Deployment>: {fp, pinned, allow}} for the HA Deployments. Context: root.
 */ -}}
 {{- define "firecell-5gc.upfHaRolloutGuard" -}}
 {{- $v := .Values -}}
@@ -1190,36 +1210,66 @@ ha_agent:
 {{- $_ := set $res $name (dict "fp" $fp "pinned" $pin) -}}
 {{- $old := "" -}}
 {{- $state := "new" -}}
+{{- $wasPinned := "" -}}
+{{- $avail := "" -}}
 {{- $l := lookup "apps/v1" "Deployment" $v.global.namespace $name -}}
 {{- if $l -}}
 {{- $state = "live" -}}
 {{- $old = toString (dig "metadata" "annotations" "firecell.io/upf-ha-pod-template" "" $l) -}}
+{{- $wasPinned = toString (dig "metadata" "annotations" "firecell.io/upf-ha-pinned" "" $l) -}}
+{{- $want := int (dig "spec" "replicas" 1 $l) -}}
+{{- $a := int (dig "status" "availableReplicas" 0 $l) -}}
+{{- $u := int (dig "status" "updatedReplicas" 0 $l) -}}
+{{- $ok := and (ge $a $want) (ge $u $want) (ge (int64 (dig "status" "observedGeneration" 0 $l)) (int64 (dig "metadata" "generation" 0 $l))) -}}
+{{- $avail = ternary "yes" (printf "available %d/%d, updated %d/%d" $a $want $u $want) $ok -}}
 {{- else if hasKey $live $name -}}
 {{- $state = "upf.ha.liveFingerprints" -}}
-{{- $old = toString (get $live $name | default "") -}}
+{{- $e := get $live $name -}}
+{{- if kindIs "map" $e -}}
+{{- $old = toString ($e.podTemplate | default "") -}}
+{{- $wasPinned = toString ($e.pinned | default "") -}}
+{{- if hasKey $e "available" -}}
+{{- $avail = ternary "yes" "available false (upf.ha.liveFingerprints)" (eq (include "firecell-5gc.flag" (list $e.available false)) "true") -}}
 {{- end -}}
+{{- else -}}
+{{- $old = toString ($e | default "") -}}
+{{- end -}}
+{{- end -}}
+{{- $changed := and (ne $state "new") (ne $old $fp) -}}
 {{- $what := "" -}}
-{{- if ne $state "new" -}}
+{{- if $changed -}}
 {{- if not $old -}}
 {{- $what = printf "%s (%s: no fingerprint, made by an older chart)" $name $state -}}
-{{- else if ne $old $fp -}}
+{{- else -}}
 {{- $what = printf "%s (%s %s, now %s)" $name $state (trunc 12 $old) (trunc 12 $fp) -}}
 {{- end -}}
-{{- if and $what $pin -}}
+{{- if $pin -}}
 {{- $what = printf "%s, pinned by %s but its pod template still changes: the pin holds the images and the config, not the chart's own pod template (this chart version, or a value the pin does not hold, changes it)" $what $pin -}}
 {{- end -}}
 {{- end -}}
-{{- $g := get $groups $grp | default (dict "pods" 0 "changed" (list)) -}}
+{{- $g := get $groups $grp | default (dict "pods" 0 "changed" (list) "list" (list)) -}}
 {{- $_ := set $g "pods" (add1 $g.pods) -}}
 {{- if $what -}}{{- $_ := set $g "changed" (append $g.changed $what) -}}{{- end -}}
+{{- $_ := set $g "list" (append $g.list (dict "name" $name "changed" $changed "unpinned" (and $wasPinned (not $pin)) "wasPinned" $wasPinned "avail" $avail)) -}}
 {{- $_ := set $groups $grp $g -}}
+{{- $mode := toString (dig "metadata" "labels" "firecell.io/upf-ha-mode" "" $tpl) -}}
+{{- $_ := set (get $res $name) "allow" (and $allow (has $mode (list "pair" "takeover"))) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if not $allow -}}
 {{- range $grp, $g := $groups -}}
 {{- if and (ge (int $g.pods) 2) (eq (len $g.changed) (int $g.pods)) -}}
-{{- fail (printf "UPF HA rollout guard: this release changes the pod template of every pod of HA group %s: %s. Kubernetes would restart them at the same time (separate Recreate Deployments, no order between them), so the group stops forwarding (pair: cold start, LLD §15.2; takeover: restart gap, §15.7). Upgrade in two releases: (1) set ha.pin (ha.takeoverPin for an <instance>-takeover pod) on the pod that serves now (pair: the active member; takeover: the pod that claimed) to the values of its live Deployment and ConfigMap (upfImage, agentImage, config, checksums; values.yaml upf.instances[].ha.pin) and upgrade: only the other pod restarts; (2) when it is back (pair: standby, in sync; takeover: waiting, fenced), remove the pin and upgrade again: the held pod restarts and the other one serves. Or set upf.ha.allowPairRestart true to accept the group restart (maintenance window)" $grp (join "; " $g.changed)) -}}
+{{- fail (printf "UPF HA rollout guard: this release changes the pod template of every pod of HA group %s: %s. Kubernetes would restart them at the same time (separate Recreate Deployments, no order between them), so the group stops forwarding (pair: cold start, LLD §15.2; takeover: restart gap, §15.7). Upgrade in two releases: (1) set ha.pin (ha.takeoverPin for an <instance>-takeover pod) on the pod that serves now (pair: the active member; takeover: the pod that claimed) to the values of its live Deployment and ConfigMap (upfImage, agentImage, config; values.yaml upf.instances[].ha.pin) and upgrade: only the other pod restarts; (2) when it is back (pair: standby, in sync; takeover: waiting, fenced), remove the pin and upgrade again: the held pod restarts and the other one serves. Or set upf.ha.allowPairRestart true to accept the group restart (maintenance window)" $grp (join "; " $g.changed)) -}}
+{{- end -}}
+{{- range $p := $g.list -}}
+{{- if and $p.unpinned $p.changed -}}
+{{- range $q := $g.list -}}
+{{- if and (ne $q.name $p.name) $q.avail (ne $q.avail "yes") -}}
+{{- fail (printf "UPF HA rollout guard: this release removes the pin of %s (live Deployment held by %s), so it restarts now, while %s of HA group %s is not back (%s). Removing the pin is step (2) of the two-release upgrade: wait until %s is fully available (pair: standby and in sync; takeover: waiting, fenced), then upgrade again. Or set upf.ha.allowPairRestart true to accept the group restart" $p.name $p.wasPinned $q.name $grp $q.avail $q.name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1276,9 +1326,8 @@ restarts them at the same time:
 The chart cannot order these restarts. Upgrade such a group in two releases:
   1. Set ha.pin (ha.takeoverPin for an <instance>-takeover pod) on the pod that
      serves now (pair: the active member; takeover: the pod that claimed), with the
-     values of its live Deployment and ConfigMap: upfImage, agentImage, config and
-     checksums (values.yaml, upf.instances[].ha.pin). Upgrade: only the other pod
-     restarts.
+     values of its live Deployment and ConfigMap: upfImage, agentImage and config
+     (values.yaml, upf.instances[].ha.pin). Upgrade: only the other pod restarts.
   2. When it is back (pair: standby and in sync; takeover: waiting, fenced), remove
      the pin and upgrade again: the held pod restarts and the other one serves.
 The render refuses a release that changes the pod template of every pod of a group
@@ -1288,6 +1337,14 @@ The check needs the live Deployments: helm install/upgrade and Flux see them, he
 template does not (give upf.ha.liveFingerprints there). A pin holds the images and the
 config, not the chart's own pod template: a chart version that changes the UPF pod
 template itself restarts both pods (the render then refuses it all the same).
+Do not use helm rollback (or Flux rollback remediation) for these groups: a rollback
+re-applies a stored release without rendering, so the guard does not run and both pods
+restart at once. Recover with a forward upgrade, pinning one pod as above.
+{{- if eq (include "firecell-5gc.flag" (list (dig "ha" "allowPairRestart" false .Values.upf) false)) "true" }}
+WARNING: upf.ha.allowPairRestart is true: this release may restart every pod of a
+group at once (Deployment annotation firecell.io/upf-ha-allow-pair-restart). Set it
+back to false after this upgrade.
+{{- end }}
 {{- if $hasPair }}
 Node prerequisite of pair mode (UP-11): net.ipv4.ip_nonlocal_bind=1 on the members'
 nodes (galaxy upf_ip_nonlocal_bind: true in their host_vars, accelleran/galaxy#57);

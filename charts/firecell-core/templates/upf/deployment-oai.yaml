@@ -112,6 +112,10 @@ metadata:
     # Held at its live values by {{ . }} (two-release upgrade).
     firecell.io/upf-ha-pinned: {{ . | quote }}
     {{- end }}
+    {{- if .allow }}
+    # upf.ha.allowPairRestart is true: the rollout guard is off for this release.
+    firecell.io/upf-ha-allow-pair-restart: "true"
+    {{- end }}
   {{- end }}
 spec:
   replicas: 1
@@ -150,19 +154,25 @@ spec:
         {{- end }}
         role: active
       annotations:
-        {{- if $pin }}
-        checksum/config: {{ $pin.checksums.config }}
-        checksum/healthz: {{ $pin.checksums.healthz }}
+        {{- if $haOn }}
+        {{- /* UPF HA (lane12 M-C): only what this pod reads. Not checksum/config or
+               checksum/healthz: they hash every NF's config and the chart labels, so an
+               AMF-only change or a chart version bump would restart both pods of a group
+               (and the rollout guard would refuse it). The hostNetwork UPF pod does not
+               mount firecell-common-config; it mounts healthz-scripts as a directory,
+               which kubelet refreshes in place (the sidecar runs check.sh every 2 s), so
+               a script change needs no restart. checksum/oai-upf-hostnet is the hash of
+               this pod's own ConfigMap data only, so a change of another UPF's config
+               (or of the chart labels) does not restart it, and a pinned config
+               (ha.pin.config) gives back the live value. Every value the UPF config is
+               rendered from reaches this pod through that ConfigMap or the pod
+               template itself (images, env, init scripts). */}}
+        checksum/oai-upf-hostnet: {{ include "firecell-5gc.upfHostnetData" (dict "ctx" $ "inst" $inst "idx" $idx "role" $role) | trim | sha256sum }}
         {{- else }}
         {{- include "firecell-5gc.configChecksum" $ | nindent 8 }}
-        {{- end }}
-        {{- if $haOn }}
-        {{- /* UPF HA: the hash of this pod's own ConfigMap data only, so a change of
-               another UPF's config (or of the chart labels) does not restart this pod,
-               and a pinned config (ha.pin.config) gives back the live value. */}}
-        checksum/oai-upf-hostnet: {{ include "firecell-5gc.upfHostnetData" (dict "ctx" $ "inst" $inst "idx" $idx "role" $role) | trim | sha256sum }}
-        {{- else if $.Values.upf.hostNetwork }}
+        {{- if $.Values.upf.hostNetwork }}
         checksum/oai-upf-hostnet: {{ include (print $.Template.BasePath "/upf/configmap-oai-hostnet.yaml") $ | sha256sum }}
+        {{- end }}
         {{- end }}
         {{- if $upfMultus }}
         # eth0 = pod CNI (SBI/N4). Multus order → net1=N3, net2=N6.
@@ -679,20 +689,23 @@ spec:
             # claimed counts only with a CLOCK_BOOTTIME value at or after agent.start (the
             # current agent's start; agent contract in firecell-5gc.upfHaAgentSidecar), so a
             # claimed file left by an agent container that was restarted does not let a
-            # restarted UPF skip the wait. FIXME(limitation): until the new agent has removed
-            # claimed and rewritten agent.start (its first step), the old pair of files still
+            # restarted UPF skip the wait; a value more than 2 s in the future (or an epoch
+            # value) does not count either. A marker without a trailing newline is read
+            # like one with it. FIXME(limitation): until the new agent has removed claimed
+            # and rewritten agent.start (its first step), the old pair of files still
             # passes; readiness below still tests only that claimed exists.
             - /bin/sh
             - -c
             - |
               while :; do
-                c=; s=
+                c=; s=; n=
                 read -r c _ 2>/dev/null < /run/upf-ha/claimed
                 read -r s _ 2>/dev/null < /run/upf-ha/agent.start
-                c=${c%.*}; s=${s%.*}
-                case "${c}:${s}" in
-                  :*|*:|*[!0-9:]*) ;;
-                  *) [ "${c}" -ge "${s}" ] && break ;;
+                read -r n _ < /proc/uptime
+                c=${c%.*}; s=${s%.*}; n=${n%.*}
+                case "${c}:${s}:${n}" in
+                  :*|*::*|*:|*[!0-9:]*) ;;
+                  *) [ "${c}" -ge "${s}" ] && [ "${c}" -le $(( n + 2 )) ] && break ;;
                 esac
                 sleep 0.2
               done
