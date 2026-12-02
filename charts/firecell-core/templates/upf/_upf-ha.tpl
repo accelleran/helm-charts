@@ -138,6 +138,9 @@
 {{- if and $n6cidr (ne $n6cidr (get $vips "n6").cidr) -}}
 {{- fail (printf "%s: n6Cidr (%q) must be empty or the N6 VIP %s" $where $n6cidr (get $vips "n6").cidr) -}}
 {{- end -}}
+{{- if (coalesce $inst.n6Ipv6Cidr $v.upf.n6Ipv6Cidr | default "") | toString -}}
+{{- fail (printf "%s: n6Ipv6Cidr must be empty: the chart would add that N6 address itself, and the HA service addresses are IPv4 VIPs only the agent adds (LLD §4.6)" $where) -}}
+{{- end -}}
 {{- if eq (include "firecell-5gc.flag" (list (coalesce $inst.autoCreateN3Macvlan $v.upf.autoCreateN3Macvlan false) false)) "true" -}}
 {{- fail (printf "%s: autoCreateN3Macvlan must be false: in HA mode the host creates the macvlans (galaxy host_macvlans, lease mode)" $where) -}}
 {{- end -}}
@@ -290,4 +293,202 @@ nodeSelector:
   kubernetes.io/hostname: {{ .node | quote }}
 affinity:
   {{- toYaml $aff | nindent 2 }}
+{{- end -}}
+
+{{- /*
+  The service addresses of one HA item as "<kind> <netdev> <cidr>" lines, n3 n4 n6 n9
+  order, one per distinct address (an n9 VIP equal to the n3 VIP is listed once).
+  dict keys: h (firecell-5gc.upfHa).
+*/ -}}
+{{- define "firecell-5gc.upfHaAddrLines" -}}
+{{- $seen := list -}}
+{{- range $k := list "n3" "n4" "n6" "n9" -}}
+{{- with get $.h.vips $k -}}
+{{- if not (has .ip $seen) -}}
+{{- $seen = append $seen .ip }}
+{{ $k }} {{ .dev }} {{ .cidr }}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+  Init step before every other container of an HA UPF pod (LLD §4.6 "VIP clean-up
+  before start", §15.6 address hold): removes each service address of the item from
+  every interface of the host network namespace, whatever its prefix length, and
+  fails when one is still there. It runs on every pod start, so the UPF and the agent
+  always start without them; the agent adds them only under its lease. Because it
+  removes them on every start, the §15.6 rule (a relocated UPF removes its own
+  service addresses) holds whether or not the agent's relocated mark is set; the mark
+  is only reported here. It also checks that each data macvlan has the node's own
+  address (galaxy host_macvlans own_address), which probes, ARP and next-hop
+  discovery use (§4.1), and clears the agent's marker files on the shared emptyDir.
+  The UPF itself refuses to start in pair mode while a VIP is present (P2-2).
+  FIXME(limitation): the name of the relocated mark file (relocated in the agent
+  state directory) is the chart's; the agent's state format is open (UP-7, UP-5b).
+  dict keys: ctx, h, appName.
+*/ -}}
+{{- define "firecell-5gc.upfHaCleanupInit" -}}
+{{- $v := .ctx.Values -}}
+- name: upf-ha-addr-cleanup
+  image: {{ $v.global.busyboxImage | default (printf "%s/busybox:stable" $v.global.imageRegistry) }}
+  imagePullPolicy: {{ $v.global.imagePullPolicy }}
+  securityContext:
+    capabilities:
+      drop: [ALL]
+      add: [NET_ADMIN]
+  command:
+    - /bin/sh
+    - -c
+    - |
+      set -e
+      APP="{{ .appName }}"
+      echo "[upf-ha-cleanup] ${APP}: mode {{ .h.mode }}, group {{ .h.group }}: service addresses off before the UPF starts"
+      rm -f /run/upf-ha/agent.ready /run/upf-ha/claimed
+      if [ -e /var/lib/upf-ha/relocated ]; then
+        echo "[upf-ha-cleanup] ${APP}: relocated mark set: the service addresses stay off until the give-back"
+      fi
+      _addrs_of() {
+        ip -4 -o addr show | awk -v ip="$1" '{sub(/@.*/, "", $2); split($4, a, "/"); if (a[1] == ip) print $2, $4}'
+      }
+      while read -r _kind _dev _cidr; do
+        [ -n "${_kind}" ] || continue
+        _ip="${_cidr%/*}"
+        if ! ip link show dev "${_dev}" >/dev/null 2>&1; then
+          echo "[upf-ha-cleanup] ${APP}: FATAL: ${_kind} interface ${_dev} does not exist (galaxy host_macvlans, lease mode)"
+          exit 1
+        fi
+        _addrs_of "${_ip}" | while read -r _d _c; do
+          echo "[upf-ha-cleanup] ${APP}: removing ${_kind} service address ${_c} from ${_d}"
+          ip addr del "${_c}" dev "${_d}"
+        done
+        if [ -n "$(_addrs_of "${_ip}")" ]; then
+          echo "[upf-ha-cleanup] ${APP}: FATAL: ${_ip} is still on: $(_addrs_of "${_ip}" | tr '\n' ' ')"
+          exit 1
+        fi
+        _own=$(ip -4 -o addr show dev "${_dev}" | awk '{split($4, a, "/"); print a[1]; exit}')
+        if [ -z "${_own}" ]; then
+          echo "[upf-ha-cleanup] ${APP}: FATAL: ${_dev} has no own address (galaxy host_macvlans own_address)"
+          exit 1
+        fi
+        echo "[upf-ha-cleanup] ${APP}: ${_kind} ${_dev}: ${_ip} off, own address ${_own}"
+      done <<'UPF_HA_ADDRS'
+      {{- include "firecell-5gc.upfHaAddrLines" (dict "h" .h) | trim | nindent 6 }}
+      UPF_HA_ADDRS
+      echo "[upf-ha-cleanup] ${APP}: OK"
+  volumeMounts:
+    - name: upf-ha-run
+      mountPath: /run/upf-ha
+    - name: upf-ha-state
+      mountPath: /var/lib/upf-ha
+      readOnly: true
+{{- end -}}
+
+{{- /*
+  The HA agent as a native sidecar (initContainers[] with restartPolicy Always,
+  Kubernetes 1.29+): it starts after the other init steps and before the UPF
+  container (whose start waits for the startup probe), keeps running beside it, and
+  stops after it. hostNetwork comes from the pod. No CPU limit (P2-10).
+  FIXME(limitation): the agent's command line, environment and marker files are the
+  chart's proposal; UP-7 (agent) defines them. Capabilities: NET_ADMIN (addresses),
+  NET_RAW (gARP, ARP probes, DAD), BPF (the kernel lease map m_ha_role under the pin
+  root, §4.14); SYS_ADMIN is not added.
+  dict keys: ctx, h, appName, role (member in a pair; primary or takeover otherwise).
+*/ -}}
+{{- define "firecell-5gc.upfHaAgentSidecar" -}}
+{{- $v := .ctx.Values -}}
+{{- $a := $v.upf.ha.agent -}}
+- name: upf-ha-agent
+  image: {{ $a.image }}
+  imagePullPolicy: {{ $a.imagePullPolicy | default $v.global.imagePullPolicy }}
+  restartPolicy: Always
+  {{- with $a.command }}
+  command:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $a.args }}
+  args:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  env:
+    - name: TZ
+      value: {{ $v.global.timezone }}
+    - name: NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+    - name: UPF_APP_NAME
+      value: {{ .appName | quote }}
+    - name: UPF_HA_MODE
+      value: {{ .h.mode | quote }}
+    - name: UPF_HA_ROLE
+      value: {{ .role | quote }}
+    - name: UPF_HA_GROUP
+      value: {{ .h.group | quote }}
+    - name: UPF_HA_MEMBER
+      value: {{ int .h.member | toString | quote }}
+    - name: UPF_HA_PEER_NODE
+      value: {{ .h.peerNode | quote }}
+    - name: UPF_HA_CONFIG
+      value: /openair-upf/etc/config.yaml
+    - name: UPF_HA_ADDRESSES
+      value: {{ include "firecell-5gc.upfHaAddrLines" (dict "h" .h) | trim | splitList "\n" | join "," | quote }}
+    - name: UPF_HA_READY_FILE
+      value: /run/upf-ha/agent.ready
+    - name: UPF_HA_STATE_DIR
+      value: /var/lib/upf-ha
+    - name: UPF_HA_AUTH_DIR
+      value: /run/upf-ha-auth
+    - name: UPF_BPF_PIN_PREFIX
+      value: {{ printf "/sys/fs/bpf/%s" .appName | quote }}
+  securityContext:
+    capabilities:
+      drop: [ALL]
+      add: [NET_ADMIN, NET_RAW, BPF]
+  resources:
+    {{- toYaml $a.resources | nindent 4 }}
+  startupProbe:
+    exec:
+      command: [/bin/sh, -c, test -e /run/upf-ha/agent.ready]
+    periodSeconds: 1
+    failureThreshold: {{ $a.startupWaitSeconds | default 120 | int }}
+    timeoutSeconds: 1
+  volumeMounts:
+    - name: oai-upf-hostnet-config
+      mountPath: /openair-upf/etc/config.yaml
+      subPath: basic_nrf_config_ebpf_oai_upf_hostnet.yaml
+      readOnly: true
+    - name: upf-ha-run
+      mountPath: /run/upf-ha
+    - name: upf-ha-state
+      mountPath: /var/lib/upf-ha
+    - name: upf-ha-auth
+      mountPath: /run/upf-ha-auth
+      readOnly: true
+    - name: bpf-fs
+      mountPath: /sys/fs/bpf
+{{- end -}}
+
+{{- /*
+  Volumes of an HA UPF pod: the shared run directory (UPF control socket
+  /run/upf-ha/ctl.sock, LLD §7.3; agent marker files), the agent state on the node
+  (send counter /var/lib/upf-ha/counter and the relocated mark, kept across pod
+  restarts, §7.3, §15.3, §15.6) and the pair's HMAC key Secret (§4.3; a reference
+  only, the chart never holds key bytes). A missing Secret keeps the pod from
+  starting (fail closed).
+  dict keys: ctx, h, appName.
+*/ -}}
+{{- define "firecell-5gc.upfHaVolumes" -}}
+- name: upf-ha-run
+  emptyDir:
+    medium: Memory
+    sizeLimit: 1Mi
+- name: upf-ha-state
+  hostPath:
+    path: {{ printf "%s/%s" (.ctx.Values.upf.ha.agent.stateHostPath | default "/var/lib/firecell/upf-ha" | trimSuffix "/") .appName }}
+    type: DirectoryOrCreate
+- name: upf-ha-auth
+  secret:
+    secretName: {{ .h.authSecret }}
+    defaultMode: 0400
 {{- end -}}
