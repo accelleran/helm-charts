@@ -82,6 +82,14 @@ spec:
               ) }}
               {{- end }}
               {{- range $idx, $inst := $instances }}
+              {{- if include "firecell-5gc.upfHaOn" $inst }}
+              # UPF HA item: its macvlans are the host's (galaxy host_macvlans, lease mode), its
+              # VIPs belong to the agent's lease and its pods ran on ha.nodes, not on this
+              # node, so nothing here is removed for it. FIXME(limitation): the HA pin root
+              # (ha.pinRoot) and the agent state (upf.ha.agent.stateHostPath) on each ha.nodes
+              # node stay after an uninstall; remove them on those nodes by hand or by galaxy.
+              echo "[post-delete]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item (host macvlans and lease VIPs are not the chart's)"
+              {{- else }}
               N3_IF="{{ coalesce $inst.n3Interface $.Values.upf.n3Interface }}"
               N4_IF="{{ coalesce $inst.n4Interface $.Values.upf.n4Interface }}"
               N6_IF="{{ coalesce $inst.n6Interface $.Values.upf.n6Interface $inst.n3Interface $.Values.upf.n3Interface }}"
@@ -156,6 +164,7 @@ spec:
                   ip addr del "${N3_IP}/32" dev "${N3_IF}" 2>/dev/null || true
                 fi
               fi
+              {{- end }}
               {{- end }}
 
               # Remove SMF PFCP macvlan interfaces
