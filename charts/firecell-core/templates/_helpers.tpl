@@ -397,6 +397,13 @@ Usage:
     - name: STANDBY_FILE
       value: {{ . | quote }}
     {{- end }}
+    {{- with .standbyAnsweredFile }}
+    # M1 (B), two signals (user, 2 Dec): the NF touches this file only after a
+    # lease attempt that the UDSF answered "held by another"; a non-holder is
+    # Ready only while it is at most 30 s old (the UDSF path works).
+    - name: STANDBY_ANSWERED_FILE
+      value: {{ . | quote }}
+    {{- end }}
     {{- if .leaseLabelsFile }}
     - name: LEASE_LABELS_FILE
       value: {{ .leaseLabelsFile | quote }}
@@ -422,11 +429,21 @@ Usage:
           if [ -r "${LEASE_LABELS_FILE}" ] && ! grep -Fqx "${LEASE_HOLDER_LINE}" "${LEASE_LABELS_FILE}"; then
             _nh=1
           fi
+          # _ans=1: no answered file configured (as before), or it is at most 30 s
+          # old (the last lease attempt was answered "held by another").
+          _ans=1
+          if [ -n "${STANDBY_ANSWERED_FILE:-}" ]; then
+            _ans=0
+            if [ -e "${STANDBY_ANSWERED_FILE}" ]; then
+              _aa=$(( $(date +%s) - $(stat -c %Y "${STANDBY_ANSWERED_FILE}" 2>/dev/null || echo 0) ))
+              if [ "${_aa}" -ge 0 ] && [ "${_aa}" -le 30 ]; then _ans=1; fi
+            fi
+          fi
           if sh /scripts/check.sh >/dev/null 2>&1; then
             echo OK > /tmp/www/.health && mv /tmp/www/.health /tmp/www/health
             echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
-            # /ready: healthy AND (not the holder OR the NF published the marker)
-            if [ "${_nh}" = 1 ] || [ -e "${READY_FILE}" ]; then
+            # /ready: healthy AND (not the holder and answered, OR the NF published the marker)
+            if { [ "${_nh}" = 1 ] && [ "${_ans}" = 1 ]; } || { [ "${_nh}" = 0 ] && [ -e "${READY_FILE}" ]; }; then
               echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
             else
               rm -f /tmp/www/ready
@@ -444,7 +461,8 @@ Usage:
               rm -f /tmp/www/alive
             fi
             # /ready without /health: only a pod without the holder label, while alive
-            if [ "${_nh}" = 1 ] && [ -e /tmp/www/alive ]; then
+            # and while its last lease attempt was answered (standby answered file)
+            if [ "${_nh}" = 1 ] && [ "${_ans}" = 1 ] && [ -e /tmp/www/alive ]; then
               echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
             else
               rm -f /tmp/www/ready

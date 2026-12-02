@@ -198,6 +198,11 @@ spec:
             # (accelleran/cn5g-smf#181); the sidecar's /alive reads it.
             - name: NF_STANDBY_FILE
               value: /run/nf-ready/standby
+            # M1 (B), two signals: touched only after a lease attempt answered "held by
+            # another"; the sidecar's non-holder /ready needs it at most 30 s old.
+            # FIXME(process): env name and path to match lane1's NF PR.
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: /run/nf-ready/standby-answered
             # W3H: the lease holder labels its own pod firecell.io/lease=holder
             # (NF images with the holder-label handling); the Services select it.
             {{- include "firecell-5gc.leaseLabelEnv" (dict "app" "oai-smf") | nindent 12 }}
@@ -258,7 +263,7 @@ spec:
                    in about 2-3 s typically, 3.5 s worst case (sidecar loop <= 1 s,
                    2 probes at 1 s, EndpointSlice propagation). */}}
             {{- $rft := 2 }}
-            {{- if hasKey (.Values.smf.warmStandby | default dict) "readinessFailureThreshold" }}
+            {{- if and $smfWarm (hasKey (.Values.smf.warmStandby | default dict) "readinessFailureThreshold") }}
             {{- $rft = (.Values.smf.warmStandby.readinessFailureThreshold | int) }}
             {{- if lt $rft 1 }}
             {{- fail "smf.warmStandby.readinessFailureThreshold must be 1 or more (Kubernetes failureThreshold minimum)" }}
@@ -267,7 +272,7 @@ spec:
             failureThreshold: {{ ternary $rft 3 $smfWarm }}
             timeoutSeconds: 1
           {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $smfWarm)) | nindent 8 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $smfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $smfWarm)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}
 {{ . | indent 8 }}
