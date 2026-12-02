@@ -1308,7 +1308,25 @@ upf:
   #                               # which moves with the UPF, and no hostPfcpMacvlan.
   #                               # n3IP must be the n3 address; n6Cidr empty or n6
   #       witness: ["192.0.2.30:7790"]   # host:port; one witness for now (LLD §7.2/§7.3)
-  #       authSecret: ""          # Secret with the pair's HMAC key; "" = <pairId>-ha-key
+  #       # Keys (LLD §15.1 item 3, §15.3; UF-29/UF-30): Secret and ConfigMap names only.
+  #       # The chart never creates keys or holds key bytes; the site creates these
+  #       # objects in the namespace before the install (a missing one keeps the pod from
+  #       # starting). Each member key Secret is used by one pod only: the render fails
+  #       # when two pods, or a member key and an authSecret, name the same Secret.
+  #       authSecret: ""          # HMAC-SHA256 probe key of the group, mounted in every
+  #                               # pod of the group; "" = <pairId>-ha-key (same in both
+  #                               # pair members)
+  #       memberKeySecret: ""     # this item's own Ed25519 private key (FENCED tokens,
+  #                               # YIELD, relocated requests), mounted only in this item's
+  #                               # pod (takeover: the primary); "" =
+  #                               # oai-upf<suffix>-ha-member-key
+  #       takeoverMemberKeySecret: ""   # takeover only: the takeover pod's own key; "" =
+  #                               # oai-upf<suffix>-takeover-ha-member-key
+  #       publicKeys: ""          # ConfigMap with the public keys of the group's signers
+  #                               # (pair m0, m1; single primary; takeover primary,
+  #                               # takeover) and the witness; "" = <pairId>-ha-public-keys.
+  #                               # The witness (not in this chart) needs the same public
+  #                               # keys.
   #       ensEdge: false          # SMF upf_ha.pairs[].ens_edge
   #       teidRange: {}           # optional {lo, hi} override of the member's TEID range;
   #                               # the two members' ranges must not overlap

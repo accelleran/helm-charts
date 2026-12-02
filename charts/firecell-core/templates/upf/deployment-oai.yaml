@@ -625,7 +625,7 @@ spec:
               {{- end }}
         {{- end }}
         {{- if $haOn }}
-        {{- include "firecell-5gc.upfHaAgentSidecar" (dict "ctx" $ "h" $h "appName" $appName "role" (ternary "member" $role (eq $h.mode "pair")) "peerNode" $haPeer) | nindent 8 }}
+        {{- include "firecell-5gc.upfHaAgentSidecar" (dict "ctx" $ "h" $h "appName" $appName "role" (ternary "member" $role (eq $h.mode "pair")) "keyRole" $role "peerNode" $haPeer) | nindent 8 }}
         {{- end }}
       containers:
         - name: upf
@@ -856,7 +856,7 @@ spec:
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" $ | nindent 8 }}
         {{- if $haOn }}
-        {{- include "firecell-5gc.upfHaVolumes" (dict "ctx" $ "h" $h "appName" $appName) | nindent 8 }}
+        {{- include "firecell-5gc.upfHaVolumes" (dict "ctx" $ "h" $h "appName" $appName "keyRole" $role) | nindent 8 }}
         {{- end }}
       {{- with $.Values.global.imagePullSecrets }}
       imagePullSecrets:

@@ -231,11 +231,35 @@
 {{- end -}}
 {{- $teidSet = true -}}
 {{- end -}}
+{{- /* Key references (LLD §15.1 item 3, §15.3; UF-29 incl. UF-30). The chart never
+       creates or holds key bytes; the site creates these objects before the install.
+       - authSecret: the group's HMAC-SHA256 probe key, mounted in every pod of the
+         group (probes give liveness only, never a grant);
+       - memberKeys: per pod, the Secret with that pod's own Ed25519 private key (FENCED
+         tokens, YIELD, relocated requests), mounted only in that pod: "primary" is the
+         item's pod (a pair member, the single UPF, the takeover primary), "takeover" the
+         takeover pod. firecell-5gc.upfHaCheck refuses two pods on one member Secret;
+       - publicKeys: the ConfigMap with the public keys of the group's signers and the
+         witness, mounted in every pod of the group. */ -}}
 {{- $auth := toString ($ha.authSecret | default (printf "%s-ha-key" $group)) -}}
+{{- $memberKeys := dict "primary" (toString ($ha.memberKeySecret | default (printf "%s-ha-member-key" $appName))) -}}
+{{- if eq $mode "takeover" -}}
+{{- $_ := set $memberKeys "takeover" (toString ($ha.takeoverMemberKeySecret | default (printf "%s-takeover-ha-member-key" $appName))) -}}
+{{- else if $ha.takeoverMemberKeySecret -}}
+{{- fail (printf "%s.takeoverMemberKeySecret is only for mode takeover (got mode %s)" $where $mode) -}}
+{{- end -}}
+{{- $pubKeys := toString ($ha.publicKeys | default (printf "%s-ha-public-keys" $group)) -}}
+{{- $names := dict "authSecret" $auth "memberKeySecret" (get $memberKeys "primary") "publicKeys" $pubKeys -}}
+{{- with get $memberKeys "takeover" -}}{{- $_ := set $names "takeoverMemberKeySecret" . -}}{{- end -}}
+{{- range $k, $n := $names -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$" $n) -}}
+{{- fail (printf "%s.%s %q is not a Kubernetes object name (lower case, digits, - and ., at most 253)" $where $k $n) -}}
+{{- end -}}
+{{- end -}}
 {{- toJson (dict
   "mode" $mode "group" $group "member" $member "nodes" $nodes "node" $node "peerNode" $peerNode
   "vips" $vips "vipCidrs" $vipCidrs "witness" $wl "teidLo" $lo "teidHi" $hi "teidSet" $teidSet
-  "authSecret" $auth "ensEdge" (eq (include "firecell-5gc.flag" (list $ha.ensEdge false)) "true")
+  "authSecret" $auth "memberKeys" $memberKeys "publicKeys" $pubKeys "ensEdge" (eq (include "firecell-5gc.flag" (list $ha.ensEdge false)) "true")
   "smfHost" $smfHost "appName" $appName "where" $where
   "devs" (dict "n3" $n3 "n4" $n4 "n6" $n6 "n9" $n9)) -}}
 {{- end -}}
@@ -286,6 +310,33 @@
 {{- $_ := set $groups $h.group (append (get $groups $h.group | default list) $h) -}}
 {{- end -}}
 {{- end -}}
+{{- /* Ed25519 member keys (LLD §15.1 item 3: "Each member's private key is in that
+       member's own Secret only"; UF-29/UF-30): one Secret per pod, never shared by two
+       pods, and never a group's HMAC Secret (that one is mounted in every pod of the
+       group, so the peer would hold the key). */ -}}
+{{- $memberKeyOwner := dict -}}
+{{- $authOwner := dict -}}
+{{- range $group, $members := $groups -}}
+{{- range $members -}}
+{{- $_ := set $authOwner .authSecret (printf "the HMAC Secret (ha.authSecret) of HA group %s" $group) -}}
+{{- end -}}
+{{- end -}}
+{{- range $group, $members := $groups -}}
+{{- range $h := $members -}}
+{{- range $role := list "primary" "takeover" -}}
+{{- with get $h.memberKeys $role -}}
+{{- $pod := printf "%s.%s (pod %s%s)" $h.where (ternary "takeoverMemberKeySecret" "memberKeySecret" (eq $role "takeover")) $h.appName (ternary "-takeover" "" (eq $role "takeover")) -}}
+{{- with get $authOwner . -}}
+{{- fail (printf "%s: Secret %q is also %s, which every pod of that group mounts; each member's Ed25519 private key must be in that member's own Secret only (LLD §15.1 item 3, UF-29/UF-30)" $pod (get $h.memberKeys $role) .) -}}
+{{- end -}}
+{{- with get $memberKeyOwner . -}}
+{{- fail (printf "%s: Secret %q is also the member key Secret of %s; each member's Ed25519 private key must be in that member's own Secret only, so two pods never share one (LLD §15.1 item 3, UF-29/UF-30)" $pod (get $h.memberKeys $role) .) -}}
+{{- end -}}
+{{- $_ := set $memberKeyOwner . $pod -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- range $group, $members := $groups -}}
 {{- $m0 := index $members 0 -}}
 {{- if and (ne $m0.mode "pair") (gt (len $members) 1) -}}
@@ -308,7 +359,7 @@
 {{- if eq $m0.node $m1.node -}}
 {{- fail (printf "pair %s: both members on node %s; the members of a pair must run on two nodes (LLD §4.1)" $group $m0.node) -}}
 {{- end -}}
-{{- range $k := list "nodes" "vipCidrs" "witness" "ensEdge" -}}
+{{- range $k := list "nodes" "vipCidrs" "witness" "ensEdge" "authSecret" "publicKeys" -}}
 {{- if ne (toJson (get $m0 $k)) (toJson (get $m1 $k)) -}}
 {{- fail (printf "pair %s: ha.%s differs between the members (%s vs %s); both items must carry the same value" $group (ternary "vips" $k (eq $k "vipCidrs")) (toJson (get $m0 $k)) (toJson (get $m1 $k))) -}}
 {{- end -}}
@@ -359,6 +410,14 @@ affinity:
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{- /*
+  The signer names of an HA group, comma separated: m0, m1 (pair); primary (single);
+  primary, takeover (takeover). dict: h (firecell-5gc.upfHa).
+*/ -}}
+{{- define "firecell-5gc.upfHaSigners" -}}
+{{- if eq .mode "pair" -}}m0, m1{{- else if eq .mode "takeover" -}}primary, takeover{{- else -}}primary{{- end -}}
 {{- end -}}
 
 {{- /*
@@ -442,8 +501,16 @@ affinity:
   chart's proposal; UP-7 (agent) defines them. Capabilities: NET_ADMIN (addresses),
   NET_RAW (gARP, ARP probes, DAD), BPF (the kernel lease map m_ha_role under the pin
   root, §4.14); SYS_ADMIN is not added.
+  Keys (LLD §15.1 item 3, §15.3; UF-29/UF-30): /run/upf-ha-auth holds the group's
+  HMAC probe key, /run/upf-ha-member-key this pod's own Ed25519 private key (no other
+  pod mounts that Secret), /run/upf-ha-public-keys the public keys of the group's
+  signers and the witness. UPF_HA_SIGNER names this pod's signer: m<member> in a pair,
+  primary or takeover otherwise.
+  FIXME(limitation): the file names inside the key Secrets and the public-key
+  ConfigMap are the agent's (UP-7); the signer names are the chart's proposal.
   dict keys: ctx, h, appName, role (member in a pair; primary or takeover otherwise),
-  peerNode (the node of the other pod of the group; "" in mode single).
+  keyRole (primary or takeover: which of h.memberKeys this pod mounts), peerNode (the
+  node of the other pod of the group; "" in mode single).
 */ -}}
 {{- define "firecell-5gc.upfHaAgentSidecar" -}}
 {{- $v := .ctx.Values -}}
@@ -494,6 +561,12 @@ affinity:
       value: /var/lib/upf-ha
     - name: UPF_HA_AUTH_DIR
       value: /run/upf-ha-auth
+    - name: UPF_HA_SIGNER
+      value: {{ ternary (printf "m%d" (int .h.member)) .keyRole (eq .h.mode "pair") | quote }}
+    - name: UPF_HA_MEMBER_KEY_DIR
+      value: /run/upf-ha-member-key
+    - name: UPF_HA_PUBLIC_KEYS_DIR
+      value: /run/upf-ha-public-keys
     - name: UPF_BPF_PIN_PREFIX
       value: {{ printf "/sys/fs/bpf/%s" .appName | quote }}
   securityContext:
@@ -520,6 +593,12 @@ affinity:
     - name: upf-ha-auth
       mountPath: /run/upf-ha-auth
       readOnly: true
+    - name: upf-ha-member-key
+      mountPath: /run/upf-ha-member-key
+      readOnly: true
+    - name: upf-ha-public-keys
+      mountPath: /run/upf-ha-public-keys
+      readOnly: true
     - name: bpf-fs
       mountPath: /sys/fs/bpf
 {{- end -}}
@@ -528,14 +607,16 @@ affinity:
   Volumes of an HA UPF pod: the shared run directory (UPF control socket
   /run/upf-ha/ctl.sock, LLD §7.3; agent marker files), the agent state on the node
   (send counter /var/lib/upf-ha/counter and the relocated mark, kept across pod
-  restarts, §7.3, §15.3, §15.6) and the pair's HMAC key Secret (§4.3; a reference
-  only, the chart never holds key bytes). A missing Secret keeps the pod from
-  starting (fail closed).
+  restarts, §7.3, §15.3, §15.6), the group's HMAC probe key Secret (§4.3, §15.3), this
+  pod's own Ed25519 member key Secret (h.memberKeys[keyRole]; §15.1 item 3, UF-29/
+  UF-30) and the group's public-key ConfigMap. All are references only: the chart
+  never creates or holds key bytes (§7.3); the site creates them before the install.
+  A missing one keeps the pod from starting (fail closed).
   FIXME(limitation): restart elsewhere (takeover): each node has its own state
   directory, so the takeover instance does not see the other node's send counter. Its
   agent must sign as its own sender (UPF_HA_ROLE takeover) or recover the counter
   from the witness (§15.3, UP-13/UP-7w); the chart cannot share the counter.
-  dict keys: ctx, h, appName.
+  dict keys: ctx, h, appName, keyRole (primary or takeover).
 */ -}}
 {{- define "firecell-5gc.upfHaVolumes" -}}
 - name: upf-ha-run
@@ -550,6 +631,14 @@ affinity:
   secret:
     secretName: {{ .h.authSecret }}
     defaultMode: 0400
+- name: upf-ha-member-key
+  secret:
+    secretName: {{ get .h.memberKeys .keyRole }}
+    defaultMode: 0400
+- name: upf-ha-public-keys
+  configMap:
+    name: {{ .h.publicKeys }}
+    defaultMode: 0444
 {{- end -}}
 
 {{- /*
@@ -612,8 +701,16 @@ ha_agent:
   t_lease_ms: {{ $a.tLeaseMs | default 150 | int }}
   t_req_ms: {{ $a.tReqMs | default 150 | int }}
   t_peer_only_max_ms: {{ $a.tPeerOnlyMaxMs | default 5000 | int }}
-  # Kubernetes Secret with the pair's HMAC-SHA256 key, mounted at /run/upf-ha-auth.
+  # Kubernetes Secret with the group's HMAC-SHA256 probe key, mounted at
+  # /run/upf-ha-auth in every pod of the group (liveness only, never a grant; §15.3).
   auth_secret: {{ $h.authSecret | quote }}
+  # Ed25519 (§15.1 item 3, §15.3; UF-29/UF-30). FIXME(limitation): not LLD §7.3 keys;
+  # UP-7 defines the agent's names. member_key_dir holds this pod's own private key,
+  # from a Secret no other pod mounts (the pod's env UPF_HA_SIGNER names it):
+  # {{ range $i, $r := list "primary" "takeover" }}{{ with get $h.memberKeys $r }}{{ if $i }}, {{ end }}{{ $r }} {{ . }}{{ end }}{{ end }}.
+  member_key_dir: /run/upf-ha-member-key
+  # ConfigMap with the public keys of the signers ({{ include "firecell-5gc.upfHaSigners" $h }}) and the witness.
+  public_keys: {config_map: {{ $h.publicKeys | quote }}, dir: /run/upf-ha-public-keys}
   counter_state: /var/lib/upf-ha/counter
   n4_switch_hold_ms: {{ $a.n4SwitchHoldMs | default 10000 | int }}
   upf_dead_fence_ms: {{ $a.upfDeadFenceMs | default 2000 | int }}
@@ -629,7 +726,9 @@ ha_agent:
   (upf_pool[]/upfs[] host: pfcpHost, else hostPfcpIP), member 0 first. Pairs in the
   order of their first item.
   FIXME(limitation): cn5g-smf has not implemented upf_ha yet (SM-1); the key names
-  are the LLD's and follow SM-1 if it renames them.
+  are the LLD's and follow SM-1 if it renames them. The SMF's key material (the
+  pair's HMAC Secret, the groups' public-key ConfigMaps, its witness mTLS
+  certificate; §7.3, §15.1 item 3) is not mounted into the SMF yet.
   Context: root.
 */ -}}
 {{- define "firecell-5gc.upfHaSmfConfig" -}}
