@@ -27,6 +27,11 @@ CREATE TABLE `SliceDnnPolicyDecision_PccRuleIds` (
   `object_id_Dnn` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id_Snssai_Sst`,
+               `object_id_Snssai_Sd`,
+               `object_id_Snssai_SdIsSet`,
+               `object_id_Dnn`,
+               `index`),
   CONSTRAINT `SliceDnnPolicyDecision_PccRuleIds_object_id_fk`
     FOREIGN KEY (`object_id_Snssai_Sst`,
                  `object_id_Snssai_Sd`,

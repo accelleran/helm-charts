@@ -258,6 +258,7 @@ CREATE TABLE `DnnPolicyDecision_PccRuleIds` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `DnnPolicyDecision_PccRuleIds_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `DnnPolicyDecision` (`Dnn`)
@@ -514,34 +515,42 @@ ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefQosData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefQosData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefAltQosParams` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefAltQosParams_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefTcData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefTcData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefChgData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefChgData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefChgN3gData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefChgN3gData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefUmData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefUmData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefUmN3gData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefUmN3gData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefQosMon` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefQosMon_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 -- QosData
@@ -585,6 +594,7 @@ CREATE TABLE `SlicePolicyDecision` (
 CREATE TABLE `SlicePolicyDecision_PccRuleIds` (
   `object_id_Sst` INT NOT NULL, `object_id_Sd` VARCHAR(128) NOT NULL,
   `object_id_SdIsSet` TINYINT(1) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id_Sst`, `object_id_Sd`, `object_id_SdIsSet`, `index`),
   CONSTRAINT `SlicePolicyDecision_PccRuleIds_object_id_fk` FOREIGN KEY (`object_id_Sst`, `object_id_Sd`, `object_id_SdIsSet`)
   REFERENCES `SlicePolicyDecision` (`Snssai_Sst`, `Snssai_Sd`, `Snssai_SdIsSet`) ON DELETE CASCADE) ENGINE=InnoDB;
 
@@ -598,6 +608,7 @@ CREATE TABLE `SupiPolicyDecision` (
 
 CREATE TABLE `SupiPolicyDecision_PccRuleIds` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `SupiPolicyDecision_PccRuleIds_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `SupiPolicyDecision` (`Supi`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 -- TrafficControlDataODB
