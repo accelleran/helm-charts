@@ -62,8 +62,9 @@ spec:
         {{- $n4ips := list }}
         {{- range $idx, $inst := (.Values.upf.instances | default (list (dict "hostPfcpMacvlan" .Values.upf.hostPfcpMacvlan "hostPfcpIP" .Values.upf.hostPfcpIP))) }}
         {{- if include "firecell-5gc.upfHaOn" $inst }}
-        {{- /* UPF HA: the item's PFCP (N4) address, a pair member's own or the lease-moved
-               vips.n4 of single/takeover; hostPfcpMacvlan is empty or refused there. */}}
+        {{- /* UPF HA: the item's PFCP (N4) address (pfcpHost, else hostPfcpIP), a pair
+               member's own or the lease-moved vips.n4 of single/takeover. HA refuses
+               hostPfcpMacvlan, so the plain-item rule below never applies to it. */}}
         {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson }}
         {{- $n4ips = append $n4ips (toString $h.pfcpAddr) }}
         {{- else if and $inst.hostPfcpMacvlan $inst.hostPfcpIP }}{{ $n4ips = append $n4ips ($inst.hostPfcpIP | toString) }}
