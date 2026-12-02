@@ -322,7 +322,8 @@ without being restarted.
 Optional dict key standbyFile (warm standby, WS-6 liveness): the file the NF
 touches on every poll while it waits for the UDSF writer lease (env
 NF_STANDBY_FILE in the NF container, same nf-ready emptyDir). The sidecar also
-publishes /alive: /health passes OR the standby file is at most 10 s old.
+publishes /alive: /health passes OR the standby file is at most 30 s old
+(above the 20 s maximum http_request_timeout of a blocking UDSF attempt).
 Without standbyFile /alive mirrors /health. In warm-standby mode the startup
 and liveness probes read /alive: an active NF keeps the /health liveness, a
 standby stays alive while its wait loop polls, a hung wait loop goes stale.
@@ -371,12 +372,12 @@ Usage:
             fi
           else
             rm -f /tmp/www/health /tmp/www/ready
-            # /alive: a waiting standby touches STANDBY_FILE every 500 ms
+            # /alive: a waiting or starting NF touches STANDBY_FILE (lease polls, restore)
             _age=999
             if [ -n "${STANDBY_FILE:-}" ] && [ -e "${STANDBY_FILE}" ]; then
               _age=$(( $(date +%s) - $(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0) ))
             fi
-            if [ "${_age}" -ge 0 ] && [ "${_age}" -le 10 ]; then
+            if [ "${_age}" -ge 0 ] && [ "${_age}" -le 30 ]; then
               echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
             else
               rm -f /tmp/www/alive
