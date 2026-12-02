@@ -63,6 +63,9 @@
 {{- fail (printf "upf.instances[] (oai-upf%s): ha must be a map (got %v)" (get . "suffix" | default "" | toString) $ha) -}}
 {{- end -}}
 {{- $m := get $ha "mode" -}}
+{{- if and (kindIs "bool" $m) $m -}}
+{{- fail (printf "upf.instances[] (oai-upf%s): ha.mode is the boolean true (YAML 1.1 reads an unquoted on, yes or true as true); set pair, single or takeover, or false/off for no HA" (get . "suffix" | default "" | toString)) -}}
+{{- end -}}
 {{- if and (not (kindIs "bool" $m)) (not (kindIs "invalid" $m)) (ne (toString $m) "") (ne (toString $m) "off") -}}true{{- end -}}
 {{- end -}}
 
@@ -192,7 +195,12 @@
 {{- fail (printf "%s.vips.n4 is required in mode takeover: the takeover instance claims the same N4 address (LLD §15.7; galaxy: upfc-n4 a lease item on both nodes)" $where) -}}
 {{- end -}}
 {{- /* The values the rest of the chart reads must be the VIPs. */ -}}
-{{- $n3ip := (coalesce $inst.n3IP $v.upf.n3IP | default "") | toString -}}
+{{- /* The item's own n3IP: the SMF's upfs[] writes n3_local_ipv4 from the item only, so a
+       global upf.n3IP would leave the pair with no N3 address in the SMF config. */ -}}
+{{- $n3ip := ($inst.n3IP | default "") | toString -}}
+{{- if not $n3ip -}}
+{{- fail (printf "%s: n3IP is required on each HA item and must be the N3 VIP %s: the SMF's upfs[] writes n3_local_ipv4 from the item's own n3IP only (upf.n3IP is not used for upf.instances[])" $where (get $vips "n3").ip) -}}
+{{- end -}}
 {{- if ne $n3ip (get $vips "n3").ip -}}
 {{- fail (printf "%s: n3IP (%q) must be the N3 VIP %s: the SMF puts it in n3_local_ipv4 and the pre-flight hook needs it" $where $n3ip (get $vips "n3").ip) -}}
 {{- end -}}
@@ -210,6 +218,9 @@
 {{- $pfcpAddr := toString ($inst.pfcpHost | default $inst.hostPfcpIP | default "") -}}
 {{- if not $pfcpAddr -}}
 {{- fail (printf "%s: pfcpHost or hostPfcpIP is required: it is this UPF's PFCP (N4) address (ha.pfcpNodeId: this address, or an FQDN that resolves to it)" $where) -}}
+{{- end -}}
+{{- if not (regexMatch "^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$" $pfcpAddr) -}}
+{{- fail (printf "%s: the PFCP address %q (pfcpHost, else hostPfcpIP) must be an IPv4 address in HA mode: it is the UPF's N4 bind address and the address checks compare it; put a name in ha.pfcpNodeId instead" $where $pfcpAddr) -}}
 {{- end -}}
 {{- with get $vips "n4" -}}
 {{- if ne $pfcpAddr .ip -}}

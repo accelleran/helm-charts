@@ -552,7 +552,13 @@ spec:
           configMap:
             name: mysql-init-scripts
       {{- end }}
-{{- if and .Values.upf.enabled .Values.upf.hostNetwork }}
+{{- /* UPF HA items (upf.instances[].ha) are left out: their N3/N6 addresses are VIPs that
+       only the agent holding the lease adds, their pods are pinned to ha.nodes (not
+       upf.nodeSelector), and the standby or fenced node never has them. With only HA
+       items there is nothing this Job can check, so it is not rendered. */ -}}
+{{- $dpPlain := 0 }}
+{{- range (.Values.upf.instances | default (list dict)) }}{{- if not (include "firecell-5gc.upfHaOn" .) }}{{- $dpPlain = add1 $dpPlain }}{{- end }}{{- end }}
+{{- if and .Values.upf.enabled .Values.upf.hostNetwork (gt $dpPlain 0) }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -643,6 +649,9 @@ spec:
               ) }}
               {{- end }}
               {{- range $idx, $inst := $instances }}
+              {{- if include "firecell-5gc.upfHaOn" $inst }}
+              echo "[post-flight:datapath]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item (VIPs move with the lease)"
+              {{- else }}
               N3_IF="{{ coalesce $inst.n3Interface $.Values.upf.n3Interface }}"
               N3_IP="{{ coalesce $inst.n3IP $.Values.upf.n3IP }}"
               N6_CIDR="{{ coalesce $inst.n6Cidr $.Values.upf.n6Cidr }}"
@@ -700,6 +709,7 @@ spec:
                   fi
                 fi
               fi
+              {{- end }}
               {{- end }}
 
               # 4. Verify UPF PFCP UDP port 8805 (0x2265) and GTP-U UDP port 2152 (0x0868) are bound
