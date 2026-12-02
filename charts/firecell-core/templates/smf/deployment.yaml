@@ -4,6 +4,17 @@
 {{- $smfPfcpIP := coalesce .Values.smf.hostPfcpIP .Values.smf.n4IP "" }}
 {{- $smfPfcpParent := coalesce .Values.smf.pfcpParentInterface .Values.smf.multus.masterInterface "eno1" }}
 {{- $smfMultus := and (not $smfHostNet) .Values.smf.multus.enabled .Values.smf.n4IP }}
+{{- $smfUdsf := or .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes") }}
+{{- $smfWarm := (.Values.smf.warmStandby | default dict).enabled | default false }}
+{{- if and $smfWarm (not $smfUdsf) }}
+{{- fail "smf.warmStandby.enabled needs the UDSF (udsf.enabled or coreConfig.smf.enableUdsf yes): the writer lease decides which replica serves" }}
+{{- end }}
+{{- if and $smfWarm (not ((.Values.smf.readyMarker | default dict).enabled)) }}
+{{- fail "smf.warmStandby.enabled needs smf.readyMarker.enabled: otherwise the standby is Ready and gets SBI traffic" }}
+{{- end }}
+{{- if and $smfWarm (or (and $smfHostNet $smfPfcpIP) $smfMultus) }}
+{{- fail "smf.warmStandby.enabled with a fixed N4 address (smf.hostPfcpIP with hostNetwork, or smf.multus with smf.n4IP) would put the same IP on two nodes; use the pod network for N4" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,13 +25,19 @@ metadata:
     app: oai-smf
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ ternary 2 1 $smfWarm }}
   progressDeadlineSeconds: {{ .Values.smf.progressDeadlineSeconds | default 1200 }}
   selector:
     matchLabels:
       app: oai-smf
   strategy:
-    {{- if or $smfHostNet .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes") }}
+    {{- if $smfWarm }}
+    # Warm standby (WS-6): replace one pod at a time, never a third pod.
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- else if or $smfHostNet $smfUdsf }}
     # hostNetwork binds 80/8080/8805/9090 on the node; UDSF holds an exclusive writer lease per SMF.
     # RollingUpdate cannot schedule a second pod or deadlocks waiting for the old pod's UDSF lease.
     type: Recreate
@@ -84,7 +101,11 @@ spec:
               ip addr show dev "${_MAC}" || true
               echo "[smf-pfcp-init] done"
         {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.smf "indent" 6) }}
+      {{- $smfPlacementNf := $.Values.smf }}
+      {{- if $smfWarm }}
+      {{- $smfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.smf "app" "oai-smf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $smfPlacementNf "indent" 6) }}
       {{- $readyMarker := (.Values.smf.readyMarker | default dict).enabled | default false }}
       containers:
         - name: smf
@@ -196,7 +217,9 @@ spec:
           resources:
             {{- toYaml .Values.smf.resources | nindent 12 }}
           {{- $smfHealthPort := .Values.smf.healthPort | default (ternary 9099 9090 $smfHostNet) }}
+          {{- if not $smfWarm }}
           {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $smfHealthPort) | nindent 10 }}
+          {{- end }}
           readinessProbe:
             httpGet:
               path: {{ ternary "/ready" "/health" $readyMarker }}
@@ -205,7 +228,9 @@ spec:
             periodSeconds: 1
             failureThreshold: 3
             timeoutSeconds: 1
+          {{- if not $smfWarm }}
           {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
+          {{- end }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}

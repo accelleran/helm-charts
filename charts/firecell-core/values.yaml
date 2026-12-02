@@ -741,6 +741,19 @@ amf:
   # writes the marker and the pod never turns Ready. Default off.
   readyMarker:
     enabled: false
+  # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md):
+  # two replicas on different nodes (required pod anti-affinity); the one that
+  # holds the UDSF writer lease serves, the other waits for it, not Ready
+  # (WS-1/WS-2: no listener, no NRF registration, no ready marker) and takes
+  # over when the active pod is lost, deleted or demotes itself.
+  # RollingUpdate maxSurge 0 / maxUnavailable 1 (a rollout replaces one pod at
+  # a time). No startup or liveness probe on the NF container: the standby
+  # has nothing /health could check, so only a process exit restarts it.
+  # Needs: UDSF, readyMarker.enabled, images with accelleran/cn5g-amf#241
+  # (wait forever) and #239 (ready marker). NMS impact: accelleran/cn5g-amf#240.
+  # Default off (product chart, WS-10).
+  warmStandby:
+    enabled: false
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -823,6 +836,19 @@ smf:
   # /health. Needs an image with accelleran/cn5g-smf#180: an older image never
   # writes the marker and the pod never turns Ready. Default off.
   readyMarker:
+    enabled: false
+  # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md):
+  # two replicas on different nodes (required pod anti-affinity); the one that
+  # holds the UDSF writer lease serves, the other waits for it, not Ready
+  # (WS-1/WS-2: no listener, no NRF registration, no ready marker) and takes
+  # over when the active pod is lost, deleted or demotes itself.
+  # RollingUpdate maxSurge 0 / maxUnavailable 1 (a rollout replaces one pod at
+  # a time). No startup or liveness probe on the NF container: the standby
+  # has nothing /health could check, so only a process exit restarts it.
+  # Needs: UDSF, readyMarker.enabled, images with accelleran/cn5g-smf#181
+  # (wait forever) and #180 (ready marker). NMS impact: accelleran/cn5g-amf#240.
+  # Default off (product chart, WS-10).
+  warmStandby:
     enabled: false
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""

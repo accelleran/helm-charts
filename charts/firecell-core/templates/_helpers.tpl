@@ -1134,6 +1134,30 @@ Usage (pod spec at indent 6):
   {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
   {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "pcscf" dict $.Values.ims) "parent" $.Values.ims "indent" 6) }}
 */}}
+{{/*
+Warm standby (fast-recovery Q4, WS-6): the NF values with one more REQUIRED
+podAntiAffinity term on kubernetes.io/hostname for its own pods (app label),
+added to the NF's affinity (or, when it has none, global.affinity), so the
+two replicas never share a node. Input: dict root, nf, app. Output: YAML of
+the NF values, to pass to firecell-5gc.placement as nf.
+*/}}
+{{- define "firecell-5gc.warmStandbyPlacementNf" -}}
+{{- $nf := deepCopy (.nf | default dict) -}}
+{{- $aff := dict -}}
+{{- if and (hasKey $nf "affinity") $nf.affinity -}}
+{{- $aff = deepCopy $nf.affinity -}}
+{{- else if .root.Values.global.affinity -}}
+{{- $aff = deepCopy .root.Values.global.affinity -}}
+{{- end -}}
+{{- $paa := get $aff "podAntiAffinity" | default dict -}}
+{{- $req := get $paa "requiredDuringSchedulingIgnoredDuringExecution" | default list -}}
+{{- $term := dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "app" .app)) -}}
+{{- $_ := set $paa "requiredDuringSchedulingIgnoredDuringExecution" (append $req $term) -}}
+{{- $_ := set $aff "podAntiAffinity" $paa -}}
+{{- $_ := set $nf "affinity" $aff -}}
+{{- toYaml $nf -}}
+{{- end -}}
+
 {{- define "firecell-5gc.placement" -}}
 {{- $sources := list (.nf | default dict) (.parent | default dict) (.root.Values.global | default dict) -}}
 {{- $out := dict -}}

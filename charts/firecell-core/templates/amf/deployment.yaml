@@ -1,4 +1,12 @@
 {{- if .Values.amf.enabled }}
+{{- $amfUdsf := or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") }}
+{{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
+{{- if and $amfWarm (not $amfUdsf) }}
+{{- fail "amf.warmStandby.enabled needs the UDSF (udsf.enabled or coreConfig.amf.enableUdsf yes): the writer lease decides which replica serves" }}
+{{- end }}
+{{- if and $amfWarm (not ((.Values.amf.readyMarker | default dict).enabled)) }}
+{{- fail "amf.warmStandby.enabled needs amf.readyMarker.enabled: otherwise the standby is Ready and gets N2/SBI traffic" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +17,19 @@ metadata:
     app: oai-amf
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ ternary 2 1 $amfWarm }}
   selector:
     matchLabels:
       app: oai-amf
   strategy:
-    {{- if or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") }}
+    {{- if $amfWarm }}
+    # Warm standby (WS-6): replace one pod at a time, never a third pod (the
+    # anti-affinity leaves no node for it on a two-node core).
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- else if $amfUdsf }}
     # With UDSF, a surge pod would write the same UDSF records as the old pod (and, once
     # amf.instanceName is set, carry the same NF instance ID).
     # One replica on SCTP drops N2 at the switch either way, so RollingUpdate buys no continuity.
@@ -38,7 +53,11 @@ spec:
         {{- if .Values.udsf.enabled }}
         {{- include "firecell-5gc.waitForUdsf" . | nindent 8 }}
         {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
+      {{- $amfPlacementNf := $.Values.amf }}
+      {{- if $amfWarm }}
+      {{- $amfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.amf "app" "oai-amf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $amfPlacementNf "indent" 6) }}
       {{- $readyMarker := (.Values.amf.readyMarker | default dict).enabled | default false }}
       containers:
         - name: amf
@@ -95,7 +114,9 @@ spec:
               {{- end }}
           resources:
             {{- toYaml .Values.amf.resources | nindent 12 }}
+          {{- if not $amfWarm }}
           {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
+          {{- end }}
           readinessProbe:
             httpGet:
               path: {{ ternary "/ready" "/health" $readyMarker }}
@@ -104,7 +125,9 @@ spec:
             periodSeconds: 1
             failureThreshold: 3
             timeoutSeconds: 1
+          {{- if not $amfWarm }}
           {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+          {{- end }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "amf")) }}
