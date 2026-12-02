@@ -492,3 +492,61 @@ affinity:
     secretName: {{ .h.authSecret }}
     defaultMode: 0400
 {{- end -}}
+
+{{- /*
+  UPF config of an HA item (LLD §7.3), two parts:
+  part "upf": the keys under upf.ha (indent 2, inside the config's upf: map);
+  part "agent": the top-level ha_agent map, which the agent reads from the same file.
+  Key names are the LLD's. FIXME(limitation): cn5g-upf has not implemented them yet
+  (UP-1 upf.ha keys and explicit VIP addresses; UP-7 ha_agent), so any rename there
+  must follow here.
+  dict keys: ctx, h, appName, part.
+*/ -}}
+{{- define "firecell-5gc.upfHaUpfConfig" -}}
+{{- $v := .ctx.Values -}}
+{{- $u := $v.upf.ha.upf | default dict -}}
+{{- $a := ($v.upf.ha.agent | default dict).config | default dict -}}
+{{- $h := .h -}}
+{{- if eq .part "upf" }}
+  # UPF hot-standby pair (LLD-UPF-SEAMLESS-FAILOVER §7.3). In pair mode the N3/N6/N9
+  # addresses are these VIPs, not the interface addresses (§4.6); n9 "" = the N3 VIP.
+  ha:
+    enabled: true
+    mode: {{ $h.mode }}
+    pair: {{ $h.group | quote }}
+    member_id: {{ int $h.member }}
+    # TEID range (§4.7): [{{ $h.teidLo }}, {{ $h.teidHi }}]{{ if $h.teidSet }}, ha.teidRange{{ else }}, from member_id{{ end }}
+    {{- if $h.teidSet }}
+    # FIXME(limitation): teid_range is not an LLD key (UP-1 derives the range from
+    # member_id); written only for the ha.teidRange override.
+    teid_range: {lo: {{ $h.teidLo }}, hi: {{ $h.teidHi }}}
+    {{- end }}
+    address:
+      n3: {{ $h.vips.n3.ip | quote }}
+      n6: {{ $h.vips.n6.ip | quote }}
+      n9: {{ (dig "n9" "ip" "" $h.vips) | quote }}
+    control_socket: /run/upf-ha/ctl.sock
+    pin_root: {{ printf "/sys/fs/bpf/%s" .appName | quote }}
+    n4_hb:
+      interval_ms: {{ dig "n4Hb" "intervalMs" 1000 $u | int }}
+      timeout_ms: {{ dig "n4Hb" "timeoutMs" 500 $u | int }}
+      misses: {{ dig "n4Hb" "misses" 3 $u | int }}
+    smf_silence_hold_s: {{ $u.smfSilenceHoldS | default 300 | int }}
+    mirror_lease_ms: {{ $u.mirrorLeaseMs | default 1000 | int }}
+{{- else if eq .part "agent" }}
+{{- $w := splitList ":" (index $h.witness 0) }}
+# UPF HA agent (LLD §7.3), read by the upf-ha-agent sidecar from this file.
+ha_agent:
+  probe_period_ms: {{ $a.probePeriodMs | default 50 | int }}
+  t_lease_ms: {{ $a.tLeaseMs | default 150 | int }}
+  t_req_ms: {{ $a.tReqMs | default 150 | int }}
+  t_peer_only_max_ms: {{ $a.tPeerOnlyMaxMs | default 5000 | int }}
+  # Kubernetes Secret with the pair's HMAC-SHA256 key, mounted at /run/upf-ha-auth.
+  auth_secret: {{ $h.authSecret | quote }}
+  counter_state: /var/lib/upf-ha/counter
+  n4_switch_hold_ms: {{ $a.n4SwitchHoldMs | default 10000 | int }}
+  upf_dead_fence_ms: {{ $a.upfDeadFenceMs | default 2000 | int }}
+  garp_ms: [{{ range $i, $g := ($a.garpMs | default (list 0 50 200)) }}{{ if $i }}, {{ end }}{{ int $g }}{{ end }}]
+  witness: {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
+{{- end }}
+{{- end -}}
