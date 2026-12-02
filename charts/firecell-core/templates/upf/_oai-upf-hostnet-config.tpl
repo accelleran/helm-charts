@@ -6,6 +6,10 @@
 {{- $root := index . 0 -}}
 {{- $inst := index . 1 -}}
 {{- $v := $root.Values -}}
+{{- /* UPF HA (HC-1): the item's list index (third element) only names it in errors. */ -}}
+{{- $hidx := 0 -}}
+{{- if gt (len .) 2 -}}{{- $hidx = index . 2 -}}{{- end -}}
+{{- $h := include "firecell-5gc.upfHa" (dict "ctx" $root "inst" $inst "idx" $hidx) | fromJson -}}
 {{- $suffix := ($inst.suffix | default "" | toString) -}}
 {{- $appName := printf "oai-upf%s" $suffix -}}
 {{- $sbi := coalesce $inst.sbiInterface $v.upf.sbiInterface "cni0" -}}
@@ -156,6 +160,9 @@ upf:
   {{- with include "firecell-5gc.upfPfcpNodeIdFqdn" $v }}
   pfcp_node_id_fqdn: {{ . | quote }}
   {{- end }}
+  {{- if hasKey $h "mode" }}
+  {{- include "firecell-5gc.upfHaUpfConfig" (dict "ctx" $root "h" $h "appName" $appName "part" "upf") }}
+  {{- end }}
   upf_info:
     sNssaiUpfInfoList:
     {{- range $v.coreConfig.nssai }}
@@ -222,5 +229,8 @@ upf:
     max_traffic_endpoints_per_session: 2
     max_ethernet_packet_filters_per_session: 4
     max_redundant_transmission_params_per_session: 0
+{{- end }}
+{{- if hasKey $h "mode" }}
+{{- include "firecell-5gc.upfHaUpfConfig" (dict "ctx" $root "h" $h "appName" $appName "part" "agent") }}
 {{- end }}
 {{- end }}

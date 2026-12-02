@@ -12,7 +12,7 @@
     "pfcpHost"        .Values.upf.pfcpHost
 ) }}
 {{- end }}
-{{- range $inst := $instances }}
+{{- range $idx, $inst := $instances }}
 {{- $suffix := ($inst.suffix | default "" | toString) }}
 {{- $appName := printf "oai-upf%s" $suffix }}
 {{- $cmName := printf "firecell-oai-upf%s-hostnet" $suffix }}
@@ -32,6 +32,6 @@ metadata:
       enable_bpf_datapath from upf.enableBpfDatapath / Ansible fastpath (native XDP vs simpleswitch).
 data:
   basic_nrf_config_ebpf_oai_upf_hostnet.yaml: |
-{{ include "firecell-5gc.oaiUpfHostnetConfig" (list $ $inst) | nindent 4 }}
+{{ include "firecell-5gc.oaiUpfHostnetConfig" (list $ $inst $idx) | nindent 4 }}
 {{- end }}
 {{- end }}
