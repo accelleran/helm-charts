@@ -10,7 +10,40 @@
 -- upgrade"). These tables are small, but run step 3 in a maintenance window.
 --
 -- SliceDnnPolicyDecision_PccRuleIds is in the chart since 0.3.0; older PCF images also create it at
--- run time, without a key. Step 1 lists it if it exists.
+-- run time, without a key. Step 0 creates the two SliceDnn tables, with their keys, when they are
+-- missing (as the chart's Job does); step 1 lists the child table if it exists without a key.
+--
+-- Percona XtraDB Cluster in ENFORCING mode refuses writes to a table without a primary key, and
+-- sql_require_primary_key refuses CREATE TABLE without one: add the keys before ENFORCING is turned
+-- on, and run all steps through one writer node.
+
+-- Step 0: the SliceDnn tables of chart 0.3.0 (sql/pcf-provisioning/SliceDnnPolicyDecision.sql with
+-- its indexes inline). IF NOT EXISTS: an existing table is left as it is.
+CREATE TABLE IF NOT EXISTS `SliceDnnPolicyDecision` (
+  `Snssai_Sst` INT NOT NULL,
+  `Snssai_Sd` VARCHAR(128) NOT NULL,
+  `Snssai_SdIsSet` TINYINT(1) NOT NULL,
+  `Dnn` VARCHAR(128) NOT NULL,
+  `SnssaiIsSet` TINYINT(1) NOT NULL,
+  `DnnIsSet` TINYINT(1) NOT NULL,
+  `PccRuleIdsIsSet` TINYINT(1) NOT NULL,
+  PRIMARY KEY (`Snssai_Sst`, `Snssai_Sd`, `Snssai_SdIsSet`, `Dnn`))
+ ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS `SliceDnnPolicyDecision_PccRuleIds` (
+  `object_id_Snssai_Sst` INT NOT NULL,
+  `object_id_Snssai_Sd` VARCHAR(128) NOT NULL,
+  `object_id_Snssai_SdIsSet` TINYINT(1) NOT NULL,
+  `object_id_Dnn` VARCHAR(128) NOT NULL,
+  `index` BIGINT UNSIGNED NOT NULL,
+  `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id_Snssai_Sst`, `object_id_Snssai_Sd`, `object_id_Snssai_SdIsSet`, `object_id_Dnn`, `index`),
+  INDEX `object_id_i` (`object_id_Snssai_Sst`, `object_id_Snssai_Sd`, `object_id_Snssai_SdIsSet`, `object_id_Dnn`),
+  INDEX `index_i` (`index`),
+  CONSTRAINT `SliceDnnPolicyDecision_PccRuleIds_object_id_fk`
+    FOREIGN KEY (`object_id_Snssai_Sst`, `object_id_Snssai_Sd`, `object_id_Snssai_SdIsSet`, `object_id_Dnn`)
+    REFERENCES `SliceDnnPolicyDecision` (`Snssai_Sst`, `Snssai_Sd`, `Snssai_SdIsSet`, `Dnn`)
+    ON DELETE CASCADE)
+ ENGINE=InnoDB;
 
 -- Step 1: the tables that exist and have no primary key. Only these need steps 2 and 3.
 SELECT t.table_name AS table_without_pk
