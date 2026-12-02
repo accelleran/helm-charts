@@ -19,6 +19,16 @@ global:
   storageClass: "local-path"
 
 # --- Backend ---
+# -- Spread of nms-api, nms-worker and nms-front over the servers
+# (LLD-MGMT-PLANE-HA M1, MG-2, MG-18). "preferred" renders as before: nms-api
+# prefers other servers, the others have no rule, so after a node loss both
+# nms-api pods can stay on the surviving server. "required": never two pods of
+# the same Deployment revision on one server (matchLabelKeys pod-template-hash,
+# Kubernetes 1.33+), plus a PodDisruptionBudget minAvailable 1 for each of them
+# with 2 or more replicas. With "required", each workload needs as many servers
+# that take management pods as it has replicas, or its extra pods stay Pending.
+spread: preferred
+
 backend:
   # -- Backend image (API, worker, control plane, migration and bootstrap).
   image:
@@ -296,6 +306,9 @@ victoriaMetrics:
 
 # --- nginx frontend ---
 front:
+  # -- nms-front replicas (stateless nginx). 2 with spread "required" on a site
+  # with two servers that take management pods.
+  replicas: 1
   # -- NMS frontend (nginx) image. Needs a CM-enabled build that talks to
   # the new backend.
   image:
