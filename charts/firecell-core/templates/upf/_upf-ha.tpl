@@ -212,7 +212,7 @@
 {{- if eq ($v.upf.serviceType | default "LoadBalancer") "LoadBalancer" -}}
 {{- fail "upf.instances[].ha needs upf.serviceType other than LoadBalancer: both members carry the N3 VIP as n3IP, and the data path is XDP on host macvlans, not a Service (LLD §4.6 V4)" -}}
 {{- end -}}
-{{- $agent := $v.upf.ha.agent | default dict -}}
+{{- $agent := dig "ha" "agent" dict $v.upf -}}
 {{- if not $agent.image -}}
 {{- fail "upf.ha.agent.image is required when an upf.instances[] item sets ha.mode (the HA agent: cn5g-upf UP-7; no default image exists yet)" -}}
 {{- end -}}
@@ -397,7 +397,7 @@ affinity:
 */ -}}
 {{- define "firecell-5gc.upfHaAgentSidecar" -}}
 {{- $v := .ctx.Values -}}
-{{- $a := $v.upf.ha.agent -}}
+{{- $a := dig "ha" "agent" dict $v.upf -}}
 - name: upf-ha-agent
   image: {{ $a.image }}
   imagePullPolicy: {{ $a.imagePullPolicy | default $v.global.imagePullPolicy }}
@@ -485,7 +485,7 @@ affinity:
     sizeLimit: 1Mi
 - name: upf-ha-state
   hostPath:
-    path: {{ printf "%s/%s" (.ctx.Values.upf.ha.agent.stateHostPath | default "/var/lib/firecell/upf-ha" | trimSuffix "/") .appName }}
+    path: {{ printf "%s/%s" (dig "ha" "agent" "stateHostPath" "/var/lib/firecell/upf-ha" .ctx.Values.upf | default "/var/lib/firecell/upf-ha" | trimSuffix "/") .appName }}
     type: DirectoryOrCreate
 - name: upf-ha-auth
   secret:
@@ -504,8 +504,8 @@ affinity:
 */ -}}
 {{- define "firecell-5gc.upfHaUpfConfig" -}}
 {{- $v := .ctx.Values -}}
-{{- $u := $v.upf.ha.upf | default dict -}}
-{{- $a := ($v.upf.ha.agent | default dict).config | default dict -}}
+{{- $u := dig "ha" "upf" dict $v.upf -}}
+{{- $a := dig "ha" "agent" "config" dict $v.upf -}}
 {{- $h := .h -}}
 {{- if eq .part "upf" }}
   # UPF hot-standby pair (LLD-UPF-SEAMLESS-FAILOVER §7.3). In pair mode the N3/N6/N9
@@ -548,5 +548,57 @@ ha_agent:
   upf_dead_fence_ms: {{ $a.upfDeadFenceMs | default 2000 | int }}
   garp_ms: [{{ range $i, $g := ($a.garpMs | default (list 0 50 200)) }}{{ if $i }}, {{ end }}{{ int $g }}{{ end }}]
   witness: {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
+{{- end }}
+{{- end -}}
+
+{{- /*
+  smf.upf_ha of the SMF config (LLD §7.2; contract UPF-PAIR-SMF-CONTRACT §4, §5.1),
+  indent 2 inside the smf: map. Written only when upf.instances[] has a pair; empty
+  otherwise, so the SMF config is unchanged. Members are the members' SMF hosts
+  (upf_pool[]/upfs[] host: pfcpHost, else hostPfcpIP), member 0 first. Pairs in the
+  order of their first item.
+  FIXME(limitation): cn5g-smf has not implemented upf_ha yet (SM-1); the key names
+  are the LLD's and follow SM-1 if it renames them.
+  Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfHaSmfConfig" -}}
+{{- $v := .Values -}}
+{{- $s := dig "ha" "smf" dict $v.upf -}}
+{{- $order := list -}}
+{{- $pairs := dict -}}
+{{- $witness := "" -}}
+{{- if $v.upf.enabled -}}
+{{- range $idx, $inst := ($v.upf.instances | default list) -}}
+{{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson -}}
+{{- if eq ($h.mode | default "") "pair" -}}
+{{- if not (dig "inSmfPool" true $inst) -}}
+{{- fail (printf "%s: inSmfPool must not be false: a pair member must be in the SMF upfs[] (LLD §7.2)" $h.where) -}}
+{{- end -}}
+{{- if not (hasKey $pairs $h.group) -}}
+{{- $order = append $order $h.group -}}
+{{- $_ := set $pairs $h.group (dict "h" $h "members" (dict)) -}}
+{{- end -}}
+{{- $_ := set (get (get $pairs $h.group) "members") (toString (int $h.member)) $h.smfHost -}}
+{{- $witness = index $h.witness 0 -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $order }}
+  # UPF hot-standby pairs (LLD-UPF-SEAMLESS-FAILOVER §7.2), from upf.instances[].ha
+  upf_ha:
+    enabled: true
+    pairs:
+    {{- range $name := $order }}
+    {{- $p := get $pairs $name }}
+      - name: {{ $name | quote }}
+        members: [{{ get $p.members "0" | quote }}, {{ get $p.members "1" | quote }}]
+        vip: {n3: {{ $p.h.vips.n3.ip | quote }}, n9: {{ (dig "n9" "ip" "" $p.h.vips) | quote }}, n6: {{ $p.h.vips.n6.ip | quote }}}
+        ens_edge: {{ $p.h.ensEdge }}
+    {{- end }}
+    standby_write_timeout_ms: {{ $s.standbyWriteTimeoutMs | default 300 | int }}
+    mirror_hb_interval_ms: {{ $s.mirrorHbIntervalMs | default 250 | int }}
+    role_report_wait_ms: {{ $s.roleReportWaitMs | default 1000 | int }}
+    {{- $w := splitList ":" $witness }}
+    witness: {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
 {{- end }}
 {{- end -}}
