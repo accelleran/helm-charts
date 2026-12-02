@@ -752,8 +752,10 @@ affinity:
 {{- end -}}
 
 {{- /*
-  The signer names of an HA group, comma separated: m0, m1 (pair); primary (single);
-  primary, takeover (takeover). dict: h (firecell-5gc.upfHa).
+  The signer names of an HA group, comma separated: m0, m1 (pair); primary (single and
+  takeover: the takeover pod is member 0 and signs as primary with the same key, UF-25;
+  never add a second takeover signer, the agent's keyring refuses a duplicate).
+  dict: h (firecell-5gc.upfHa).
 */ -}}
 {{- define "firecell-5gc.upfHaSigners" -}}
 {{- if eq .mode "pair" -}}m0, m1{{- else -}}primary{{- end -}}
