@@ -1024,16 +1024,17 @@ read -r n _ < /proc/uptime && n=${n%.*} && read -r s < /proc/1/stat && s=${s##*)
       n3: {{ $h.vips.n3.ip | quote }}
       n6: {{ $h.vips.n6.ip | quote }}
       n9: {{ (dig "n9" "ip" "" $h.vips) | quote }}
-      {{- with dig "n4" "ip" "" $h.vips }}
-      # FIXME(limitation): n4 is not an LLD §7.3 address key. Restart elsewhere keeps the
-      # same N4 address (§15.7); the UPF binds PFCP from n4.interface_name today.
-      # This lease address is not the first IPv4 of the N4 device, and the chart cannot
-      # make it so: galaxy host_macvlans gives the device its own address at boot (the
-      # upf-ha-addr-cleanup step requires it, LLD §4.1), and the agent adds this one
-      # later, under the lease (a secondary address when it is in the same subnet).
-      # The UPF must take its N4 address from this key, not from the first address of
-      # n4.interface_name (UP-1, lane4, in progress).
-      n4: {{ . | quote }}
+      {{- if ne $h.mode "pair" }}
+      # N4 (agreed lane4/lane12/lane5, 2 Dec), single and takeover only (UP-1, lane4, in
+      # progress, rejects it in pair mode): the UPF takes its PFCP bind address and an
+      # IPv4 Node ID from this key, checks that it is on the N4 device (primary or
+      # secondary) with a plain bind() and fails closed otherwise; a takeover binds only
+      # after "claimed". It is the lease-moved N4 address (pfcpHost/hostPfcpIP; vips.n4
+      # must equal it). The chart cannot make it the first IPv4 of the device: galaxy
+      # host_macvlans gives the device its own address at boot (LLD §4.1), and the agent
+      # adds the lease address later. A pair member has no such key: its own pinned N4
+      # address is its Node ID (IPv4) or what its FQDN resolves to.
+      n4: {{ $h.pfcpAddr | quote }}
       {{- end }}
     control_socket: /run/upf-ha/ctl.sock
     # Per-host resources (UP-10): distinct for UPFs that can share a node; pin_root is
@@ -1289,8 +1290,9 @@ template itself restarts both pods (the render then refuses it all the same).
 {{- if $hasPair }}
 Node prerequisite of pair mode (UP-11): net.ipv4.ip_nonlocal_bind=1 on the members'
 nodes (galaxy upf_ip_nonlocal_bind: true in their host_vars, accelleran/galaxy#57);
-without it the UPF exits at start. A hostNetwork pod cannot set it; the chart cannot
-check it.
+without it the UPF exits at start. Needed only until the UPF image has UP-11 with
+IP_FREEBIND on the standby's N3/N9/paging sockets (lane4, in progress). A hostNetwork
+pod cannot set it; the chart cannot check it.
 {{- end }}
 {{- end }}
 {{- end -}}
