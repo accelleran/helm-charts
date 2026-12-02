@@ -754,7 +754,8 @@ affinity:
 {{- /*
   The signer names of an HA group, comma separated: m0, m1 (pair); primary (single and
   takeover: the takeover pod is member 0 and signs as primary with the same key, UF-25;
-  never add a second takeover signer, the agent's keyring refuses a duplicate).
+  never add a second takeover signer: the agent's verify map is keyed by (pair, node,
+  key_id), so a second key under signer 0 would silently replace the first).
   dict: h (firecell-5gc.upfHa).
 */ -}}
 {{- define "firecell-5gc.upfHaSigners" -}}
