@@ -159,6 +159,11 @@ upf:
   {{- include "firecell-5gc.upfGtpuEiRestartHoldoff" $v.upf }}
   {{- with include "firecell-5gc.upfPfcpNodeIdFqdn" $v }}
   pfcp_node_id_fqdn: {{ . | quote }}
+  {{- else }}
+  {{- if and (hasKey $h "mode") $h.pfcpNodeIdFqdn }}
+  # UPF HA: the PFCP Node ID (ha.pfcpNodeId, UF-37), also the SMF's host for this UPF
+  pfcp_node_id_fqdn: {{ $h.pfcpNodeIdFqdn | quote }}
+  {{- end }}
   {{- end }}
   {{- if hasKey $h "mode" }}
   {{- include "firecell-5gc.upfHaUpfConfig" (dict "ctx" $root "h" $h "appName" $appName "part" "upf") }}
@@ -233,4 +238,19 @@ upf:
 {{- if hasKey $h "mode" }}
 {{- include "firecell-5gc.upfHaUpfConfig" (dict "ctx" $root "h" $h "appName" $appName "part" "agent") }}
 {{- end }}
+{{- end }}
+
+{{- /*
+  The data of the hostnet ConfigMap of one UPF pod (key
+  basic_nrf_config_ebpf_oai_upf_hostnet.yaml): the pin's config text when the pod is
+  pinned (UPF HA two-release upgrade: ha.pin, ha.takeoverPin for the takeover pod), else
+  the rendered config. dict keys: ctx, inst, idx, role (primary or takeover).
+*/}}
+{{- define "firecell-5gc.upfHostnetData" -}}
+{{- $h := include "firecell-5gc.upfHa" (dict "ctx" .ctx "inst" .inst "idx" .idx) | fromJson -}}
+{{- with get ($h.pins | default dict) .role -}}
+{{ trim .config }}
+{{- else -}}
+{{ include "firecell-5gc.oaiUpfHostnetConfig" (list .ctx .inst .idx) }}
+{{- end -}}
 {{- end }}
