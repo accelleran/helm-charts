@@ -225,3 +225,62 @@ northbound token, mounted from the generated Secret fc-acs. Only with acs.enable
     defaultMode: 0440
 {{- end }}
 {{- end }}
+
+{{/*
+Spread of a stateless NMS workload over the servers (LLD-MGMT-PLANE-HA M1, MG-2, MG-18).
+spread "preferred" (default): what the chart rendered before this key (nms-api keeps its
+preferred anti-affinity; nms-worker and nms-front get none). spread "required": never two
+pods of the same Deployment revision on one server (matchLabelKeys pod-template-hash leaves
+the previous revision out, so a rolling update can surge on a two-server site).
+dict keys: root, app, keep (render the old preferred block when not required).
+*/}}
+{{- define "firecell-nms.spreadAffinity" -}}
+{{- $s := .root.Values.spread | default "preferred" -}}
+{{- if not (has $s (list "preferred" "required")) -}}
+{{- fail (printf "spread must be preferred or required (got %q)" $s) -}}
+{{- end -}}
+{{- if eq $s "required" }}
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels:
+            app: {{ .app }}
+        matchLabelKeys:
+          - pod-template-hash
+{{- else if .keep }}
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app: {{ .app }}
+{{- end }}
+{{- end }}
+
+{{/*
+PodDisruptionBudget minAvailable 1 for a workload with 2 or more replicas, only with
+spread "required" (default renders as before). dict keys: root, app, replicas.
+*/}}
+{{- define "firecell-nms.spreadPdb" -}}
+{{- if and (eq (.root.Values.spread | default "preferred") "required") (ge (int .replicas) 2) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .app }}
+  namespace: {{ .root.Release.Namespace }}
+  labels:
+    {{- include "firecell-nms.labels" .root | nindent 4 }}
+    app: {{ .app }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: {{ .app }}
+{{- end }}
+{{- end }}
