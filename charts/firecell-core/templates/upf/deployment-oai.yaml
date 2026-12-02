@@ -6,6 +6,7 @@
 {{- fail (printf "upf.configSchema=%q is invalid; must be one of %v (legacy=v5.1.0.x release, mr97=develop+MR97). SMF/UPF PFCP will silently fail on mismatch." .Values.upf.configSchema $validSchemas) }}
 {{- end }}
 {{- end }}
+{{- include "firecell-5gc.upfHaCheck" . }}
 {{- $instances := .Values.upf.instances }}
 {{- if not $instances }}
 {{- $instances = list (dict
@@ -43,6 +44,9 @@
 {{- $upfMultusN3 := $.Values.upf.multus.n3 | default dict }}
 {{- $upfMultusN6 := $.Values.upf.multus.n6 | default dict }}
 {{- include "firecell-5gc.upfN4N3Check" (dict "ctx" $ "inst" $inst "appName" $appName) }}
+{{- /* UPF HA (LLD-UPF-SEAMLESS-FAILOVER, HC-1): $h is {} when the item has no ha.mode. */}}
+{{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson }}
+{{- $haOn := hasKey $h "mode" }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -82,6 +86,11 @@ spec:
         firecell.io/upf-instance: {{ $appName }}
         firecell.io/upf-n3-dev: {{ $n3if | quote }}
         firecell.io/upf-n6-dev: {{ $n6if | quote }}
+        {{- if $haOn }}
+        firecell.io/upf-ha-group: {{ $h.group | quote }}
+        firecell.io/upf-ha-mode: {{ $h.mode | quote }}
+        firecell.io/upf-ha-member: {{ int $h.member | toString | quote }}
+        {{- end }}
         role: active
       annotations:
         {{- include "firecell-5gc.configChecksum" $ | nindent 8 }}
@@ -95,17 +104,23 @@ spec:
     spec:
       priorityClassName: firecell-prio-high
       terminationGracePeriodSeconds: 30
+      {{- if $haOn }}
+      {{- include "firecell-5gc.upfHaPlacement" (dict "ctx" $ "h" $h "node" $h.node) | nindent 6 }}
+      {{- else }}
       {{- with $.Values.upf.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- end }}
       {{- with $.Values.upf.tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if not $haOn }}
       {{- with $.Values.upf.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- end }}
       {{- if $.Values.upf.hostNetwork }}
       hostNetwork: true

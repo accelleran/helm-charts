@@ -1193,6 +1193,72 @@ upf:
     # Alarm dispatch interval (FCAPS_NOTIFY_INTERVAL_SEC). UPF default 30 s.
     notifyIntervalSec: 5
 
+  # UPF hot-standby pairs (active-active/plan/LLD-UPF-SEAMLESS-FAILOVER.md, HC-1). Off
+  # unless an upf.instances[] item sets ha.mode (see the instances example below); then
+  # the chart-wide settings here apply. With no instance in HA mode nothing of this
+  # renders. HA mode needs upf.hostNetwork true, upf.serviceType other than
+  # LoadBalancer, Kubernetes 1.29 or later (native sidecar), and the host macvlans of
+  # galaxy host_macvlans in lease mode (service_addresses: lease, own_address set) on
+  # every node an instance can run on.
+  ha:
+    # The HA agent (LLD §4.1; cn5g-upf UP-7): a native sidecar of each UPF pod
+    # (initContainers[] with restartPolicy Always), so it starts before the UPF and
+    # stops after it. It owns the probes, the role lease, the kernel lease map and the
+    # service addresses; the UPF never adds or removes them.
+    agent:
+      # Required in HA mode; no default image exists yet (UP-7). The render fails
+      # without it.
+      image: ""
+      # Empty: global.imagePullPolicy.
+      imagePullPolicy: ""
+      # FIXME(limitation): the agent's command line is not defined yet (UP-7). Empty:
+      # the image entrypoint. The chart also passes the settings as environment
+      # (UPF_HA_*) and mounts the UPF config, which carries ha_agent (LLD §7.3).
+      command: []
+      args: []
+      # No CPU limit (LLD P2-10: a CFS-throttled agent lets its 150 ms lease run out on
+      # a healthy member); the render fails on resources.limits.cpu.
+      # Exclusive CPU: production needs an exclusive integer CPU for the agent (LLD
+      # R-5, rev 3 C8); "no CPU limit" is for the lab only. Kubernetes gives one only
+      # with the kubelet static CPU manager policy and a Guaranteed pod (every
+      # container, the init containers too, with requests equal to limits and an
+      # integer CPU). This chart does not render that yet: its init containers and
+      # the healthz sidecar carry no or fractional resources.
+      resources:
+        requests:
+          cpu: 100m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+      # Agent state kept across pod restarts on the node (send counter, relocated
+      # mark; LLD §7.3 counter_state, §15.6): <stateHostPath>/<instance>, mounted at
+      # /var/lib/upf-ha in the agent and the clean-up step.
+      stateHostPath: /var/lib/firecell/upf-ha
+      # Startup probe of the agent (ready file /run/upf-ha/agent.ready): seconds.
+      startupWaitSeconds: 120
+      # ha_agent in the UPF config (LLD §7.3; key names as the LLD gives them).
+      config:
+        probePeriodMs: 50
+        tLeaseMs: 150
+        tReqMs: 150
+        tPeerOnlyMaxMs: 5000
+        n4SwitchHoldMs: 10000
+        upfDeadFenceMs: 2000
+        garpMs: [0, 50, 200]
+    # upf.ha in the UPF config (LLD §7.3).
+    upf:
+      n4Hb:
+        intervalMs: 1000
+        timeoutMs: 500
+        misses: 3
+      smfSilenceHoldS: 300
+      mirrorLeaseMs: 1000
+    # smf.upf_ha in the SMF config (LLD §7.2), written when a pair exists.
+    smf:
+      standbyWriteTimeoutMs: 300
+      mirrorHbIntervalMs: 250
+      roleReportWaitMs: 1000
+
   # Multi-UPF instance list. When non-empty, replaces legacy single-UPF config.
   # Each entry produces one independent Deployment + Service (type: upf.serviceType).
   # Leave empty for single-UPF operation (backward compatible).
@@ -1209,6 +1275,28 @@ upf:
   #     hostPfcpMacvlan: "smf-pfcp-mac"   # unique per instance
   #     hostPfcpIP: "10.x.x.y"            # PFCP source IP (not in any MetalLB pool)
   #     pfcpHost: "10.x.x.y"
+  #     # Optional UPF HA (upf.ha above; LLD-UPF-SEAMLESS-FAILOVER). Absent or mode "" = off.
+  #     ha:
+  #       mode: pair              # pair: this item is one member of a hot-standby pair;
+  #                               # the other member is a second item with the same pairId
+  #       pairId: upf-central     # pair name (SMF upf_ha.pairs[].name); a DNS label,
+  #                               # not an SMF UPF host
+  #       member: 0               # 0 or 1; selects the TEID range (LLD §4.7):
+  #                               # 0 = [1, 2^31-1], 1 = [2^31, 2^32-1]
+  #       nodes: [node-a, node-b] # node of member 0, node of member 1 (same list in both
+  #                               # items); this item is pinned to nodes[member], with a
+  #                               # hard anti-affinity against the other member
+  #       peerNode: node-b        # optional check: must be nodes[1 - member]
+  #       vips:                   # service addresses with prefix length; the HA agent adds
+  #         n3: 192.0.2.10/24     # them on n3Interface/n6Interface/n9Interface under its
+  #         n6: 198.51.100.10/24  # lease (never the boot unit, the CNI or the chart);
+  #         n9: ""                # n9 "" = the N3 VIP. n4 must be empty in a pair (N4 never
+  #                               # moves). n3IP must be the n3 address; n6Cidr empty or n6
+  #       witness: ["192.0.2.30:7790"]   # host:port; one witness for now (LLD §7.2/§7.3)
+  #       authSecret: ""          # Secret with the pair's HMAC key; "" = <pairId>-ha-key
+  #       ensEdge: false          # SMF upf_ha.pairs[].ens_edge
+  #       teidRange: {}           # optional {lo, hi} override of the member's TEID range;
+  #                               # the two members' ranges must not overlap
 
 # --- IMS (Kamailio + Cx-on-UDR default; Asterisk via examples/values-ims-asterisk.yaml) ---
 ims:
