@@ -48,6 +48,13 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            # Pod UID for the AMF's UDSF writer-lease owner (accelleran/cn5g-amf#238, as
+            # accelleran/cn5g-smf#178 for the SMF): a process restarted in the same pod
+            # keeps its lease instead of waiting for the lease TTL. Older images ignore it.
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.amf.fcaps.datastore.mountPath .Values.amf.fcaps.datastore.file | quote }}
             {{- if .Values.amf.fcaps.enabled }}

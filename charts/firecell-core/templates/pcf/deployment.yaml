@@ -41,6 +41,13 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            # Pod UID for the PCF's UDSF writer-lease owner (accelleran/cn5g-pcf#67, as
+            # accelleran/cn5g-smf#178 for the SMF): a process restarted in the same pod
+            # keeps its lease instead of waiting for the lease TTL. Older images ignore it.
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.pcf.fcaps.datastore.mountPath .Values.pcf.fcaps.datastore.file | quote }}
             {{- if .Values.pcf.fcaps.enabled }}
