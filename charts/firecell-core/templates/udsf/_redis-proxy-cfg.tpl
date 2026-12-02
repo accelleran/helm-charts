@@ -75,13 +75,18 @@ backend udsf_redis_primary
   # result is always conclusive"): a replica fails at once.
   tcp-check expect string master_repl_offset:
   tcp-check expect min-recv 0 string role:master
+  # Fenced in (LLD-REDIS-HA §7.2, RH-23): at least one good replica in the
+  # min-replicas-to-write sense. An old primary isolated by a partition
+  # still says role:master until Sentinel demotes it, but its good count
+  # is 0; so is a master still loading its AOF. Both are DOWN here. The
+  # field precedes master_repl_offset, so it is in the buffer already.
+  tcp-check expect min-recv 0 rstring min_slaves_good_slaves:[1-9]
   tcp-check send QUIT\r\n
   tcp-check expect string +OK
-  # FIXME(limitation): default balance (roundrobin): if two instances
-  # report role:master to this sidecar at once (failover window, or a
-  # partition), connections spread over both; min-replicas-to-write
-  # (LLD-REDIS-HA RH-2) must reject writes on the isolated one
-  # (udsf.redis.sentinel.writeFenceAcknowledged).
+  # balance first (RH-23): with the check above at most one instance
+  # passes; if two ever pass for one interval, all connections still go to
+  # the first one in the list, not to both.
+  balance first
   # init-addr last,libc,none: a name that does not resolve at start leaves
   # that server down (MAINT) instead of stopping HAProxy; resolvers re-resolve
   # it at run time.

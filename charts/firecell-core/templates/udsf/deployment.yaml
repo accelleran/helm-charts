@@ -90,6 +90,13 @@ spec:
             # lane3); until then it has no effect.
             - name: UDSF_ADOPTION_GRACE_MS
               value: {{ .Values.udsf.redis.sentinel.adoptionGraceMs | int64 | toString | quote }}
+            # WAIT after lease and CAS writes (LLD-REDIS-HA RH-7, RH-29).
+            - name: UDSF_WAIT_MS
+              value: {{ .Values.udsf.redis.sentinel.waitMs | int64 | toString | quote }}
+            # NF-wide lease durability (RH-28, LR-1). FIXME(limitation): not
+            # read by cn5g-udsf until LR-1 is merged (lane3).
+            - name: UDSF_NFWIDE_DURABLE
+              value: {{ ternary "true" "false" (eq (.Values.udsf.redis.sentinel.nfWideDurable | toString) "true") | quote }}
             {{- end }}
             - name: PORT
               value: {{ .Values.udsf.sbiPort | quote }}

@@ -390,6 +390,18 @@ instances, auth that cannot work).
 {{- if or (kindIs "string" $grace) (kindIs "invalid" $grace) (kindIs "bool" $grace) (lt (int64 $grace) 1) -}}
 {{- fail (printf "udsf.redis.sentinel.adoptionGraceMs %v: must be a positive number of milliseconds (3000 on Redis HA sites, LLD-REDIS-HA RH-21)" $grace) -}}
 {{- end -}}
+{{- $sendBased := eq ($s.sendBasedRenewSchedule | toString) "true" -}}
+{{- $minGrace := ternary 3000 4500 $sendBased -}}
+{{- if lt (int64 $grace) (int64 $minGrace) -}}
+{{- fail (printf "udsf.redis.sentinel.adoptionGraceMs %v is below %d: LLD-REDIS-HA RH-21 needs 4500 ms, or 3000 ms only when every lease-holding NF runs the send-based renew schedule (udsf.redis.sentinel.sendBasedRenewSchedule: true, RH-22)" $grace $minGrace) -}}
+{{- end -}}
+{{- $waitMs := $s.waitMs -}}
+{{- if or (kindIs "string" $waitMs) (kindIs "invalid" $waitMs) (kindIs "bool" $waitMs) (lt (int64 $waitMs) 0) (ge (int64 $waitMs) 1000) -}}
+{{- fail (printf "udsf.redis.sentinel.waitMs %v: must be 0-999 ms, below the 1 s Redis read timeout (LLD-REDIS-HA C-3, RH-29: 200)" $waitMs) -}}
+{{- end -}}
+{{- if and (eq ($s.nfWideDurable | toString) "true") (eq (int64 $waitMs) 0) -}}
+{{- fail "udsf.redis.sentinel.nfWideDurable: true needs waitMs > 0 (LLD-REDIS-HA LR-1 item 6: the UDSF refuses to start with UDSF_NFWIDE_DURABLE=true and UDSF_WAIT_MS=0)" -}}
+{{- end -}}
 {{- /* RH-2 and RH-7 are outside this chart; the operator states them. */ -}}
 {{- if ne ($s.writeFenceAcknowledged | toString) "true" -}}
 {{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.writeFenceAcknowledged: true. Set it only when (1) every Redis instance runs min-replicas-to-write >= 1 with min-replicas-max-lag (LLD-REDIS-HA RH-2), so an isolated old primary refuses writes, and (2) the UDSF build runs WAIT after the lease scripts (LLD-REDIS-HA RH-7). Without both, a sidecar can route to an isolated old primary and accept lease writes that are lost after the failover" -}}

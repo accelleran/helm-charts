@@ -316,11 +316,31 @@ udsf:
       # Lease adoption grace G in ms, rendered as UDSF_ADOPTION_GRACE_MS on
       # the UDSF container in sentinel-sidecar only (nothing in the other
       # modes). LLD-REDIS-HA §5.2 / RH-21: the invariant
-      # G >= R - margin + skew + 0.1 s needs 3 s on Redis HA sites (renew
-      # R 5 s, margin 2.85 s), because a renew acked by WAIT can still be
-      # lost in a failover. The UDSF must read this env (C-9, lane3); until
-      # it does, the value has no effect (contract default 2000).
-      adoptionGraceMs: 3000
+      # G >= delta_max - 2.85 s + skew + 0.115 s, because a renew acked by
+      # WAIT can still be lost in a failover. delta_max is the send gap
+      # between two renews: about 5.25 s with the send-based renew schedule
+      # of the lease-holding NFs (RH-22), 7 s with the older "sleep after the
+      # answer" loop. So G = 3000 is enough only with the send-based
+      # schedule, 4500 otherwise. The render fails below 4500 unless
+      # sendBasedRenewSchedule is true, and below 3000 in any case.
+      # The UDSF must read this env (C-9, lane3); until it does, the value
+      # has no effect (contract default 2000).
+      adoptionGraceMs: 4500
+      # true only when every lease-holding NF on the site (AMF, SMF) runs
+      # the send-based renew schedule (RH-22: next renew = previous send +
+      # renew interval, deadline from the send time on CLOCK_BOOTTIME). It
+      # only allows adoptionGraceMs down to 3000; it changes nothing else.
+      sendBasedRenewSchedule: false
+      # WAIT 1 <waitMs> after every lease and CAS script that wrote
+      # (UDSF_WAIT_MS, LLD-REDIS-HA RH-7 gate, RH-29). Must stay below the
+      # Redis read timeout (1 s, C-3). 0 turns WAIT off and is refused
+      # while nfWideDurable is true.
+      waitMs: 200
+      # UDSF_NFWIDE_DURABLE (LLD-REDIS-HA RH-28, lane3 request LR-1): the
+      # NF-wide leases (amf-control-plane, smf-control-plane) also run WAIT,
+      # set PEXPIRE = TTL + adoptionGraceMs and refuse other owners until
+      # then. FIXME(limitation): cn5g-udsf does not read it yet (LR-1, lane3).
+      nfWideDurable: true
       sidecar:
         # Official HAProxy image, 3.2 LTS branch (docs.haproxy.org, 2 Dec
         # 2026: 3.4 and 3.2 are LTS), pinned to a patch tag: 3.2.28-alpine
