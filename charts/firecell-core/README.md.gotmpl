@@ -123,13 +123,15 @@ helm upgrade --install firecell-core ./charts/firecell-core \
 helm uninstall firecell-core --namespace firecell-core
 ```
 
+UPF HA items (`upf.instances[].ha`): the post-delete hook leaves their nodes alone (the macvlans are the host's). On each `ha.nodes` node these stay and are removed by hand or by galaxy: the BPF pins under `ha.pinRoot`, the agent state under `upf.ha.agent.stateHostPath` (its relocated mark keeps the service addresses off on a reinstall until a give-back), the N6 policy rule, table and gateway route (a later install replaces them), and any VIP the agent left on the active node's macvlans (a reinstall's address clean-up removes it).
+
 With `mysql.keepSecretOnUninstall: true`, the Secrets `mysql-secrets` and `ims-db-credentials` stay after `helm uninstall`. A new install under the same release name and namespace takes them over; delete them first to install under another release name.
 
 ### 3.5 NMS Access
 With `nms.rbac` (the default), the chart grants ServiceAccount `nms` of the [`firecell-nms`](../firecell-nms) release in `nms.namespace` (default `firecell-nms`) what the NMS needs in this namespace:
 
 - RoleBinding `<release>-nms` to the firecell-nms chart's ClusterRole `nms-core-<nms namespace>`: reads of pods and their logs, events, and Deployments, ReplicaSets, StatefulSets and DaemonSets; ConfigMaps (read and the intent writes).
-- Role and RoleBinding `<release>-nms-lifecycle`: get, patch and update on `deployments` and `deployments/scale` for the NF Deployments this release renders (`oai-amf`, `oai-smf`, `oai-pcf`, `oai-udr`, `oai-udm`, `oai-nrf`, `oai-ausf`, `udsf.serviceName`, and `oai-upf<suffix>` per UPF instance), so the NMS can restart, stop and start them.
+- Role and RoleBinding `<release>-nms-lifecycle`: get, patch and update on `deployments` and `deployments/scale` for the NF Deployments this release renders (`oai-amf`, `oai-smf`, `oai-pcf`, `oai-udr`, `oai-udm`, `oai-nrf`, `oai-ausf`, `udsf.serviceName`, `oai-upf<suffix>` per UPF instance, and `oai-upf<suffix>-takeover` for a UPF HA takeover item), so the NMS can restart, stop and start them.
 
 The NMS and the core can be installed in either order: the bindings grant nothing until the NMS's ServiceAccount and ClusterRole exist.
 

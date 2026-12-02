@@ -222,13 +222,20 @@
 {{- if not (regexMatch "^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$" $pfcpAddr) -}}
 {{- fail (printf "%s: the PFCP address %q (pfcpHost, else hostPfcpIP) must be an IPv4 address in HA mode: it is the UPF's N4 bind address and the address checks compare it; put a name in ha.pfcpNodeId instead" $where $pfcpAddr) -}}
 {{- end -}}
+{{- if or (eq $pfcpAddr "0.0.0.0") (eq $pfcpAddr "255.255.255.255") (hasPrefix "127." $pfcpAddr) -}}
+{{- fail (printf "%s: the PFCP address %q is unspecified, broadcast or loopback; it must be this UPF's own N4 address (bind address and Node ID)" $where $pfcpAddr) -}}
+{{- end -}}
 {{- with get $vips "n4" -}}
 {{- if ne $pfcpAddr .ip -}}
 {{- fail (printf "%s: vips.n4 %s must be the PFCP address the SMF uses (pfcpHost/hostPfcpIP %q): the same Node ID and N4 address move (LLD §15.7)" $where .ip $pfcpAddr) -}}
 {{- end -}}
-{{- if coalesce $inst.hostPfcpMacvlan $v.upf.hostPfcpMacvlan -}}
-{{- fail (printf "%s: hostPfcpMacvlan must be empty when vips.n4 is set: pfcp-macvlan-init would add the N4 address outside the lease; use n4Interface (the host macvlan)" $where) -}}
 {{- end -}}
+{{- /* Every HA item uses the host's N4 macvlan (galaxy host_macvlans; n4Interface): a
+       chart-created one (hostPfcpMacvlan, pfcp-macvlan-init) would add the N4 address
+       outside the lease with vips.n4, and in a pair it would stay on both nodes after an
+       uninstall (the post-delete hook leaves HA items alone). */ -}}
+{{- if coalesce $inst.hostPfcpMacvlan $v.upf.hostPfcpMacvlan -}}
+{{- fail (printf "%s: hostPfcpMacvlan must be empty in HA mode: pfcp-macvlan-init would create the N4 macvlan and address outside the host's lease setup (with vips.n4 outside the lease), and an uninstall leaves HA host interfaces alone; use n4Interface (the host macvlan, galaxy host_macvlans)" $where) -}}
 {{- end -}}
 {{- /* PFCP Node ID (proposed UF-37; LLD §4.1, §7.3, §15.7 item 1; lane12 I-27 D3/D4): set
        per item, an FQDN or an IPv4 address, never a pod or ClusterIP address, distinct
@@ -1139,8 +1146,9 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
       {{- end }}
     control_socket: /run/upf-ha/ctl.sock
     # Per-host resources (UP-10): distinct for UPFs that can share a node; pin_root is
-    # the UPF_BPF_PIN_PREFIX of the pod. FIXME(limitation): cn5g-upf has not implemented
-    # tun_device yet (UP-10).
+    # the UPF_BPF_PIN_PREFIX of the pod. The chart always sets tun_device: since UP-10 the
+    # UPF's own pair default is tun-m<member_id> (not tun0, AD-18), the chart's default
+    # is tun-<instance> (ha.tunDevice).
     pin_root: {{ $h.pinRoot | quote }}
     tun_device: {{ $h.tunDevice | quote }}
     {{- with $h.pfcpNodeIdIpv4 }}
