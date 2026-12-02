@@ -7,7 +7,8 @@ metadata:
     {{- include "firecell-nms.labels" . | nindent 4 }}
     app: nms-front
 spec:
-  replicas: 1
+  {{- if lt (int .Values.front.replicas) 1 }}{{ fail "front.replicas must be at least 1" }}{{- end }}
+  replicas: {{ .Values.front.replicas }}
   selector:
     matchLabels:
       app: nms-front
@@ -22,6 +23,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with (include "firecell-nms.spreadAffinity" (dict "root" . "app" "nms-front" "keep" false) | trim) }}{{ . | nindent 6 }}{{- end }}
       containers:
         - name: nginx
           image: {{ include "firecell-nms.image" (dict "global" .Values.global "image" .Values.front.image "name" "front.image") | quote }}
@@ -56,3 +58,5 @@ spec:
         - name: nginx-config
           configMap:
             name: nms-front-nginx
+
+{{- include "firecell-nms.spreadPdb" (dict "root" . "app" "nms-front" "replicas" .Values.front.replicas) }}
