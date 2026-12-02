@@ -784,16 +784,17 @@ affinity:
 
 {{- /*
   Exec probe test of an agent marker file holding a CLOCK_BOOTTIME value (seconds,
-  /proc/uptime format), shell builtins only (read, parameter expansion, test). It
-  passes when the value is from this container's start on (start time of PID 1,
-  /proc/1/stat field 22 in clock ticks since boot, divided by USER_HZ 100, the
-  /proc ABI value on x86-64 and arm64: the same base as /proc/uptime) and not later
-  than now + 2 s (a future or epoch value fails), and, when maxAge > 0, not older than
-  maxAge seconds. Whole seconds: a file the previous container wrote in the second
-  this one started still passes once (residual). dict keys: file, maxAge.
+  /proc/uptime format), shell builtins only (read, parameter expansion, test). UF-39
+  (lane12 review, 2 Dec): the value is checked against the WRITER's start, the
+  CLOCK_BOOTTIME value the agent writes atomically to /run/upf-ha/agent.start as its
+  first step after removing ready and claimed. It passes when agent.start exists, the
+  value is at or after it and not later than now + 2 s (a future or epoch value
+  fails), and, when maxAge > 0, not older than maxAge seconds. A missing or
+  malformed agent.start or marker fails. Whole seconds: a marker written in the same
+  second as agent.start passes (by design). dict keys: file, maxAge.
 */ -}}
 {{- define "firecell-5gc.upfHaBoottimeTest" -}}
-read -r n _ < /proc/uptime && n=${n%.*} && read -r s < /proc/1/stat && s=${s##*) } && set -- $s && shift 19 && s=$(( $1 / 100 )) && read -r a _ < {{ .file }} && case "$a" in ''|*[!0-9.]*) exit 1;; esac && a=${a%.*} && [ "$a" -ge "$s" ] && [ "$a" -le $(( n + 2 )) ]{{ if gt (int .maxAge) 0 }} && [ $(( n - a )) -le {{ int .maxAge }} ]{{ end }}
+read -r n _ < /proc/uptime && n=${n%.*} && read -r s _ < /run/upf-ha/agent.start && case "$s" in ''|*[!0-9.]*) exit 1;; esac && s=${s%.*} && [ "$s" -le $(( n + 2 )) ] && read -r a _ < {{ .file }} && case "$a" in ''|*[!0-9.]*) exit 1;; esac && a=${a%.*} && [ "$a" -ge "$s" ] && [ "$a" -le $(( n + 2 )) ]{{ if gt (int .maxAge) 0 }} && [ $(( n - a )) -le {{ int .maxAge }} ]{{ end }}
 {{- end -}}
 
 {{- /*
