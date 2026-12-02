@@ -32,10 +32,15 @@
 
 {{- /*
   Is HA mode set on this upf.instances[] item? "true" or "".
-  Absent, "", false and "off" (YAML 1.1 reads an unquoted off as false) are off.
+  Absent, "", false and "off" (YAML 1.1 reads an unquoted off as false) are off, and
+  so is an empty "ha:" (null), which dig cannot walk into.
 */ -}}
 {{- define "firecell-5gc.upfHaOn" -}}
-{{- $m := dig "ha" "mode" "" (. | default dict) -}}
+{{- $ha := get (. | default dict) "ha" | default dict -}}
+{{- if not (kindIs "map" $ha) -}}
+{{- fail (printf "upf.instances[] (oai-upf%s): ha must be a map (got %v)" (get . "suffix" | default "" | toString) $ha) -}}
+{{- end -}}
+{{- $m := get $ha "mode" -}}
 {{- if and (not (kindIs "bool" $m)) (not (kindIs "invalid" $m)) (ne (toString $m) "") (ne (toString $m) "off") -}}true{{- end -}}
 {{- end -}}
 
@@ -370,6 +375,67 @@
 {{- if and (le (int64 $m0.teidLo) (int64 $m1.teidHi)) (le (int64 $m1.teidLo) (int64 $m0.teidHi)) -}}
 {{- fail (printf "pair %s: TEID ranges overlap (%s [%s, %s], %s [%s, %s]); the members must never hand out the same TEID (LLD §4.7)" $group $m0.where $m0.teidLo $m0.teidHi $m1.where $m1.teidLo $m1.teidHi) -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- include "firecell-5gc.upfHaAddrCheck" . -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+  Service addresses unique across upf.instances[] (review of accelleran/helm-charts#1974,
+  M3; LLD §4.6, §15.6, §15.7 item 3). Two owners of one address would each claim it
+  under their own witness lease, and only DAD would separate them.
+  Addresses compared (IP only, the prefix length is ignored):
+  - HA item: ha.vips n3/n4/n6/n9 and its PFCP address (pfcpHost, hostPfcpIP);
+  - item without HA: n3IP, n6Cidr, n6Ipv6Cidr, pfcpHost, hostPfcpIP (with the same
+    upf.* fallbacks as the Deployment).
+  Owners: the VIPs of a pair belong to the pair (both members carry them); the PFCP
+  address of a pair member to that member (N4 never moves, §4.1); every address of a
+  single or takeover item to that item. An address may repeat inside one owner (a
+  takeover's vips.n4 is its pfcpHost). A clash between two items without HA is not
+  checked here (unchanged behaviour). Called by firecell-5gc.upfHaCheck when HA is on.
+  Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfHaAddrCheck" -}}
+{{- $v := .Values -}}
+{{- $seen := dict -}}
+{{- range $idx, $inst := $v.upf.instances -}}
+{{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson -}}
+{{- $app := printf "oai-upf%s" ($inst.suffix | default "" | toString) -}}
+{{- $item := printf "upf.instances[%d] (%s)" (int $idx) $app -}}
+{{- $own := list -}}
+{{- if $h.mode -}}
+{{- $grp := ternary (printf "pair %s" $h.group) (printf "item %d" (int $idx)) (eq $h.mode "pair") -}}
+{{- range $k := list "n3" "n4" "n6" "n9" -}}
+{{- with get $h.vips $k -}}
+{{- $own = append $own (dict "ip" .ip "owner" $grp "what" (printf "%s.ha.vips.%s" $item $k)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $k := list "pfcpHost" "hostPfcpIP" -}}
+{{- with (get $inst $k | default "" | toString) -}}
+{{- $own = append $own (dict "ip" . "owner" (printf "item %d" (int $idx)) "what" (printf "%s.%s" $item $k)) -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- $cands := dict
+    "n3IP" (coalesce $inst.n3IP $v.upf.n3IP "")
+    "n6Cidr" (coalesce $inst.n6Cidr $v.upf.n6Cidr "")
+    "n6Ipv6Cidr" (coalesce $inst.n6Ipv6Cidr $v.upf.n6Ipv6Cidr "")
+    "pfcpHost" ($inst.pfcpHost | default "")
+    "hostPfcpIP" (coalesce $inst.hostPfcpIP $v.upf.hostPfcpIP "") -}}
+{{- range $k := list "n3IP" "n6Cidr" "n6Ipv6Cidr" "pfcpHost" "hostPfcpIP" -}}
+{{- with (get $cands $k | toString | trim) -}}
+{{- $own = append $own (dict "ip" (first (splitList "/" .)) "owner" (printf "item %d" (int $idx)) "what" (printf "%s.%s" $item $k) "noHa" true) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $a := $own -}}
+{{- with get $seen $a.ip -}}
+{{- if and (ne .owner $a.owner) (not (and .noHa $a.noHa)) -}}
+{{- fail (printf "UPF service address %s clash: %s is also %s. Service addresses (HA VIPs and the N3/N4/N6/N9 own addresses) must be unique across upf.instances[]: each owner would claim the address under its own lease and only DAD would separate them (LLD §4.6, §15.6)" $a.ip $a.what .what) -}}
+{{- end -}}
+{{- else -}}
+{{- $_ := set $seen $a.ip $a -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
