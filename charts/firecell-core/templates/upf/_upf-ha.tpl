@@ -8,6 +8,15 @@
     ordinary UPF to the SMF (own suffix, own N4 address, own upfs[] entry); the pair
     shares the N3/N6/N9 VIPs (ha.vips), which only the HA agent adds, under the
     witness role lease (§4.1, §4.3, §4.6). Each member is pinned to ha.nodes[member].
+  - takeover (UF-25, §15.7): one item, two Deployments of the same UPF with the same
+    config (Node ID, N4, N3/N6/N9 addresses): oai-upf<suffix> on ha.nodes[0] and
+    oai-upf<suffix>-takeover on ha.nodes[1]. Both agents wait fenced (no address, no
+    XDP; the UPF process does not start) and claim only after proof of death: the
+    witness confirms the lease of the other instance expired (UP-3 + UP-5b), or, as a
+    lab interim only, the platform node watcher's proof (LLD-NODE-WATCHER-SELF-FENCE).
+    Then DAD, add the addresses, start the UPF (§15.6, §15.7; agent mode UP-13).
+  - single (§4.13): one item, one Deployment on ha.nodes[0]; the agent holds the
+    UPF's own service addresses under a single-member lease (claim before start).
 */ -}}
 
 {{- /* IPv4 address with a prefix length, as the agent adds it (GX-1 lease mode). */ -}}
@@ -51,7 +60,7 @@
 {{- $appName := printf "oai-upf%s" ($inst.suffix | default "" | toString) -}}
 {{- $where := printf "upf.instances[%d] (%s).ha" (int .idx) $appName -}}
 {{- $mode := toString $ha.mode -}}
-{{- $modes := list "pair" -}}
+{{- $modes := list "pair" "single" "takeover" -}}
 {{- if not (has $mode $modes) -}}
 {{- fail (printf "%s.mode must be one of %v (got %q)" $where $modes $mode) -}}
 {{- end -}}
@@ -65,15 +74,18 @@
 {{- fail (printf "%s: the %s interface %q is not a netdev name (1-15 of A-Z a-z 0-9 _ . -)" $where $k $d) -}}
 {{- end -}}
 {{- end -}}
-{{- /* Group name: the pair name (SMF upf_ha.pairs[].name, witness lease). */ -}}
+{{- /* Group name: the pair name (SMF upf_ha.pairs[].name, witness lease); single and
+       takeover: the UPF's witness lease name, default the instance name. */ -}}
 {{- $group := toString ($ha.pairId | default "") -}}
+{{- if and (not $group) (ne $mode "pair") -}}{{- $group = $appName -}}{{- end -}}
 {{- if not $group -}}
 {{- fail (printf "%s.pairId is required in mode %s" $where $mode) -}}
 {{- end -}}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $group) -}}
 {{- fail (printf "%s.pairId %q must be a DNS label (lower case, digits, -; it is a Kubernetes label value and the SMF pair name)" $where $group) -}}
 {{- end -}}
-{{- /* Nodes: pair = [node of member 0, node of member 1]. */ -}}
+{{- /* Nodes: pair = [node of member 0, node of member 1]; takeover = [node of the
+       instance, node of the takeover instance]; single = [node]. */ -}}
 {{- $nodes := $ha.nodes | default list -}}
 {{- if not (kindIs "slice" $nodes) -}}
 {{- fail (printf "%s.nodes must be a list of node names (got %v)" $where $nodes) -}}
@@ -100,6 +112,20 @@
 {{- $member = int $m -}}
 {{- $node = toString (index $nodes $member) -}}
 {{- $peerNode = toString (index $nodes (sub 1 $member)) -}}
+{{- else if eq $mode "takeover" -}}
+{{- if ne (len $nodes) 2 -}}
+{{- fail (printf "%s.nodes must name two nodes, [instance, takeover instance] (got %v)" $where $nodes) -}}
+{{- end -}}
+{{- if eq (toString (index $nodes 0)) (toString (index $nodes 1)) -}}
+{{- fail (printf "%s.nodes: the instance and its takeover instance both on node %s; restart elsewhere needs two nodes (LLD §15.7)" $where (toString (index $nodes 0))) -}}
+{{- end -}}
+{{- $node = toString (index $nodes 0) -}}
+{{- $peerNode = toString (index $nodes 1) -}}
+{{- else -}}
+{{- if ne (len $nodes) 1 -}}
+{{- fail (printf "%s.nodes must name one node in mode single (got %v)" $where $nodes) -}}
+{{- end -}}
+{{- $node = toString (index $nodes 0) -}}
 {{- end -}}
 {{- with $ha.peerNode -}}
 {{- if ne (toString .) $peerNode -}}
@@ -129,6 +155,9 @@
 {{- if and (eq $mode "pair") (hasKey $vips "n4") -}}
 {{- fail (printf "%s.vips.n4 must be empty in a pair: N4 never moves, each member keeps its own PFCP address and Node ID (LLD §4.1)" $where) -}}
 {{- end -}}
+{{- if and (eq $mode "takeover") (not (hasKey $vips "n4")) -}}
+{{- fail (printf "%s.vips.n4 is required in mode takeover: the takeover instance claims the same N4 address (LLD §15.7; galaxy: upfc-n4 a lease item on both nodes)" $where) -}}
+{{- end -}}
 {{- /* The values the rest of the chart reads must be the VIPs. */ -}}
 {{- $n3ip := (coalesce $inst.n3IP $v.upf.n3IP | default "") | toString -}}
 {{- if ne $n3ip (get $vips "n3").ip -}}
@@ -148,6 +177,14 @@
 {{- $smfHost := toString ($inst.pfcpHost | default $inst.hostPfcpIP | default "") -}}
 {{- if not $smfHost -}}
 {{- fail (printf "%s: pfcpHost or hostPfcpIP is required: it is this UPF's PFCP address and its name in the SMF upfs[] and upf_ha" $where) -}}
+{{- end -}}
+{{- with get $vips "n4" -}}
+{{- if ne $smfHost .ip -}}
+{{- fail (printf "%s: vips.n4 %s must be the PFCP address the SMF uses (pfcpHost/hostPfcpIP %q): the same Node ID and N4 address move (LLD §15.7)" $where .ip $smfHost) -}}
+{{- end -}}
+{{- if coalesce $inst.hostPfcpMacvlan $v.upf.hostPfcpMacvlan -}}
+{{- fail (printf "%s: hostPfcpMacvlan must be empty when vips.n4 is set: pfcp-macvlan-init would add the N4 address outside the lease; use n4Interface (the host macvlan)" $where) -}}
+{{- end -}}
 {{- end -}}
 {{- /* Witness: host:port list. */ -}}
 {{- $witness := $ha.witness | default list -}}
@@ -245,6 +282,12 @@
 {{- end -}}
 {{- range $group, $members := $groups -}}
 {{- $m0 := index $members 0 -}}
+{{- if and (ne $m0.mode "pair") (gt (len $members) 1) -}}
+{{- fail (printf "HA group %s: %d upf.instances[] items use it; in mode single or takeover one item is one UPF (ha.pairId names its witness lease)" $group (len $members)) -}}
+{{- end -}}
+{{- if and (eq $m0.mode "takeover") (eq ($v.upf.fcaps.intentMode | default "configmap") "pvc") ($v.upf.fcaps.enabled | default false) -}}
+{{- fail (printf "%s: upf.fcaps.intentMode pvc does not work with takeover: the node-local PVC cannot follow the takeover instance to the other node" $m0.where) -}}
+{{- end -}}
 {{- if eq $m0.mode "pair" -}}
 {{- if ne (len $members) 2 -}}
 {{- fail (printf "pair %s: needs exactly two upf.instances[] items with ha.pairId %s (members 0 and 1), got %d" $group $group (len $members)) -}}
@@ -393,7 +436,8 @@ affinity:
   chart's proposal; UP-7 (agent) defines them. Capabilities: NET_ADMIN (addresses),
   NET_RAW (gARP, ARP probes, DAD), BPF (the kernel lease map m_ha_role under the pin
   root, §4.14); SYS_ADMIN is not added.
-  dict keys: ctx, h, appName, role (member in a pair; primary or takeover otherwise).
+  dict keys: ctx, h, appName, role (member in a pair; primary or takeover otherwise),
+  peerNode (the node of the other pod of the group; "" in mode single).
 */ -}}
 {{- define "firecell-5gc.upfHaAgentSidecar" -}}
 {{- $v := .ctx.Values -}}
@@ -428,13 +472,18 @@ affinity:
     - name: UPF_HA_MEMBER
       value: {{ int .h.member | toString | quote }}
     - name: UPF_HA_PEER_NODE
-      value: {{ .h.peerNode | quote }}
+      value: {{ .peerNode | quote }}
     - name: UPF_HA_CONFIG
       value: /openair-upf/etc/config.yaml
     - name: UPF_HA_ADDRESSES
       value: {{ include "firecell-5gc.upfHaAddrLines" (dict "h" .h) | trim | splitList "\n" | join "," | quote }}
     - name: UPF_HA_READY_FILE
       value: /run/upf-ha/agent.ready
+    {{- if has .h.mode (list "single" "takeover") }}
+    # The UPF container starts its process only once this file exists (claim done).
+    - name: UPF_HA_CLAIM_FILE
+      value: /run/upf-ha/claimed
+    {{- end }}
     - name: UPF_HA_STATE_DIR
       value: /var/lib/upf-ha
     - name: UPF_HA_AUTH_DIR
@@ -476,6 +525,10 @@ affinity:
   restarts, §7.3, §15.3, §15.6) and the pair's HMAC key Secret (§4.3; a reference
   only, the chart never holds key bytes). A missing Secret keeps the pod from
   starting (fail closed).
+  FIXME(limitation): restart elsewhere (takeover): each node has its own state
+  directory, so the takeover instance does not see the other node's send counter. Its
+  agent must sign as its own sender (UPF_HA_ROLE takeover) or recover the counter
+  from the witness (§15.3, UP-13/UP-7w); the chart cannot share the counter.
   dict keys: ctx, h, appName.
 */ -}}
 {{- define "firecell-5gc.upfHaVolumes" -}}
@@ -512,7 +565,14 @@ affinity:
   # addresses are these VIPs, not the interface addresses (§4.6); n9 "" = the N3 VIP.
   ha:
     enabled: true
-    mode: {{ $h.mode }}
+    {{- if eq $h.mode "takeover" }}
+    # Restart elsewhere (UF-25, §15.7): the UPF runs in single mode on whichever node
+    # claimed; the agent (UPF_HA_MODE takeover, UP-13) decides when it starts.
+    {{- end }}
+    mode: {{ ternary "single" $h.mode (eq $h.mode "takeover") }}
+    {{- if ne $h.mode "pair" }}
+    # single mode: the name of this UPF's witness lease
+    {{- end }}
     pair: {{ $h.group | quote }}
     member_id: {{ int $h.member }}
     # TEID range (§4.7): [{{ $h.teidLo }}, {{ $h.teidHi }}]{{ if $h.teidSet }}, ha.teidRange{{ else }}, from member_id{{ end }}
@@ -525,6 +585,11 @@ affinity:
       n3: {{ $h.vips.n3.ip | quote }}
       n6: {{ $h.vips.n6.ip | quote }}
       n9: {{ (dig "n9" "ip" "" $h.vips) | quote }}
+      {{- with dig "n4" "ip" "" $h.vips }}
+      # FIXME(limitation): n4 is not an LLD §7.3 address key. Restart elsewhere keeps the
+      # same N4 address (§15.7); the UPF binds PFCP from n4.interface_name today.
+      n4: {{ . | quote }}
+      {{- end }}
     control_socket: /run/upf-ha/ctl.sock
     pin_root: {{ printf "/sys/fs/bpf/%s" .appName | quote }}
     n4_hb:
