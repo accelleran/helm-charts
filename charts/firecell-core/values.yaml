@@ -259,7 +259,8 @@ udsf:
     #   sentinel-sidecar an HAProxy sidecar in the UDSF pod on 127.0.0.1:port
     #                    forwards to the instance of sentinel.instances that
     #                    reports role:master (RH-4 option b3). The Redis/Sentinel
-    #                    StatefulSet is not in this chart (RH-11).
+    #                    StatefulSet is not in this chart (RH-11). Needs
+    #                    sentinel.writeFenceAcknowledged: true (RH-2, RH-7).
     #   sentinel-client  not supported yet: needs the UDSF Sentinel client.
     # Only standalone renders udsf-redis (Deployment, Service, PVC).
     mode: standalone
@@ -278,7 +279,8 @@ udsf:
     auth:
       existingSecret: ""
       passwordKey: password
-    # mode external: a single master-only Redis (host name or IP, no port).
+    # mode external: a single master-only Redis (host name or IPv4 address,
+    # without ':' and without a port; the port is udsf.redis.port).
     external:
       host: ""
     # modes sentinel-*.
@@ -287,18 +289,63 @@ udsf:
       # the Sentinels, it checks each instance's role.
       masterName: udsf
       # host:port of each Redis instance (the sidecar backends), e.g. the
-      # per-instance ClusterIPs of RH-13. Host names must resolve when the
-      # sidecar starts (HAProxy resolves them once, at start).
+      # per-instance ClusterIP Services of RH-13 (one stable address per
+      # instance; a headless pod name disappears while its pod is down).
+      # The host is a fully qualified name
+      # (redis-0.<namespace>.svc.cluster.local) or an IPv4 address: HAProxy
+      # re-resolves names at run time with its own DNS client, which does
+      # not use the resolv.conf search list. A name that does not resolve
+      # when the sidecar starts leaves that server down until it resolves;
+      # HAProxy still starts.
       instances: []
       # host:port of each Sentinel (sentinel-client, not supported yet).
       sentinels: []
+      # Required for sentinel-sidecar (the render fails without it). By
+      # setting true the operator confirms two safety prerequisites that this
+      # chart cannot enforce:
+      #   1. every Redis instance runs min-replicas-to-write >= 1 together
+      #      with min-replicas-max-lag (LLD-REDIS-HA RH-2), so an old primary
+      #      cut off from its replicas refuses writes;
+      #   2. the UDSF build runs WAIT after the lease scripts
+      #      (LLD-REDIS-HA RH-7), so a lease write counts only once a replica
+      #      has it.
+      # Without both, a sidecar that still sees the old primary as
+      # role:master (failover window, partition) routes lease writes to it,
+      # and they are lost after the failover.
+      writeFenceAcknowledged: false
+      # Lease adoption grace G in ms, rendered as UDSF_ADOPTION_GRACE_MS on
+      # the UDSF container in sentinel-sidecar only (nothing in the other
+      # modes). LLD-REDIS-HA §5.2 / RH-21: the invariant
+      # G >= R - margin + skew + 0.1 s needs 3 s on Redis HA sites (renew
+      # R 5 s, margin 2.85 s), because a renew acked by WAIT can still be
+      # lost in a failover. The UDSF must read this env (C-9, lane3); until
+      # it does, the value has no effect (contract default 2000).
+      adoptionGraceMs: 3000
       sidecar:
-        # Official HAProxy image, an LTS branch (docs.haproxy.org, 2 Dec 2026:
-        # 3.4 and 3.2 are LTS). Verbatim: a mirror goes here as a full reference.
-        image: haproxy:3.2-alpine
+        # Official HAProxy image, 3.2 LTS branch (docs.haproxy.org, 2 Dec
+        # 2026: 3.4 and 3.2 are LTS), pinned to a patch tag: 3.2.28-alpine
+        # was the newest 3.2.x-alpine on Docker Hub on 2 Dec 2026. Verbatim:
+        # a mirror goes here as a full reference.
+        image: haproxy:3.2.28-alpine
         # Health check interval (HAProxy "inter"); fall 2, rise 1.
         checkInterval: 500ms
         maxconn: 1024
+        # HTTP monitor frontend of the sidecar (all pod addresses):
+        # GET /ready = 200 while at least one instance passes the
+        # role:master check, 503 otherwise. Must differ from udsf.redis.port,
+        # udsf.sbiPort and udsf.fcaps.mnsPort.
+        monitorPort: 8405
+        # Readiness probe of the sidecar on /ready. While it fails, the UDSF
+        # pod is not Ready and leaves the UDSF Service. Trade-off: 2 s x 5
+        # = about 10 s before the pod leaves, so a Sentinel failover of
+        # 3-6 s (no primary for that time) does not flap the UDSF out of its
+        # Service; requests in that window get the UDSF's store error
+        # instead. A smaller product removes a pod with no primary sooner
+        # but drops it during every failover.
+        readinessProbe:
+          periodSeconds: 2
+          failureThreshold: 5
+          timeoutSeconds: 1
         timeouts:
           connect: 1s
           check: 1s

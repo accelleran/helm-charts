@@ -23,7 +23,9 @@ spec:
     metadata:
       {{- if $redisSidecar }}
       annotations:
-        checksum/udsf-redis-proxy: {{ include (print $.Template.BasePath "/udsf/redis-proxy-configmap.yaml") . | sha256sum }}
+        # The haproxy.cfg text only (not the ConfigMap labels), so a chart
+        # version bump alone does not restart the UDSF.
+        checksum/udsf-redis-proxy: {{ include "firecell-5gc.udsfRedisProxyCfg" . | sha256sum }}
       {{- end }}
       labels:
         app: {{ .Values.udsf.serviceName }}
@@ -81,6 +83,13 @@ spec:
                 secretKeyRef:
                   name: {{ $redisAuth.existingSecret }}
                   key: {{ $redisAuth.passwordKey }}
+            {{- end }}
+            {{- if $redisSidecar }}
+            # Lease adoption grace G on a Redis HA site (LLD-REDIS-HA §5.2,
+            # RH-21). FIXME(limitation): cn5g-udsf does not read it yet (C-9,
+            # lane3); until then it has no effect.
+            - name: UDSF_ADOPTION_GRACE_MS
+              value: {{ .Values.udsf.redis.sentinel.adoptionGraceMs | int64 | toString | quote }}
             {{- end }}
             - name: PORT
               value: {{ .Values.udsf.sbiPort | quote }}
@@ -150,14 +159,31 @@ spec:
         # udsf.redis.mode sentinel-sidecar (LLD-REDIS-HA RH-4 b3): HAProxy on
         # 127.0.0.1:<udsf.redis.port> forwards to the Redis instance whose
         # health check sees role:master. Config: redis-proxy-configmap.yaml.
+        # Readiness: GET /ready on the monitor frontend (sidecar.monitorPort)
+        # is 503 while no instance passes the role:master check, so the UDSF
+        # pod leaves its Service endpoints after periodSeconds x
+        # failureThreshold (values.yaml: 2 s x 5 = about 10 s, above a 3-6 s
+        # Sentinel failover). No liveness probe: a restart does not help
+        # when no primary is reachable.
         # FIXME(limitation): a plain container, not a native sidecar (init
         # container with restartPolicy Always): the UDSF may start before
         # HAProxy listens (go-redis re-dials) and both get SIGTERM together on
-        # pod stop. No probe: it listens on 127.0.0.1 only.
+        # pod stop.
         - name: redis-proxy
           image: {{ $sc.image }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
           command: ["haproxy", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+          ports:
+            - name: redis-monitor
+              containerPort: {{ $sc.monitorPort }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: redis-monitor
+            periodSeconds: {{ $sc.readinessProbe.periodSeconds }}
+            failureThreshold: {{ $sc.readinessProbe.failureThreshold }}
+            timeoutSeconds: {{ $sc.readinessProbe.timeoutSeconds }}
           {{- if $redisAuth.existingSecret }}
           env:
             # Expanded by HAProxy into the tcp-check AUTH line ("${REDIS_PASSWORD}").

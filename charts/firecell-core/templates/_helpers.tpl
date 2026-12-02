@@ -345,8 +345,11 @@ instances, auth that cannot work).
 {{- if not $host -}}
 {{- fail "udsf.redis.mode external needs udsf.redis.external.host (one master-only Redis host)" -}}
 {{- end -}}
-{{- if not (regexMatch "^[A-Za-z0-9._:-]+$" $host) -}}
-{{- fail (printf "udsf.redis.external.host %q: only letters, digits and . _ : - are allowed (a host name or an IP address, no port; the port is udsf.redis.port)" $host) -}}
+{{- if contains ":" $host -}}
+{{- fail (printf "udsf.redis.external.host %q: give the host only, without ':' (no host:port, no IPv6 literal); the port is udsf.redis.port" $host) -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9._-]+$" $host) -}}
+{{- fail (printf "udsf.redis.external.host %q: only letters, digits and . _ - are allowed (a host name or an IPv4 address)" $host) -}}
 {{- end -}}
 {{- else if eq $mode "sentinel-sidecar" -}}
 {{- $s := $r.sentinel | default dict -}}
@@ -359,6 +362,10 @@ instances, auth that cannot work).
 {{- if not (regexMatch "^[A-Za-z0-9._-]+:[0-9]+$" (toString .)) -}}
 {{- fail (printf "udsf.redis.sentinel.instances entry %q: must be host:port (a host name or an IPv4 address)" (toString .)) -}}
 {{- end -}}
+{{- /* The sidecar re-resolves names with its own DNS client, which does not use the resolv.conf search list: a short name resolves at start (libc) and goes to MAINT about 30 s later. */ -}}
+{{- if not (contains "." (regexReplaceAll ":[0-9]+$" (toString .) "")) -}}
+{{- fail (printf "udsf.redis.sentinel.instances entry %q: the host must be a fully qualified name (e.g. redis-0.<namespace>.svc.cluster.local) or an IPv4 address; HAProxy's run-time resolver does not use the resolv.conf search list" (toString .)) -}}
+{{- end -}}
 {{- end -}}
 {{- $sc := $s.sidecar | default dict -}}
 {{- if not $sc.image -}}
@@ -367,6 +374,25 @@ instances, auth that cannot work).
 {{- $inter := $sc.checkInterval | default "" | toString -}}
 {{- if not (regexMatch "^[0-9]+(us|ms|s|m)?$" $inter) -}}
 {{- fail (printf "udsf.redis.sentinel.sidecar.checkInterval %q: must be an HAProxy delay such as 500ms" $inter) -}}
+{{- end -}}
+{{- $mon := $sc.monitorPort | default 0 | int -}}
+{{- if or (lt $mon 1) (gt $mon 65535) -}}
+{{- fail (printf "udsf.redis.sentinel.sidecar.monitorPort %v: must be a TCP port (1-65535)" $sc.monitorPort) -}}
+{{- end -}}
+{{- if has $mon (list (int $r.port) (int $.Values.udsf.sbiPort) (int $.Values.udsf.fcaps.mnsPort)) -}}
+{{- fail (printf "udsf.redis.sentinel.sidecar.monitorPort %d is already used in the UDSF pod (udsf.redis.port, udsf.sbiPort or udsf.fcaps.mnsPort)" $mon) -}}
+{{- end -}}
+{{- $rp := $sc.readinessProbe | default dict -}}
+{{- if not (and $rp.periodSeconds $rp.failureThreshold $rp.timeoutSeconds) -}}
+{{- fail "udsf.redis.sentinel.sidecar.readinessProbe needs periodSeconds, failureThreshold and timeoutSeconds" -}}
+{{- end -}}
+{{- $grace := $s.adoptionGraceMs -}}
+{{- if or (kindIs "string" $grace) (kindIs "invalid" $grace) (kindIs "bool" $grace) (lt (int64 $grace) 1) -}}
+{{- fail (printf "udsf.redis.sentinel.adoptionGraceMs %v: must be a positive number of milliseconds (3000 on Redis HA sites, LLD-REDIS-HA RH-21)" $grace) -}}
+{{- end -}}
+{{- /* RH-2 and RH-7 are outside this chart; the operator states them. */ -}}
+{{- if ne ($s.writeFenceAcknowledged | toString) "true" -}}
+{{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.writeFenceAcknowledged: true. Set it only when (1) every Redis instance runs min-replicas-to-write >= 1 with min-replicas-max-lag (LLD-REDIS-HA RH-2), so an isolated old primary refuses writes, and (2) the UDSF build runs WAIT after the lease scripts (LLD-REDIS-HA RH-7). Without both, a sidecar can route to an isolated old primary and accept lease writes that are lost after the failover" -}}
 {{- end -}}
 {{- else if ne $mode "standalone" -}}
 {{- fail (printf "udsf.redis.mode %q is unknown: use standalone, external or sentinel-sidecar (sentinel-client is not supported yet)" $mode) -}}

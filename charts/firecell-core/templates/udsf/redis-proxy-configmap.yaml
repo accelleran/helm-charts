@@ -1,20 +1,12 @@
 {{- /*
-HAProxy config of the UDSF Redis sidecar (udsf.redis.mode sentinel-sidecar,
-LLD-REDIS-HA §7.1 option b3 / RH-4). The sidecar listens on
-127.0.0.1:<udsf.redis.port> and forwards to the instance of
-udsf.redis.sentinel.instances whose TCP check sees role:master. When the
-primary moves, the old one fails the check (fall 2) and its sessions are cut
-(on-marked-down shutdown-sessions), so the UDSF re-dials into the new one.
-The password is never in this ConfigMap: HAProxy expands "${REDIS_PASSWORD}"
-from the container environment (Secret udsf.redis.auth.existingSecret).
+ConfigMap of the UDSF Redis sidecar (udsf.redis.mode sentinel-sidecar,
+LLD-REDIS-HA §7.1 option b3 / RH-4). The haproxy.cfg text is the named
+template firecell-5gc.udsfRedisProxyCfg (_redis-proxy-cfg.tpl); the UDSF pod
+annotation checksum/udsf-redis-proxy hashes the same text.
 */ -}}
 {{- if .Values.udsf.enabled }}
 {{- $redis := include "firecell-5gc.udsfRedisAddr" . | fromYaml }}
 {{- if eq $redis.mode "sentinel-sidecar" }}
-{{- $s := .Values.udsf.redis.sentinel }}
-{{- $sc := $s.sidecar }}
-{{- $t := $sc.timeouts | default dict }}
-{{- $auth := .Values.udsf.redis.auth | default dict }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -26,54 +18,6 @@ metadata:
     tier: udsf
 data:
   haproxy.cfg: |
-    global
-      log stdout format raw local0 info
-      # A fixed maxconn keeps the fd table small (the default follows the
-      # container's open-file limit).
-      maxconn {{ $sc.maxconn | default 1024 }}
-
-    defaults
-      mode tcp
-      log global
-      timeout connect {{ $t.connect | default "1s" }}
-      # Above the go-redis v8 pool IdleTimeout (5 min), so HAProxy does not
-      # cut idle pooled connections first.
-      timeout client {{ $t.idle | default "10m" }}
-      timeout server {{ $t.idle | default "10m" }}
-      timeout check {{ $t.check | default "1s" }}
-
-    frontend udsf_redis
-      bind 127.0.0.1:{{ $redis.port }}
-      default_backend udsf_redis_primary
-
-    backend udsf_redis_primary
-      option tcp-check
-      tcp-check connect
-      {{- if $auth.existingSecret }}
-      # FIXME(limitation): inline AUTH; the password must not contain white space.
-      tcp-check send "AUTH ${REDIS_PASSWORD}\r\n"
-      tcp-check expect string +OK
-      {{- end }}
-      tcp-check send PING\r\n
-      tcp-check expect string +PONG
-      tcp-check send info\ replication\r\n
-      # A string that is not found makes HAProxy wait for more data until
-      # "timeout check" (a replica showed up as an L7 timeout of 1 s in the
-      # container test). So first wait for a field that follows the role line
-      # in both roles, then test the role with min-recv 0 ("the evaluation
-      # result is always conclusive"): a replica fails at once.
-      tcp-check expect string master_repl_offset:
-      tcp-check expect min-recv 0 string role:master
-      tcp-check send QUIT\r\n
-      tcp-check expect string +OK
-      # FIXME(limitation): default balance (roundrobin): if two instances
-      # report role:master to this sidecar at once (failover window, or a
-      # partition), connections spread over both; min-replicas-to-write
-      # (LLD-REDIS-HA RH-2) must reject writes on the isolated one. Host
-      # names in the server lines are resolved once, at HAProxy start.
-      default-server check inter {{ $sc.checkInterval }} fall 2 rise 1 on-marked-down shutdown-sessions
-      {{- range $i, $hp := $s.instances }}
-      server redis-{{ $i }} {{ $hp }}
-      {{- end }}
+    {{- include "firecell-5gc.udsfRedisProxyCfg" . | nindent 4 }}
 {{- end }}
 {{- end }}
