@@ -175,6 +175,12 @@ spec:
             - name: NF_READY_FILE
               value: /run/nf-ready/ready
             {{- end }}
+            {{- if $smfWarm }}
+            # WS-6 liveness: touched while waiting for the writer lease
+            # (accelleran/cn5g-smf#181); the sidecar's /alive reads it.
+            - name: NF_STANDBY_FILE
+              value: /run/nf-ready/standby
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}
@@ -217,9 +223,7 @@ spec:
           resources:
             {{- toYaml .Values.smf.resources | nindent 12 }}
           {{- $smfHealthPort := .Values.smf.healthPort | default (ternary 9099 9090 $smfHostNet) }}
-          {{- if not $smfWarm }}
-          {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $smfHealthPort) | nindent 10 }}
-          {{- end }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm)) | nindent 10 }}
           readinessProbe:
             httpGet:
               path: {{ ternary "/ready" "/health" $readyMarker }}
@@ -228,10 +232,8 @@ spec:
             periodSeconds: 1
             failureThreshold: 3
             timeoutSeconds: 1
-          {{- if not $smfWarm }}
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
-          {{- end }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker)) | nindent 8 }}
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}
 {{ . | indent 8 }}

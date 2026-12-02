@@ -81,6 +81,12 @@ spec:
             - name: NF_READY_FILE
               value: /run/nf-ready/ready
             {{- end }}
+            {{- if $amfWarm }}
+            # WS-6 liveness: touched while waiting for the writer lease
+            # (accelleran/cn5g-amf#241); the sidecar's /alive reads it.
+            - name: NF_STANDBY_FILE
+              value: /run/nf-ready/standby
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.amf.fcaps.datastore.mountPath .Values.amf.fcaps.datastore.file | quote }}
             {{- if .Values.amf.fcaps.enabled }}
@@ -114,9 +120,7 @@ spec:
               {{- end }}
           resources:
             {{- toYaml .Values.amf.resources | nindent 12 }}
-          {{- if not $amfWarm }}
-          {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
-          {{- end }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "path" (ternary "/alive" "/health" $amfWarm)) | nindent 10 }}
           readinessProbe:
             httpGet:
               path: {{ ternary "/ready" "/health" $readyMarker }}
@@ -125,10 +129,8 @@ spec:
             periodSeconds: 1
             failureThreshold: 3
             timeoutSeconds: 1
-          {{- if not $amfWarm }}
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
-          {{- end }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker)) | nindent 8 }}
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "path" (ternary "/alive" "/health" $amfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfWarm)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "amf")) }}
 {{ . | indent 8 }}

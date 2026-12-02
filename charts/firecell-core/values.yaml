@@ -747,8 +747,9 @@ amf:
   # (WS-1/WS-2: no listener, no NRF registration, no ready marker) and takes
   # over when the active pod is lost, deleted or demotes itself.
   # RollingUpdate maxSurge 0 / maxUnavailable 1 (a rollout replaces one pod at
-  # a time). No startup or liveness probe on the NF container: the standby
-  # has nothing /health could check, so only a process exit restarts it.
+  # a time). Startup and liveness read the sidecar's /alive: /health passes
+  # (the active, as without warm standby) OR the standby file the NF touches
+  # while it waits is at most 10 s old (a hung wait loop is restarted).
   # Needs: UDSF, readyMarker.enabled, images with accelleran/cn5g-amf#241
   # (wait forever) and #239 (ready marker). NMS impact: accelleran/cn5g-amf#240.
   # Default off (product chart, WS-10).
@@ -843,8 +844,9 @@ smf:
   # (WS-1/WS-2: no listener, no NRF registration, no ready marker) and takes
   # over when the active pod is lost, deleted or demotes itself.
   # RollingUpdate maxSurge 0 / maxUnavailable 1 (a rollout replaces one pod at
-  # a time). No startup or liveness probe on the NF container: the standby
-  # has nothing /health could check, so only a process exit restarts it.
+  # a time). Startup and liveness read the sidecar's /alive: /health passes
+  # (the active, as without warm standby) OR the standby file the NF touches
+  # while it waits is at most 10 s old (a hung wait loop is restarted).
   # Needs: UDSF, readyMarker.enabled, images with accelleran/cn5g-smf#181
   # (wait forever) and #180 (ready marker). NMS impact: accelleran/cn5g-amf#240.
   # Default off (product chart, WS-10).

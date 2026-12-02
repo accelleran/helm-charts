@@ -204,7 +204,7 @@ Real liveness probe for OAI control-plane NFs via the healthz sidecar.
 {{- define "firecell-5gc.nfLivenessProbe" -}}
 livenessProbe:
   httpGet:
-    path: /health
+    path: {{ .path | default "/health" }}
     port: {{ .healthPort | default 9090 }}
   {{- /* hasKey: 0 is a valid delay (a startup probe gates the liveness probe);
          `default` would turn it into 45. */}}
@@ -226,7 +226,7 @@ so it runs no check per probe.
 {{- define "firecell-5gc.nfStartupProbe" -}}
 startupProbe:
   httpGet:
-    path: /health
+    path: {{ .path | default "/health" }}
     port: {{ .healthPort | default 9090 }}
   periodSeconds: 1
   failureThreshold: {{ .failureThreshold | default 60 }}
@@ -319,6 +319,14 @@ the startup and liveness probes stay on /health, so a pod that is up but not
 serving (lease not held yet, demotion, shutdown) leaves the Service endpoints
 without being restarted.
 
+Optional dict key standbyFile (warm standby, WS-6 liveness): the file the NF
+touches on every poll while it waits for the UDSF writer lease (env
+NF_STANDBY_FILE in the NF container, same nf-ready emptyDir). The sidecar also
+publishes /alive: /health passes OR the standby file is at most 10 s old.
+Without standbyFile /alive mirrors /health. In warm-standby mode the startup
+and liveness probes read /alive: an active NF keeps the /health liveness, a
+standby stays alive while its wait loop polls, a hung wait loop goes stale.
+
 Usage:
   {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health") | nindent 8 }}
 */}}
@@ -337,6 +345,10 @@ Usage:
     - name: READY_FILE
       value: {{ . | quote }}
     {{- end }}
+    {{- with .standbyFile }}
+    - name: STANDBY_FILE
+      value: {{ . | quote }}
+    {{- end }}
   command:
     - /bin/sh
     - -c
@@ -350,6 +362,7 @@ Usage:
         while true; do
           if sh /scripts/check.sh >/dev/null 2>&1; then
             echo OK > /tmp/www/.health && mv /tmp/www/.health /tmp/www/health
+            echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
             # /ready: healthy AND (no marker configured OR the NF published it)
             if [ -z "${READY_FILE:-}" ] || [ -e "${READY_FILE}" ]; then
               echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
@@ -358,6 +371,16 @@ Usage:
             fi
           else
             rm -f /tmp/www/health /tmp/www/ready
+            # /alive: a waiting standby touches STANDBY_FILE every 500 ms
+            _age=999
+            if [ -n "${STANDBY_FILE:-}" ] && [ -e "${STANDBY_FILE}" ]; then
+              _age=$(( $(date +%s) - $(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0) ))
+            fi
+            if [ "${_age}" -ge 0 ] && [ "${_age}" -le 10 ]; then
+              echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
+            else
+              rm -f /tmp/www/alive
+            fi
           fi
           # 1 s (was 2 s): with the 1 s readiness probe the pod is Ready within
           # about 2 s of the NF being healthy (fast-recovery R2).
@@ -374,9 +397,9 @@ Usage:
   volumeMounts:
     - name: healthz-scripts
       mountPath: /scripts
-    {{- if .readyFile }}
+    {{- if or .readyFile .standbyFile }}
     - name: nf-ready
-      mountPath: {{ dir .readyFile }}
+      mountPath: {{ dir (.readyFile | default .standbyFile) }}
       readOnly: true
     {{- end }}
   resources:
