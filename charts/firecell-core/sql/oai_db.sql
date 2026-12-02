@@ -321,7 +321,8 @@ CREATE TABLE `AccessAndMobilitySubscriptionData` (
   `ptwParametersList` json DEFAULT NULL,
   `iabOperationAllowed` tinyint(1) DEFAULT NULL,
   `wirelineForbiddenAreas` json DEFAULT NULL,
-  `wirelineServiceAreaRestriction` json DEFAULT NULL
+  `wirelineServiceAreaRestriction` json DEFAULT NULL,
+  PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- Amf3GppAccessRegistration
@@ -348,7 +349,8 @@ CREATE TABLE `Amf3GppAccessRegistration` (
   `registrationTime` varchar(50) DEFAULT NULL,
   `vgmlcAddress` json DEFAULT NULL,
   `contextInfo` json DEFAULT NULL,
-  `noEeSubscriptionInd` tinyint(1) DEFAULT NULL
+  `noEeSubscriptionInd` tinyint(1) DEFAULT NULL,
+  PRIMARY KEY (`ueid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- AuthenticationStatus
@@ -359,7 +361,8 @@ CREATE TABLE `AuthenticationStatus` (
   `timeStamp` varchar(50) NOT NULL,
   `authType` varchar(25) NOT NULL,
   `servingNetworkName` varchar(50) NOT NULL,
-  `authRemovalInd` tinyint(1) DEFAULT NULL
+  `authRemovalInd` tinyint(1) DEFAULT NULL,
+  PRIMARY KEY (`ueid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- AuthenticationSubscription
@@ -376,7 +379,8 @@ CREATE TABLE `AuthenticationSubscription` (
   `vectorGenerationInHss` tinyint(1) DEFAULT NULL,
   `n5gcAuthMethod` varchar(15) DEFAULT NULL,
   `rgAuthenticationInd` tinyint(1) DEFAULT NULL,
-  `supi` varchar(20) DEFAULT NULL
+  `supi` varchar(20) DEFAULT NULL,
+  PRIMARY KEY (`ueid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- SdmSubscriptions
@@ -396,7 +400,8 @@ CREATE TABLE `SdmSubscriptions` (
   `immediateReport` tinyint(1) DEFAULT NULL,
   `report` json DEFAULT NULL,
   `supportedFeatures` varchar(50) DEFAULT NULL,
-  `contextInfo` json DEFAULT NULL
+  `contextInfo` json DEFAULT NULL,
+  PRIMARY KEY (`subsId`,`ueid`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- SessionManagementSubscriptionData
@@ -413,7 +418,8 @@ CREATE TABLE `SessionManagementSubscriptionData` (
   `sharedTraceDataId` varchar(50) DEFAULT NULL,
   `expectedUeBehavioursList` json DEFAULT NULL,
   `suggestedPacketNumDlList` json DEFAULT NULL,
-  `3gppChargingCharacteristics` varchar(50) DEFAULT NULL
+  `3gppChargingCharacteristics` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- SmfRegistrations
@@ -434,7 +440,8 @@ CREATE TABLE `SmfRegistrations` (
   `deregCallbackUri` varchar(255) DEFAULT NULL,
   `registrationReason` json DEFAULT NULL,
   `registrationTime` varchar(50) DEFAULT NULL,
-  `contextInfo` json DEFAULT NULL
+  `contextInfo` json DEFAULT NULL,
+  PRIMARY KEY (`ueid`,`subpduSessionId`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- SmfSelectionSubscriptionData
@@ -443,18 +450,11 @@ CREATE TABLE `SmfSelectionSubscriptionData` (
   `servingPlmnid` varchar(15) NOT NULL,
   `supportedFeatures` varchar(50) DEFAULT NULL,
   `subscribedSnssaiInfos` json DEFAULT NULL,
-  `sharedSnssaiInfosId` varchar(50) DEFAULT NULL
+  `sharedSnssaiInfosId` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- Indexes
-ALTER TABLE `AccessAndMobilitySubscriptionData` ADD PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE;
-ALTER TABLE `Amf3GppAccessRegistration` ADD PRIMARY KEY (`ueid`);
-ALTER TABLE `AuthenticationStatus` ADD PRIMARY KEY (`ueid`);
-ALTER TABLE `AuthenticationSubscription` ADD PRIMARY KEY (`ueid`);
-ALTER TABLE `SdmSubscriptions` ADD PRIMARY KEY (`subsId`,`ueid`) USING BTREE;
-ALTER TABLE `SessionManagementSubscriptionData` ADD PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE;
-ALTER TABLE `SmfRegistrations` ADD PRIMARY KEY (`ueid`,`subpduSessionId`) USING BTREE;
-ALTER TABLE `SmfSelectionSubscriptionData` ADD PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE;
 ALTER TABLE `SdmSubscriptions` MODIFY `subsId` int(10) UNSIGNED NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=3;
 COMMIT;
 
