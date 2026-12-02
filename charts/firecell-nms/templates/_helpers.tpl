@@ -282,6 +282,9 @@ metadata:
     app: {{ .app }}
 spec:
   minAvailable: 1
+  {{- /* unready pods may always be evicted: a drain never hangs while the workload is
+         unready anyway (for example while the NMS database is down) */}}
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       app: {{ .app }}
