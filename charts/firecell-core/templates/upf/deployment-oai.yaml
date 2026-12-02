@@ -7,6 +7,12 @@
 {{- end }}
 {{- end }}
 {{- include "firecell-5gc.upfHaCheck" . }}
+{{- /* UPF HA rollout guard and pod template fingerprints (firecell-5gc.upfHaRolloutGuard).
+       It renders this file once more with upfHaFingerprintPass set, which skips it there. */}}
+{{- $haFp := dict }}
+{{- if and (include "firecell-5gc.upfHaAny" .) (not (get . "upfHaFingerprintPass")) }}
+{{- $haFp = include "firecell-5gc.upfHaRolloutGuard" . | fromJson }}
+{{- end }}
 {{- $instances := .Values.upf.instances }}
 {{- if not $instances }}
 {{- $instances = list (dict
@@ -66,20 +72,27 @@
 {{- $depName := $appName }}
 {{- $haNode := "" }}
 {{- $haPeer := "" }}
+{{- /* UPF HA: $pin holds this pod at its live values (ha.pin; ha.takeoverPin for the
+       takeover pod), {} when not pinned; $podCm is the pod's hostnet ConfigMap. */}}
+{{- $pin := dict }}
+{{- $podCm := $cmName }}
 {{- if $haOn }}
 {{- $haNode = $h.node }}
 {{- $haPeer = $h.peerNode }}
+{{- $pin = get ($h.pins | default dict) $role | default dict }}
 {{- end }}
 {{- if eq $role "takeover" }}
 {{- $depName = printf "%s-takeover" $appName }}
 {{- $haNode = $h.peerNode }}
 {{- $haPeer = $h.node }}
+{{- $podCm = printf "firecell-oai-upf%s-takeover-hostnet" $suffix }}
 {{- end }}
 ---
 {{- if and $haOn (has $h.mode (list "pair" "takeover")) }}
-# UPF HA group {{ $h.group }} ({{ $h.mode }}): this Deployment and the other one of the
-# group roll at the same time on an upgrade that changes the pod template; the chart
-# has no order between them (chart NOTES, firecell-5gc.upfHaRolloutNote; LLD §15.7).
+# UPF HA group {{ $h.group }} ({{ $h.mode }}): a change of the pod template of every pod
+# of the group in one release would restart them at the same time (no order between
+# Deployments); the render refuses it unless one pod is pinned (ha.pin/takeoverPin) or
+# upf.ha.allowPairRestart is true (chart NOTES, firecell-5gc.upfHaRolloutNote; LLD §15.7).
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
@@ -90,6 +103,16 @@ metadata:
     {{- include "firecell-5gc.labels" $ | nindent 4 }}
     app: {{ $depName }}
     tier: core-network
+  {{- with get $haFp $depName }}
+  annotations:
+    # sha256 of spec.template as rendered: the UPF HA rollout guard compares it with
+    # the live Deployment's (firecell-5gc.upfHaRolloutGuard).
+    firecell.io/upf-ha-pod-template: {{ .fp | quote }}
+    {{- with .pinned }}
+    # Held at its live values by {{ . }} (two-release upgrade).
+    firecell.io/upf-ha-pinned: {{ . | quote }}
+    {{- end }}
+  {{- end }}
 spec:
   replicas: 1
   selector:
@@ -127,8 +150,18 @@ spec:
         {{- end }}
         role: active
       annotations:
+        {{- if $pin }}
+        checksum/config: {{ $pin.checksums.config }}
+        checksum/healthz: {{ $pin.checksums.healthz }}
+        {{- else }}
         {{- include "firecell-5gc.configChecksum" $ | nindent 8 }}
-        {{- if $.Values.upf.hostNetwork }}
+        {{- end }}
+        {{- if $haOn }}
+        {{- /* UPF HA: the hash of this pod's own ConfigMap data only, so a change of
+               another UPF's config (or of the chart labels) does not restart this pod,
+               and a pinned config (ha.pin.config) gives back the live value. */}}
+        checksum/oai-upf-hostnet: {{ include "firecell-5gc.upfHostnetData" (dict "ctx" $ "inst" $inst "idx" $idx "role" $role) | trim | sha256sum }}
+        {{- else if $.Values.upf.hostNetwork }}
         checksum/oai-upf-hostnet: {{ include (print $.Template.BasePath "/upf/configmap-oai-hostnet.yaml") $ | sha256sum }}
         {{- end }}
         {{- if $upfMultus }}
@@ -630,11 +663,11 @@ spec:
               {{- end }}
         {{- end }}
         {{- if $haOn }}
-        {{- include "firecell-5gc.upfHaAgentSidecar" (dict "ctx" $ "h" $h "appName" $appName "role" (ternary "member" $role (eq $h.mode "pair")) "keyRole" $role "peerNode" $haPeer) | nindent 8 }}
+        {{- include "firecell-5gc.upfHaAgentSidecar" (dict "ctx" $ "h" $h "appName" $appName "role" (ternary "member" $role (eq $h.mode "pair")) "keyRole" $role "peerNode" $haPeer "image" ($pin.agentImage | default "")) | nindent 8 }}
         {{- end }}
       containers:
         - name: upf
-          image: {{ $.Values.upf.oaiImageOverride | default (include "firecell-5gc.nfImage" (dict "registry" $.Values.global.imageRegistry "image" $.Values.upf.oaiImage "imageTag" $.Values.upf.oaiImageTag "pkgVersion" $.Values.global.pkgVersion)) }}
+          image: {{ $pin.upfImage | default $.Values.upf.oaiImageOverride | default (include "firecell-5gc.nfImage" (dict "registry" $.Values.global.imageRegistry "image" $.Values.upf.oaiImage "imageTag" $.Values.upf.oaiImageTag "pkgVersion" $.Values.global.pkgVersion)) }}
           imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
           command:
             {{- if $haClaim }}
@@ -643,10 +676,26 @@ spec:
             # agent writes /run/upf-ha/claimed). Until then the pod waits, fenced, with no
             # address and no XDP. The startup and liveness probes see this shell (its command
             # line names oai_upf); readiness is the agent while unclaimed.
+            # claimed counts only with a CLOCK_BOOTTIME value at or after agent.start (the
+            # current agent's start; agent contract in firecell-5gc.upfHaAgentSidecar), so a
+            # claimed file left by an agent container that was restarted does not let a
+            # restarted UPF skip the wait. FIXME(limitation): until the new agent has removed
+            # claimed and rewritten agent.start (its first step), the old pair of files still
+            # passes; readiness below still tests only that claimed exists.
             - /bin/sh
             - -c
             - |
-              while [ ! -e /run/upf-ha/claimed ]; do sleep 0.2; done
+              while :; do
+                c=; s=
+                read -r c _ 2>/dev/null < /run/upf-ha/claimed
+                read -r s _ 2>/dev/null < /run/upf-ha/agent.start
+                c=${c%.*}; s=${s%.*}
+                case "${c}:${s}" in
+                  :*|*:|*[!0-9:]*) ;;
+                  *) [ "${c}" -ge "${s}" ] && break ;;
+                esac
+                sleep 0.2
+              done
               exec /openair-upf/bin/oai_upf -c /openair-upf/etc/config.yaml -o
             {{- else }}
             - /openair-upf/bin/oai_upf
@@ -664,7 +713,7 @@ spec:
             - name: UPF_N6_IF
               value: {{ $n6if | quote }}
             - name: UPF_BPF_PIN_PREFIX
-              value: {{ printf "/sys/fs/bpf/%s" $appName | quote }}
+              value: {{ ternary $h.pinRoot (printf "/sys/fs/bpf/%s" $appName) $haOn | quote }}
             - name: UPF_XDP_ATTACH_MODE
               value: {{ coalesce $inst.xdpAttachMode $.Values.upf.xdpAttachMode "auto" | quote }}
             - name: FCAPS_CM_DATASTORE
@@ -833,7 +882,7 @@ spec:
         {{- if $.Values.upf.hostNetwork }}
         - name: oai-upf-hostnet-config
           configMap:
-            name: {{ $cmName }}
+            name: {{ $podCm }}
         {{- else }}
         - name: common-config
           configMap:
