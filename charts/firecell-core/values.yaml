@@ -1201,8 +1201,10 @@ upf:
   # galaxy host_macvlans in lease mode (service_addresses: lease, own_address set) on
   # every node an instance can run on. Pair mode also needs net.ipv4.ip_nonlocal_bind=1
   # on the members' nodes (galaxy upf_ip_nonlocal_bind: true in their host_vars,
-  # accelleran/galaxy#57, GX-1; UP-11): without it the UPF exits at start. A hostNetwork
-  # pod cannot set net.* sysctls, and the render cannot check it.
+  # accelleran/galaxy#57, GX-1; UP-11): without it the UPF exits at start. Needed only
+  # until the UPF image has UP-11 with IP_FREEBIND on the pair standby's N3/N9/paging
+  # sockets (lane4, in progress); N4 uses a plain bind() on its own address. A
+  # hostNetwork pod cannot set net.* sysctls, and the render cannot check it.
   ha:
     # The HA agent (LLD §4.1; cn5g-upf UP-7): a native sidecar of each UPF pod
     # (initContainers[] with restartPolicy Always), so it starts before the UPF and
