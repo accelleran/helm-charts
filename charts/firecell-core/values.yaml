@@ -1278,20 +1278,34 @@ upf:
   #     # Optional UPF HA (upf.ha above; LLD-UPF-SEAMLESS-FAILOVER). Absent or mode "" = off.
   #     ha:
   #       mode: pair              # pair: this item is one member of a hot-standby pair;
-  #                               # the other member is a second item with the same pairId
+  #                               # the other member is a second item with the same pairId.
+  #                               # takeover (UF-25, LLD §15.7): restart elsewhere; renders a
+  #                               # second Deployment oai-upf<suffix>-takeover of the same UPF
+  #                               # (same config) pinned to nodes[1]. Both agents wait fenced
+  #                               # (no address, no XDP, UPF process not started) and claim
+  #                               # only after proof of death: the witness confirms the other
+  #                               # instance's lease expired (UP-3 + UP-5b), or, as a lab
+  #                               # interim, the node watcher (LLD-NODE-WATCHER-SELF-FENCE).
+  #                               # single (§4.13): one Deployment on nodes[0]; the agent holds
+  #                               # the UPF's service addresses under a single-member lease.
   #       pairId: upf-central     # pair name (SMF upf_ha.pairs[].name); a DNS label,
-  #                               # not an SMF UPF host
+  #                               # not an SMF UPF host. single/takeover: the witness lease
+  #                               # name, default oai-upf<suffix>
   #       member: 0               # 0 or 1; selects the TEID range (LLD §4.7):
   #                               # 0 = [1, 2^31-1], 1 = [2^31, 2^32-1]
   #       nodes: [node-a, node-b] # node of member 0, node of member 1 (same list in both
   #                               # items); this item is pinned to nodes[member], with a
-  #                               # hard anti-affinity against the other member
-  #       peerNode: node-b        # optional check: must be nodes[1 - member]
+  #                               # hard anti-affinity against the other member.
+  #                               # takeover: [instance node, takeover node]; single: [node]
+  #       peerNode: node-b        # optional check: must be nodes[1 - member] (takeover:
+  #                               # nodes[1])
   #       vips:                   # service addresses with prefix length; the HA agent adds
   #         n3: 192.0.2.10/24     # them on n3Interface/n6Interface/n9Interface under its
   #         n6: 198.51.100.10/24  # lease (never the boot unit, the CNI or the chart);
   #         n9: ""                # n9 "" = the N3 VIP. n4 must be empty in a pair (N4 never
-  #                               # moves). n3IP must be the n3 address; n6Cidr empty or n6
+  #                               # moves); takeover needs n4 = the PFCP address (pfcpHost),
+  #                               # which moves with the UPF, and no hostPfcpMacvlan.
+  #                               # n3IP must be the n3 address; n6Cidr empty or n6
   #       witness: ["192.0.2.30:7790"]   # host:port; one witness for now (LLD §7.2/§7.3)
   #       authSecret: ""          # Secret with the pair's HMAC key; "" = <pairId>-ha-key
   #       ensEdge: false          # SMF upf_ha.pairs[].ens_edge

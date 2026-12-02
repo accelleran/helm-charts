@@ -50,21 +50,45 @@
 {{- if and $haOn (not $n6cidr) }}
 {{- $n6cidr = $h.vips.n6.cidr }}
 {{- end }}
+{{- /* UPF HA takeover (UF-25, LLD §15.7): a second Deployment of the same UPF, same config,
+       pinned to the other node; its agent waits fenced and claims only after proof of death.
+       single and takeover: the UPF process starts only after the agent's claim ($haClaim).
+       FIXME(limitation): the UPF Service (service.yaml) still selects app=oai-upf<suffix>,
+       the first instance only; after a takeover the MnS Service and DNS name do not follow
+       it (the waiting pod is Ready, so selecting both would send it traffic). */}}
+{{- $haClaim := and $haOn (has ($h.mode | default "") (list "single" "takeover")) }}
+{{- $roles := list "primary" }}
+{{- if and $haOn (eq $h.mode "takeover") }}
+{{- $roles = list "primary" "takeover" }}
+{{- end }}
+{{- range $role := $roles }}
+{{- $depName := $appName }}
+{{- $haNode := "" }}
+{{- $haPeer := "" }}
+{{- if $haOn }}
+{{- $haNode = $h.node }}
+{{- $haPeer = $h.peerNode }}
+{{- end }}
+{{- if eq $role "takeover" }}
+{{- $depName = printf "%s-takeover" $appName }}
+{{- $haNode = $h.peerNode }}
+{{- $haPeer = $h.node }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ $appName }}
+  name: {{ $depName }}
   namespace: {{ $.Values.global.namespace }}
   labels:
     {{- include "firecell-5gc.labels" $ | nindent 4 }}
-    app: {{ $appName }}
+    app: {{ $depName }}
     tier: core-network
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: {{ $appName }}
+      app: {{ $depName }}
   {{- if or $.Values.upf.hostNetwork $upfMultus }}
   # Per-Deployment Recreate: required for hostNetwork (host ports/netdevs) and
   # Multus (host-device PFs and static IPAM must be released before replacement starts).
@@ -83,7 +107,7 @@ spec:
   template:
     metadata:
       labels:
-        app: {{ $appName }}
+        app: {{ $depName }}
         tier: core-network
         firecell.io/role: core-nf
         firecell.io/upf-instance: {{ $appName }}
@@ -93,6 +117,7 @@ spec:
         firecell.io/upf-ha-group: {{ $h.group | quote }}
         firecell.io/upf-ha-mode: {{ $h.mode | quote }}
         firecell.io/upf-ha-member: {{ int $h.member | toString | quote }}
+        firecell.io/upf-ha-role: {{ ternary "member" $role (eq $h.mode "pair") | quote }}
         {{- end }}
         role: active
       annotations:
@@ -108,7 +133,7 @@ spec:
       priorityClassName: firecell-prio-high
       terminationGracePeriodSeconds: 30
       {{- if $haOn }}
-      {{- include "firecell-5gc.upfHaPlacement" (dict "ctx" $ "h" $h "node" $h.node) | nindent 6 }}
+      {{- include "firecell-5gc.upfHaPlacement" (dict "ctx" $ "h" $h "node" $haNode) | nindent 6 }}
       {{- else }}
       {{- with $.Values.upf.nodeSelector }}
       nodeSelector:
@@ -599,17 +624,30 @@ spec:
               {{- end }}
         {{- end }}
         {{- if $haOn }}
-        {{- include "firecell-5gc.upfHaAgentSidecar" (dict "ctx" $ "h" $h "appName" $appName "role" (ternary "member" "primary" (eq $h.mode "pair"))) | nindent 8 }}
+        {{- include "firecell-5gc.upfHaAgentSidecar" (dict "ctx" $ "h" $h "appName" $appName "role" (ternary "member" $role (eq $h.mode "pair")) "peerNode" $haPeer) | nindent 8 }}
         {{- end }}
       containers:
         - name: upf
           image: {{ $.Values.upf.oaiImageOverride | default (include "firecell-5gc.nfImage" (dict "registry" $.Values.global.imageRegistry "image" $.Values.upf.oaiImage "imageTag" $.Values.upf.oaiImageTag "pkgVersion" $.Values.global.pkgVersion)) }}
           imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
           command:
+            {{- if $haClaim }}
+            # UPF HA, single/takeover: the process starts only after the agent has claimed the
+            # service addresses under its lease (LLD §15.7 step 3: DAD, add, then start; the
+            # agent writes /run/upf-ha/claimed). Until then the pod waits, fenced, with no
+            # address and no XDP. The startup and liveness probes see this shell (its command
+            # line names oai_upf); readiness is the agent while unclaimed.
+            - /bin/sh
+            - -c
+            - |
+              while [ ! -e /run/upf-ha/claimed ]; do sleep 0.2; done
+              exec /openair-upf/bin/oai_upf -c /openair-upf/etc/config.yaml -o
+            {{- else }}
             - /openair-upf/bin/oai_upf
             - -c
             - /openair-upf/etc/config.yaml
             - -o
+            {{- end }}
           env:
             - name: TZ
               value: {{ $.Values.global.timezone }}
@@ -742,7 +780,13 @@ spec:
               command:
                 - /bin/sh
                 - -c
+                {{- if $haClaim }}
+                # Unclaimed: ready while the agent is up and waiting (the Deployment stays
+                # Available for helm --wait and Flux). Claimed: as without HA.
+                - if [ -e /run/upf-ha/claimed ]; then pgrep -f '^/openair-upf/bin/oai_upf' >/dev/null && grep -qE ':2265 ' /proc/net/udp /proc/net/udp6 2>/dev/null; else test -e /run/upf-ha/agent.ready; fi
+                {{- else }}
                 - pgrep -f '[o]ai_upf' >/dev/null && grep -qE ':2265 ' /proc/net/udp /proc/net/udp6 2>/dev/null
+                {{- end }}
             initialDelaySeconds: 10
             periodSeconds: 5
             failureThreshold: 6
@@ -817,5 +861,6 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
