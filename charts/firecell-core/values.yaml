@@ -1128,6 +1128,20 @@ upf:
       stateHostPath: /var/lib/firecell/upf-ha
       # Startup probe of the agent (ready file /run/upf-ha/agent.ready): seconds.
       startupWaitSeconds: 120
+      # Liveness of the agent (review of accelleran/helm-charts#1974, Low):
+      # the agent writes its CLOCK_BOOTTIME seconds (the /proc/uptime
+      # format) into /run/upf-ha/agent.alive (UPF_HA_ALIVE_FILE) at least
+      # once a second. The probe fails when that value is older than
+      # maxAgeSeconds against /proc/uptime, so a hung agent is restarted.
+      # CLOCK_BOOTTIME, not mtime: a wall-clock step does not trip it.
+      # The restart does not fence anything; the lease expiry does (§4.14).
+      # FIXME(limitation): the file is the chart's proposal; UP-7 (agent)
+      # defines it. enabled: false until the agent image writes it.
+      liveness:
+        enabled: true
+        maxAgeSeconds: 10
+        periodSeconds: 2
+        failureThreshold: 3
       # ha_agent in the UPF config (LLD §7.3; key names as the LLD gives them).
       config:
         probePeriodMs: 50
