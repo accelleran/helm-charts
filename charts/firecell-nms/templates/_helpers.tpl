@@ -235,7 +235,7 @@ the previous revision out, so a rolling update can surge on a two-server site).
 dict keys: root, app, keep (render the old preferred block when not required).
 */}}
 {{- define "firecell-nms.spreadAffinity" -}}
-{{- $s := .root.Values.spread | default "preferred" -}}
+{{- $s := toString (.root.Values.spread | default "preferred") -}}
 {{- if not (has $s (list "preferred" "required")) -}}
 {{- fail (printf "spread must be preferred or required (got %q)" $s) -}}
 {{- end -}}
@@ -270,7 +270,7 @@ PodDisruptionBudget minAvailable 1 for a workload with 2 or more replicas, only 
 spread "required" (default renders as before). dict keys: root, app, replicas.
 */}}
 {{- define "firecell-nms.spreadPdb" -}}
-{{- if and (eq (.root.Values.spread | default "preferred") "required") (ge (int .replicas) 2) }}
+{{- if and (eq (toString (.root.Values.spread | default "preferred")) "required") (ge (int .replicas) 2) }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
