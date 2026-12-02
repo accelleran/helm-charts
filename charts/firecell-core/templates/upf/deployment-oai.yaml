@@ -51,7 +51,8 @@
 {{- $n6cidr = $h.vips.n6.cidr }}
 {{- end }}
 {{- /* UPF HA takeover (UF-25, LLD §15.7): a second Deployment of the same UPF, same config,
-       pinned to the other node; its agent waits fenced and claims only after proof of death.
+       pinned to the other node; its agent waits fenced and claims only while it holds the
+       witness grant at epoch n+1 for the UPF identity (§15.7 rev 3a item 2).
        single and takeover: the UPF process starts only after the agent's claim ($haClaim).
        FIXME(limitation): the UPF Service (service.yaml) still selects app=oai-upf<suffix>,
        the first instance only; after a takeover the MnS Service and DNS name do not follow
