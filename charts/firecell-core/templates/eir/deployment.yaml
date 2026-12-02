@@ -36,9 +36,9 @@ spec:
             - /bin/sh
             - -c
             - |
-              until nc -z "{{ .Values.coreConfig.database.host }}" {{ .Values.coreConfig.database.port | default 3306 }}; do
-                echo "MySQL not ready, retrying in 5s..."
-                sleep 5
+              until nc -z -w 1 "{{ .Values.coreConfig.database.host }}" {{ .Values.coreConfig.database.port | default 3306 }}; do
+                echo "MySQL not ready, retrying in 1s..."
+                sleep 1
               done
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.eir "indent" 6) }}
       containers:

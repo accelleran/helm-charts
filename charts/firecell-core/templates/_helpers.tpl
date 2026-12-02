@@ -252,19 +252,19 @@ Init container that waits for NRF to be ready.
         DNS=$(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf 2>/dev/null || true)
         if [ -n "${DNS}" ]; then
           IP=$(nslookup "oai-nrf.${NS}.svc.cluster.local" "${DNS}" 2>/dev/null | awk '/^Address: / { print $2; exit }')
-          if [ -n "${IP}" ] && nc -z "${IP}" "${NRF_PORT}" 2>/dev/null; then
+          if [ -n "${IP}" ] && nc -z -w 1 "${IP}" "${NRF_PORT}" 2>/dev/null; then
             echo "NRF reachable at ${IP}:${NRF_PORT} (cluster DNS)"
             exit 0
           fi
         fi
         for h in "oai-nrf.${NS}.svc.cluster.local" oai-nrf; do
-          if nc -z "${h}" "${NRF_PORT}" 2>/dev/null; then
+          if nc -z -w 1 "${h}" "${NRF_PORT}" 2>/dev/null; then
             echo "NRF reachable at ${h}:${NRF_PORT}"
             exit 0
           fi
         done
-        echo "NRF not reachable yet, retrying in 3s..."
-        sleep 3
+        echo "NRF not reachable yet, retrying in 1s..."
+        sleep 1
       done
 {{- end }}
 {{- end }}
@@ -288,19 +288,19 @@ Init container that waits for UDSF SBI when stateless mode is enabled.
         DNS=$(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf 2>/dev/null || true)
         if [ -n "${DNS}" ]; then
           IP=$(nslookup "${SVC}.${NS}.svc.cluster.local" "${DNS}" 2>/dev/null | awk '/^Address: / { print $2; exit }')
-          if [ -n "${IP}" ] && nc -z "${IP}" "${UDSF_PORT}" 2>/dev/null; then
+          if [ -n "${IP}" ] && nc -z -w 1 "${IP}" "${UDSF_PORT}" 2>/dev/null; then
             echo "UDSF reachable at ${IP}:${UDSF_PORT} (cluster DNS)"
             exit 0
           fi
         fi
         for h in "${SVC}.${NS}.svc.cluster.local" "${SVC}.${NS}" "${SVC}"; do
-          if nc -z "${h}" "${UDSF_PORT}" 2>/dev/null; then
+          if nc -z -w 1 "${h}" "${UDSF_PORT}" 2>/dev/null; then
             echo "UDSF reachable at ${h}:${UDSF_PORT}"
             exit 0
           fi
         done
-        echo "UDSF not reachable, retrying in 3s..."
-        sleep 3
+        echo "UDSF not reachable, retrying in 1s..."
+        sleep 1
       done
 {{- end }}
 
@@ -450,9 +450,9 @@ HostNetwork IMS (Kamailio/Cx): set ims.mysqlHost to a node/external IP — Clust
     - -c
     - |
       echo "Waiting for MySQL ({{ $dbHost }}:{{ $dbPort }}) to be ready..."
-      until nc -z "{{ $dbHost }}" {{ $dbPort }}; do
-        echo "MySQL not ready, retrying in 5s..."
-        sleep 5
+      until nc -z -w 1 "{{ $dbHost }}" {{ $dbPort }}; do
+        echo "MySQL not ready, retrying in 1s..."
+        sleep 1
       done
       echo "MySQL is ready!"
 {{- end }}

@@ -32,9 +32,9 @@ spec:
             - -c
             - |
               echo "Waiting for udsf-redis..."
-              until nc -z udsf-redis {{ .Values.udsf.redis.port }}; do
-                echo "Redis not reachable, retrying in 3s..."
-                sleep 3
+              until nc -z -w 1 udsf-redis {{ .Values.udsf.redis.port }}; do
+                echo "Redis not reachable, retrying in 1s..."
+                sleep 1
               done
               echo "Redis is reachable!"
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.udsf "indent" 6) }}
