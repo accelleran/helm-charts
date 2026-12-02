@@ -10,7 +10,10 @@
 {{- fail "smf.warmStandby.enabled needs the UDSF (udsf.enabled or coreConfig.smf.enableUdsf yes): the writer lease decides which replica serves" }}
 {{- end }}
 {{- if and $smfWarm (not ((.Values.smf.readyMarker | default dict).enabled)) }}
-{{- fail "smf.warmStandby.enabled needs smf.readyMarker.enabled: otherwise the standby is Ready and gets SBI traffic" }}
+{{- fail "smf.warmStandby.enabled needs smf.readyMarker.enabled: a pod labelled firecell.io/lease=holder is Ready only while the SMF's ready marker exists, so a stale holder label never sends SBI/N4 traffic to a pod that does not serve" }}
+{{- end }}
+{{- if and $smfWarm $smfHostNet }}
+{{- fail "smf.warmStandby.enabled with smf.hostNetwork: the oai-smf Service then has fixed Endpoints (no selector), so it cannot follow the lease holder (W3H); use the pod network" }}
 {{- end }}
 {{- if and $smfWarm (or (and $smfHostNet $smfPfcpIP) $smfMultus) }}
 {{- fail "smf.warmStandby.enabled with a fixed N4 address (smf.hostPfcpIP with hostNetwork, or smf.multus with smf.n4IP) would put the same IP on two nodes; use the pod network for N4" }}
@@ -32,7 +35,9 @@ spec:
       app: oai-smf
   strategy:
     {{- if $smfWarm }}
-    # Warm standby (WS-6): replace one pod at a time, never a third pod.
+    # Warm standby (WS-6, W3H): replace one pod at a time, never a third pod. Both
+    # pods are Ready while alive, so the rollout progresses; the Services follow
+    # the lease holder.
     type: RollingUpdate
     rollingUpdate:
       maxSurge: 0
@@ -58,6 +63,11 @@ spec:
         {{- end }}
     spec:
       priorityClassName: {{ .Values.smf.priorityClassName }}
+      {{- if $smfWarm }}
+      # W3H: the SMF patches the holder label on its pods (lease-rbac.yaml).
+      serviceAccountName: oai-smf-lease
+      automountServiceAccountToken: true
+      {{- end }}
       {{- if $smfHostNet }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
@@ -180,6 +190,9 @@ spec:
             # (accelleran/cn5g-smf#181); the sidecar's /alive reads it.
             - name: NF_STANDBY_FILE
               value: /run/nf-ready/standby
+            # W3H: the lease holder labels its own pod firecell.io/lease=holder
+            # (NF images with the holder-label handling); the Services select it.
+            {{- include "firecell-5gc.leaseLabelEnv" (dict "app" "oai-smf") | nindent 12 }}
             {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
@@ -233,7 +246,7 @@ spec:
             failureThreshold: 3
             timeoutSeconds: 1
           {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm)) | nindent 8 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $smfWarm)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}
 {{ . | indent 8 }}
@@ -260,6 +273,9 @@ spec:
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
         {{- if $readyMarker }}
         {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
+        {{- end }}
+        {{- if $smfWarm }}
+        {{- include "firecell-5gc.podLabelsVolume" . | nindent 8 }}
         {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:

@@ -1,5 +1,9 @@
 {{- if .Values.amf.enabled }}
 {{- $amfSvcType := coalesce .Values.amf.serviceType .Values.network.amfServiceType "LoadBalancer" }}
+{{- /* W3H: with warm standby both AMF pods are Ready; only the pod the AMF
+       labels firecell.io/lease=holder serves (SBI, N2, MnS), so both Services
+       select it. */}}
+{{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -51,6 +55,9 @@ spec:
     {{- end }}
   selector:
     app: oai-amf
+    {{- if $amfWarm }}
+    firecell.io/lease: holder
+    {{- end }}
 {{- if dig "headlessN2" "enabled" false .Values.amf }}
 ---
 apiVersion: v1
@@ -68,6 +75,9 @@ spec:
   publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}true{{ end }}
   selector:
     app: oai-amf
+    {{- if $amfWarm }}
+    firecell.io/lease: holder
+    {{- end }}
   ports:
     - name: ngap
       port: 38412

@@ -741,17 +741,33 @@ amf:
   # writes the marker and the pod never turns Ready. Default off.
   readyMarker:
     enabled: false
-  # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md):
+  # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md),
+  # rollout design W3H (CONTRACT-N2-ADDRESS-LEASE-GATED.md 5.2):
   # two replicas on different nodes (required pod anti-affinity); the one that
-  # holds the UDSF writer lease serves, the other waits for it, not Ready
-  # (WS-1/WS-2: no listener, no NRF registration, no ready marker) and takes
-  # over when the active pod is lost, deleted or demotes itself.
+  # holds the UDSF writer lease serves, the other waits for it (WS-1/WS-2: no
+  # listener, no NRF registration, no ready marker) and takes over when the
+  # active pod is lost, deleted or demotes itself.
+  # Both pods are Ready while alive. The lease holder labels its own pod
+  # firecell.io/lease=holder (and sets controller.kubernetes.io/pod-deletion-cost
+  # "1000", so a rollout replaces the standby first); every AMF Service selects
+  # app=oai-amf AND firecell.io/lease=holder, so only the holder gets N2/SBI/MnS
+  # traffic. A pod with the holder label is Ready only with the ready marker
+  # (healthz /ready reads the pod labels from a downward-API file), so a stale
+  # label never routes traffic to a pod that does not serve.
   # RollingUpdate maxSurge 0 / maxUnavailable 1 (a rollout replaces one pod at
   # a time). Startup and liveness read the sidecar's /alive: /health passes
   # (the active, as without warm standby) OR the standby file the NF touches
   # while it waits or starts is at most 30 s old (a hung wait loop is restarted).
+  # The chart adds ServiceAccount oai-amf-lease (pods get/list/patch in the core
+  # namespace) and a ValidatingAdmissionPolicy that lets it change only that
+  # label and annotation on oai-amf pods (Kubernetes 1.30 or later), and the
+  # NF env POD_NAME, POD_NAMESPACE, NF_LEASE_LABEL, NF_LEASE_SELECTOR.
   # Needs: UDSF, readyMarker.enabled, images with accelleran/cn5g-amf#241
-  # (wait forever) and #239 (ready marker). NMS impact: accelleran/cn5g-amf#240.
+  # (wait forever), #239 (ready marker) and the holder-label handling
+  # (FIXME: link the cn5g-amf PR; an image without it never labels the holder,
+  # so the AMF Services have no endpoint).
+  # NMS impact: accelleran/cn5g-amf#240, plus the Service selectors and the
+  # pod label firecell.io/lease (the standby pod is Ready but serves no MnS).
   # Default off (product chart, WS-10).
   warmStandby:
     enabled: false
@@ -838,17 +854,34 @@ smf:
   # writes the marker and the pod never turns Ready. Default off.
   readyMarker:
     enabled: false
-  # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md):
+  # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md),
+  # rollout design W3H (CONTRACT-N2-ADDRESS-LEASE-GATED.md 5.2):
   # two replicas on different nodes (required pod anti-affinity); the one that
-  # holds the UDSF writer lease serves, the other waits for it, not Ready
-  # (WS-1/WS-2: no listener, no NRF registration, no ready marker) and takes
-  # over when the active pod is lost, deleted or demotes itself.
+  # holds the UDSF writer lease serves, the other waits for it (WS-1/WS-2: no
+  # listener, no NRF registration, no ready marker) and takes over when the
+  # active pod is lost, deleted or demotes itself.
+  # Both pods are Ready while alive. The lease holder labels its own pod
+  # firecell.io/lease=holder (and sets controller.kubernetes.io/pod-deletion-cost
+  # "1000", so a rollout replaces the standby first); every SMF Service selects
+  # app=oai-smf AND firecell.io/lease=holder, so only the holder gets SBI/N4/MnS
+  # traffic. A pod with the holder label is Ready only with the ready marker
+  # (healthz /ready reads the pod labels from a downward-API file), so a stale
+  # label never routes traffic to a pod that does not serve.
   # RollingUpdate maxSurge 0 / maxUnavailable 1 (a rollout replaces one pod at
   # a time). Startup and liveness read the sidecar's /alive: /health passes
   # (the active, as without warm standby) OR the standby file the NF touches
   # while it waits or starts is at most 30 s old (a hung wait loop is restarted).
+  # The chart adds ServiceAccount oai-smf-lease (pods get/list/patch in the core
+  # namespace) and a ValidatingAdmissionPolicy that lets it change only that
+  # label and annotation on oai-smf pods (Kubernetes 1.30 or later), and the
+  # NF env POD_NAME, POD_NAMESPACE, NF_LEASE_LABEL, NF_LEASE_SELECTOR.
   # Needs: UDSF, readyMarker.enabled, images with accelleran/cn5g-smf#181
-  # (wait forever) and #180 (ready marker). NMS impact: accelleran/cn5g-amf#240.
+  # (wait forever), #180 (ready marker) and the holder-label handling
+  # (FIXME: link the cn5g-smf PR; an image without it never labels the holder,
+  # so the SMF Services have no endpoint). Not with smf.hostNetwork: that
+  # Service has fixed Endpoints, the chart refuses the combination.
+  # NMS impact: accelleran/cn5g-amf#240, plus the Service selectors and the
+  # pod label firecell.io/lease (the standby pod is Ready but serves no MnS).
   # Default off (product chart, WS-10).
   warmStandby:
     enabled: false

@@ -527,7 +527,8 @@ spec:
               _try=0
               PFCP_OK=0
               while [ "${_try}" -lt "${RETRIES}" ]; do
-                PODS_JSON=$(k8s_get "/api/v1/namespaces/${NS}/pods?labelSelector=app%3Doai-smf" "${TOKEN}" || true)
+                {{- /* W3H: with warm standby only the lease holder has the N4 association. */}}
+                PODS_JSON=$(k8s_get "/api/v1/namespaces/${NS}/pods?labelSelector=app%3Doai-smf{{ if (.Values.smf.warmStandby | default dict).enabled }}%2Cfirecell.io%2Flease%3Dholder{{ end }}" "${TOKEN}" || true)
                 [ -n "${PODS_JSON}" ] || fail "Failed to query Kubernetes API for oai-smf pods"
                 SMF_POD=$(echo "${PODS_JSON}" | tr '}' '\n' | grep -v '"deletionTimestamp"' | grep -v '"Terminating"' | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\(oai-smf-[^"]*\)".*/\1/p' | head -n 1)
                 if [ -n "${SMF_POD}" ]; then

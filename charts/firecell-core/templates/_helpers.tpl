@@ -328,12 +328,50 @@ Without standbyFile /alive mirrors /health. In warm-standby mode the startup
 and liveness probes read /alive: an active NF keeps the /health liveness, a
 standby stays alive while its wait loop polls, a hung wait loop goes stale.
 
+Optional dict key leaseLabelsFile (warm standby W3H, needs readyFile): the
+downward-API file with the pod's own labels (metadata.labels, volume from
+firecell-5gc.podLabelsVolume, mounted read-only into this sidecar at the file's
+directory). Both replicas are Ready while alive; the Services select only the
+pod that the NF itself labels firecell.io/lease=holder. /ready then is:
+  - the file has the line firecell.io/lease="holder": /health passes AND the
+    ready marker exists (the /ready rule above, unchanged for the holder);
+  - the file is readable and has no such line: /alive passes (a waiting
+    standby is Ready, so a rollout with maxUnavailable 1 can progress);
+  - the file is missing or unreadable: not Ready (fail closed).
+The lease stays the only authority: a stale holder label (a pod that came
+back after a partition, or an NF that died before it removed the label) has
+no ready marker (the NF removes a stale marker at start and publishes it only
+while it holds the lease and serves), so that pod is not Ready and gets no
+traffic although the Service selects it.
+FIXME(limitation): the kubelet rewrites the downward-API file on its pod sync,
+so the file can lag the API object by up to the kubelet sync period
+(--sync-frequency, default 1 min) plus its cache delay. This is safe only if
+the NF brackets the label with the marker: it publishes the ready marker
+BEFORE it sets firecell.io/lease=holder, and removes the label (and the
+deletion-cost annotation) BEFORE it removes the marker. Then, while the file
+lags:
+  - label just set, file still without it: the pod has the marker and serves,
+    and it is Ready by either rule;
+  - label just removed, file still with it: the Service no longer selects the
+    pod; at worst it shows not Ready for one sync period (a rollout waits,
+    no traffic goes wrong).
+Residual: a pod that is labelled in the API, whose file does not show the label
+yet, and that loses the marker without removing the label first (crash or
+API unreachable within one sync period after it set the label) is Ready while
+alive and selected, but does not serve. This lasts until the earliest of: the
+NF removes its own label at restart, the next holder strips every other pod's
+label before it labels itself, the kubelet refreshes the file. With a second
+replica alive the new holder bounds it at about one lease TTL plus a poll.
+
 Usage:
   {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health") | nindent 8 }}
 */}}
 {{- define "firecell-5gc.healthzSidecar" -}}
 {{- $healthPort := .healthPort | default 9090 }}
 {{- $omitHealthzPort := .omitContainerPort | default false }}
+{{- if and .leaseLabelsFile (not .readyFile) }}
+{{- fail (printf "healthzSidecar (%s): leaseLabelsFile needs readyFile (the holder is Ready only with the ready marker)" .nfName) }}
+{{- end }}
 - name: healthz
   image: {{ .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}
   imagePullPolicy: {{ .Values.global.imagePullPolicy }}
@@ -350,6 +388,13 @@ Usage:
     - name: STANDBY_FILE
       value: {{ . | quote }}
     {{- end }}
+    {{- if .leaseLabelsFile }}
+    - name: LEASE_LABELS_FILE
+      value: {{ .leaseLabelsFile | quote }}
+    # The line the downward-API labels file has while the NF has set its holder label.
+    - name: LEASE_HOLDER_LINE
+      value: 'firecell.io/lease="holder"'
+    {{- end }}
   command:
     - /bin/sh
     - -c
@@ -361,6 +406,42 @@ Usage:
       mkdir -p /tmp/www
       (
         while true; do
+          {{- if .leaseLabelsFile }}
+          # W3H: _nh=1 when the labels file is readable and has no holder line.
+          # A missing or unreadable file counts as the holder (fail closed).
+          _nh=0
+          if [ -r "${LEASE_LABELS_FILE}" ] && ! grep -Fqx "${LEASE_HOLDER_LINE}" "${LEASE_LABELS_FILE}"; then
+            _nh=1
+          fi
+          if sh /scripts/check.sh >/dev/null 2>&1; then
+            echo OK > /tmp/www/.health && mv /tmp/www/.health /tmp/www/health
+            echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
+            # /ready: healthy AND (not the holder OR the NF published the marker)
+            if [ "${_nh}" = 1 ] || [ -e "${READY_FILE}" ]; then
+              echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
+            else
+              rm -f /tmp/www/ready
+            fi
+          else
+            rm -f /tmp/www/health
+            # /alive: a waiting or starting NF touches STANDBY_FILE (lease polls, restore)
+            _age=999
+            if [ -n "${STANDBY_FILE:-}" ] && [ -e "${STANDBY_FILE}" ]; then
+              _age=$(( $(date +%s) - $(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0) ))
+            fi
+            if [ "${_age}" -ge 0 ] && [ "${_age}" -le 30 ]; then
+              echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
+            else
+              rm -f /tmp/www/alive
+            fi
+            # /ready without /health: only a pod without the holder label, while alive
+            if [ "${_nh}" = 1 ] && [ -e /tmp/www/alive ]; then
+              echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
+            else
+              rm -f /tmp/www/ready
+            fi
+          fi
+          {{- else }}
           if sh /scripts/check.sh >/dev/null 2>&1; then
             echo OK > /tmp/www/.health && mv /tmp/www/.health /tmp/www/health
             echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
@@ -383,6 +464,7 @@ Usage:
               rm -f /tmp/www/alive
             fi
           fi
+          {{- end }}
           # 1 s (was 2 s): with the 1 s readiness probe the pod is Ready within
           # about 2 s of the NF being healthy (fast-recovery R2).
           sleep 1
@@ -401,6 +483,11 @@ Usage:
     {{- if or .readyFile .standbyFile }}
     - name: nf-ready
       mountPath: {{ dir (.readyFile | default .standbyFile) }}
+      readOnly: true
+    {{- end }}
+    {{- with .leaseLabelsFile }}
+    - name: podinfo
+      mountPath: {{ dir . }}
       readOnly: true
     {{- end }}
   resources:
@@ -422,6 +509,198 @@ the NF removes a stale marker at start.
   emptyDir:
     medium: Memory
     sizeLimit: 1Mi
+{{- end }}
+
+{{/*
+Warm standby W3H: downward-API volume with the pod's own labels (file
+"labels", one key="value" line per label). The healthz sidecar reads it for
+/ready (leaseLabelsFile), see firecell-5gc.healthzSidecar.
+*/}}
+{{- define "firecell-5gc.podLabelsVolume" -}}
+- name: podinfo
+  downwardAPI:
+    items:
+      - path: labels
+        fieldRef:
+          fieldPath: metadata.labels
+{{- end }}
+
+{{/*
+Warm standby W3H: env for the NF container. The NF that holds the UDSF writer
+lease sets the label NF_LEASE_LABEL=holder (and the annotation
+controller.kubernetes.io/pod-deletion-cost "1000") on its own pod POD_NAME in
+POD_NAMESPACE, after it first removes that label from every other pod matching
+NF_LEASE_SELECTOR; it removes both on lease loss or SIGTERM. The Services
+select only that pod. Input: dict app (oai-amf, oai-smf).
+*/}}
+{{- define "firecell-5gc.leaseLabelEnv" -}}
+- name: POD_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.name
+- name: POD_NAMESPACE
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.namespace
+- name: NF_LEASE_LABEL
+  value: firecell.io/lease
+- name: NF_LEASE_SELECTOR
+  value: {{ printf "app=%s" .app | quote }}
+{{- end }}
+
+{{/*
+Warm standby W3H: ServiceAccount, Role and RoleBinding for the NF that sets
+the holder label on its pods, plus a ValidatingAdmissionPolicy and its binding
+that narrow what that ServiceAccount may write. Input: dict root, app.
+
+RBAC: pods get, list, patch in the core namespace. resourceNames cannot be used
+(pod names are generated), so the Role covers every pod in the namespace; the
+policy below narrows the writes (user decision N2C-10).
+
+Policy: for pod UPDATE requests by this ServiceAccount only:
+  - the pod (before the update) has the app label of this NF;
+  - labels: only firecell.io/lease may be added, changed or removed, and when
+    present its value is "holder";
+  - annotations: only controller.kubernetes.io/pod-deletion-cost may be added,
+    changed or removed, and when present its value is "1000";
+  - spec, finalizers and ownerReferences are unchanged.
+The NF also removes the label from the other replica (stale label after a
+takeover), so the policy does not restrict the target to the caller's own pod.
+The policy and binding are cluster-scoped, so their names carry the namespace.
+The ServiceAccount has no other pod verbs (no create, delete, subresources).
+*/}}
+{{- define "firecell-5gc.leaseLabelRbac" -}}
+{{- $root := .root -}}
+{{- $ns := $root.Values.global.namespace -}}
+{{- $sa := printf "%s-lease" .app -}}
+{{- $pol := printf "%s-%s-lease" $ns .app -}}
+{{- /* Against a live API server Helm's APIVersions lists group/version/Kind
+       entries (v1/Pod is always there), so the VAP kind must be listed. An
+       offline render (helm template or lint without a cluster) lists only
+       group/versions; then the Kubernetes version (helm default, or
+       --kube-version) must be 1.30 or later, or pass --api-versions
+       admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy. */ -}}
+{{- $caps := $root.Capabilities -}}
+{{- $vapOk := $caps.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" -}}
+{{- if and (not $vapOk) (not ($caps.APIVersions.Has "v1/Pod")) (semverCompare ">=1.30.0-0" $caps.KubeVersion.Version) -}}
+{{- $vapOk = true -}}
+{{- end -}}
+{{- if not $vapOk -}}
+{{- fail (printf "%s warm standby (W3H) needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30 or later) to narrow the pod-patch RBAC of ServiceAccount %s; the target API server (Kubernetes %s) does not offer it" .app $sa $caps.KubeVersion.Version) -}}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $sa }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $sa }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $sa }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $pol }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: lease-service-account
+      expression: {{ printf "request.userInfo.username == 'system:serviceaccount:%s:%s'" $ns $sa | quote }}
+  variables:
+    - name: newLabels
+      expression: "object.metadata.?labels.orValue({})"
+    - name: oldLabels
+      expression: "oldObject.metadata.?labels.orValue({})"
+    - name: newAnnotations
+      expression: "object.metadata.?annotations.orValue({})"
+    - name: oldAnnotations
+      expression: "oldObject.metadata.?annotations.orValue({})"
+  validations:
+    - expression: {{ printf "variables.oldLabels[?'app'].orValue('') == '%s'" .app | quote }}
+      message: {{ printf "%s may only update pods with the label app=%s" $sa .app | quote }}
+      reason: Forbidden
+    - expression: >-
+        variables.newLabels.all(k, k == 'firecell.io/lease' ||
+        (k in variables.oldLabels && variables.oldLabels[k] == variables.newLabels[k])) &&
+        variables.oldLabels.all(k, k == 'firecell.io/lease' || k in variables.newLabels)
+      message: {{ printf "%s may change only the label firecell.io/lease" $sa | quote }}
+      reason: Forbidden
+    - expression: "!('firecell.io/lease' in variables.newLabels) || variables.newLabels['firecell.io/lease'] == 'holder'"
+      message: "the label firecell.io/lease may only have the value holder"
+      reason: Forbidden
+    - expression: >-
+        variables.newAnnotations.all(k, k == 'controller.kubernetes.io/pod-deletion-cost' ||
+        (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k])) &&
+        variables.oldAnnotations.all(k, k == 'controller.kubernetes.io/pod-deletion-cost' || k in variables.newAnnotations)
+      message: {{ printf "%s may change only the annotation controller.kubernetes.io/pod-deletion-cost" $sa | quote }}
+      reason: Forbidden
+    - expression: "!('controller.kubernetes.io/pod-deletion-cost' in variables.newAnnotations) || variables.newAnnotations['controller.kubernetes.io/pod-deletion-cost'] == '1000'"
+      message: "the annotation controller.kubernetes.io/pod-deletion-cost may only have the value 1000"
+      reason: Forbidden
+    - expression: >-
+        object.spec == oldObject.spec &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])
+      message: {{ printf "%s may not change the pod spec, finalizers or ownerReferences" $sa | quote }}
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $pol }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+spec:
+  policyName: {{ $pol }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
 {{- end }}
 
 {{/*
