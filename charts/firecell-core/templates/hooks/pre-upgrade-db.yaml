@@ -86,18 +86,16 @@ spec:
               mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
 {{ .Files.Get "sql/oai_db-5mbs.sql" | replace "USE oai_db;" "-- (database: mysql.database, selected on the command line)" | indent 14 }}
               FIRECELL_DB_UPGRADE_SQL
-              {{- if ne (toString (.Values.hooks.dbUpgrade.pcfPrimaryKeys)) "false" }}
               # Chart 0.1.0/0.2.0 databases have no SliceDnnPolicyDecision tables, and a PCF image
               # older than accelleran/cn5g-pcf#69 creates them at run time without a key. Create them
-              # here first, with the key (sql/pcf-provisioning/SliceDnnPolicyDecision.sql without its
-              # DROPs); a table that exists is left to the key check below.
-              N=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='SliceDnnPolicyDecision_PccRuleIds';")
-              if [ "${N}" = "0" ]; then
-                echo "[db-upgrade] Creating SliceDnnPolicyDecision and SliceDnnPolicyDecision_PccRuleIds (with their primary keys)"
-                mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
-{{ regexReplaceAll "(?m)^DROP TABLE IF EXISTS [^;]*;\n" (.Files.Get "sql/pcf-provisioning/SliceDnnPolicyDecision.sql") "" | replace "CREATE TABLE `" "CREATE TABLE IF NOT EXISTS `" | indent 14 }}
+              # here first, with the key (sql/upgrade/pcf-slicednn-tables.sql: IF NOT EXISTS, indexes
+              # inline, so a table that exists, also one a PCF creates meanwhile, is left to the key
+              # check below). This runs also with pcfPrimaryKeys false.
+              echo "[db-upgrade] Creating SliceDnnPolicyDecision and SliceDnnPolicyDecision_PccRuleIds if missing (with their primary keys)"
+              mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
+{{ .Files.Get "sql/upgrade/pcf-slicednn-tables.sql" | indent 14 }}
               FIRECELL_DB_UPGRADE_SQL
-              fi
+              {{- if eq (include "firecell-5gc.flag" (list $dbu.pcfPrimaryKeys true)) "true" }}
               # <table>:<key columns>, as in sql/pcf-provisioning/*.sql (accelleran/cn5g-pcf#69).
               PCF_PK_TABLES="DnnPolicyDecision_PccRuleIds:object_id,index
                 PccRuleODB_RefQosData:object_id,index
@@ -139,8 +137,11 @@ spec:
                 echo "[db-upgrade] Adding PRIMARY KEY (${KL}) to ${t}"
                 # A row written between the check and this ALTER (the old PCF still runs) can
                 # make it fail with ERROR 1062; say what to do instead of a bare error.
-                if ! mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "ALTER TABLE \`${t}\` ADD PRIMARY KEY (${KL});"; then
-                  echo "[db-upgrade] FATAL: adding the primary key to ${t} failed (see the error above; ERROR 1062 = a duplicate key written after the check). Tables keyed before it keep their key; no row was deleted. Remove the extra rows, then run the upgrade again" >&2
+                # The ALTER waits for the table's metadata lock; an open PCF transaction on the
+                # table holds it, so the wait is capped at 10 s (ERROR 1205) instead of the
+                # Job deadline.
+                if ! mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "SET SESSION lock_wait_timeout = 10; ALTER TABLE \`${t}\` ADD PRIMARY KEY (${KL});"; then
+                  echo "[db-upgrade] FATAL: adding the primary key to ${t} failed (see the error above; ERROR 1062 = a duplicate key written after the check, ERROR 1205 = a transaction held the table for more than 10 s). Tables keyed before it keep their key; no row was deleted. Remove the extra rows (1062) or just run the upgrade again (1205)" >&2
                   exit 1
                 fi
               done
