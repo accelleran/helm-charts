@@ -9,8 +9,10 @@ versions add. Before the NFs of the new release start, this Job:
   schemas created without one (sql/pcf-provisioning, cn5g-pcf database/*.sql since
   accelleran/cn5g-pcf#69; Percona XtraDB Cluster strict mode refuses DML on tables without a
   primary key). Only tables that exist and have no primary key are altered. If any of them holds
-  two rows with the same key, the Job stops before the first ALTER and names the tables; it never
-  deletes rows (the choice of which PCC rule reference to keep is the operator's).
+  two rows with the same key, the Job stops before it adds any primary key and names the tables; it
+  never deletes rows (the choice of which PCC rule reference to keep is the operator's). The failed
+  Job is kept (hook-delete-policy), so its log shows them. The same steps as plain SQL, for a
+  database this Job does not reach: sql/upgrade/pcf-odb-primary-keys.sql.
 Every statement is a no-op on a database that already has them. Upgrades only (an install
 gets a fresh data directory and the init scripts), and only with the chart's MySQL.
 */}}
