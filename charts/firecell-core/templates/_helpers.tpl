@@ -589,7 +589,7 @@ Order (fail closed): Helm creates release resources in its kind order
 such as ValidatingAdmissionPolicy, last; if the policy create failed, the Role
 would already be bound without the policy. So the policy and binding are
 rendered twice:
-  - "<ns>-<app>-lease-gate": pre-install and pre-upgrade hooks (weights -20,
+  - "<ns>-<app>-lease-gate": pre-install, pre-upgrade and pre-rollback hooks (weights -20,
     -19, delete policy before-hook-creation). Helm (and Flux, which runs
     Helm install/upgrade) creates them before any release resource; if that
     fails, the install or upgrade stops before the Role exists;
@@ -686,7 +686,7 @@ metadata:
     app: {{ .app }}
   {{- if .hook }}
   annotations:
-    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook: pre-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
   {{- end }}
@@ -762,7 +762,7 @@ metadata:
     app: {{ .app }}
   {{- if .hook }}
   annotations:
-    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook: pre-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "-19"
     helm.sh/hook-delete-policy: before-hook-creation
   {{- end }}

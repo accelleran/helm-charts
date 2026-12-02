@@ -783,6 +783,11 @@ amf:
   warmStandby:
     enabled: false
     minReadySeconds: 40
+    # Readiness failureThreshold with warm standby (lane12 L8): 2 tolerates one
+    # failed check.sh run of the sidecar; a holder that loses its lease (marker
+    # cleared, no SIGTERM) leaves the endpoints within about 2-3 s. 1 is faster
+    # but drops a healthy holder on a single slow check.
+    readinessFailureThreshold: 2
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -912,6 +917,11 @@ smf:
   warmStandby:
     enabled: false
     minReadySeconds: 40
+    # Readiness failureThreshold with warm standby (lane12 L8): 2 tolerates one
+    # failed check.sh run of the sidecar; a holder that loses its lease (marker
+    # cleared, no SIGTERM) leaves the endpoints within about 2-3 s. 1 is faster
+    # but drops a healthy holder on a single slow check.
+    readinessFailureThreshold: 2
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
