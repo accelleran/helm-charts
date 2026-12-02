@@ -7,6 +7,9 @@
 {{- if and $amfWarm (not ((.Values.amf.readyMarker | default dict).enabled)) }}
 {{- fail "amf.warmStandby.enabled needs amf.readyMarker.enabled: a pod labelled firecell.io/lease=holder is Ready only while the AMF's ready marker exists, so a stale holder label never sends N2/SBI traffic to a pod that does not serve" }}
 {{- end }}
+{{- if and $amfWarm (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "amf.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered UDSF lease attempt of the standby blocks for up to this timeout, and its standby and answered files go stale after 30 s, so a healthy standby would turn not-Ready (and fail its liveness probe)" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

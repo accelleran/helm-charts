@@ -323,7 +323,8 @@ Optional dict key standbyFile (warm standby, WS-6 liveness): the file the NF
 touches on every poll while it waits for the UDSF writer lease (env
 NF_STANDBY_FILE in the NF container, same nf-ready emptyDir). The sidecar also
 publishes /alive: /health passes OR the standby file is at most 30 s old
-(above the 20 s maximum http_request_timeout of a blocking UDSF attempt).
+(above the http_request_timeout of a blocking UDSF attempt; with warm standby the
+render refuses coreConfig.httpRequestTimeoutMs of 30000 or more).
 Without standbyFile /alive mirrors /health. In warm-standby mode the startup
 and liveness probes read /alive: an active NF keeps the /health liveness, a
 standby stays alive while its wait loop polls, a hung wait loop goes stale.

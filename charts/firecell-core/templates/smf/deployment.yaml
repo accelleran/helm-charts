@@ -12,6 +12,9 @@
 {{- if and $smfWarm (not ((.Values.smf.readyMarker | default dict).enabled)) }}
 {{- fail "smf.warmStandby.enabled needs smf.readyMarker.enabled: a pod labelled firecell.io/lease=holder is Ready only while the SMF's ready marker exists, so a stale holder label never sends SBI/N4 traffic to a pod that does not serve" }}
 {{- end }}
+{{- if and $smfWarm (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "smf.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered UDSF lease attempt of the standby blocks for up to this timeout, and its standby and answered files go stale after 30 s, so a healthy standby would turn not-Ready (and fail its liveness probe)" }}
+{{- end }}
 {{- if and $smfWarm $smfHostNet }}
 {{- fail "smf.warmStandby.enabled with smf.hostNetwork: the oai-smf Service then has fixed Endpoints (no selector), so it cannot follow the lease holder (W3H); use the pod network" }}
 {{- end }}
