@@ -7,8 +7,10 @@ metadata:
     {{- include "firecell-nms.labels" . | nindent 4 }}
     app: nms-front
 spec:
-  {{- if lt (int .Values.front.replicas) 1 }}{{ fail "front.replicas must be at least 1" }}{{- end }}
-  replicas: {{ .Values.front.replicas }}
+  {{- /* default 1: a release from chart 0.2.2 upgraded with --reuse-values has no front.replicas */}}
+  {{- $frontReplicas := .Values.front.replicas | default 1 }}
+  {{- if lt (int $frontReplicas) 1 }}{{ fail "front.replicas must be at least 1" }}{{- end }}
+  replicas: {{ $frontReplicas }}
   selector:
     matchLabels:
       app: nms-front
@@ -59,4 +61,4 @@ spec:
           configMap:
             name: nms-front-nginx
 
-{{- include "firecell-nms.spreadPdb" (dict "root" . "app" "nms-front" "replicas" .Values.front.replicas) }}
+{{- include "firecell-nms.spreadPdb" (dict "root" . "app" "nms-front" "replicas" (.Values.front.replicas | default 1)) }}
