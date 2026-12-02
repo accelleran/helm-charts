@@ -474,12 +474,14 @@ smf:
     {{- if hasKey $v.coreConfig.smf "enableEthernetPdu" }}
     enable_ethernet_pdu: {{ $v.coreConfig.smf.enableEthernetPdu }}
     {{- end }}
+  {{- /* An HA item's host is its PFCP Node ID (ha.pfcpNodeId, UF-37; an FQDN or its
+         own N4 IPv4 address): the SMF compares the Node ID with the host. */}}
   upf_pool:
   {{- if $v.upf.instances }}
   {{- range $v.upf.instances }}
   {{- $upfInst := . }}
   {{- if dig "inSmfPool" true $upfInst }}
-    - host: {{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}
+    - host: {{ if include "firecell-5gc.upfHaOn" $upfInst }}{{ $upfInst.ha.pfcpNodeId | toString | trim }}{{ else }}{{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}{{ end }}
       port: 8805
       state: {{ dig "poolState" "ACTIVE" $upfInst | upper | quote }}
       n3_interface: {{ $upfInst.n3Interface | default $v.upf.n3Interface | quote }}
@@ -511,7 +513,7 @@ smf:
   {{- range $v.upf.instances }}
   {{- $upfInst := . }}
   {{- if dig "inSmfPool" true $upfInst }}
-    - host: {{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}
+    - host: {{ if include "firecell-5gc.upfHaOn" $upfInst }}{{ $upfInst.ha.pfcpNodeId | toString | trim }}{{ else }}{{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}{{ end }}
       port: 8805
       config:
         enable_upf_wo_nf_discovery: {{ $v.coreConfig.smf.enableUpfWoNfDiscovery | default "yes" }}

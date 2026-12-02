@@ -1091,7 +1091,10 @@ upf:
   # renders. HA mode needs upf.hostNetwork true, upf.serviceType other than
   # LoadBalancer, Kubernetes 1.29 or later (native sidecar), and the host macvlans of
   # galaxy host_macvlans in lease mode (service_addresses: lease, own_address set) on
-  # every node an instance can run on.
+  # every node an instance can run on. Pair mode also needs net.ipv4.ip_nonlocal_bind=1
+  # on the members' nodes (galaxy upf_ip_nonlocal_bind: true in their host_vars,
+  # accelleran/galaxy#57, GX-1; UP-11): without it the UPF exits at start. A hostNetwork
+  # pod cannot set net.* sysctls, and the render cannot check it.
   ha:
     # The HA agent (LLD §4.1; cn5g-upf UP-7): a native sidecar of each UPF pod
     # (initContainers[] with restartPolicy Always), so it starts before the UPF and
@@ -1128,11 +1131,17 @@ upf:
       stateHostPath: /var/lib/firecell/upf-ha
       # Startup probe of the agent (ready file /run/upf-ha/agent.ready): seconds.
       startupWaitSeconds: 120
+      # timeoutSeconds of the agent's startup and liveness exec probes.
+      probeTimeoutSeconds: 3
       # Liveness of the agent (review of accelleran/helm-charts#1974, Low):
       # the agent writes its CLOCK_BOOTTIME seconds (the /proc/uptime
       # format) into /run/upf-ha/agent.alive (UPF_HA_ALIVE_FILE) at least
       # once a second. The probe fails when that value is older than
-      # maxAgeSeconds against /proc/uptime, so a hung agent is restarted.
+      # maxAgeSeconds against /proc/uptime, older than the agent
+      # container's start (a file left by the previous agent container),
+      # or more than 2 s in the future, so a hung agent is restarted.
+      # agent.ready is checked the same way (no age limit) by the
+      # startup probe. Agent contract: firecell-5gc.upfHaAgentSidecar.
       # CLOCK_BOOTTIME, not mtime: a wall-clock step does not trip it.
       # The restart does not fence anything; the lease expiry does (§4.14).
       # FIXME(limitation): the file is the chart's proposal; UP-7 (agent)
@@ -1164,6 +1173,33 @@ upf:
       standbyWriteTimeoutMs: 300
       mirrorHbIntervalMs: 250
       roleReportWaitMs: 1000
+    # Rollout guard (pair and takeover groups). The pods of a group are separate
+    # Recreate Deployments with no rollout order between them, so a release that
+    # changes the pod template of all of them restarts them at the same time (pair:
+    # cold start, LLD §15.2; takeover: restart gap, §15.7). Each HA Deployment carries
+    # the sha256 of its pod template (annotation firecell.io/upf-ha-pod-template); the
+    # render compares it with the live Deployment's and fails when every pod of a
+    # group would change. Upgrade such a group in two releases with ha.pin (see
+    # upf.instances[].ha.pin below), or set allowPairRestart true to accept the group
+    # restart for this release (maintenance window).
+    # The check needs the live Deployments: helm install/upgrade and Flux look them up;
+    # helm template, helm install --dry-run=client and helm lint cannot, and then check
+    # nothing (the NOTES warning stays). A live Deployment without the annotation (an
+    # older chart) counts as changed.
+    allowPairRestart: false
+    # For renders without cluster access only (helm template in CI): the live
+    # fingerprints, Deployment name -> firecell.io/upf-ha-pod-template annotation, e.g.
+    #   kubectl -n <ns> get deploy -l tier=core-network -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.annotations.firecell\.io/upf-ha-pod-template}{"\n"}{end}'
+    # A Deployment the chart finds by lookup uses the live annotation instead.
+    liveFingerprints: {}
+    # Pod and Service (ClusterIP) networks of the cluster: an IPv4
+    # upf.instances[].ha.pfcpNodeId inside either is refused (a pod address is not a
+    # stable Node ID; a ClusterIP is a virtual Service address the UPF does not own:
+    # no local interface carries it and PFCP replies leave from the pod or host
+    # address, so it cannot be a stable PFCP Node ID or N4 peer address). Defaults:
+    # the k3s ones.
+    podCidr: 10.42.0.0/16
+    serviceCidr: 10.43.0.0/16
 
   # Multi-UPF instance list. When non-empty, replaces legacy single-UPF config.
   # Each entry produces one independent Deployment + Service (type: upf.serviceType).
@@ -1185,6 +1221,9 @@ upf:
   #     ha:
   #       mode: pair              # pair: this item is one member of a hot-standby pair;
   #                               # the other member is a second item with the same pairId.
+  #                               # Node prerequisites (not checked): host macvlans in
+  #                               # lease mode and net.ipv4.ip_nonlocal_bind=1 (galaxy
+  #                               # upf_ip_nonlocal_bind: true; UP-11; see upf.ha above).
   #                               # takeover (UF-25, LLD §15.7): restart elsewhere; renders a
   #                               # second Deployment oai-upf<suffix>-takeover of the same UPF
   #                               # (same config) pinned to nodes[1]. Both agents wait fenced
@@ -1194,9 +1233,11 @@ upf:
   #                               # no variant without the witness lease). Needs UP-3,
   #                               # UP-5b, UP-13 and SM-8 (§15.7 item 8).
   #                               # Upgrades: the two Deployments (and the two members
-  #                               # of a pair) restart at the same time; the chart has no
-  #                               # order between them, so an upgrade that changes the
-  #                               # UPF pod template is a UPF restart (chart NOTES).
+  #                               # of a pair) have no rollout order; an upgrade that
+  #                               # changes both pod templates restarts both at once.
+  #                               # Use two releases with ha.pin (below); the render
+  #                               # refuses the one-release upgrade unless
+  #                               # upf.ha.allowPairRestart is true (chart NOTES).
   #                               # single (§4.13): one Deployment on nodes[0]; the agent holds
   #                               # the UPF's service addresses under a single-member lease.
   #       pairId: upf-central     # pair name (SMF upf_ha.pairs[].name); a DNS label,
@@ -1243,6 +1284,63 @@ upf:
   #       ensEdge: false          # SMF upf_ha.pairs[].ens_edge
   #       teidRange: {}           # optional {lo, hi} override of the member's TEID range;
   #                               # the two members' ranges must not overlap
+  #       pfcpNodeId: upf-central-0.example.org
+  #                               # required (proposed UF-37): this UPF's PFCP Node ID,
+  #                               # set per item, distinct across upf.instances[] (each
+  #                               # pair member has its own; a takeover item's two pods
+  #                               # share theirs); never a pod or ClusterIP address. It
+  #                               # is this UPF's host in the SMF upf_pool[], upfs[] and
+  #                               # upf_ha (the SMF compares the Node ID with the host and
+  #                               # resolves it for N4). Either
+  #                               # - an FQDN, written as upf.pfcp_node_id_fqdn; it must
+  #                               #   resolve to the N4 address (the chart cannot check
+  #                               #   the DNS record); or
+  #                               # - an IPv4 address, written as upf.ha.node_id_ipv4
+  #                               #   (LLD §7.3); it must be the N4 address pfcpHost/
+  #                               #   hostPfcpIP. Pair: the member's own boot-owned
+  #                               #   address (its host macvlan, e.g. upfc-n4), never a
+  #                               #   pair VIP. Single/takeover: the N4 address, which
+  #                               #   moves with the lease (vips.n4), so a restart
+  #                               #   elsewhere keeps the Node ID (UF-25).
+  #                               # Refused inside upf.ha.podCidr or upf.ha.serviceCidr:
+  #                               # a ClusterIP is a virtual Service address the UPF
+  #                               # does not own (no local interface carries it; PFCP
+  #                               # replies leave from the pod or host address), so it
+  #                               # cannot be a stable PFCP Node ID or N4 peer address.
+  #       tunDevice: ""           # upf.ha.tun_device (UP-10); "" = tun-<suffix without
+  #                               # the leading ->, or tun-<8 hex> when that is over 15
+  #                               # characters (IFNAMSIZ)
+  #       pinRoot: ""             # upf.ha.pin_root and UPF_BPF_PIN_PREFIX (UP-10), under
+  #                               # /sys/fs/bpf; "" = /sys/fs/bpf/oai-upf<suffix>.
+  #                               # Two items that can run on one node (ha.nodes; an item
+  #                               # without HA: upf.nodeSelector kubernetes.io/hostname,
+  #                               # else any node) must differ in both (an item without
+  #                               # HA uses tun0 and /sys/fs/bpf/oai-upf<suffix>); the
+  #                               # render names any clash.
+  #       pin: {}                 # two-release upgrade: hold this item's pod (takeover:
+  #                               # the primary) at the values of its live objects, so
+  #                               # its pod template does not change while the other pod
+  #                               # of the group moves. All keys required:
+  #         # upfImage: <live upf container image>
+  #         #   kubectl get deploy oai-upf<suffix> -o jsonpath='{.spec.template.spec.containers[?(@.name=="upf")].image}'
+  #         # agentImage: <live agent image>
+  #         #   ... -o jsonpath='{.spec.template.spec.initContainers[?(@.name=="upf-ha-agent")].image}'
+  #         # checksums: {config: <hex>, healthz: <hex>}
+  #         #   the live pod template's checksum/config and checksum/healthz annotations
+  #         #   (checksum/oai-upf-hostnet follows from config)
+  #         # config: |
+  #         #   <the live ConfigMap firecell-oai-upf<suffix>-hostnet (takeover pod:
+  #         #   firecell-oai-upf<suffix>-takeover-hostnet), key
+  #         #   basic_nrf_config_ebpf_oai_upf_hostnet.yaml; the chart writes it back>
+  #                               # Procedure: (1) pin the pod that serves now (pair: the
+  #                               # active member; takeover: the pod that claimed) and
+  #                               # upgrade: only the other pod restarts; (2) when it is
+  #                               # back (standby in sync / waiting fenced), remove the
+  #                               # pin and upgrade again. The pin holds images and
+  #                               # config only: a chart version that changes the UPF pod
+  #                               # template itself still restarts the held pod, and the
+  #                               # rollout guard (upf.ha.allowPairRestart) refuses it.
+  #       takeoverPin: {}         # takeover only: the same for the -takeover pod
 
 # --- IMS (Kamailio + Cx-on-UDR default; Asterisk via examples/values-ims-asterisk.yaml) ---
 ims:

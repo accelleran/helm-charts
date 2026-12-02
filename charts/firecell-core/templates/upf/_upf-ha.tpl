@@ -25,6 +25,28 @@
     UPF's own service addresses under a single-member lease (claim before start).
 */ -}}
 
+{{- /* A PFCP Node ID FQDN the UPF accepts ("true" or ""): the rule of
+       firecell-5gc.upfPfcpNodeIdFqdn (3-253 characters, DNS labels, last label not all
+       digits, so never an IPv4 literal). */ -}}
+{{- define "firecell-5gc.upfHaFqdnOk" -}}
+{{- $label := "[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?" -}}
+{{- if and (ge (len .) 3) (le (len .) 253) (regexMatch (printf "^%s(\\.%s)*$" $label $label) .) (not (regexMatch "(^|\\.)[0-9]+$" .)) -}}true{{- end -}}
+{{- end -}}
+
+{{- /* Is IPv4 address (index 0) inside CIDR (index 1)? "true" or "". */ -}}
+{{- define "firecell-5gc.ipv4InCidr" -}}
+{{- $ip := index . 0 -}}
+{{- $parts := splitList "/" (index . 1) -}}
+{{- $toInt := dict -}}
+{{- range $k, $a := dict "ip" $ip "net" (index $parts 0) -}}
+{{- $o := splitList "." $a -}}
+{{- $_ := set $toInt $k (add (mul (atoi (index $o 0)) 16777216) (mul (atoi (index $o 1)) 65536) (mul (atoi (index $o 2)) 256) (atoi (index $o 3))) -}}
+{{- end -}}
+{{- $size := 1 -}}
+{{- range until (sub 32 (atoi (index $parts 1)) | int) -}}{{- $size = mul $size 2 -}}{{- end -}}
+{{- if eq (div $toInt.ip $size) (div $toInt.net $size) -}}true{{- end -}}
+{{- end -}}
+
 {{- /* IPv4 address with a prefix length, as the agent adds it (GX-1 lease mode). */ -}}
 {{- define "firecell-5gc.upfHaCidrRe" -}}
 ^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}/([0-9]|[12][0-9]|3[0-2])$
@@ -184,17 +206,146 @@
 {{- if eq (include "firecell-5gc.flag" (list (coalesce $inst.autoCreateN3Macvlan $v.upf.autoCreateN3Macvlan false) false)) "true" -}}
 {{- fail (printf "%s: autoCreateN3Macvlan must be false: in HA mode the host creates the macvlans (galaxy host_macvlans, lease mode)" $where) -}}
 {{- end -}}
-{{- /* SMF host of this UPF: the same expression as upf_pool[]/upfs[] in the SMF config. */ -}}
-{{- $smfHost := toString ($inst.pfcpHost | default $inst.hostPfcpIP | default "") -}}
-{{- if not $smfHost -}}
-{{- fail (printf "%s: pfcpHost or hostPfcpIP is required: it is this UPF's PFCP address and its name in the SMF upfs[] and upf_ha" $where) -}}
+{{- /* PFCP address (N4 IPv4) of this UPF: pfcpHost, else hostPfcpIP. */ -}}
+{{- $pfcpAddr := toString ($inst.pfcpHost | default $inst.hostPfcpIP | default "") -}}
+{{- if not $pfcpAddr -}}
+{{- fail (printf "%s: pfcpHost or hostPfcpIP is required: it is this UPF's PFCP (N4) address (ha.pfcpNodeId: this address, or an FQDN that resolves to it)" $where) -}}
 {{- end -}}
 {{- with get $vips "n4" -}}
-{{- if ne $smfHost .ip -}}
-{{- fail (printf "%s: vips.n4 %s must be the PFCP address the SMF uses (pfcpHost/hostPfcpIP %q): the same Node ID and N4 address move (LLD §15.7)" $where .ip $smfHost) -}}
+{{- if ne $pfcpAddr .ip -}}
+{{- fail (printf "%s: vips.n4 %s must be the PFCP address the SMF uses (pfcpHost/hostPfcpIP %q): the same Node ID and N4 address move (LLD §15.7)" $where .ip $pfcpAddr) -}}
 {{- end -}}
 {{- if coalesce $inst.hostPfcpMacvlan $v.upf.hostPfcpMacvlan -}}
 {{- fail (printf "%s: hostPfcpMacvlan must be empty when vips.n4 is set: pfcp-macvlan-init would add the N4 address outside the lease; use n4Interface (the host macvlan)" $where) -}}
+{{- end -}}
+{{- end -}}
+{{- /* PFCP Node ID (proposed UF-37; LLD §4.1, §7.3, §15.7 item 1; lane12 I-27 D3/D4): set
+       per item, an FQDN or an IPv4 address, never a pod or ClusterIP address, distinct
+       across upf.instances[] (each pair member has its own; the two pods of a takeover
+       item are one UPF and share it; firecell-5gc.upfHaCheck refuses any reuse). It
+       is this UPF's host in the SMF upf_pool[], upfs[] and upf_ha members: the SMF
+       compares the Node ID with the host exactly and resolves it for N4.
+       - FQDN: upf.pfcp_node_id_fqdn. It must resolve to this UPF's N4 address (pair:
+         the member's own pinned pfcpHost; single/takeover: the N4 address, vips.n4
+         when set, which moves with the lease). Not a ClusterIP Service: a ClusterIP is a
+         virtual Service address the UPF does not own (no local interface carries it;
+         PFCP replies leave from the pod or host address), so it cannot be a stable
+         PFCP Node ID or N4 peer address.
+         FIXME(limitation): the chart cannot check what the name resolves to.
+       - IPv4: upf.ha.node_id_ipv4 (LLD §7.3; UP-1, lane4, in progress, is to check it equals the N4 address), so
+         it must be pfcpHost/hostPfcpIP: pair the member's own pinned N4 address,
+         never a pair VIP; single/takeover the N4 address, which is vips.n4 when set
+         (the lease-moved address keeps the Node ID across a restart elsewhere,
+         UF-25). Refused inside upf.ha.podCidr or upf.ha.serviceCidr (ClusterIPs).
+         FIXME(limitation): UF-37 is proposed, not decided; for FQDN-only Node IDs
+         delete the IPv4 branch below. */ -}}
+{{- $nodeId := toString ($ha.pfcpNodeId | default "") | trim -}}
+{{- if not $nodeId -}}
+{{- fail (printf "%s.pfcpNodeId is required in HA mode (UF-37): this UPF's PFCP Node ID, an FQDN that resolves to its N4 address, or its N4 IPv4 address (%s); never a pod or ClusterIP address" $where $pfcpAddr) -}}
+{{- end -}}
+{{- $nodeIdFqdn := "" -}}
+{{- $nodeIdIpv4 := "" -}}
+{{- if regexMatch "^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$" $nodeId -}}
+{{- /* IPv4 branch (delete for FQDN-only Node IDs). */ -}}
+{{- range $k, $d := dict "podCidr" "the pod network: a pod address is not a stable Node ID" "serviceCidr" "the Service network: a ClusterIP is a virtual Service address the UPF does not own (no local interface carries it; PFCP replies leave from the pod or host address), so it cannot be a stable PFCP Node ID or N4 peer address" -}}
+{{- $c := toString (dig "ha" $k (ternary "10.42.0.0/16" "10.43.0.0/16" (eq $k "podCidr")) $v.upf) -}}
+{{- if not (regexMatch (include "firecell-5gc.upfHaCidrRe" $) $c) -}}
+{{- fail (printf "upf.ha.%s must be an IPv4 CIDR such as %s (got %q)" $k (ternary "10.42.0.0/16" "10.43.0.0/16" (eq $k "podCidr")) $c) -}}
+{{- end -}}
+{{- if include "firecell-5gc.ipv4InCidr" (list $nodeId $c) -}}
+{{- fail (printf "%s.pfcpNodeId %s is in %s (upf.ha.%s %s; default the k3s one)" $where $nodeId $d $k $c) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $mode "pair" -}}
+{{- range $k, $a := $vips -}}
+{{- if eq $nodeId $a.ip -}}
+{{- fail (printf "%s.pfcpNodeId %s is the pair's %s VIP: a pair member's Node ID is its own pinned N4 address (pfcpHost) or its own FQDN, never a pair VIP (UF-37)" $where $nodeId $k) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if ne $nodeId $pfcpAddr -}}
+{{- fail (printf "%s.pfcpNodeId %s must be this UPF's N4 address, pfcpHost/hostPfcpIP (%s): UF-37: upf.ha.node_id_ipv4 must equal the N4 address (UP-1, lane4, in progress, is to check it)" $where $nodeId $pfcpAddr) -}}
+{{- end -}}
+{{- $nodeIdIpv4 = $nodeId -}}
+{{- else -}}
+{{- if not (include "firecell-5gc.upfHaFqdnOk" $nodeId) -}}
+{{- fail (printf "%s.pfcpNodeId %q is neither an IPv4 address nor an FQDN the UPF accepts (3 to 253 characters, labels of 1 to 63 letters, digits or '-', not at either end, last label not all digits)" $where $nodeId) -}}
+{{- end -}}
+{{- $nodeIdFqdn = $nodeId -}}
+{{- end -}}
+{{- $smfHost := $nodeId -}}
+{{- /* Per-host resources (UP-10, F-8/UF-38): two hostNetwork UPFs on one node must not
+       share the TUN device or the BPF pin root. Defaults from the instance name:
+       tun-<suffix> (at most 15 characters, IFNAMSIZ; else tun-<8 hex of its sha256>)
+       and /sys/fs/bpf/<instance>, the pin prefix the chart already gives the UPF
+       (UPF_BPF_PIN_PREFIX). firecell-5gc.upfHaNodeShareCheck refuses a clash between
+       instances that can run on one node. */ -}}
+{{- $tunBase := trimPrefix "-" ($inst.suffix | default "" | toString) | default "upf" -}}
+{{- $tunDef := printf "tun-%s" $tunBase -}}
+{{- if not (regexMatch "^[A-Za-z0-9_.-]{1,15}$" $tunDef) -}}
+{{- $tunDef = printf "tun-%s" (trunc 8 (sha256sum $appName)) -}}
+{{- end -}}
+{{- $tun := toString ($ha.tunDevice | default $tunDef) -}}
+{{- if or (not (regexMatch "^[A-Za-z0-9_.-]{1,15}$" $tun)) (has $tun (list "." "..")) -}}
+{{- fail (printf "%s.tunDevice %q is not a netdev name (1-15 of A-Z a-z 0-9 _ . -)" $where $tun) -}}
+{{- end -}}
+{{- range $k, $d := dict "n3" $n3 "n4" $n4 "n6" $n6 "n9" $n9 -}}
+{{- if eq $d $tun -}}
+{{- fail (printf "%s.tunDevice %q is also the %s interface" $where $tun $k) -}}
+{{- end -}}
+{{- end -}}
+{{- $pinRoot := toString ($ha.pinRoot | default (printf "/sys/fs/bpf/%s" $appName)) | trimSuffix "/" -}}
+{{- if or (not (regexMatch "^/sys/fs/bpf(/[A-Za-z0-9_.-]+)+$" $pinRoot)) (regexMatch "/\\.\\.?(/|$)" $pinRoot) -}}
+{{- fail (printf "%s.pinRoot %q must be a directory under /sys/fs/bpf (the bpf-fs mount), e.g. /sys/fs/bpf/%s" $where $pinRoot $appName) -}}
+{{- end -}}
+{{- /* Pins (two-release upgrade of a pair or takeover group, see firecell-5gc.upfHaRolloutNote):
+       ha.pin holds the item's pod (takeover: the primary), ha.takeoverPin the takeover pod,
+       at the values of its live Deployment and ConfigMap, so its pod template does not
+       change while the other pod of the group moves. All keys are required: a partial
+       pin would let the held pod change after all. */ -}}
+{{- $pins := dict -}}
+{{- range $r, $key := dict "primary" "pin" "takeover" "takeoverPin" -}}
+{{- $p := get $ha $key -}}
+{{- if and $p (not (kindIs "map" $p)) -}}
+{{- fail (printf "%s.%s must be a map {upfImage, agentImage, config, checksums: {config, healthz}} (got %v)" $where $key $p) -}}
+{{- end -}}
+{{- if $p -}}
+{{- if and (eq $r "takeover") (ne $mode "takeover") -}}
+{{- fail (printf "%s.takeoverPin is only for mode takeover (got mode %s); ha.pin holds this item's pod" $where $mode) -}}
+{{- end -}}
+{{- range $pk, $_ := $p -}}
+{{- if not (has $pk (list "upfImage" "agentImage" "config" "checksums")) -}}
+{{- fail (printf "%s.%s.%s is not a pin key (upfImage, agentImage, config, checksums)" $where $key $pk) -}}
+{{- end -}}
+{{- end -}}
+{{- range $pk := list "upfImage" "agentImage" "config" "checksums" -}}
+{{- if not (get $p $pk) -}}
+{{- fail (printf "%s.%s.%s is required: a pin holds the pod at the values of its live Deployment and ConfigMap, all of them (values.yaml, upf.instances[].ha.pin)" $where $key $pk) -}}
+{{- end -}}
+{{- end -}}
+{{- range $pk := list "upfImage" "agentImage" -}}
+{{- if not (regexMatch "^[^\\s]+$" (toString (get $p $pk))) -}}
+{{- fail (printf "%s.%s.%s %q is not an image reference" $where $key $pk (toString (get $p $pk))) -}}
+{{- end -}}
+{{- end -}}
+{{- $cs := get $p "checksums" -}}
+{{- if not (kindIs "map" $cs) -}}
+{{- fail (printf "%s.%s.checksums must be a map {config, healthz} (got %v)" $where $key $cs) -}}
+{{- end -}}
+{{- range $ck, $_ := $cs -}}
+{{- if not (has $ck (list "config" "healthz")) -}}
+{{- fail (printf "%s.%s.checksums.%s is not a pinned checksum (config, healthz; checksum/oai-upf-hostnet follows from %s.config)" $where $key $ck $key) -}}
+{{- end -}}
+{{- end -}}
+{{- range $ck := list "config" "healthz" -}}
+{{- if not (regexMatch "^[0-9a-f]{64}$" (toString (get $cs $ck | default ""))) -}}
+{{- fail (printf "%s.%s.checksums.%s must be the 64 hex digits of the live pod template's checksum/%s annotation (got %q)" $where $key $ck $ck (toString (get $cs $ck | default ""))) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (kindIs "string" (get $p "config")) -}}
+{{- fail (printf "%s.%s.config must be the text of the live hostnet ConfigMap (key basic_nrf_config_ebpf_oai_upf_hostnet.yaml)" $where $key) -}}
+{{- end -}}
+{{- $_ := set $pins $r (dict "key" $key "upfImage" (toString $p.upfImage) "agentImage" (toString $p.agentImage) "config" $p.config "checksums" (dict "config" (toString $cs.config) "healthz" (toString $cs.healthz))) -}}
 {{- end -}}
 {{- end -}}
 {{- /* Witness: host:port list. */ -}}
@@ -265,7 +416,8 @@
   "mode" $mode "group" $group "member" $member "nodes" $nodes "node" $node "peerNode" $peerNode
   "vips" $vips "vipCidrs" $vipCidrs "witness" $wl "teidLo" $lo "teidHi" $hi "teidSet" $teidSet
   "authSecret" $auth "memberKeys" $memberKeys "publicKeys" $pubKeys "ensEdge" (eq (include "firecell-5gc.flag" (list $ha.ensEdge false)) "true")
-  "smfHost" $smfHost "appName" $appName "where" $where
+  "smfHost" $smfHost "pfcpAddr" $pfcpAddr "pfcpNodeId" $nodeId "pfcpNodeIdFqdn" $nodeIdFqdn "pfcpNodeIdIpv4" $nodeIdIpv4 "appName" $appName "where" $where
+  "tunDevice" $tun "pinRoot" $pinRoot "pins" $pins
   "devs" (dict "n3" $n3 "n4" $n4 "n6" $n6 "n9" $n9)) -}}
 {{- end -}}
 {{- end -}}
@@ -300,6 +452,19 @@
 {{- $hosts := list -}}
 {{- range $idx, $inst := $v.upf.instances -}}
 {{- $hosts = append $hosts (toString ($inst.pfcpHost | default $inst.hostPfcpIP | default "")) -}}
+{{- if include "firecell-5gc.upfHaOn" $inst -}}
+{{- $hosts = append $hosts (toString ($inst.ha.pfcpNodeId | default "")) -}}
+{{- end -}}
+{{- end -}}
+{{- /* PFCP Node IDs: an HA item's ha.pfcpNodeId, an item without HA its SMF host
+       (pfcpHost, hostPfcpIP); one owner each (a takeover's two pods are one UPF). */ -}}
+{{- $nodeIds := dict -}}
+{{- range $idx, $inst := $v.upf.instances -}}
+{{- if not (include "firecell-5gc.upfHaOn" $inst) -}}
+{{- with toString ($inst.pfcpHost | default $inst.hostPfcpIP | default "") -}}
+{{- $_ := set $nodeIds . (printf "upf.instances[%d] (oai-upf%s), its SMF host" (int $idx) ($inst.suffix | default "" | toString)) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- range $idx, $inst := $v.upf.instances -}}
 {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson -}}
@@ -312,6 +477,10 @@
 {{- if has $h.group $hosts -}}
 {{- fail (printf "%s.pairId %q is also an SMF UPF host: pair names must be distinct from hosts (LLD §7.2)" $h.where $h.group) -}}
 {{- end -}}
+{{- with get $nodeIds $h.pfcpNodeId -}}
+{{- fail (printf "%s.pfcpNodeId %q is also the PFCP Node ID of %s: each UPF (each pair member) has its own Node ID, and the SMF tells the UPFs apart by it (LLD §4.1, UF-37)" $h.where $h.pfcpNodeId .) -}}
+{{- end -}}
+{{- $_ := set $nodeIds $h.pfcpNodeId $h.where -}}
 {{- $_ := set $groups $h.group (append (get $groups $h.group | default list) $h) -}}
 {{- end -}}
 {{- end -}}
@@ -369,8 +538,8 @@
 {{- fail (printf "pair %s: ha.%s differs between the members (%s vs %s); both items must carry the same value" $group (ternary "vips" $k (eq $k "vipCidrs")) (toJson (get $m0 $k)) (toJson (get $m1 $k))) -}}
 {{- end -}}
 {{- end -}}
-{{- if eq $m0.smfHost $m1.smfHost -}}
-{{- fail (printf "pair %s: both members use the PFCP address %s; each member has its own N4 address and Node ID (LLD §4.1)" $group $m0.smfHost) -}}
+{{- if eq $m0.pfcpAddr $m1.pfcpAddr -}}
+{{- fail (printf "pair %s: both members use the PFCP address %s; each member has its own N4 address and Node ID (LLD §4.1)" $group $m0.pfcpAddr) -}}
 {{- end -}}
 {{- if and (le (int64 $m0.teidLo) (int64 $m1.teidHi)) (le (int64 $m1.teidLo) (int64 $m0.teidHi)) -}}
 {{- fail (printf "pair %s: TEID ranges overlap (%s [%s, %s], %s [%s, %s]); the members must never hand out the same TEID (LLD §4.7)" $group $m0.where $m0.teidLo $m0.teidHi $m1.where $m1.teidLo $m1.teidHi) -}}
@@ -378,6 +547,61 @@
 {{- end -}}
 {{- end -}}
 {{- include "firecell-5gc.upfHaAddrCheck" . -}}
+{{- include "firecell-5gc.upfHaNodeShareCheck" . -}}
+{{- $live := dig "ha" "liveFingerprints" dict $v.upf | default dict -}}
+{{- if not (kindIs "map" $live) -}}
+{{- fail (printf "upf.ha.liveFingerprints must be a map of Deployment name to the firecell.io/upf-ha-pod-template annotation of the live Deployment (got %v)" $live) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+  Per-host resources (UP-10, F-8/UF-38): two hostNetwork UPFs that can run on one node
+  must not share the TUN device (upf.ha.tun_device) or the BPF pin root (upf.ha.pin_root,
+  UPF_BPF_PIN_PREFIX; one may not be inside the other either).
+  Nodes an item can run on: HA pair ha.nodes[member], takeover both ha.nodes, single
+  ha.nodes[0]; an item without HA the node of upf.nodeSelector kubernetes.io/hostname,
+  else any node (conservative: upf.affinity and other node labels are not evaluated).
+  An item without HA uses tun0 (the UPF default) and /sys/fs/bpf/oai-upf<suffix>.
+  FIXME(limitation): two items without HA are not checked against each other
+  (unchanged behaviour; the UPF config of an item without HA has no upf.ha keys).
+  Called by firecell-5gc.upfHaCheck. Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfHaNodeShareCheck" -}}
+{{- $v := .Values -}}
+{{- $anyNode := "" -}}
+{{- with dig "nodeSelector" "kubernetes.io/hostname" "" $v.upf -}}{{- $anyNode = toString . -}}{{- end -}}
+{{- $items := list -}}
+{{- range $idx, $inst := $v.upf.instances -}}
+{{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson -}}
+{{- $app := printf "oai-upf%s" ($inst.suffix | default "" | toString) -}}
+{{- if $h.mode -}}
+{{- $nodes := list $h.node -}}
+{{- if eq $h.mode "takeover" -}}{{- $nodes = list $h.node $h.peerNode -}}{{- end -}}
+{{- $items = append $items (dict "what" (printf "upf.instances[%d] (%s)" (int $idx) $app) "ha" true "nodes" $nodes "tun" $h.tunDevice "pin" $h.pinRoot) -}}
+{{- else -}}
+{{- $items = append $items (dict "what" (printf "upf.instances[%d] (%s)" (int $idx) $app) "ha" false "nodes" (ternary (list $anyNode) (list) (ne $anyNode "")) "tun" "tun0" "pin" (printf "/sys/fs/bpf/%s" $app)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $i, $a := $items -}}
+{{- range $j, $b := $items -}}
+{{- if and (lt $i $j) (or $a.ha $b.ha) -}}
+{{- $where := "" -}}
+{{- if not $a.nodes -}}{{- $where = printf "%s has no node constraint" $a.what -}}
+{{- else if not $b.nodes -}}{{- $where = printf "%s has no node constraint" $b.what -}}
+{{- else -}}
+{{- range $n := $a.nodes -}}{{- if and (not $where) (has $n $b.nodes) -}}{{- $where = printf "both can run on node %s" $n -}}{{- end -}}{{- end -}}
+{{- end -}}
+{{- if $where -}}
+{{- if eq $a.tun $b.tun -}}
+{{- fail (printf "%s and %s both use the TUN device %q and can run on one node (%s): two hostNetwork UPFs on one host need distinct upf.ha.tun_device (UP-10); set ha.tunDevice (at most 15 characters) on the HA item" $b.what $a.what $a.tun $where) -}}
+{{- end -}}
+{{- if or (eq $a.pin $b.pin) (hasPrefix (printf "%s/" $a.pin) $b.pin) (hasPrefix (printf "%s/" $b.pin) $a.pin) -}}
+{{- fail (printf "%s (BPF pin root %s) and %s (%s) can run on one node (%s): two hostNetwork UPFs on one host need distinct, non-nested pin roots (UP-10, upf.ha.pin_root = UPF_BPF_PIN_PREFIX); set ha.pinRoot on the HA item" $b.what $b.pin $a.what $a.pin $where) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -518,7 +742,7 @@ affinity:
       set -e
       APP="{{ .appName }}"
       echo "[upf-ha-cleanup] ${APP}: mode {{ .h.mode }}, group {{ .h.group }}: service addresses off before the UPF starts"
-      rm -f /run/upf-ha/agent.ready /run/upf-ha/agent.alive /run/upf-ha/claimed
+      rm -f /run/upf-ha/agent.ready /run/upf-ha/agent.alive /run/upf-ha/agent.start /run/upf-ha/claimed
       if [ -e /var/lib/upf-ha/relocated ]; then
         echo "[upf-ha-cleanup] ${APP}: relocated mark set: the service addresses stay off until the give-back"
       fi
@@ -559,6 +783,20 @@ affinity:
 {{- end -}}
 
 {{- /*
+  Exec probe test of an agent marker file holding a CLOCK_BOOTTIME value (seconds,
+  /proc/uptime format), shell builtins only (read, parameter expansion, test). It
+  passes when the value is from this container's start on (start time of PID 1,
+  /proc/1/stat field 22 in clock ticks since boot, divided by USER_HZ 100, the
+  /proc ABI value on x86-64 and arm64: the same base as /proc/uptime) and not later
+  than now + 2 s (a future or epoch value fails), and, when maxAge > 0, not older than
+  maxAge seconds. Whole seconds: a file the previous container wrote in the second
+  this one started still passes once (residual). dict keys: file, maxAge.
+*/ -}}
+{{- define "firecell-5gc.upfHaBoottimeTest" -}}
+read -r n _ < /proc/uptime && n=${n%.*} && read -r s < /proc/1/stat && s=${s##*) } && set -- $s && shift 19 && s=$(( $1 / 100 )) && read -r a _ < {{ .file }} && case "$a" in ''|*[!0-9.]*) exit 1;; esac && a=${a%.*} && [ "$a" -ge "$s" ] && [ "$a" -le $(( n + 2 )) ]{{ if gt (int .maxAge) 0 }} && [ $(( n - a )) -le {{ int .maxAge }} ]{{ end }}
+{{- end -}}
+
+{{- /*
   The HA agent as a native sidecar (initContainers[] with restartPolicy Always,
   Kubernetes 1.29+): it starts after the other init steps and before the UPF
   container (whose start waits for the startup probe), keeps running beside it, and
@@ -576,13 +814,14 @@ affinity:
   ConfigMap are the agent's (UP-7); the signer names are the chart's proposal.
   dict keys: ctx, h, appName, role (member in a pair; primary or takeover otherwise),
   keyRole (primary or takeover: which of h.memberKeys this pod mounts), peerNode (the
-  node of the other pod of the group; "" in mode single).
+  node of the other pod of the group; "" in mode single), image (optional: the agent
+  image of a pinned pod, ha.pin / ha.takeoverPin agentImage; "" = upf.ha.agent.image).
 */ -}}
 {{- define "firecell-5gc.upfHaAgentSidecar" -}}
 {{- $v := .ctx.Values -}}
 {{- $a := dig "ha" "agent" dict $v.upf -}}
 - name: upf-ha-agent
-  image: {{ $a.image }}
+  image: {{ .image | default $a.image }}
   imagePullPolicy: {{ $a.imagePullPolicy | default $v.global.imagePullPolicy }}
   restartPolicy: Always
   {{- with $a.command }}
@@ -616,15 +855,30 @@ affinity:
       value: /openair-upf/etc/config.yaml
     - name: UPF_HA_ADDRESSES
       value: {{ include "firecell-5gc.upfHaAddrLines" (dict "h" .h) | trim | splitList "\n" | join "," | quote }}
+    # Marker files on the pod's Memory emptyDir /run/upf-ha, which outlives an agent
+    # container restart (only the clean-up init step clears it, at pod start).
+    # FIXME(UP-7, lane4): agent contract the probes below and the UPF claim wait rely on:
+    # - at start, before anything else, the agent removes agent.ready and claimed,
+    #   then writes agent.start (its own start time);
+    # - it writes agent.alive before any step that can block, then at least once a
+    #   second;
+    # - every write is atomic (a temporary file in /run/upf-ha, then rename);
+    # - agent.start, agent.ready, agent.alive and claimed each hold a CLOCK_BOOTTIME
+    #   value in seconds (/proc/uptime format) taken when written.
+    # The probes accept a value only from this container's start (PID 1 start time) to
+    # now + 2 s, so a file left by the previous agent container, a future or an
+    # epoch value fails.
+    - name: UPF_HA_START_FILE
+      value: /run/upf-ha/agent.start
     - name: UPF_HA_READY_FILE
       value: /run/upf-ha/agent.ready
     {{- if dig "liveness" "enabled" true $a }}
-    # CLOCK_BOOTTIME seconds (/proc/uptime format), written at least once a second.
     - name: UPF_HA_ALIVE_FILE
       value: /run/upf-ha/agent.alive
     {{- end }}
     {{- if has .h.mode (list "single" "takeover") }}
-    # The UPF container starts its process only once this file exists (claim done).
+    # The UPF container starts its process only once claimed holds a value at or after
+    # agent.start (claim done by the current agent).
     - name: UPF_HA_CLAIM_FILE
       value: /run/upf-ha/claimed
     {{- end }}
@@ -639,31 +893,37 @@ affinity:
     - name: UPF_HA_PUBLIC_KEYS_DIR
       value: /run/upf-ha-public-keys
     - name: UPF_BPF_PIN_PREFIX
-      value: {{ printf "/sys/fs/bpf/%s" .appName | quote }}
+      value: {{ .h.pinRoot | quote }}
   securityContext:
     capabilities:
       drop: [ALL]
       add: [NET_ADMIN, NET_RAW, BPF]
   resources:
     {{- toYaml $a.resources | nindent 4 }}
+  {{- $pt := $a.probeTimeoutSeconds | default 3 | int }}
+  # Ready: agent.ready holds a value from this agent container's start on.
   startupProbe:
     exec:
-      command: [/bin/sh, -c, test -e /run/upf-ha/agent.ready]
+      command:
+        - /bin/sh
+        - -c
+        - {{ include "firecell-5gc.upfHaBoottimeTest" (dict "file" "/run/upf-ha/agent.ready" "maxAge" 0) | quote }}
     periodSeconds: 1
     failureThreshold: {{ $a.startupWaitSeconds | default 120 | int }}
-    timeoutSeconds: 1
+    timeoutSeconds: {{ $pt }}
   {{- $lv := $a.liveness | default dict }}
   {{- if dig "enabled" true $lv }}
-  # Hung agent: its alive value (CLOCK_BOOTTIME) is older than maxAgeSeconds.
+  # Hung agent: its alive value is older than maxAgeSeconds (or from before this
+  # container started).
   livenessProbe:
     exec:
       command:
         - /bin/sh
         - -c
-        - a=$(cut -d' ' -f1 /run/upf-ha/agent.alive) && n=$(cut -d' ' -f1 /proc/uptime) && [ $(( ${n%.*} - ${a%.*} )) -le {{ $lv.maxAgeSeconds | default 10 | int }} ]
+        - {{ include "firecell-5gc.upfHaBoottimeTest" (dict "file" "/run/upf-ha/agent.alive" "maxAge" ($lv.maxAgeSeconds | default 10 | int)) | quote }}
     periodSeconds: {{ $lv.periodSeconds | default 2 | int }}
     failureThreshold: {{ $lv.failureThreshold | default 3 | int }}
-    timeoutSeconds: 1
+    timeoutSeconds: {{ $pt }}
   {{- end }}
   volumeMounts:
     - name: oai-upf-hostnet-config
@@ -756,7 +1016,7 @@ affinity:
     member_id: {{ int $h.member }}
     # TEID range (§4.7): [{{ $h.teidLo }}, {{ $h.teidHi }}]{{ if $h.teidSet }}, ha.teidRange{{ else }}, from member_id{{ end }}
     {{- if $h.teidSet }}
-    # FIXME(limitation): teid_range is not an LLD key (UP-1 derives the range from
+    # FIXME(limitation): teid_range is not an LLD key (in the LLD, UP-1 derives the range from
     # member_id); written only for the ha.teidRange override.
     teid_range: {lo: {{ $h.teidLo }}, hi: {{ $h.teidHi }}}
     {{- end }}
@@ -767,10 +1027,24 @@ affinity:
       {{- with dig "n4" "ip" "" $h.vips }}
       # FIXME(limitation): n4 is not an LLD §7.3 address key. Restart elsewhere keeps the
       # same N4 address (§15.7); the UPF binds PFCP from n4.interface_name today.
+      # This lease address is not the first IPv4 of the N4 device, and the chart cannot
+      # make it so: galaxy host_macvlans gives the device its own address at boot (the
+      # upf-ha-addr-cleanup step requires it, LLD §4.1), and the agent adds this one
+      # later, under the lease (a secondary address when it is in the same subnet).
+      # The UPF must take its N4 address from this key, not from the first address of
+      # n4.interface_name (UP-1, lane4, in progress).
       n4: {{ . | quote }}
       {{- end }}
     control_socket: /run/upf-ha/ctl.sock
-    pin_root: {{ printf "/sys/fs/bpf/%s" .appName | quote }}
+    # Per-host resources (UP-10): distinct for UPFs that can share a node; pin_root is
+    # the UPF_BPF_PIN_PREFIX of the pod. FIXME(limitation): cn5g-upf has not implemented
+    # tun_device yet (UP-10).
+    pin_root: {{ $h.pinRoot | quote }}
+    tun_device: {{ $h.tunDevice | quote }}
+    {{- with $h.pfcpNodeIdIpv4 }}
+    # PFCP Node ID (ha.pfcpNodeId, UF-37): this UPF's N4 address
+    node_id_ipv4: {{ . | quote }}
+    {{- end }}
     n4_hb:
       interval_ms: {{ dig "n4Hb" "intervalMs" 1000 $u | int }}
       timeout_ms: {{ dig "n4Hb" "timeoutMs" 500 $u | int }}
@@ -807,8 +1081,8 @@ ha_agent:
   smf.upf_ha of the SMF config (LLD §7.2; contract UPF-PAIR-SMF-CONTRACT §4, §5.1),
   indent 2 inside the smf: map. Written only when upf.instances[] has a pair; empty
   otherwise, so the SMF config is unchanged. Members are the members' SMF hosts
-  (upf_pool[]/upfs[] host: pfcpHost, else hostPfcpIP), member 0 first. Pairs in the
-  order of their first item.
+  (upf_pool[]/upfs[] host of an HA item: its ha.pfcpNodeId, UF-37), member 0
+  first. Pairs in the order of their first item.
   FIXME(limitation): cn5g-smf has not implemented upf_ha yet (SM-1); the key names
   are the LLD's and follow SM-1 if it renames them. The SMF's key material (the
   pair's HMAC Secret, the groups' public-key ConfigMaps, its witness mTLS
@@ -858,30 +1132,128 @@ ha_agent:
 {{- end -}}
 
 {{- /*
-  Rollout note for NOTES.txt (review of accelleran/helm-charts#1974, M4). The pods of
-  one HA group are separate Recreate Deployments, and Kubernetes has no rollout order
-  between Deployments, so an upgrade that changes the UPF pod template (image, config
-  checksum, values) restarts them at the same time. The chart cannot order them
-  declaratively: maxUnavailable acts inside one Deployment; a StatefulSet's ordered
-  update would share one pod template (no per-pod member key Secret or node pin) and
-  order by ordinal; a Helm hook runs around the whole release and cannot hold one
-  Deployment; and which pod holds the lease is known only at run time (after a
-  takeover the -takeover Deployment holds). LLD §15.7 gives no upgrade order; the
-  documented constraint is: plan such an upgrade as a UPF restart. Empty when no item
-  is in mode pair or takeover. Context: root.
+  UPF HA rollout guard (user decision 2 Dec 2026, option (b)). The pods of a pair or
+  takeover group are separate Recreate Deployments, and Kubernetes has no order between
+  Deployments: a release that changes the pod template of every pod of a group
+  restarts them at the same time (pair: cold start, LLD §15.2; takeover: restart gap,
+  §15.7 item 5). The chart cannot see the previous release's templates declaratively,
+  so it compares fingerprints:
+  - fingerprint: sha256 of the Deployment's spec.template as this release renders it
+    (this file renders deployment-oai.yaml once more with upfHaFingerprintPass set and
+    hashes the parsed spec.template of each HA Deployment); written as the Deployment
+    annotation firecell.io/upf-ha-pod-template (Deployment metadata, not the pod
+    template, so the annotation itself restarts nothing);
+  - live fingerprint: that annotation on the live Deployment (lookup; helm install/
+    upgrade and Flux), else upf.ha.liveFingerprints[<Deployment>] (for renders without
+    cluster access, e.g. helm template in CI). A live Deployment without the annotation
+    (made by an older chart) counts as changed. No live Deployment: nothing restarts.
+  - the render fails when, in a group of two pods, both have a live fingerprint and
+    both change, unless upf.ha.allowPairRestart is true. A pinned pod (ha.pin,
+    ha.takeoverPin) normally keeps its fingerprint; if it still changes (a chart
+    version that changes the UPF pod template itself, or a value the pin does not hold)
+    the render fails all the same, so a pin cannot hide a group restart.
+  Limits: under helm template, helm install --dry-run=client or helm lint, lookup
+  returns nothing and, without upf.ha.liveFingerprints, the guard checks nothing (the
+  NOTES warning stays); a hand-edited live pod template is not seen (the annotation
+  is what the chart wrote).
+  Returns JSON {<Deployment>: {fp, pinned}} for the HA Deployments. Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfHaRolloutGuard" -}}
+{{- $v := .Values -}}
+{{- $c := dict -}}
+{{- range $k, $val := . -}}{{- $_ := set $c $k $val -}}{{- end -}}
+{{- $_ := set $c "upfHaFingerprintPass" true -}}
+{{- $out := include (print $.Template.BasePath "/upf/deployment-oai.yaml") $c -}}
+{{- $live := dig "ha" "liveFingerprints" dict $v.upf | default dict -}}
+{{- $allow := eq (include "firecell-5gc.flag" (list (dig "ha" "allowPairRestart" false $v.upf) false)) "true" -}}
+{{- /* Pinned pods: Deployment name -> the pin's value key. */ -}}
+{{- $pinned := dict -}}
+{{- range $idx, $inst := $v.upf.instances -}}
+{{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson -}}
+{{- range $r, $p := ($h.pins | default dict) -}}
+{{- $_ := set $pinned (ternary (printf "%s-takeover" $h.appName) $h.appName (eq $r "takeover")) (printf "upf.instances[%d].ha.%s" (int $idx) $p.key) -}}
+{{- end -}}
+{{- end -}}
+{{- $res := dict -}}
+{{- $groups := dict -}}
+{{- range $doc := splitList "\n---" $out -}}
+{{- $d := fromYaml $doc -}}
+{{- if eq (toString (get $d "kind")) "Deployment" -}}
+{{- $tpl := dig "spec" "template" dict $d -}}
+{{- $grp := toString (dig "metadata" "labels" "firecell.io/upf-ha-group" "" $tpl) -}}
+{{- if $grp -}}
+{{- $name := toString $d.metadata.name -}}
+{{- $fp := sha256sum (toJson $tpl) -}}
+{{- $pin := get $pinned $name | default "" -}}
+{{- $_ := set $res $name (dict "fp" $fp "pinned" $pin) -}}
+{{- $old := "" -}}
+{{- $state := "new" -}}
+{{- $l := lookup "apps/v1" "Deployment" $v.global.namespace $name -}}
+{{- if $l -}}
+{{- $state = "live" -}}
+{{- $old = toString (dig "metadata" "annotations" "firecell.io/upf-ha-pod-template" "" $l) -}}
+{{- else if hasKey $live $name -}}
+{{- $state = "upf.ha.liveFingerprints" -}}
+{{- $old = toString (get $live $name | default "") -}}
+{{- end -}}
+{{- $what := "" -}}
+{{- if ne $state "new" -}}
+{{- if not $old -}}
+{{- $what = printf "%s (%s: no fingerprint, made by an older chart)" $name $state -}}
+{{- else if ne $old $fp -}}
+{{- $what = printf "%s (%s %s, now %s)" $name $state (trunc 12 $old) (trunc 12 $fp) -}}
+{{- end -}}
+{{- if and $what $pin -}}
+{{- $what = printf "%s, pinned by %s but its pod template still changes: the pin holds the images and the config, not the chart's own pod template (this chart version, or a value the pin does not hold, changes it)" $what $pin -}}
+{{- end -}}
+{{- end -}}
+{{- $g := get $groups $grp | default (dict "pods" 0 "changed" (list)) -}}
+{{- $_ := set $g "pods" (add1 $g.pods) -}}
+{{- if $what -}}{{- $_ := set $g "changed" (append $g.changed $what) -}}{{- end -}}
+{{- $_ := set $groups $grp $g -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not $allow -}}
+{{- range $grp, $g := $groups -}}
+{{- if and (ge (int $g.pods) 2) (eq (len $g.changed) (int $g.pods)) -}}
+{{- fail (printf "UPF HA rollout guard: this release changes the pod template of every pod of HA group %s: %s. Kubernetes would restart them at the same time (separate Recreate Deployments, no order between them), so the group stops forwarding (pair: cold start, LLD §15.2; takeover: restart gap, §15.7). Upgrade in two releases: (1) set ha.pin (ha.takeoverPin for an <instance>-takeover pod) on the pod that serves now (pair: the active member; takeover: the pod that claimed) to the values of its live Deployment and ConfigMap (upfImage, agentImage, config, checksums; values.yaml upf.instances[].ha.pin) and upgrade: only the other pod restarts; (2) when it is back (pair: standby, in sync; takeover: waiting, fenced), remove the pin and upgrade again: the held pod restarts and the other one serves. Or set upf.ha.allowPairRestart true to accept the group restart (maintenance window)" $grp (join "; " $g.changed)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $res -}}
+{{- end -}}
+
+{{- /*
+  Rollout note for NOTES.txt (review of accelleran/helm-charts#1974, M4; user decision
+  2 Dec 2026, option (b)). The pods of one HA group are separate Recreate Deployments,
+  and Kubernetes has no rollout order between Deployments, so an upgrade that changes
+  the UPF pod template of all of them (image, config checksum, values) restarts them at
+  the same time. The chart cannot order them declaratively: maxUnavailable acts inside
+  one Deployment; a StatefulSet's ordered update would share one pod template (no
+  per-pod member key Secret or node pin) and order by ordinal; a Helm hook runs around
+  the whole release and cannot hold one Deployment; and which pod holds the lease is
+  known only at run time (after a takeover the -takeover Deployment holds). LLD §15.7
+  gives no upgrade order. Instead the upgrade is split into two releases with a pin
+  (ha.pin / ha.takeoverPin holds one pod at its live values), and
+  firecell-5gc.upfHaRolloutGuard refuses a release that changes every pod of a group
+  unless upf.ha.allowPairRestart is true. Empty when no item is in mode pair or
+  takeover. Context: root.
 */ -}}
 {{- define "firecell-5gc.upfHaRolloutNote" -}}
 {{- $groups := list -}}
 {{- $members := dict -}}
+{{- $hasPair := false -}}
 {{- if include "firecell-5gc.upfHaAny" . -}}
 {{- range $idx, $inst := .Values.upf.instances -}}
 {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson -}}
 {{- if has ($h.mode | default "") (list "pair" "takeover") -}}
 {{- $k := printf "%s %s" $h.mode $h.group -}}
+{{- if eq $h.mode "pair" -}}{{- $hasPair = true -}}{{- end -}}
 {{- if not (hasKey $members $k) -}}{{- $groups = append $groups $k -}}{{- end -}}
 {{- $apps := get $members $k | default list -}}
-{{- $apps = append $apps $h.appName -}}
-{{- if eq $h.mode "takeover" -}}{{- $apps = append $apps (printf "%s-takeover" $h.appName) -}}{{- end -}}
+{{- $apps = append $apps (printf "%s%s" $h.appName (ternary " (held by ha.pin)" "" (hasKey ($h.pins | default dict) "primary"))) -}}
+{{- if eq $h.mode "takeover" -}}{{- $apps = append $apps (printf "%s-takeover%s" $h.appName (ternary " (held by ha.takeoverPin)" "" (hasKey ($h.pins | default dict) "takeover"))) -}}{{- end -}}
 {{- $_ := set $members $k $apps -}}
 {{- end -}}
 {{- end -}}
@@ -889,8 +1261,8 @@ ha_agent:
 {{- if $groups }}
 WARNING: UPF HA rollout order (LLD-UPF-SEAMLESS-FAILOVER §15.7). The pods of each
 group below are separate Recreate Deployments with no order between them, so an
-upgrade that changes the UPF pod template (image, config, values) restarts them at
-the same time:
+upgrade that changes the UPF pod template of all of them (image, config, values)
+restarts them at the same time:
 {{- range $k := $groups }}
   - {{ $k }}: {{ join ", " (get $members $k) }}
 {{- end }}
@@ -899,8 +1271,26 @@ the same time:
   not measured yet) and may come back on the other node.
   pair: both members restart at once, so neither keeps forwarding, and the pair
   comes back through the cold-start rule (§15.2).
-The chart cannot order these restarts (Kubernetes has no rollout order between
-Deployments, and which pod holds the lease is known only at run time). Treat such an
-upgrade as a UPF restart and run it in a maintenance window.
+The chart cannot order these restarts. Upgrade such a group in two releases:
+  1. Set ha.pin (ha.takeoverPin for an <instance>-takeover pod) on the pod that
+     serves now (pair: the active member; takeover: the pod that claimed), with the
+     values of its live Deployment and ConfigMap: upfImage, agentImage, config and
+     checksums (values.yaml, upf.instances[].ha.pin). Upgrade: only the other pod
+     restarts.
+  2. When it is back (pair: standby and in sync; takeover: waiting, fenced), remove
+     the pin and upgrade again: the held pod restarts and the other one serves.
+The render refuses a release that changes the pod template of every pod of a group
+(firecell.io/upf-ha-pod-template on each Deployment against the live one) unless
+upf.ha.allowPairRestart is true; then treat it as a UPF restart (maintenance window).
+The check needs the live Deployments: helm install/upgrade and Flux see them, helm
+template does not (give upf.ha.liveFingerprints there). A pin holds the images and the
+config, not the chart's own pod template: a chart version that changes the UPF pod
+template itself restarts both pods (the render then refuses it all the same).
+{{- if $hasPair }}
+Node prerequisite of pair mode (UP-11): net.ipv4.ip_nonlocal_bind=1 on the members'
+nodes (galaxy upf_ip_nonlocal_bind: true in their host_vars, accelleran/galaxy#57);
+without it the UPF exits at start. A hostNetwork pod cannot set it; the chart cannot
+check it.
+{{- end }}
 {{- end }}
 {{- end -}}
