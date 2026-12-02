@@ -643,6 +643,10 @@ conditions of the NF Deployment templates.
 {{- if .Values.upf.enabled -}}
 {{- range (.Values.upf.instances | default (list (dict))) -}}
 {{- $names = append $names (printf "oai-upf%s" (.suffix | default "" | toString)) -}}
+{{- /* UPF HA takeover: the second Deployment of the item (templates/upf/deployment-oai.yaml). */ -}}
+{{- if and (include "firecell-5gc.upfHaOn" .) (eq (toString (dig "ha" "mode" "" .)) "takeover") -}}
+{{- $names = append $names (printf "oai-upf%s-takeover" (.suffix | default "" | toString)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- toJson $names -}}
