@@ -83,12 +83,18 @@ spec:
               {{- end }}
               {{- range $idx, $inst := $instances }}
               {{- if include "firecell-5gc.upfHaOn" $inst }}
-              # UPF HA item: its macvlans are the host's (galaxy host_macvlans, lease mode), its
-              # VIPs belong to the agent's lease and its pods ran on ha.nodes, not on this
-              # node, so nothing here is removed for it. FIXME(limitation): the HA pin root
-              # (ha.pinRoot) and the agent state (upf.ha.agent.stateHostPath) on each ha.nodes
-              # node stay after an uninstall; remove them on those nodes by hand or by galaxy.
-              echo "[post-delete]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item (host macvlans and lease VIPs are not the chart's)"
+              # UPF HA item: its macvlans are the host's (galaxy host_macvlans; HA refuses
+              # hostPfcpMacvlan), its VIPs belong to the agent's lease and its pods ran on
+              # ha.nodes, not on this node, so nothing here is removed for it.
+              # FIXME(limitation): on each ha.nodes node these stay after an uninstall (README
+              # 3.4): the BPF pins under ha.pinRoot; the agent state under
+              # upf.ha.agent.stateHostPath (with the relocated mark, which keeps the service
+              # addresses off on a reinstall until a give-back); the N6 policy rule and table
+              # (from the N6 VIP) and the N6 gateway route, which a later install replaces;
+              # and VIPs on the active node's macvlans if the agent exits without removing
+              # them (agent stop behaviour is UP-7's), which upf-ha-addr-cleanup removes on a
+              # reinstall.
+              echo "[post-delete]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item; on its ha.nodes the BPF pins, agent state, N6 policy routes and any VIP left by the agent stay (README 3.4)"
               {{- else }}
               N3_IF="{{ coalesce $inst.n3Interface $.Values.upf.n3Interface }}"
               N4_IF="{{ coalesce $inst.n4Interface $.Values.upf.n4Interface }}"
