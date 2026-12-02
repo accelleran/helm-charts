@@ -27,12 +27,23 @@ spec:
         - name: redis
           image: {{ .Values.udsf.redis.imageOverride | default .Values.udsf.redis.image }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- $redisPersist := .Values.udsf.redis.persistence | default dict }}
           command:
             - redis-server
             - --save
             - ""
+            {{- if $redisPersist.enabled }}
+            # Append-only file on the PVC (udsf.redis.persistence); no RDB snapshots.
+            - --appendonly
+            - "yes"
+            - --appendfsync
+            - {{ $redisPersist.appendfsync | default "always" | quote }}
+            - --dir
+            - /data
+            {{- else }}
             - --appendonly
             - "no"
+            {{- end }}
           ports:
             - name: redis
               containerPort: {{ .Values.udsf.redis.port }}
@@ -59,6 +70,17 @@ spec:
             periodSeconds: 10
           resources:
             {{- toYaml .Values.udsf.redis.resources | nindent 12 }}
+          {{- if $redisPersist.enabled }}
+          volumeMounts:
+            - name: redis-data
+              mountPath: /data
+          {{- end }}
+      {{- if $redisPersist.enabled }}
+      volumes:
+        - name: redis-data
+          persistentVolumeClaim:
+            claimName: udsf-redis-data
+      {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

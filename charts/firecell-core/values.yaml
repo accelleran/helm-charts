@@ -257,6 +257,20 @@ udsf:
     # or retag cannot be named.
     imageOverride: ""
     port: 6379
+    # Redis persistence (fast-recovery R4 / FR-8): with enabled true, Redis keeps
+    # an append-only file on a PVC, so a Redis pod restart no longer wipes every
+    # UE/session context and writer lease in the UDSF (AA-UDSF-03). Off by
+    # default (user, 2 Dec 2026): it needs a StorageClass, and the RWO claim pins
+    # Redis to the node of the volume (local-path).
+    persistence:
+      enabled: false
+      size: 1Gi
+      # "" = the cluster's default StorageClass.
+      storageClassName: ""
+      # always: fsync after every write (no acknowledged write lost on a crash;
+      # slower writes). everysec: fsync once per second (up to ~1 s of writes lost
+      # on a power loss; a Redis process crash loses nothing, the page cache stays).
+      appendfsync: always
     resources:
       requests:
         memory: 64Mi
