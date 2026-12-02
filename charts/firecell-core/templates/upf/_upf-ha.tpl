@@ -838,3 +838,51 @@ ha_agent:
     witness: {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
 {{- end }}
 {{- end -}}
+
+{{- /*
+  Rollout note for NOTES.txt (review of accelleran/helm-charts#1974, M4). The pods of
+  one HA group are separate Recreate Deployments, and Kubernetes has no rollout order
+  between Deployments, so an upgrade that changes the UPF pod template (image, config
+  checksum, values) restarts them at the same time. The chart cannot order them
+  declaratively: maxUnavailable acts inside one Deployment; a StatefulSet's ordered
+  update would share one pod template (no per-pod member key Secret or node pin) and
+  order by ordinal; a Helm hook runs around the whole release and cannot hold one
+  Deployment; and which pod holds the lease is known only at run time (after a
+  takeover the -takeover Deployment holds). LLD §15.7 gives no upgrade order; the
+  documented constraint is: plan such an upgrade as a UPF restart. Empty when no item
+  is in mode pair or takeover. Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfHaRolloutNote" -}}
+{{- $groups := list -}}
+{{- $members := dict -}}
+{{- if include "firecell-5gc.upfHaAny" . -}}
+{{- range $idx, $inst := .Values.upf.instances -}}
+{{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson -}}
+{{- if has ($h.mode | default "") (list "pair" "takeover") -}}
+{{- $k := printf "%s %s" $h.mode $h.group -}}
+{{- if not (hasKey $members $k) -}}{{- $groups = append $groups $k -}}{{- end -}}
+{{- $apps := get $members $k | default list -}}
+{{- $apps = append $apps $h.appName -}}
+{{- if eq $h.mode "takeover" -}}{{- $apps = append $apps (printf "%s-takeover" $h.appName) -}}{{- end -}}
+{{- $_ := set $members $k $apps -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $groups }}
+WARNING: UPF HA rollout order (LLD-UPF-SEAMLESS-FAILOVER §15.7). The pods of each
+group below are separate Recreate Deployments with no order between them, so an
+upgrade that changes the UPF pod template (image, config, values) restarts them at
+the same time:
+{{- range $k := $groups }}
+  - {{ $k }}: {{ join ", " (get $members $k) }}
+{{- end }}
+  takeover: both agents restart fenced and the first to reach the witness gets
+  epoch n+1 (§15.7 item 2), so the UPF stops for the whole restart gap (§15.7 item 5,
+  not measured yet) and may come back on the other node.
+  pair: both members restart at once, so neither keeps forwarding, and the pair
+  comes back through the cold-start rule (§15.2).
+The chart cannot order these restarts (Kubernetes has no rollout order between
+Deployments, and which pod holds the lease is known only at run time). Treat such an
+upgrade as a UPF restart and run it in a maintenance window.
+{{- end }}
+{{- end -}}
