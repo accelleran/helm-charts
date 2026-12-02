@@ -121,7 +121,7 @@ helm upgrade --install firecell-core ./charts/firecell-core \
 helm uninstall firecell-core --namespace firecell-core
 ```
 
-UPF HA items (`upf.instances[].ha`): the post-delete hook leaves their nodes alone (the macvlans are the host's). On each `ha.nodes` node these stay and are removed by hand or by galaxy: the BPF pins under `ha.pinRoot`, the agent state under `upf.ha.agent.stateHostPath` (its relocated mark keeps the service addresses off on a reinstall until a give-back), the N6 policy rule, table and gateway route (a later install replaces them), and any VIP the agent left on the active node's macvlans (a reinstall's address clean-up removes it).
+UPF HA items (`upf.instances[].ha`): the post-delete hook leaves their nodes alone (the macvlans are the host's). On each `ha.nodes` node these stay and are removed by hand or by galaxy: the BPF pins under `ha.pinRoot` (the hook's own `/sys/fs/bpf/oai-upf*` clean-up runs on the `upf.nodeSelector` node, so pins under the default pin root go there if that is an HA node), the agent state under `upf.ha.agent.stateHostPath` (its relocated mark keeps the service addresses off on a reinstall until a give-back), the N6 policy rule, table and gateway route (a later install replaces them), and any VIP the agent left on the active node's macvlans (a reinstall's address clean-up removes it).
 
 With `mysql.keepSecretOnUninstall: true`, the Secrets `mysql-secrets` and `ims-db-credentials` stay after `helm uninstall`. A new install under the same release name and namespace takes them over; delete them first to install under another release name.
 
