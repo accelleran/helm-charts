@@ -573,6 +573,7 @@ smf:
         enable_cp_relay: yes
         {{- end }}
   {{- end }}
+  {{- include "firecell-5gc.upfHaSmfConfig" $ctx }}
   ue_dns:
     primary_ipv4: {{ $v.coreConfig.dns.primaryIpv4 | quote }}
     secondary_ipv4: {{ $v.coreConfig.dns.secondaryIpv4 | quote }}
