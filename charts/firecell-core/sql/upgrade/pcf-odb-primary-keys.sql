@@ -4,6 +4,11 @@
 -- Keys as in sql/pcf-provisioning/*.sql and accelleran/cn5g-pcf#69 database/*.sql. Plain SQL, run in
 -- the PCF database (oai_db) with the mysql client. Nothing here deletes a row.
 --
+-- Run it step by step in an interactive session, not as one piped file: steps 2 and 3 are lists of
+-- one line per table, to run only for the tables step 1 lists. Piped as a whole, the mysql client
+-- stops at the first failing line (ERROR 1146 for a missing table, 1068 for a table that already has
+-- its key), and the tables after it get no key.
+--
 -- Percona XtraDB Cluster: with the default wsrep_OSU_method TOI, "All other writes must wait until
 -- the DDL statement is executed" on the whole cluster, and a long transaction on the same table is
 -- rolled back with a deadlock error at commit (Percona XtraDB Cluster 8.4 docs, "Online schema
@@ -17,33 +22,8 @@
 -- sql_require_primary_key refuses CREATE TABLE without one: add the keys before ENFORCING is turned
 -- on, and run all steps through one writer node.
 
--- Step 0: the SliceDnn tables of chart 0.3.0 (sql/pcf-provisioning/SliceDnnPolicyDecision.sql with
--- its indexes inline). IF NOT EXISTS: an existing table is left as it is.
-CREATE TABLE IF NOT EXISTS `SliceDnnPolicyDecision` (
-  `Snssai_Sst` INT NOT NULL,
-  `Snssai_Sd` VARCHAR(128) NOT NULL,
-  `Snssai_SdIsSet` TINYINT(1) NOT NULL,
-  `Dnn` VARCHAR(128) NOT NULL,
-  `SnssaiIsSet` TINYINT(1) NOT NULL,
-  `DnnIsSet` TINYINT(1) NOT NULL,
-  `PccRuleIdsIsSet` TINYINT(1) NOT NULL,
-  PRIMARY KEY (`Snssai_Sst`, `Snssai_Sd`, `Snssai_SdIsSet`, `Dnn`))
- ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS `SliceDnnPolicyDecision_PccRuleIds` (
-  `object_id_Snssai_Sst` INT NOT NULL,
-  `object_id_Snssai_Sd` VARCHAR(128) NOT NULL,
-  `object_id_Snssai_SdIsSet` TINYINT(1) NOT NULL,
-  `object_id_Dnn` VARCHAR(128) NOT NULL,
-  `index` BIGINT UNSIGNED NOT NULL,
-  `value` TEXT NOT NULL,
-  PRIMARY KEY (`object_id_Snssai_Sst`, `object_id_Snssai_Sd`, `object_id_Snssai_SdIsSet`, `object_id_Dnn`, `index`),
-  INDEX `object_id_i` (`object_id_Snssai_Sst`, `object_id_Snssai_Sd`, `object_id_Snssai_SdIsSet`, `object_id_Dnn`),
-  INDEX `index_i` (`index`),
-  CONSTRAINT `SliceDnnPolicyDecision_PccRuleIds_object_id_fk`
-    FOREIGN KEY (`object_id_Snssai_Sst`, `object_id_Snssai_Sd`, `object_id_Snssai_SdIsSet`, `object_id_Dnn`)
-    REFERENCES `SliceDnnPolicyDecision` (`Snssai_Sst`, `Snssai_Sd`, `Snssai_SdIsSet`, `Dnn`)
-    ON DELETE CASCADE)
- ENGINE=InnoDB;
+-- Step 0: the SliceDnn tables of chart 0.3.0, when missing: run sql/upgrade/pcf-slicednn-tables.sql
+-- (for example `mysql oai_db < pcf-slicednn-tables.sql`; IF NOT EXISTS, safe to rerun).
 
 -- Step 1: the tables that exist and have no primary key. Only these need steps 2 and 3.
 SELECT t.table_name AS table_without_pk
@@ -72,7 +52,10 @@ SELECT 'SupiPolicyDecision_PccRuleIds' AS tbl, COUNT(*) AS duplicate_keys FROM (
 SELECT 'SliceDnnPolicyDecision_PccRuleIds' AS tbl, COUNT(*) AS duplicate_keys FROM (SELECT 1 FROM `SliceDnnPolicyDecision_PccRuleIds` GROUP BY `object_id_Snssai_Sst`, `object_id_Snssai_Sd`, `object_id_Snssai_SdIsSet`, `object_id_Dnn`, `index` HAVING COUNT(*) > 1) AS d;
 
 -- Step 3: add the keys. Run the line of each table that step 1 listed; then step 1 lists none.
--- A line for a table that already has its key fails with ERROR 1068 and changes nothing.
+-- A line for a table that already has its key fails with ERROR 1068 and changes nothing. Each ALTER
+-- waits for the table's metadata lock; a client transaction left open on the table holds it, so set
+-- a short wait first (ERROR 1205 then names the wait; retry after the transaction ends).
+SET SESSION lock_wait_timeout = 10;
 ALTER TABLE `DnnPolicyDecision_PccRuleIds` ADD PRIMARY KEY (`object_id`, `index`);
 ALTER TABLE `PccRuleODB_RefQosData` ADD PRIMARY KEY (`object_id`, `index`);
 ALTER TABLE `PccRuleODB_RefAltQosParams` ADD PRIMARY KEY (`object_id`, `index`);
