@@ -8,7 +8,7 @@ metadata:
     app: nms-front
 spec:
   {{- /* default 1: a release from chart 0.2.2 upgraded with --reuse-values has no front.replicas */}}
-  {{- $frontReplicas := .Values.front.replicas | default 1 }}
+  {{- $frontReplicas := 1 }}{{- if not (kindIs "invalid" .Values.front.replicas) }}{{- $frontReplicas = .Values.front.replicas }}{{- end }}
   {{- if lt (int $frontReplicas) 1 }}{{ fail "front.replicas must be at least 1" }}{{- end }}
   replicas: {{ $frontReplicas }}
   selector:
@@ -61,4 +61,4 @@ spec:
           configMap:
             name: nms-front-nginx
 
-{{- include "firecell-nms.spreadPdb" (dict "root" . "app" "nms-front" "replicas" (.Values.front.replicas | default 1)) }}
+{{- include "firecell-nms.spreadPdb" (dict "root" . "app" "nms-front" "replicas" (ternary 1 .Values.front.replicas (kindIs "invalid" .Values.front.replicas))) }}

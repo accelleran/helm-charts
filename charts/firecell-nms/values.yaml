@@ -27,7 +27,10 @@ global:
 # Kubernetes 1.33+), plus a PodDisruptionBudget minAvailable 1 for each of them
 # with 2 or more replicas. With "required", each workload needs as many servers
 # that take management pods as it has replicas, or its extra pods stay Pending.
-# "required" fails the render below Kubernetes 1.33.
+# "required" fails the render below Kubernetes 1.33 (offline helm template or
+# lint: pass --kube-version). While one of two servers is down, a rollout of a
+# workload with 2 replicas cannot finish (its second new pod has no free
+# server), so do not upgrade then. The PDBs let unready pods be evicted.
 # FIXME(limitation): 2 nms-worker replicas (backend.worker.replicas) assume the
 # worker's job claims (DB lease, skip_locked) are safe with two workers; not yet
 # proven (LLD-MGMT-PLANE-HA NI-3, product question in accelleran/helm-charts#1979).
