@@ -1397,20 +1397,31 @@ upf:
   #       # Keys (LLD §15.1 item 3, §15.3; UF-29/UF-30): Secret and ConfigMap names only.
   #       # The chart never creates keys or holds key bytes; the site creates these
   #       # objects in the namespace before the install (a missing one keeps the pod from
-  #       # starting). Each member key Secret is used by one pod only: the render fails
-  #       # when two pods, or a member key and an authSecret, name the same Secret.
-  #       authSecret: ""          # HMAC-SHA256 probe key of the group, mounted in every
-  #                               # pod of the group; "" = <pairId>-ha-key (same in both
-  #                               # pair members)
-  #       memberKeySecret: ""     # this item's own Ed25519 private key (FENCED tokens,
-  #                               # YIELD, relocated requests), mounted only in this item's
-  #                               # pod (takeover: the primary); "" =
-  #                               # oai-upf<suffix>-ha-member-key
-  #       takeoverMemberKeySecret: ""   # takeover only: the takeover pod's own key; "" =
-  #                               # oai-upf<suffix>-takeover-ha-member-key
+  #       # starting). Each member key Secret belongs to one member only: the render
+  #       # fails when two members, or a member key and a link Secret, name the same
+  #       # Secret, or when two links share one.
+  #       linkSecrets:            # HMAC link Secrets (UF-45 (a)), one per link; data keys
+  #                               # secret (>= 32 random bytes) and key_id (decimal), plus
+  #                               # next_secret/next_key_id during a rotation. Generate
+  #                               # every link secret separately. A pod mounts only its
+  #                               # own links at /run/upf-ha-auth/<link>. Same values in
+  #                               # both pair members. (ha.authSecret, one key for the
+  #                               # whole group, is refused.)
+  #         witnessM0: ""         # witness <-> member 0 (every mode); "" =
+  #                               # <pairId>-ha-link-w-m0. The witness host holds the
+  #                               # same secret (galaxy upf_witness auth_secrets m0)
+  #         witnessM1: ""         # pair only: witness <-> member 1; "" =
+  #                               # <pairId>-ha-link-w-m1
+  #         m0M1: ""              # pair only: member 0 <-> member 1; "" =
+  #                               # <pairId>-ha-link-m0-m1
+  #       memberKeySecret: ""     # this item's Ed25519 private key (FENCED tokens, YIELD,
+  #                               # relocated requests), mounted only by this member; in
+  #                               # takeover both pods are member 0 and mount it (UF-25);
+  #                               # "" = oai-upf<suffix>-ha-member-key.
+  #                               # (takeoverMemberKeySecret is refused.)
   #       publicKeys: ""          # ConfigMap with the public keys of the group's signers
-  #                               # (pair m0, m1; single primary; takeover primary,
-  #                               # takeover) and the witness; "" = <pairId>-ha-public-keys.
+  #                               # (pair m0, m1; single and takeover primary) and the
+  #                               # witness; "" = <pairId>-ha-public-keys.
   #                               # The witness (not in this chart) needs the same public
   #                               # keys.
   #       ensEdge: false          # SMF upf_ha.pairs[].ens_edge
