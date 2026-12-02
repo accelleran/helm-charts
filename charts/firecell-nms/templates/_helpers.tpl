@@ -239,6 +239,9 @@ dict keys: root, app, keep (render the old preferred block when not required).
 {{- if not (has $s (list "preferred" "required")) -}}
 {{- fail (printf "spread must be preferred or required (got %q)" $s) -}}
 {{- end -}}
+{{- if and (eq $s "required") (not (semverCompare ">=1.33-0" .root.Capabilities.KubeVersion.Version)) -}}
+{{- fail (printf "spread \"required\" needs Kubernetes 1.33 or later (matchLabelKeys in pod affinity is GA there; an older API server can drop the field silently, and a rolling update on a two-server site then cannot place its surge pod); this cluster is %s" .root.Capabilities.KubeVersion.Version) -}}
+{{- end -}}
 {{- if eq $s "required" }}
 affinity:
   podAntiAffinity:
