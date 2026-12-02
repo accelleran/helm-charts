@@ -1139,8 +1139,8 @@ upf:
       # the agent writes its CLOCK_BOOTTIME seconds (the /proc/uptime
       # format) into /run/upf-ha/agent.alive (UPF_HA_ALIVE_FILE) at least
       # once a second. The probe fails when that value is older than
-      # maxAgeSeconds against /proc/uptime, older than the agent
-      # container's start (a file left by the previous agent container),
+      # maxAgeSeconds against /proc/uptime, older than agent.start (the
+      # current agent's start; a file left by the previous agent),
       # or more than 2 s in the future, so a hung agent is restarted.
       # agent.ready is checked the same way (no age limit) by the
       # startup probe. Agent contract: firecell-5gc.upfHaAgentSidecar.
@@ -1188,11 +1188,29 @@ upf:
     # helm template, helm install --dry-run=client and helm lint cannot, and then check
     # nothing (the NOTES warning stays). A live Deployment without the annotation (an
     # older chart) counts as changed.
+    # Removing a pin (step 2) is refused while another pod of the group is not fully
+    # available (live Deployment availableReplicas/updatedReplicas, observedGeneration).
+    # Available is not "in sync": check the pair's standby is in sync first.
+    # Rollback: helm rollback (and Flux rollback remediation) re-applies a stored
+    # release without rendering the chart, so this guard does not run and both pods of
+    # a group restart at once. For HA groups recover with a forward upgrade (pin one
+    # pod, as above) instead of helm rollback, and keep Flux upgrade remediation from
+    # rolling this release back (HelmRelease spec.upgrade.remediation). A pre-rollback
+    # hook cannot refuse this cleanly: it runs as a Job after the rollback is decided,
+    # it sees neither the target revision's manifests nor the chart's fingerprints
+    # (only by reading the release Secret, which needs extra RBAC), and a failed hook
+    # leaves the release failed in the middle of the remediation it was meant to help.
+    # While true, each pair/takeover Deployment carries the annotation
+    # firecell.io/upf-ha-allow-pair-restart and NOTES warn: set it back to false after
+    # the upgrade.
     allowPairRestart: false
     # For renders without cluster access only (helm template in CI): the live
     # fingerprints, Deployment name -> firecell.io/upf-ha-pod-template annotation, e.g.
     #   kubectl -n <ns> get deploy -l tier=core-network -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.annotations.firecell\.io/upf-ha-pod-template}{"\n"}{end}'
-    # A Deployment the chart finds by lookup uses the live annotation instead.
+    # A Deployment the chart finds by lookup uses the live annotation instead. An entry
+    # may also be {podTemplate: <annotation>, pinned: <firecell.io/upf-ha-pinned or "">,
+    # available: true|false}, which lets the pin-removal check run without a cluster;
+    # a plain string skips that check.
     liveFingerprints: {}
     # Pod and Service (ClusterIP) networks of the cluster: an IPv4
     # upf.instances[].ha.pfcpNodeId inside either is refused (a pod address is not a
@@ -1202,6 +1220,10 @@ upf:
     # the k3s ones.
     podCidr: 10.42.0.0/16
     serviceCidr: 10.43.0.0/16
+    # Cluster DNS domain: an FQDN upf.instances[].ha.pfcpNodeId ending in .svc or in
+    # this domain (Service and pod records) is refused (it resolves to a ClusterIP or a
+    # pod IP). Default: the Kubernetes default.
+    clusterDomain: cluster.local
 
   # Multi-UPF instance list. When non-empty, replaces legacy single-UPF config.
   # Each entry produces one independent Deployment + Service (type: upf.serviceType).
@@ -1296,7 +1318,8 @@ upf:
   #                               # resolves it for N4). Either
   #                               # - an FQDN, written as upf.pfcp_node_id_fqdn; it must
   #                               #   resolve to the N4 address (the chart cannot check
-  #                               #   the DNS record); or
+  #                               #   the DNS record; it refuses names ending in .svc or
+  #                               #   in upf.ha.clusterDomain); or
   #                               # - an IPv4 address, written as upf.ha.node_id_ipv4
   #                               #   (LLD §7.3); it must be the N4 address pfcpHost/
   #                               #   hostPfcpIP. Pair: the member's own boot-owned
@@ -1327,9 +1350,6 @@ upf:
   #         #   kubectl get deploy oai-upf<suffix> -o jsonpath='{.spec.template.spec.containers[?(@.name=="upf")].image}'
   #         # agentImage: <live agent image>
   #         #   ... -o jsonpath='{.spec.template.spec.initContainers[?(@.name=="upf-ha-agent")].image}'
-  #         # checksums: {config: <hex>, healthz: <hex>}
-  #         #   the live pod template's checksum/config and checksum/healthz annotations
-  #         #   (checksum/oai-upf-hostnet follows from config)
   #         # config: |
   #         #   <the live ConfigMap firecell-oai-upf<suffix>-hostnet (takeover pod:
   #         #   firecell-oai-upf<suffix>-takeover-hostnet), key
