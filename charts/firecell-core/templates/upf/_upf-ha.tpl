@@ -518,7 +518,7 @@ affinity:
       set -e
       APP="{{ .appName }}"
       echo "[upf-ha-cleanup] ${APP}: mode {{ .h.mode }}, group {{ .h.group }}: service addresses off before the UPF starts"
-      rm -f /run/upf-ha/agent.ready /run/upf-ha/claimed
+      rm -f /run/upf-ha/agent.ready /run/upf-ha/agent.alive /run/upf-ha/claimed
       if [ -e /var/lib/upf-ha/relocated ]; then
         echo "[upf-ha-cleanup] ${APP}: relocated mark set: the service addresses stay off until the give-back"
       fi
@@ -618,6 +618,11 @@ affinity:
       value: {{ include "firecell-5gc.upfHaAddrLines" (dict "h" .h) | trim | splitList "\n" | join "," | quote }}
     - name: UPF_HA_READY_FILE
       value: /run/upf-ha/agent.ready
+    {{- if dig "liveness" "enabled" true $a }}
+    # CLOCK_BOOTTIME seconds (/proc/uptime format), written at least once a second.
+    - name: UPF_HA_ALIVE_FILE
+      value: /run/upf-ha/agent.alive
+    {{- end }}
     {{- if has .h.mode (list "single" "takeover") }}
     # The UPF container starts its process only once this file exists (claim done).
     - name: UPF_HA_CLAIM_FILE
@@ -647,6 +652,19 @@ affinity:
     periodSeconds: 1
     failureThreshold: {{ $a.startupWaitSeconds | default 120 | int }}
     timeoutSeconds: 1
+  {{- $lv := $a.liveness | default dict }}
+  {{- if dig "enabled" true $lv }}
+  # Hung agent: its alive value (CLOCK_BOOTTIME) is older than maxAgeSeconds.
+  livenessProbe:
+    exec:
+      command:
+        - /bin/sh
+        - -c
+        - a=$(cut -d' ' -f1 /run/upf-ha/agent.alive) && n=$(cut -d' ' -f1 /proc/uptime) && [ $(( ${n%.*} - ${a%.*} )) -le {{ $lv.maxAgeSeconds | default 10 | int }} ]
+    periodSeconds: {{ $lv.periodSeconds | default 2 | int }}
+    failureThreshold: {{ $lv.failureThreshold | default 3 | int }}
+    timeoutSeconds: 1
+  {{- end }}
   volumeMounts:
     - name: oai-upf-hostnet-config
       mountPath: /openair-upf/etc/config.yaml
