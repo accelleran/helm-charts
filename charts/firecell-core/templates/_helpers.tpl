@@ -589,6 +589,11 @@ Order (fail closed): Helm creates release resources in its kind order
 such as ValidatingAdmissionPolicy, last; if the policy create failed, the Role
 would already be bound without the policy. So the policy and binding are
 rendered twice:
+  Rollback note: a helm rollback to a revision without warm standby, or older than the
+  pre-rollback hook (accelleran/helm-charts#1969 655232b4), keeps the newer gate copy
+  (hooks of the target revision run, and an older revision has none; a hook object
+  is never deleted by a rollback). That fails closed: it only restricts the lease
+  ServiceAccount.
   - "<ns>-<app>-lease-gate": pre-install, pre-upgrade and pre-rollback hooks (weights -20,
     -19, delete policy before-hook-creation). Helm (and Flux, which runs
     Helm install/upgrade) creates them before any release resource; if that

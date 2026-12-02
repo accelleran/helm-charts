@@ -148,8 +148,16 @@ spec:
                    healthy holder on one failed check.sh run (the sidecar runs it every
                    1 s on 10m CPU; lane12 L8); 2 still takes a holder that clears its
                    ready marker on a lease loss (no SIGTERM) out of the endpoints
-                   within about 2-3 s. */}}
-            failureThreshold: {{ ternary ((.Values.amf.warmStandby).readinessFailureThreshold | default 2 | int) 3 $amfWarm }}
+                   in about 2-3 s typically, 3.5 s worst case (sidecar loop <= 1 s,
+                   2 probes at 1 s, EndpointSlice propagation). */}}
+            {{- $rft := 2 }}
+            {{- if hasKey (.Values.amf.warmStandby | default dict) "readinessFailureThreshold" }}
+            {{- $rft = (.Values.amf.warmStandby.readinessFailureThreshold | int) }}
+            {{- if lt $rft 1 }}
+            {{- fail "amf.warmStandby.readinessFailureThreshold must be 1 or more (Kubernetes failureThreshold minimum)" }}
+            {{- end }}
+            {{- end }}
+            failureThreshold: {{ ternary $rft 3 $amfWarm }}
             timeoutSeconds: 1
           {{- include "firecell-5gc.nfLivenessProbe" (dict "path" (ternary "/alive" "/health" $amfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $amfWarm)) | nindent 8 }}
