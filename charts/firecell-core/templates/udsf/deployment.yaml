@@ -48,19 +48,19 @@ spec:
               echo "Waiting for a UDSF Redis instance ({{ join " " .Values.udsf.redis.sentinel.instances }})..."
               until false; do
                 for hp in {{ join " " .Values.udsf.redis.sentinel.instances }}; do
-                  if nc -z "${hp%:*}" "${hp##*:}"; then
+                  if nc -z -w 1 "${hp%:*}" "${hp##*:}"; then
                     echo "Redis instance ${hp} is reachable!"
                     exit 0
                   fi
                 done
-                echo "No Redis instance reachable, retrying in 3s..."
-                sleep 3
+                echo "No Redis instance reachable, retrying in 1s..."
+                sleep 1
               done
               {{- else }}
               echo "Waiting for {{ $redis.host }}..."
-              until nc -z {{ $redis.host }} {{ $redis.port }}; do
-                echo "Redis not reachable, retrying in 3s..."
-                sleep 3
+              until nc -z -w 1 {{ $redis.host }} {{ $redis.port }}; do
+                echo "Redis not reachable, retrying in 1s..."
+                sleep 1
               done
               echo "Redis is reachable!"
               {{- end }}
