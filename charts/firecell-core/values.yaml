@@ -185,6 +185,12 @@ network:
 mysql:
   enabled: true
   image: mysql:8.4
+  # PriorityClass of the MySQL pod. Empty (default): no priorityClassName, priority 0, as
+  # before. At priority 0 it is queued behind the NFs that need it when capacity is short, and
+  # could be preempted by them with priorityClasses.corePreemptionPolicy PreemptLowerPriority
+  # (fast-recovery review R14). Suggested firecell-prio-crit (as AMF, UDR, NRF); not lab-tested
+  # (later: AA-PLAT-09 at load).
+  priorityClassName: ""
   # Full image reference, winning over registry + image composition.
   # image is "mysql:8.4" (includes a tag); without this override the chart
   # would ask Hub for accelleran/mysql:8.4.
@@ -217,6 +223,12 @@ udsf:
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
   imageOverride: ""
+  # PriorityClass of the UDSF pod. Empty (default): no priorityClassName, priority 0, as
+  # before. At priority 0 it is queued behind the NFs that need it when capacity is short, and
+  # could be preempted by them with priorityClasses.corePreemptionPolicy PreemptLowerPriority
+  # (fast-recovery review R14). Suggested firecell-prio-crit (as AMF, UDR, NRF); not lab-tested
+  # (later: AA-PLAT-09 at load).
+  priorityClassName: ""
   serviceName: oai-udsf
   # The name the NFs dial (nfs.udsf.host; with hostNetwork NFs <host>.<namespace>.svc.cluster.local).
   # With global.sbi.tls it must be in the UDSF certificate: source certManager adds it when it
@@ -230,6 +242,9 @@ udsf:
     # Same escape hatch every workload has: without it a registry mirror
     # or retag cannot be named.
     imageOverride: ""
+    # PriorityClass of the UDSF Redis pod (the AMF/SMF lease and context store). Empty
+    # (default): no priorityClassName, priority 0, as before. Suggested firecell-prio-crit (R14).
+    priorityClassName: ""
     port: 6379
     resources:
       requests:
@@ -917,6 +932,9 @@ pcf:
 # --- UPF (User Plane Function) ---
 upf:
   enabled: true
+  # PriorityClass of the UPF pods. Empty (default): firecell-prio-high, as the template wrote
+  # it before this key existed (R14 named the UPF as having none: it had this one, hard-coded).
+  priorityClassName: ""
   oaiImage: cn5g-upf
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   oaiImageTag: ""
@@ -1887,6 +1905,25 @@ coreConfig:
     connectionTimeout: 10
 
 # --- Network Policies ---
+# PriorityClasses (templates/priorityclasses.yaml): firecell-prio-crit 1000000 (AMF, UDR, NRF),
+# -high 900000 (SMF, UPF), -normal 800000 (PCF, UDM, AUSF, ...), -support 700000 (IMS, ext-dn),
+# -nms 500000 (NMS chart). create false: the chart renders none (they must exist already).
+priorityClasses:
+  create: true
+  # preemptionPolicy of the core classes crit, high and normal: Never (default, as before: they
+  # only go first in the scheduling queue) or PreemptLowerPriority (fast-recovery review R14:
+  # a core pod that does not fit may evict lower-priority pods, firecell-prio-nms first).
+  # support and nms stay Never. Kubernetes cannot limit the victims to one class: the scheduler
+  # "attempts to choose a set of targets with the lowest priority", so the nms pods (500000) and
+  # pods without a class (0) go first, but a crit pod may also evict high/normal/support pods
+  # when that is the only fit. PDBs are respected best effort only. PreemptLowerPriority needs
+  # udsf, udsf.redis and mysql priorityClassName set (when enabled): the render fails otherwise.
+  # preemptionPolicy of a PriorityClass is immutable: switching it on an installed release fails
+  # the upgrade until the three classes are deleted (kubectl delete priorityclass
+  # firecell-prio-crit firecell-prio-high firecell-prio-normal; crit has helm.sh/resource-policy
+  # keep). Pods take the policy at admission, so only pods created afterwards use it.
+  corePreemptionPolicy: Never
+
 networkPolicies:
   enabled: true
   # Whether to allow ingress from nms.namespace (defaults to true when fcAcsAgent enabled)
