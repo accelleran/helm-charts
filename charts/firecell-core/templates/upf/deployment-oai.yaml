@@ -47,6 +47,9 @@
 {{- /* UPF HA (LLD-UPF-SEAMLESS-FAILOVER, HC-1): $h is {} when the item has no ha.mode. */}}
 {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson }}
 {{- $haOn := hasKey $h "mode" }}
+{{- if and $haOn (not $n6cidr) }}
+{{- $n6cidr = $h.vips.n6.cidr }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -139,6 +142,9 @@ spec:
       {{- end }}
       {{- end }}
       initContainers:
+        {{- if $haOn }}
+        {{- include "firecell-5gc.upfHaCleanupInit" (dict "ctx" $ "h" $h "appName" $appName) | nindent 8 }}
+        {{- end }}
         {{- include "firecell-5gc.waitForNrf" $ | nindent 8 }}
         {{- if $upfMultus }}
         {{- $n6gwMultus := coalesce $inst.remoteN6Gw $.Values.upf.remoteN6Gw "" | toString | trim }}
@@ -203,8 +209,9 @@ spec:
               {{- end }}
               echo "[multus-datapath-init] {{ $appName }}: OK"
         {{- end }}
-        {{- /* Multus static IPAM owns net1/net2 addresses — skip host-style n3-ip-init */}}
-        {{- if and $n3ip (not $upfMultus) }}
+        {{- /* Multus static IPAM owns net1/net2 addresses — skip host-style n3-ip-init.
+               UPF HA: the N3 address is the VIP, which only the HA agent adds (lease mode). */}}
+        {{- if and $n3ip (not $upfMultus) (not $haOn) }}
         {{- $n6gwInit := coalesce $inst.remoteN6Gw $.Values.upf.remoteN6Gw "" | toString | trim }}
         {{- $autoN3Macvlan := coalesce $inst.autoCreateN3Macvlan $.Values.upf.autoCreateN3Macvlan false }}
         - name: n3-ip-init
@@ -269,7 +276,9 @@ spec:
               _IFACE="{{ $n6if }}"
               echo "[n6-init] {{ $appName }}: bringing up ${_IFACE}"
               ip link set "${_IFACE}" up
-              {{- if $n6cidr }}
+              {{- if $haOn }}
+              # UPF HA: {{ $n6cidr }} is the N6 VIP; only the HA agent adds it (lease mode).
+              {{- else if $n6cidr }}
               _CIDR="{{ $n6cidr }}"
               echo "[n6-init] {{ $appName }}: ${_IFACE} ${_CIDR}"
               _IP="${_CIDR%/*}"
@@ -315,6 +324,15 @@ spec:
               TABLE="{{ $tableId }}"
               RULE_PRIO_N3="{{ $ruleBase }}"
               RULE_PRIO_N6="{{ add $ruleBase 1 }}"
+              {{- if $haOn }}
+              # UPF HA (LLD §4.1, §4.6): N3_IP and N6_IP are the VIPs, which only the HA agent
+              # adds, under its lease. ARP and next-hop discovery use this node's own address.
+              N6_OWN=$(ip -4 -o addr show dev "${N6_DEV}" | awk -v vip="${N6_IP}" '{split($4, a, "/"); if (a[1] != vip) {print a[1]; exit}}')
+              if [ -z "${N6_OWN}" ]; then
+                echo "[datapath-init] ${UPF_APP}: FATAL: no own address on ${N6_DEV} (galaxy host_macvlans own_address)"
+                exit 1
+              fi
+              {{- end }}
 
               echo "[datapath-init] ${UPF_APP}: table ${TABLE} N3=${N3_IP}@${N3_DEV} N6=${N6_IP}@${N6_DEV} gw=${N6_GW}"
 
@@ -354,8 +372,17 @@ spec:
               # When N6_DEV carries a /32 (e.g. macvlan VIP), ensure N6_GW is on-link first.
               ip route replace "${N6_GW}/32" dev "${N6_DEV}" 2>/dev/null || true
               ip route replace "${N6_GW}/32" dev "${N6_DEV}" table "${TABLE}" 2>/dev/null || true
+              {{- if $haOn }}
+              # UPF HA: no preferred source. The kernel refuses one the node does not hold, and
+              # the N6 VIP is on this node only while this member holds the lease.
+              # FIXME(limitation): host-originated packets from the VIP set their source
+              # themselves (GTP-U socket bound to the VIP, UP-11).
+              ip route replace default via "${N6_GW}" dev "${N6_DEV}" table "${TABLE}" || \
+                ip route replace default via "${N6_GW}" dev "${N6_DEV}" onlink table "${TABLE}"
+              {{- else }}
               ip route add default via "${N6_GW}" dev "${N6_DEV}" src "${N6_IP}" table "${TABLE}" || \
                 ip route replace default via "${N6_GW}" dev "${N6_DEV}" src "${N6_IP}" onlink table "${TABLE}"
+              {{- end }}
 
               # Cilium host-network pod reachability: traffic sourced from N3/N6 VIP uses
               # table ${TABLE}; inject the more-specific cilium_host pod CIDR route so GTP/SNAT
@@ -410,6 +437,12 @@ spec:
                 echo "[datapath-init] {{ $appName }}: FATAL: upf.remoteN6Gw must be set when upf.n6Cidr is configured"
                 exit 1
               fi
+              {{- if $haOn }}
+              _wait_neigh "${N6_DEV}" "${N6_GW}" "${N6_OWN}" "N6 gateway" {{ $n6ArpRetries }} {{ $n6ArpInterval }}
+
+              # UPF HA: no gratuitous ARP for the VIPs here; the agent sends it when it adds
+              # them (ha_agent.garp_ms, LLD §4.6).
+              {{- else }}
               _wait_neigh "${N6_DEV}" "${N6_GW}" "${N6_IP}" "N6 gateway" {{ $n6ArpRetries }} {{ $n6ArpInterval }}
 
               # Gratuitous ARP: ensure gateway uses N6 VF MAC (not eno1 MAC)
@@ -417,6 +450,7 @@ spec:
                 arping -U -I "${N6_DEV}" -c 2 -s "${N6_IP}" "${N6_IP}" || true
                 arping -U -I "${N3_DEV}" -c 2 -s "${N3_IP}" "${N3_IP}" || true
               fi
+              {{- end }}
 
               mkdir -p "${LEASE_DIR}"
               echo "${UPF_APP}" > "${LEASE_DIR}/${UPF_APP}@${N3_DEV}"
@@ -564,6 +598,9 @@ spec:
                 ip route del "${_SMF_IP}/32" dev "${_MAC}" 2>/dev/null || true
               {{- end }}
         {{- end }}
+        {{- if $haOn }}
+        {{- include "firecell-5gc.upfHaAgentSidecar" (dict "ctx" $ "h" $h "appName" $appName "role" (ternary "member" "primary" (eq $h.mode "pair"))) | nindent 8 }}
+        {{- end }}
       containers:
         - name: upf
           image: {{ $.Values.upf.oaiImageOverride | default (include "firecell-5gc.nfImage" (dict "registry" $.Values.global.imageRegistry "image" $.Values.upf.oaiImage "imageTag" $.Values.upf.oaiImageTag "pkgVersion" $.Values.global.pkgVersion)) }}
@@ -650,6 +687,11 @@ spec:
               {{- if and $fcapsOn (eq ($fcaps.intentMode | default "configmap") "configmap") }}
               readOnly: true
               {{- end }}
+            {{- if $haOn }}
+            # UPF HA: control socket /run/upf-ha/ctl.sock to the agent (LLD §7.3)
+            - name: upf-ha-run
+              mountPath: /run/upf-ha
+            {{- end }}
           securityContext:
             privileged: true
             capabilities:
@@ -768,6 +810,9 @@ spec:
             claimName: {{ printf "%s-cm-state" $appName }}
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" $ | nindent 8 }}
+        {{- if $haOn }}
+        {{- include "firecell-5gc.upfHaVolumes" (dict "ctx" $ "h" $h "appName" $appName) | nindent 8 }}
+        {{- end }}
       {{- with $.Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
