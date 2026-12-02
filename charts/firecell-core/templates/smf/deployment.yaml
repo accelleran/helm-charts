@@ -185,15 +185,16 @@ spec:
           resources:
             {{- toYaml .Values.smf.resources | nindent 12 }}
           {{- $smfHealthPort := .Values.smf.healthPort | default (ternary 9099 9090 $smfHostNet) }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $smfHealthPort) | nindent 10 }}
           readinessProbe:
             httpGet:
               path: /health
               port: {{ $smfHealthPort }}
-            initialDelaySeconds: 5
-            periodSeconds: 5
-            failureThreshold: 5
-            timeoutSeconds: 3
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "initialDelaySeconds" 45 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            failureThreshold: 3
+            timeoutSeconds: 1
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}

@@ -66,18 +66,25 @@ spec:
           resources:
             {{- toYaml $nssf.resources | nindent 12 }}
           # The port the AMF dials.
+          # fast-recovery R2: startup probe every 1 s, readiness from 0 s every 2 s.
+          startupProbe:
+            tcpSocket:
+              port: {{ include "firecell-5gc.nssfAmfPort" . }}
+            periodSeconds: 1
+            failureThreshold: 60
+            timeoutSeconds: 1
           readinessProbe:
             tcpSocket:
               port: {{ include "firecell-5gc.nssfAmfPort" . }}
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            initialDelaySeconds: 0
+            periodSeconds: 2
             timeoutSeconds: 5
             failureThreshold: 3
           # The image HEALTHCHECK script (pgrep oai_nssf).
           livenessProbe:
             exec:
               command: ["/openair-nssf/bin/healthcheck.sh"]
-            initialDelaySeconds: 30
+            initialDelaySeconds: 0
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 5

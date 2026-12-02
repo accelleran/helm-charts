@@ -37,15 +37,25 @@ spec:
             - name: redis
               containerPort: {{ .Values.udsf.redis.port }}
               protocol: TCP
+          # fast-recovery R2: startup probe every 1 s, readiness from 0 s every 2 s.
+          # Startup and readiness need PONG (redis-cli can exit 0 on an error reply
+          # such as LOADING while an AOF is replayed); liveness keeps the plain ping
+          # so a long AOF load never restarts the pod.
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli ping | grep -q PONG"]
+            periodSeconds: 1
+            failureThreshold: 120
+            timeoutSeconds: 1
           readinessProbe:
             exec:
-              command: ["redis-cli", "ping"]
-            initialDelaySeconds: 3
-            periodSeconds: 5
+              command: ["sh", "-c", "redis-cli ping | grep -q PONG"]
+            initialDelaySeconds: 0
+            periodSeconds: 2
           livenessProbe:
             exec:
               command: ["redis-cli", "ping"]
-            initialDelaySeconds: 10
+            initialDelaySeconds: 0
             periodSeconds: 10
           resources:
             {{- toYaml .Values.udsf.redis.resources | nindent 12 }}

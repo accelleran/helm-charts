@@ -80,6 +80,19 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.eir.resources | nindent 12 }}
+          # fast-recovery R2: startup probe every 1 s, readiness from 0 s every 2 s.
+          startupProbe:
+            {{- if gt (int (include "firecell-5gc.eirHealthPort" .)) 0 }}
+            httpGet:
+              path: /health
+              port: {{ include "firecell-5gc.eirHealthPort" . }}
+            {{- else }}
+            tcpSocket:
+              port: {{ .Values.eir.config.listenPort }}
+            {{- end }}
+            periodSeconds: 1
+            failureThreshold: 60
+            timeoutSeconds: 1
           readinessProbe:
             {{- if gt (int (include "firecell-5gc.eirHealthPort" .)) 0 }}
             httpGet:
@@ -89,10 +102,10 @@ spec:
             tcpSocket:
               port: {{ .Values.eir.config.listenPort }}
             {{- end }}
-            initialDelaySeconds: 5
-            periodSeconds: 5
+            initialDelaySeconds: 0
+            periodSeconds: 2
             failureThreshold: 6
-            timeoutSeconds: 3
+            timeoutSeconds: 2
       volumes:
         - name: eir-config
           secret:

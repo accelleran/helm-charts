@@ -58,24 +58,38 @@ spec:
               mountPath: /docker-entrypoint-initdb.d
           resources:
             {{- toYaml .Values.mysql.resources | nindent 12 }}
-          readinessProbe:
-            # Exec probe argv is not a shell; $(MYSQL_ROOT_PASSWORD) must not be used literally.
+          # fast-recovery R2 (AA-DB-01: 144 s CP outage, 120 s of it this delay):
+          # a startup probe every 1 s replaces initialDelaySeconds 120. It pings over
+          # TCP to 127.0.0.1: the image's first-boot init runs a temporary server
+          # with --skip-networking (mysql 8.4 entrypoint), so the probe cannot pass
+          # until the real server listens. Budget 300 s for a first-boot init.
+          # Exec probe argv is not a shell; $(MYSQL_ROOT_PASSWORD) must not be used literally.
+          startupProbe:
             exec:
               command:
                 - /bin/sh
                 - -c
-                - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin ping -h localhost -uroot --silent
-            initialDelaySeconds: 120
-            periodSeconds: 10
-            failureThreshold: 10
-            timeoutSeconds: 5
+                - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin ping -h 127.0.0.1 --protocol=tcp -uroot --silent
+            periodSeconds: 1
+            failureThreshold: 300
+            timeoutSeconds: 2
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin ping -h 127.0.0.1 --protocol=tcp -uroot --silent
+            initialDelaySeconds: 0
+            periodSeconds: 2
+            failureThreshold: 5
+            timeoutSeconds: 2
           livenessProbe:
             exec:
               command:
                 - /bin/sh
                 - -c
                 - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin ping -h localhost -uroot --silent
-            initialDelaySeconds: 300
+            initialDelaySeconds: 0
             periodSeconds: 20
             failureThreshold: 5
             timeoutSeconds: 5

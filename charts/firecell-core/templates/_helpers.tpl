@@ -206,10 +206,31 @@ livenessProbe:
   httpGet:
     path: /health
     port: {{ .healthPort | default 9090 }}
-  initialDelaySeconds: {{ .initialDelaySeconds | default 45 }}
+  {{- /* hasKey: 0 is a valid delay (a startup probe gates the liveness probe);
+         `default` would turn it into 45. */}}
+  initialDelaySeconds: {{ ternary .initialDelaySeconds 45 (hasKey . "initialDelaySeconds") }}
   periodSeconds: {{ .periodSeconds | default 10 }}
   failureThreshold: {{ .failureThreshold | default 6 }}
   timeoutSeconds: {{ .timeoutSeconds | default 5 }}
+{{- end -}}
+
+{{/*
+Startup probe for OAI control-plane NFs via the healthz sidecar (fast-recovery
+R2 / FR-7): asked every 1 s, so the pod turns Ready within about 1 s of the NF
+being up, and the readiness and liveness probes start only after it passes (no
+initialDelaySeconds guess). failureThreshold x 1 s is the start-up budget
+(default 60 s: the AMF/SMF writer-lease acquire budget is 30 s, plus the UDSF
+restore). The probe reads the static file the sidecar publishes (busybox httpd),
+so it runs no check per probe.
+*/}}
+{{- define "firecell-5gc.nfStartupProbe" -}}
+startupProbe:
+  httpGet:
+    path: /health
+    port: {{ .healthPort | default 9090 }}
+  periodSeconds: 1
+  failureThreshold: {{ .failureThreshold | default 60 }}
+  timeoutSeconds: 1
 {{- end -}}
 
 {{/*
@@ -319,7 +340,9 @@ Usage:
           else
             rm -f /tmp/www/health
           fi
-          sleep 2
+          # 1 s (was 2 s): with the 1 s readiness probe the pod is Ready within
+          # about 2 s of the NF being healthy (fast-recovery R2).
+          sleep 1
         done
       ) &
       exec busybox httpd -f -p {{ $healthPort }} -h /tmp/www
