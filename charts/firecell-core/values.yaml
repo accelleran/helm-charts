@@ -118,12 +118,18 @@ global:
   # The kubelet merges it into the resolv.conf of the dnsPolicy (ClusterFirst; the hostNetwork
   # pods use ClusterFirstWithHostNet, which keeps the cluster DNS): nameservers and searches are
   # appended, options are merged by name with these winning (ndots:2 replaces the ClusterFirst
-  # ndots:5). At most 3 nameservers. The hostNetwork UPF already renders a dnsConfig from
+  # ndots:5). Nameservers: the chart refuses more than 3 configured, but under ClusterFirst /
+  # ClusterFirstWithHostNet the kubelet also adds the cluster DNS and keeps at most 3 in
+  # resolv.conf (the extra ones are dropped with a warning event), so configure at most 2 there.
+  # The hostNetwork UPF already renders a dnsConfig from
   # upf.dnsServers / upf.dnsSearchDomains with ndots:2; this one is merged over it.
   # Why (fast-recovery review 2 Dec, R12): when a node dies its CoreDNS replica stays a Service
   # endpoint until the node is NotReady (~50 s); with the glibc defaults (timeout 5 s, attempts 2,
   # resolv.h RES_TIMEOUT / RES_DFLRETRY) a lookup sent to it stalls for seconds, and the AMF/SMF
-  # lost their UDSF lease that way (AA-PLAT-12/13). Suggested, not lab-tested (target AA-DNS-02):
+  # lost their UDSF lease that way (AA-PLAT-12/13; AA-PLAT-11/12 re-runs 2 Dec: 46.5-50 s of
+  # degraded lookups until the dead node was NotReady). The window itself shrinks only with faster
+  # node detection (galaxy node-timing draft); these options cut each failed try to 1 s.
+  # Suggested, not lab-tested (target AA-DNS-02):
   #   dnsConfig:
   #     options:
   #       - name: timeout
@@ -1904,7 +1910,7 @@ coreConfig:
     generateRandom: true
     connectionTimeout: 10
 
-# --- Network Policies ---
+# --- Priority classes ---
 # PriorityClasses (templates/priorityclasses.yaml): firecell-prio-crit 1000000 (AMF, UDR, NRF),
 # -high 900000 (SMF, UPF), -normal 800000 (PCF, UDM, AUSF, ...), -support 700000 (IMS, ext-dn),
 # -nms 500000 (NMS chart). create false: the chart renders none (they must exist already).
@@ -1922,7 +1928,15 @@ priorityClasses:
   # the upgrade until the three classes are deleted (kubectl delete priorityclass
   # firecell-prio-crit firecell-prio-high firecell-prio-normal; crit has helm.sh/resource-policy
   # keep). Pods take the policy at admission, so only pods created afterwards use it.
+  # NMS impact when switched on (accelleran/helm-charts#1975): the NMS pods
+  # (firecell-prio-nms) and every platform pod without a class (Flux helm-controller, CNPG,
+  # cert-manager, platform-monitor: priority 0 on fc-ha) are the first victims, so after a node
+  # loss a core NF can evict nms-db or helm-controller and stop the NMS or core-deploy.
+  # Precondition before using it: PriorityClasses for the platform controllers in galaxy
+  # (LLD-MGMT-PLANE-HA §2).
   corePreemptionPolicy: Never
+
+# --- Network Policies ---
 
 networkPolicies:
   enabled: true
