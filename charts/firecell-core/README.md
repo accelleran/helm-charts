@@ -106,7 +106,8 @@ Default IMS is **Kamailio** P/I/S-CSCF + Cx gateway (`CX_SOT=udr`). MySQL init a
 
 1. Ensure hostNetwork IPs for P/I/S-CSCF and Cx exist on the node (defaults `.205–.208`).
 2. Build/import `kamailio-ims` and `ims-cx-gateway` images (or set `imageOverride` to GHCR/local tags).
-3. Leave `ims.mysqlHost` empty to use `mysql.<ns>.svc.cluster.local` (works with hostNetwork when ClusterIP DNS is reachable). Override only for external MySQL.
+3. Leave `ims.mysqlHost` empty to use `mysql.<ns>.svc.cluster.local` (works with hostNetwork when ClusterIP DNS is reachable). Override only for external MySQL. `ims.mysqlPort` sets its port when it is not 3306 (for example a MySQL proxy): the CSCF and Cx gateway pods get `MYSQL_PORT` and their wait-for-mysql init checks that port; a value outside 1-65535 fails the render.
+   With an external MySQL (`mysql.enabled: false`) or `ims.credentials.existingSecret`, the IMS pods mount the site's Secrets as password files, and cn5g-ims stops on an empty one. At install and upgrade the chart refuses a found `mysql-secrets` without a non-empty `root-password`, or an existing IMS Secret without non-empty `kamailio-db-password` (and `cx-db-password` with the Cx gateway). `helm template` cannot look Secrets up, so it does not check them.
 
 **Asterisk-only** (disables Kamailio/Cx) — layer last:
 ```bash
@@ -448,6 +449,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | ims.imageOverride | string | `""` |  |
 | ims.imageTag | string | `""` |  |
 | ims.mysqlHost | string | `""` |  |
+| ims.mysqlPort | string | `""` |  |
 | ims.pcscf.alternative.bindPort | string | `""` |  |
 | ims.pcscf.alternative.enabled | bool | `false` |  |
 | ims.pcscf.alternative.ip | string | `""` |  |
