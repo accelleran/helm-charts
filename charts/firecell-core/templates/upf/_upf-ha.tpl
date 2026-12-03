@@ -660,9 +660,11 @@
 {{- if $h.mode -}}
 {{- $nodes := list $h.node -}}
 {{- if eq $h.mode "takeover" -}}{{- $nodes = list $h.node $h.peerNode -}}{{- end -}}
-{{- $items = append $items (dict "what" (printf "upf.instances[%d] (%s)" (int $idx) $app) "ha" true "nodes" $nodes "tun" $h.tunDevice "pin" $h.pinRoot) -}}
+{{- $items = append $items (dict "what" (printf "upf.instances[%d] (%s)" (int $idx) $app) "ha" true "nodes" $nodes "tun" $h.tunDevice "pin" $h.pinRoot "group" $h.group "devs" (uniq (list $h.devs.n3 $h.devs.n6 $h.devs.n9))) -}}
 {{- else -}}
-{{- $items = append $items (dict "what" (printf "upf.instances[%d] (%s)" (int $idx) $app) "ha" false "nodes" (ternary (list $anyNode) (list) (ne $anyNode "")) "tun" "tun0" "pin" (printf "/sys/fs/bpf/%s" $app)) -}}
+{{- $pn3 := coalesce $inst.n3Interface $v.upf.n3Interface "eth0" | toString -}}
+{{- $pdevs := uniq (list $pn3 (coalesce $inst.n6Interface $v.upf.n6Interface $pn3 | toString) (coalesce $inst.n9Interface $v.upf.n9Interface $pn3 | toString)) -}}
+{{- $items = append $items (dict "what" (printf "upf.instances[%d] (%s)" (int $idx) $app) "ha" false "nodes" (ternary (list $anyNode) (list) (ne $anyNode "")) "tun" "tun0" "pin" (printf "/sys/fs/bpf/%s" $app) "group" "" "devs" $pdevs) -}}
 {{- end -}}
 {{- end -}}
 {{- range $i, $a := $items -}}
@@ -677,6 +679,17 @@
 {{- if $where -}}
 {{- if eq $a.tun $b.tun -}}
 {{- fail (printf "%s and %s both use the TUN device %q and can run on one node (%s): two hostNetwork UPFs on one host need distinct upf.ha.tun_device (UP-10); set ha.tunDevice (at most 15 characters) on the HA item" $b.what $a.what $a.tun $where) -}}
+{{- end -}}
+{{- /* Data netdevs (N3/N6/N9): one XDP program per device, and a UPF's preStop
+       detaches it, so two UPFs that can run on one node must not share a device.
+       The two pods of one HA group (a pair's members, a takeover item's primary
+       and takeover pods) never run on one node, so they may use the same names. */ -}}
+{{- if not (and $a.group (eq $a.group $b.group)) -}}
+{{- range $d := $a.devs -}}
+{{- if has $d $b.devs -}}
+{{- fail (printf "%s and %s both use the data interface %q (N3/N6/N9) and can run on one node (%s): each hostNetwork UPF attaches its own XDP program and detaches it on stop, so they need distinct macvlans (n3Interface/n6Interface/n9Interface; galaxy host_macvlans)" $b.what $a.what $d $where) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- if or (eq $a.pin $b.pin) (hasPrefix (printf "%s/" $a.pin) $b.pin) (hasPrefix (printf "%s/" $b.pin) $a.pin) -}}
 {{- fail (printf "%s (BPF pin root %s) and %s (%s) can run on one node (%s): two hostNetwork UPFs on one host need distinct, non-nested pin roots (UP-10, upf.ha.pin_root = UPF_BPF_PIN_PREFIX); set ha.pinRoot on the HA item" $b.what $b.pin $a.what $a.pin $where) -}}
@@ -806,7 +819,11 @@ affinity:
   is only reported here. It also checks that each data macvlan has the node's own
   address (galaxy host_macvlans own_address), which probes, ARP and next-hop
   discovery use (§4.1), and clears the agent's marker files on the shared emptyDir.
-  The UPF itself refuses to start in pair mode while a VIP is present (P2-2).
+  FIXME(process): the LLD (P2-2) says the UPF refuses to start in pair mode while a
+  VIP is present; at cn5g-upf rc-03 with UP-11 (#143) the pair binds the VIPs with
+  IP_FREEBIND whether or not it holds them, and no such refusal was found. Whether
+  the UP-7 agent may add pair VIPs before the UPF has connected on ctl.sock is to be
+  settled with lane4 (pair mode has no claimed gate here).
   FIXME(limitation): the name of the relocated mark file (relocated in the agent
   state directory) is the chart's; the agent's state format is open (UP-7, UP-5b).
   dict keys: ctx, h, appName.
@@ -1336,7 +1353,9 @@ ha_agent:
 {{- $state = "live" -}}
 {{- $old = toString (dig "metadata" "annotations" "firecell.io/upf-ha-pod-template" "" $l) -}}
 {{- $wasPinned = toString (dig "metadata" "annotations" "firecell.io/upf-ha-pinned" "" $l) -}}
-{{- $want := int (dig "spec" "replicas" 1 $l) -}}
+{{- /* A Deployment scaled to 0 (the NMS lifecycle Role can do that) is not available:
+       want at least 1, or the guard would count a stopped peer as serving. */ -}}
+{{- $want := max 1 (int (dig "spec" "replicas" 1 $l)) -}}
 {{- $a := int (dig "status" "availableReplicas" 0 $l) -}}
 {{- $u := int (dig "status" "updatedReplicas" 0 $l) -}}
 {{- $ok := and (ge $a $want) (ge $u $want) (ge (int64 (dig "status" "observedGeneration" 0 $l)) (int64 (dig "metadata" "generation" 0 $l))) -}}
