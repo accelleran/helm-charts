@@ -161,7 +161,8 @@ upf:
   pfcp_node_id_fqdn: {{ . | quote }}
   {{- else }}
   {{- if and (hasKey $h "mode") $h.pfcpNodeIdFqdn }}
-  # UPF HA: the PFCP Node ID (ha.pfcpNodeId, UF-37), also the SMF's host for this UPF
+  {{- /* UPF HA: the PFCP Node ID (ha.pfcpNodeId, UF-37), also the SMF's host for this
+         UPF. Template comment: the hostnet config is hashed into the HA pods (R7-1). */}}
   pfcp_node_id_fqdn: {{ $h.pfcpNodeIdFqdn | quote }}
   {{- end }}
   {{- end }}
