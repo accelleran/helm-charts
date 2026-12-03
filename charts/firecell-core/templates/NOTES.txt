@@ -92,4 +92,36 @@ IPv6 user plane: on (a DNN in coreConfig.dnns has an IPv6 pool).
 {{- end }}
 {{- end }}
 
+{{- if include "firecell-5gc.amfAaWorkload" . }}
+{{- $aa := .Values.amf.activeActive }}
+{{- $aaSeats := include "firecell-5gc.amfAaSeats" . | fromYaml }}
+
+Per-seat AMF (AD-152, draft): StatefulSet {{ $aa.statefulSetName | default "oai-amf-aa" }}, one pod per seat
+(AMF Pointers {{ $aaSeats.pointers }}), headless Service {{ $aa.headlessServiceName | default "oai-amf-aa" }}. Service oai-amf
+stays over all seats; Deployment oai-amf is not rendered.
+{{- if or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") }}
+WARNING: amf.activeActive.preview with the UDSF on. Until the AMF seat-lease PR (cs C4)
+the seats compete for the one NF-wide UDSF writer lease: active-active is not functional.
+{{- end }}
+Not there yet:
+  - [P] (L3-A1) AMF_AA_SEAT0_INSTANCE_ID / _NAME are not read by the AMF yet; no per-seat SBI host.
+  - [P] readiness stays /health: no ready marker per seat (accelleran/helm-charts#1969).
+{{- end }}
+{{- if (.Values.n2front).enabled }}
+
+N2 front (AD-152, draft): StatefulSet n2-front, {{ .Values.n2front.replicas }} endpoints, site {{ .Values.n2front.site }},
+image {{ .Values.n2front.image.repository }}:{{ .Values.n2front.image.tag }}. No Service for N2; the gNBs use n2front.extAddrs.
+Not there yet ([P], owner: lane8):
+  - a published image (GHCR cn5g-n2-front).
+  - the UDSF lease settings and N2F_COMPAT_ADDR (N2-6/N2-8).
+  - NET_ADMIN on sctp-holder and the holder adding its N2 addresses under the
+    endpoint lease (N2-6/N2-8). Until then nothing puts n2front.extAddrs on
+    net1/net2 (IPAM none): the holder cannot bind them, so N2 is not served.
+  - probes: startup (holder socket present, n2f connected) and liveness (the
+    logic heartbeat, accelleran/cn5g-n2-front#8). No probe may depend on the
+    lease-gated SCTP listener, so none is rendered.
+  - MnS :9091 (LLD-N2-FRONT section 12).
+  - a RAN witness node label: keep the fronts off that node with n2front.nodeSelector.
+{{- end }}
+
 ################################################################################
