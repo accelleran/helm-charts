@@ -1061,3 +1061,78 @@ may differ from the Service name: it must be in the certificate too.
 {{- int64 . -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+AD-130 per-seat active-active: amf.activeActive.seats renders both seat lists, so
+the AMF and the N2 front cannot drift. Returns YAML {pointers, n2fSeats}, or ""
+with no seats.
+- AMF_AA_SEAT_POINTERS (cn5g-amf src/common/amf_aa_seat.hpp): comma list, no
+  spaces, position = seat, each exactly 2 hex digits 00-3F, unique, entry 0 =
+  the AMF's amf_pointer.
+- N2F_SEATS (cn5g-n2-front src/config/n2f_config.cpp, LLD-N2-FRONT §4):
+  "<index>:<pointer>:<addr>[|addr]" comma list; addr host[:port], default port
+  38412, all addresses of a seat on one port.
+The chart allows 32 seats (0-31), not the 64 both sides parse: an AMF UE NGAP
+ID from seat 32 or more fails in the pinned NGAP codec until
+accelleran/cn5g-amf#273.
+*/}}
+{{- define "firecell-5gc.amfAaSeats" -}}
+{{- $aa := .Values.amf.activeActive | default dict -}}
+{{- $seats := $aa.seats | default list -}}
+{{- if $seats -}}
+{{- if not (kindIs "slice" $seats) -}}
+{{- fail "amf.activeActive.seats must be a list of {pointer, address} entries (AD-130)" -}}
+{{- end -}}
+{{- if gt (len $seats) 32 -}}
+{{- fail (printf "amf.activeActive.seats has %d entries: at most 32 (seats 0-31) until the AMF NGAP codec fix accelleran/cn5g-amf#273 (AD-130)" (len $seats)) -}}
+{{- end -}}
+{{- $sts := $aa.statefulSetName | default "oai-amf-aa" -}}
+{{- $svc := $aa.headlessServiceName | default "oai-amf-aa" -}}
+{{- $ns := .Values.global.namespace -}}
+{{- $seen := dict -}}
+{{- $ptrs := list -}}
+{{- $front := list -}}
+{{- range $i, $seat := $seats -}}
+{{- if not (kindIs "map" $seat) -}}
+{{- fail (printf "amf.activeActive.seats[%d] must be a map with a pointer (AD-130)" $i) -}}
+{{- end -}}
+{{- if not (kindIs "string" $seat.pointer) -}}
+{{- fail (printf "amf.activeActive.seats[%d].pointer must be a quoted string of 2 hex digits 00-3F, for example \"01\" (AD-130)" $i) -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-3][0-9A-Fa-f]$" $seat.pointer) -}}
+{{- fail (printf "amf.activeActive.seats[%d].pointer %q: exactly 2 hex digits 00-3F (AD-130)" $i $seat.pointer) -}}
+{{- end -}}
+{{- $key := lower $seat.pointer -}}
+{{- if hasKey $seen $key -}}
+{{- fail (printf "amf.activeActive.seats[%d].pointer %q is also seat %v's: pointers must be unique (AD-130)" $i $seat.pointer (get $seen $key)) -}}
+{{- end -}}
+{{- $_ := set $seen $key $i -}}
+{{- $addrs := list -}}
+{{- if hasKey $seat "address" -}}
+{{- if kindIs "slice" $seat.address -}}
+{{- $addrs = $seat.address -}}
+{{- else -}}
+{{- $addrs = list $seat.address -}}
+{{- end -}}
+{{- else -}}
+{{- $addrs = list (printf "%s-%d.%s.%s.svc.cluster.local:38412" $sts $i $svc $ns) -}}
+{{- end -}}
+{{- if not $addrs -}}
+{{- fail (printf "amf.activeActive.seats[%d].address is empty (AD-130)" $i) -}}
+{{- end -}}
+{{- range $addrs -}}
+{{- if or (not (kindIs "string" .)) (not .) (regexMatch "[,|\\s]" (toString .)) -}}
+{{- fail (printf "amf.activeActive.seats[%d].address %v: host[:port] without commas, '|' or spaces (AD-130)" $i .) -}}
+{{- end -}}
+{{- end -}}
+{{- $ptrs = append $ptrs $seat.pointer -}}
+{{- $front = append $front (printf "%d:%s:%s" $i $seat.pointer (join "|" $addrs)) -}}
+{{- end -}}
+{{- $p0 := (index $seats 0).pointer -}}
+{{- if ne (lower $p0) (lower (toString .Values.coreConfig.amf.amfPointer)) -}}
+{{- fail (printf "amf.activeActive.seats[0].pointer %q must be coreConfig.amf.amfPointer %q: seat 0 keeps today's AMF Pointer (AD-130)" $p0 (toString .Values.coreConfig.amf.amfPointer)) -}}
+{{- end -}}
+pointers: {{ join "," $ptrs | quote }}
+n2fSeats: {{ join "," $front | quote }}
+{{- end -}}
+{{- end -}}
