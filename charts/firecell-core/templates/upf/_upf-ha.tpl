@@ -199,6 +199,11 @@
        here as false when that key is absent. A pair without N9 is a PSA pair only: its
        N9 F-TEIDs fall back to the N3 VIP, and it has no N9 supervision, N9 GTP-U
        entity, N9 XDP ingress or fast path, so it cannot be a UL CL edge pair. */ -}}
+{{- with $vips.n9 -}}
+{{- if and $vips.n3 (eq .ip $vips.n3.ip) (ne .dev $vips.n3.dev) -}}
+{{- fail (printf "%s.vips.n9 %s is the N3 VIP on another interface (%s, N3 %s): one address on two devices is not supported; leave vips.n9 empty (N9 then uses the N3 VIP) or give it its own address" $where .cidr .dev $vips.n3.dev) -}}
+{{- end -}}
+{{- end -}}
 {{- $n9cfg := $inst.n9 | default dict -}}
 {{- if not (kindIs "map" $n9cfg) -}}
 {{- fail (printf "%s: n9 must be a map {enabled, peers, failover} (got %v)" $where $n9cfg) -}}
