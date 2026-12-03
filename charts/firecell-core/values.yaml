@@ -680,6 +680,19 @@ amf:
     enabled: false
     serviceName: oai-amf-n2
     publishNotReadyAddresses: true
+  # Per-seat active-active (AD-130): one list of AMF seats that renders both
+  # AMF_AA_SEAT_POINTERS (read by every AMF seat; position = seat index) and
+  # N2F_SEATS (read by the N2 front), so the two cannot drift. Not wired to a
+  # workload yet: with seats set, the chart only renders ConfigMap
+  # oai-amf-aa-seats with both values (the per-seat AMF StatefulSet and the
+  # N2 front workload come in a later chart change). Empty: nothing rendered.
+  activeActive:
+    # -- AD-130 seats, in seat order (index = position, 0-31). Each entry: `pointer`, the seat's AMF Pointer, exactly 2 hex digits 00-3F as a quoted string, unique; seat 0 must be `coreConfig.amf.amfPointer`. Optional `address`: the seat's N2 address(es) for the front, host[:port] or a list (default `<statefulSetName>-<index>.<headlessServiceName>.<namespace>.svc.cluster.local:38412`). At most 32 seats until the AMF NGAP codec fix (accelleran/cn5g-amf#273).
+    seats: []
+    # -- AD-130: the per-seat AMF StatefulSet name, used for the default seat addresses (the AMF reads its seat from the hostname <statefulSetName>-<n>).
+    statefulSetName: oai-amf-aa
+    # -- AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses.
+    headlessServiceName: oai-amf-aa
   priorityClassName: firecell-prio-crit
   command:
     - /openair-amf/bin/oai_amf
