@@ -1000,17 +1000,16 @@ may differ from the Service name: it must be in the certificate too.
 
 {{/*
 "true" when the SMF gets its own NetworkPolicy smf-mns (AD-138; templates/network-policies/
-smf-mns.yaml) and cp-isolation leaves the SMF out: network policies on, the SMF on with its
-FCAPS MnS port. The MnS write path (UPF give-back) has no MnS authentication in v1, so its
-port is open only to the NMS backends. A host-network SMF is refused at render: a
-NetworkPolicy does not apply to host-network pods.
+smf-mns.yaml) and cp-isolation leaves the SMF out: network policies on and the SMF on.
+Not tied to smf.fcaps.enabled: an FCAPS-built SMF image (the default build, ENABLE_FCAPS=true)
+serves its MnS on the pod IP:9091 even with fcaps.enabled false (values.yaml FIXME F18-N3), and
+its UPF give-back write has no MnS authentication in v1. Empty for a host-network SMF: a
+NetworkPolicy does not apply to host-network pods (NOTES.txt warns; the SMF stays in
+cp-isolation, which does not reach it either).
 */}}
 {{- define "firecell-5gc.smfMnsPolicyOn" -}}
 {{- $v := .Values -}}
-{{- if and $v.networkPolicies.enabled $v.smf.enabled ($v.smf.fcaps).enabled -}}
-{{- if $v.smf.hostNetwork -}}
-{{- fail "smf.hostNetwork true with smf.fcaps.enabled and networkPolicies.enabled: the SMF MnS port (FCAPS, no MnS authentication in v1) cannot be limited to the NMS by a NetworkPolicy on a host-network pod (AD-138). Run the SMF on the pod network, or turn smf.fcaps off" -}}
-{{- end -}}
+{{- if and $v.networkPolicies.enabled $v.smf.enabled (not $v.smf.hostNetwork) -}}
 true
 {{- end -}}
 {{- end }}

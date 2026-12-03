@@ -1,18 +1,28 @@
 {{- if include "firecell-5gc.smfMnsPolicyOn" . }}
-{{- /* AD-138 (contract C-3 §10.3, C3-L5-1): the SMF's FCAPS MnS takes the UPF give-back write
-       without MnS authentication in v1, so its port is open only to the NMS backends that call
-       NF MnS (nms-api, nms-worker, nms-control-plane; networkPolicies.smfMnsClientApps).
-       cp-isolation leaves the SMF out, so this policy is its only one. Every other port keeps
-       exactly what cp-isolation admits: the same sources on every TCP port but the MnS port
-       (two endPort ranges; Cilium translates endPort, pkg/k8s/network_policy.go) and on every
-       UDP and SCTP port, plus cp-isolation's from-anywhere SCTP 38412 / TCP 7547 rules.
-       FIXME(limitation): a NetworkPolicy matches pod traffic only. Node-host traffic and
-       traffic on Multus interfaces (the SMF N4 macvlan) are not filtered by it. */}}
-{{- $mns := int .Values.smf.fcaps.mnsPort }}
-{{- if or (lt $mns 1) (gt $mns 65535) }}
-{{- fail (printf "smf.fcaps.mnsPort %v is not a TCP port 1-65535" .Values.smf.fcaps.mnsPort) }}
+{{- /* AD-138 (contract C-3 §10.3, C3-L5-1/-2): the SMF's FCAPS MnS takes the UPF give-back
+       write without MnS authentication in v1, so its port is open only to the NMS backends
+       that call NF MnS (networkPolicies.smfMnsClientApps in nms.namespace). cp-isolation
+       leaves the SMF out, so this policy is its only one. Every other TCP port (two endPort
+       ranges; Cilium translates endPort, pkg/k8s/network_policy.go) and every UDP and SCTP port
+       keep the cp-isolation sources, as do cp-isolation's from-anywhere SCTP 38412 / TCP 7547.
+       The MnS port is the SMF's fixed 9091: the SMF listens on oai::fcaps::kDefaultManagementPort
+       and reads no port from the chart (cn5g-smf src/oai_smf/main.cpp). FIXME(limitation):
+       NetworkPolicy matches pod traffic only (node-host and Multus traffic are outside it), and
+       its ports carry TCP, UDP and SCTP only, so ICMP (ping) to the SMF pod from the
+       cp-isolation sources is no longer admitted. */}}
+{{- $mns := 9091 }}
+{{- if and (.Values.smf.fcaps).enabled (ne (int .Values.smf.fcaps.mnsPort) $mns) }}
+{{- fail (printf "smf.fcaps.mnsPort %v: the SMF serves its MnS on 9091 only (oai::fcaps::kDefaultManagementPort; it reads no port from the chart), so the Service port and the SMF NetworkPolicy (AD-138) must use 9091" .Values.smf.fcaps.mnsPort) }}
 {{- end }}
-{{- $apps := (.Values.networkPolicies).smfMnsClientApps | default (list "nms-api" "nms-worker" "nms-control-plane") }}
+{{- $np := .Values.networkPolicies | default dict }}
+{{- $apps := list "nms-api" "nms-worker" "nms-control-plane" }}
+{{- if hasKey $np "smfMnsClientApps" }}
+{{- $apps = $np.smfMnsClientApps | default list }}
+{{- end }}
+{{- $allowNms := .Values.fcAcsAgent.enabled }}
+{{- if hasKey $np "allowNmsNamespace" }}
+{{- $allowNms = $np.allowNmsNamespace }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -30,10 +40,6 @@ spec:
     # Every port but the MnS port: the sources cp-isolation admits for every other pod
     - from:
         - podSelector: {}
-        {{- $allowNms := .Values.fcAcsAgent.enabled }}
-        {{- if hasKey (.Values.networkPolicies | default dict) "allowNmsNamespace" }}
-        {{- $allowNms = .Values.networkPolicies.allowNmsNamespace }}
-        {{- end }}
         {{- if $allowNms }}
         - namespaceSelector:
             matchLabels:
@@ -49,21 +55,32 @@ spec:
             cidr: {{ . }}
         {{- end }}
       ports:
-        {{- if gt $mns 1 }}
         - protocol: TCP
           port: 1
-          {{- if gt $mns 2 }}
           endPort: {{ sub $mns 1 }}
-          {{- end }}
-        {{- end }}
-        {{- if lt $mns 65535 }}
         - protocol: TCP
           port: {{ add $mns 1 }}
-          {{- if lt $mns 65534 }}
           endPort: 65535
-          {{- end }}
-        {{- end }}
         - protocol: UDP
+    # SCTP from the same sources, in its own rule (as cp-isolation's SCTP rule is), so a CNI
+    # without SCTP support cannot take the TCP/UDP rule down with it
+    - from:
+        - podSelector: {}
+        {{- if $allowNms }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "firecell-5gc.nmsNamespace" . }}
+        {{- end }}
+        {{- range (.Values.networkPolicies).allowedNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+        {{- range .Values.networkPolicies.allowedExternalCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
         - protocol: SCTP
     {{- if .Values.amf.enabled }}
     # As cp-isolation: gNB NGAP (SCTP 38412) from anywhere
@@ -77,7 +94,9 @@ spec:
         - protocol: TCP
           port: 7547
     {{- end }}
-    # The MnS port: the NMS backends only (AD-138)
+    {{- if and $allowNms $apps }}
+    # The MnS port: the NMS backends only (AD-138). Closed to all with allowNmsNamespace false or
+    # an empty smfMnsClientApps.
     - from:
         - namespaceSelector:
             matchLabels:
@@ -93,4 +112,5 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $mns }}
+    {{- end }}
 {{- end }}
