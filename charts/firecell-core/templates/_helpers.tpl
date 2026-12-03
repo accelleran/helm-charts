@@ -1072,9 +1072,10 @@ with no seats.
 - N2F_SEATS (cn5g-n2-front src/config/n2f_config.cpp, LLD-N2-FRONT §4):
   "<index>:<pointer>:<addr>[|addr]" comma list; addr host[:port], default port
   38412, all addresses of a seat on one port.
-The chart allows 32 seats (0-31), not the 64 both sides parse: an AMF UE NGAP
-ID from seat 32 or more fails in the pinned NGAP codec until
-accelleran/cn5g-amf#273.
+The chart allows 32 seats (0-31), not the 64 both sides parse: the AMF refuses
+seats above kMaxUsableSeat 31 (accelleran/cn5g-amf#273), because AMF UE NGAP IDs
+from seat 32 up need the NGAP codec fix accelleran/cn5g-common-src#141. Keep the
+cap until the AMF raises kMaxUsableSeat (an AMF cap-lift PR after that fix).
 */}}
 {{- define "firecell-5gc.amfAaSeats" -}}
 {{- $aa := .Values.amf.activeActive | default dict -}}
@@ -1084,7 +1085,7 @@ accelleran/cn5g-amf#273.
 {{- fail "amf.activeActive.seats must be a list of {pointer, address} entries (AD-130)" -}}
 {{- end -}}
 {{- if gt (len $seats) 32 -}}
-{{- fail (printf "amf.activeActive.seats has %d entries: at most 32 (seats 0-31) until the AMF NGAP codec fix accelleran/cn5g-amf#273 (AD-130)" (len $seats)) -}}
+{{- fail (printf "amf.activeActive.seats has %d entries: at most 32 (seats 0-31) until the AMF raises kMaxUsableSeat 31 (accelleran/cn5g-amf#273; codec fix accelleran/cn5g-common-src#141) (AD-130)" (len $seats)) -}}
 {{- end -}}
 {{- $sts := $aa.statefulSetName | default "oai-amf-aa" -}}
 {{- $svc := $aa.headlessServiceName | default "oai-amf-aa" -}}
@@ -1124,14 +1125,16 @@ accelleran/cn5g-amf#273.
 {{- range $addrs -}}
 {{- /* The N2 front's host[:port] grammar: a host or a bracketed IPv6 literal, an
        optional port 1-65535 (default 38412). */ -}}
-{{- if or (not (kindIs "string" .)) (not (regexMatch "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?$" (toString .))) -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*\\.?)(:[0-9]{1,5})?$" (toString .))) -}}
 {{- fail (printf "amf.activeActive.seats[%d].address %v: host[:port] or [IPv6]:port, no commas, '|' or spaces (AD-130)" $i .) -}}
 {{- end -}}
 {{- $port := "38412" -}}
 {{- $hostPart := . -}}
 {{- if regexMatch ":[0-9]{1,5}$" . -}}
-{{- $port = trimPrefix ":" (regexFind ":[0-9]{1,5}$" .) -}}
-{{- $hostPart = trimSuffix (printf ":%s" $port) . -}}
+{{- $raw := trimPrefix ":" (regexFind ":[0-9]{1,5}$" .) -}}
+{{- $hostPart = trimSuffix (printf ":%s" $raw) . -}}
+{{- /* Compare ports as numbers: the front reads 080 as 80. */ -}}
+{{- $port = toString (atoi $raw) -}}
 {{- end -}}
 {{- if or (lt (atoi $port) 1) (gt (atoi $port) 65535) -}}
 {{- fail (printf "amf.activeActive.seats[%d].address %s: port must be 1-65535 (AD-130)" $i .) -}}
@@ -1141,9 +1144,16 @@ accelleran/cn5g-amf#273.
 {{- else if ne $seatPort $port -}}
 {{- fail (printf "amf.activeActive.seats[%d]: all addresses of a seat must use one port (%s and %s); the N2 front uses the first address's port and ignores the others (AD-130)" $i $seatPort $port) -}}
 {{- end -}}
-{{- $norm := printf "%s:%s" (lower $hostPart) $port -}}
+{{- /* Same address: host compared without case and without a trailing dot (DNS
+       names; an IP literal is compared as written: the chart does not resolve
+       names or normalise IPv6 spellings). */ -}}
+{{- $norm := printf "%s:%s" (lower (trimSuffix "." $hostPart)) $port -}}
 {{- if hasKey $seenAddr $norm -}}
-{{- fail (printf "amf.activeActive.seats[%d].address %s is also seat %v's: each seat needs its own N2 address (AD-130)" $i . (get $seenAddr $norm)) -}}
+{{- $other := get $seenAddr $norm -}}
+{{- if eq (toString $other) (toString $i) -}}
+{{- fail (printf "amf.activeActive.seats[%d].address %s is listed twice for this seat (AD-130)" $i .) -}}
+{{- end -}}
+{{- fail (printf "amf.activeActive.seats[%d].address %s is also seat %v's: each seat needs its own N2 address (AD-130)" $i . $other) -}}
 {{- end -}}
 {{- $_ := set $seenAddr $norm $i -}}
 {{- end -}}

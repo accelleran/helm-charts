@@ -137,7 +137,8 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 ### 3.6 Active-active seats list (AD-130)
 `amf.activeActive.seats` is the one list of per-seat AMF seats, in seat order: the index is the position, and each entry has a `pointer` (the seat's AMF Pointer, a quoted string of 2 hex digits 00-3F, unique) and an optional `address` (the seat's N2 address for the N2 front: `host[:port]`, `[IPv6]:port`, or a list on one port, unique across seats; leave it out or null for the default `<statefulSetName>-<index>.<headlessServiceName>.<namespace>.svc.<clusterDomain>:38412`). Seat 0 must keep `coreConfig.amf.amfPointer`. From it the chart renders ConfigMap `oai-amf-aa-seats` with `AMF_AA_SEAT_POINTERS` (for every AMF seat, for example `01,02,03`) and `N2F_SEATS` (for the N2 front, for example `0:01:<addr>,1:02:<addr>`), so the two cannot drift. Limits:
 - All addresses of one seat must use one port: the N2 front takes the port of the first address and ignores the others, so the render fails on mixed ports. Two seats with the same address also fail.
-- At most 32 seats (0-31) until the AMF's NGAP codec fix accelleran/cn5g-amf#273; the render fails above that.
+- At most 32 seats (0-31): the AMF refuses seats above `kMaxUsableSeat` 31 (accelleran/cn5g-amf#273) until it raises that cap, after the NGAP codec fix accelleran/cn5g-common-src#141. The render fails above 32.
+- With `--set`, write pointers that look like numbers (`10`, `20`) with `--set-string`, or the render refuses them as not a string.
 - No workload reads the ConfigMap yet: the per-seat AMF StatefulSet and the N2 front workload come in a later chart change. With `seats` empty (the default) nothing is rendered.
 
 ## 4. Configuration Parameters
@@ -147,7 +148,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 |-----|------|---------|-------------|
 | amf.activeActive.clusterDomain | string | `"cluster.local"` | AD-130: the cluster DNS domain of the default seat addresses. |
 | amf.activeActive.headlessServiceName | string | `"oai-amf-aa"` | AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses. |
-| amf.activeActive.seats | list | `[]` | AD-130 seats, in seat order (index = position, 0-31). Each entry: `pointer`, the seat's AMF Pointer, exactly 2 hex digits 00-3F as a quoted string, unique; seat 0 must be `coreConfig.amf.amfPointer`. Optional `address`: the seat's N2 address(es) for the front, host[:port] or [IPv6]:port, or a list on one port, unique across seats (default `<statefulSetName>-<index>.<headlessServiceName>.<namespace>.svc.<clusterDomain>:38412`). At most 32 seats until the AMF NGAP codec fix (accelleran/cn5g-amf#273). |
+| amf.activeActive.seats | list | `[]` | AD-130 seats, in seat order (index = position, 0-31). Each entry: `pointer`, the seat's AMF Pointer, exactly 2 hex digits 00-3F as a quoted string, unique; seat 0 must be `coreConfig.amf.amfPointer`. Optional `address`: the seat's N2 address(es) for the front, host[:port] or [IPv6]:port, or a list on one port, unique across seats (default `<statefulSetName>-<index>.<headlessServiceName>.<namespace>.svc.<clusterDomain>:38412`). At most 32 seats until the AMF raises kMaxUsableSeat 31 (accelleran/cn5g-amf#273; codec fix accelleran/cn5g-common-src#141). With --set, use --set-string for pointers like 10. |
 | amf.activeActive.statefulSetName | string | `"oai-amf-aa"` | AD-130: the per-seat AMF StatefulSet name, used for the default seat addresses (the AMF reads its seat from the hostname <statefulSetName>-<n>). |
 | amf.command[0] | string | `"/openair-amf/bin/oai_amf"` |  |
 | amf.command[1] | string | `"-c"` |  |
