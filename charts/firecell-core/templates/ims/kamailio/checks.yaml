@@ -1,0 +1,48 @@
+{{- /*
+Render-time checks of the Secrets that the Kamailio IMS pods mount as password files
+(L3-H1, LLD-MYSQL-HA). cn5g-ims (accelleran/cn5g-ims#25) stops at start when a
+*_PASSWORD_FILE is empty after its trailing newlines are dropped. The chart cannot
+read a Secret it does not render, except by lookup at install/upgrade time: these
+checks run only when the Secret is found. helm template and a client dry run cannot
+look up, so there they check nothing; a missing Secret shows at pod start
+(CreateContainerConfigError).
+- ims.credentials.existingSecret: kamailio-db-password (the CSCFs) and, with the Cx
+  gateway on, cx-db-password must be present and non-empty.
+- mysql.enabled false (an external MySQL): the site's Secret mysql-secrets must have a
+  non-empty root-password, which every IMS pod mounts (MYSQL_ROOT_PASSWORD_FILE).
+  With mysql.enabled the chart renders that Secret itself (never empty).
+This file renders no object.
+*/ -}}
+{{- if and .Values.ims.enabled (eq (.Values.ims.engine | default "kamailio") "kamailio") -}}
+{{- $ns := .Values.global.namespace -}}
+{{- with .Values.ims.credentials.existingSecret -}}
+{{- $sec := lookup "v1" "Secret" $ns . -}}
+{{- if $sec -}}
+{{- $keys := list "kamailio-db-password" -}}
+{{- if $.Values.ims.cxGateway.enabled -}}
+{{- $keys = append $keys "cx-db-password" -}}
+{{- end -}}
+{{- range $k := $keys -}}
+{{- $raw := "" -}}
+{{- if and $sec.data (hasKey $sec.data $k) -}}
+{{- $raw = index $sec.data $k | b64dec -}}
+{{- end -}}
+{{- if eq (regexReplaceAll "[\\r\\n]+$" $raw "") "" -}}
+{{- fail (printf "Secret %s (ims.credentials.existingSecret) has no non-empty key %s: the IMS pods mount it as a password file, and an empty one stops their start" $sec.metadata.name $k) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not .Values.mysql.enabled -}}
+{{- $sec := lookup "v1" "Secret" $ns "mysql-secrets" -}}
+{{- if $sec -}}
+{{- $raw := "" -}}
+{{- if and $sec.data (hasKey $sec.data "root-password") -}}
+{{- $raw = index $sec.data "root-password" | b64dec -}}
+{{- end -}}
+{{- if eq (regexReplaceAll "[\\r\\n]+$" $raw "") "" -}}
+{{- fail "Secret mysql-secrets (mysql.enabled false: provided by the site) has no non-empty key root-password: every IMS pod mounts it as MYSQL_ROOT_PASSWORD_FILE, and an empty one stops their start" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
