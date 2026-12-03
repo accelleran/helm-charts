@@ -674,8 +674,9 @@ load when that is the N3 or the N9 address. The chart fails earlier, from what i
 knows: the interface names the UPF config gets (same coalesce chains as the two
 config templates), and the N3/N4 addresses when both are set in the values. Two
 different interfaces that carry the same address are left to the UPF check. N9 is
-not checked: the UPF compares N4 with N9 only with n9.enabled, which the chart
-never writes.
+not checked: the UPF compares N4 with N9 only with n9.enabled, which only
+helm-charts#1969 writes (upf.instances[].n9.enabled); FIXME(limitation): add the N9
+address to this check when #1969 merges.
 dict keys: ctx, inst, appName.
 */}}
 {{- define "firecell-5gc.upfN4N3Check" -}}
