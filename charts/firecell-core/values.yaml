@@ -825,10 +825,10 @@ amf:
   # Limits: net1 bypasses Cilium NetworkPolicy; in macvlan bridge mode a gNB
   # on the AMF's own node cannot reach the address.
   # Needs AMF images with the lease-gated N2 address (FIXME: link the
-  # cn5g-amf PR); an older image never adds the address, so N2 is down.
+  # cn5g-amf PR); an older AMF image does not start (its config validation reads the address of net1 before it holds the lease, and net1 has none).
   # Default off.
   n2Address:
-    # -- N2D-1: put the N2 address on the AMF pod (macvlan net1), added and removed by the AMF under the UDSF writer lease. Needs AMF images with the lease-gated N2 address (FIXME: link the cn5g-amf PR); an older image never adds the address, so N2 is down. Off: the chart renders as without this block.
+    # -- N2D-1: put the N2 address on the AMF pod (macvlan net1), added and removed by the AMF under the UDSF writer lease. Needs AMF images with the lease-gated N2 address (FIXME: link the cn5g-amf PR); an older AMF image does not start (its config validation reads the address of net1 before it holds the lease, and net1 has none). Off: the chart renders as without this block.
     enabled: false
     # -- N2D-1: the N2 address with its prefix length, a.b.c.d/nn (e.g. 192.168.30.158/24). Required when enabled. The AMF gets it as N2_ADDR_CIDR.
     cidr: ""
@@ -849,7 +849,7 @@ amf:
       intervalMs: 250
       # -- N2D-1 guard sidecar image (busybox sh and ip). Empty: global.busyboxImage.
       image: ""
-      # -- N2D-1 guard sidecar resources. The CPU limit leaves room for the fork of sleep every interval, so CFS throttling does not delay a removal.
+      # -- N2D-1 guard sidecar resources. Each interval it forks sleep, and ip and grep whenever the deadline has passed (always on a standby pod, which holds no lease), so a few processes per interval; the CPU limit leaves room for that, so CFS throttling does not delay a removal.
       resources:
         requests:
           memory: 4Mi

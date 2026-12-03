@@ -1590,8 +1590,8 @@ Usage: {{- if include "firecell-5gc.amfN2Address" . }}
 {{- if not $cidr -}}
 {{- fail "amf.n2Address.enabled (N2D-1) needs amf.n2Address.cidr, the N2 address with its prefix length (e.g. 192.168.30.158/24)" -}}
 {{- end -}}
-{{- if not (regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}$" $cidr) -}}
-{{- fail (printf "amf.n2Address.cidr (N2D-1) must be an IPv4 address with its prefix length, a.b.c.d/nn (e.g. 192.168.30.158/24), got %q" $cidr) -}}
+{{- if not (regexMatch "^(0|[1-9][0-9]{0,2})(\\.(0|[1-9][0-9]{0,2})){3}/[0-9]{1,2}$" $cidr) -}}
+{{- fail (printf "amf.n2Address.cidr (N2D-1) must be an IPv4 address with its prefix length, a.b.c.d/nn (e.g. 192.168.30.158/24), octets without leading zeros, got %q" $cidr) -}}
 {{- end -}}
 {{- $parts := splitList "/" $cidr -}}
 {{- range (splitList "." (first $parts)) -}}
@@ -1609,6 +1609,13 @@ Usage: {{- if include "firecell-5gc.amfN2Address" . }}
 {{- end -}}
 {{- if not ($n2.masterInterface | default "" | toString) -}}
 {{- fail "amf.n2Address.enabled (N2D-1) needs amf.n2Address.masterInterface, the parent NIC of the macvlan net1 on the N2 segment (the same name on every node that can run the AMF)" -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_.@-]{1,15}$" ($n2.masterInterface | toString)) -}}
+{{- fail (printf "amf.n2Address.masterInterface (N2D-1) %q is not a Linux interface name (1-15 characters: letters, digits, . _ @ -)" ($n2.masterInterface | toString)) -}}
+{{- end -}}
+{{- $nad := $n2.nadName | default "oai-amf-n2" | toString -}}
+{{- if or (gt (len $nad) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $nad)) -}}
+{{- fail (printf "amf.n2Address.nadName (N2D-1) %q must be a DNS-1123 label (lower-case letters, digits and -, at most 63)" $nad) -}}
 {{- end -}}
 {{- if not (has ($n2.mode | default "bridge" | toString) (list "bridge" "private" "vepa" "passthru")) -}}
 {{- fail (printf "amf.n2Address.mode (N2D-1) must be bridge, private, vepa or passthru (macvlan modes), got %q" ($n2.mode | toString)) -}}
@@ -1710,8 +1717,17 @@ the address (contract CH-7).
       # No set -e: a failed grep or ip must not end the loop.
       set -u
       ADDR="${N2_ADDR_CIDR%%/*}"
-      trap 'echo "n2-addr-guard: SIGTERM, exit"; exit 0' TERM
+      # SIGTERM (pod deletion) does not stop the guard while the address is still
+      # on net1: a hung AMF keeps it until the deadline, and the guard must remove
+      # it then. A healthy AMF removes it on its own SIGTERM (AM-4), so the guard
+      # exits on its next tick. The kubelet's SIGKILL after the grace period ends
+      # it in any case.
+      _term=0
+      trap '_term=1; echo "n2-addr-guard: SIGTERM, exit once ${N2_ADDR_CIDR} is off ${N2_IFACE}"' TERM
       trap 'exit 0' INT
+      has_addr() {
+        ip -4 addr show dev "${N2_IFACE}" 2>/dev/null | grep -Fq "inet ${ADDR}/"
+      }
       _int=0; _now=0; _dl=0
       # to_int VALUE: _int = VALUE as a decimal integer, leading zeros dropped
       # (ash reads 010 as octal). Empty, non-digits or over 18 digits: 0.
@@ -1744,12 +1760,19 @@ the address (contract CH-7).
       }
       echo "n2-addr-guard: start: ${N2_ADDR_CIDR} on ${N2_IFACE}, deadline file ${NF_LEASE_HB_FILE}, every ${N2_GUARD_SLEEP} s"
       while :; do
+        if [ "${_term}" = 1 ] && ! has_addr; then
+          echo "n2-addr-guard: ${N2_ADDR_CIDR} is off ${N2_IFACE}, exit"
+          exit 0
+        fi
         now_ms
         read_deadline
-        if [ "$(( _now > _dl ))" = 1 ]; then
-          # Re-read once: the AMF may have renewed between the two reads.
+        # Order: deadline passed, then the address is on net1, then the deadline
+        # is read once more right before the delete. The AMF writes the deadline
+        # before it adds the address (contract AM-1 (3)), so an address seen here
+        # comes with a deadline that the last read sees.
+        if [ "$(( _now > _dl ))" = 1 ] && has_addr; then
           read_deadline
-          if [ "$(( _now > _dl ))" = 1 ] && ip -4 addr show dev "${N2_IFACE}" 2>/dev/null | grep -Fq "inet ${ADDR}/"; then
+          if [ "$(( _now > _dl ))" = 1 ]; then
             if ip addr del "${N2_ADDR_CIDR}" dev "${N2_IFACE}"; then
               echo "n2-addr-guard: removed ${N2_ADDR_CIDR} from ${N2_IFACE}: now_ms=${_now} > deadline_ms=${_dl}"
             else

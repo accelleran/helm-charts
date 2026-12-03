@@ -123,8 +123,10 @@ spec:
             # N2D-1 (CH-3): the AMF probes, adds, gARPs and removes this address on
             # net1 under the UDSF writer lease, and writes its lease deadline
             # (CLOCK_BOOTTIME ms, 0 at start) to NF_LEASE_HB_FILE for n2-addr-guard.
-            # FIXME(NA-1): render the AMF config's NGAP bind address/interface keys
-            # from these once the AMF change names them; nfs.amf.n2.interface_name stays eth0.
+            # FIXME(NA-1): the AMF reads N2_ADDR_CIDR (the address from env; probe, add and
+            # gARP after the lease, the deadline file written before the add, bind and
+            # listen after the add within 2 s); cn5g-amf PR pending. The config's
+            # nfs.amf.n2.interface_name is net1 in this mode.
             - name: N2_ADDR_CIDR
               value: {{ .Values.amf.n2Address.cidr | quote }}
             - name: N2_IFACE
