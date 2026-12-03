@@ -1,0 +1,161 @@
+{{- if (.Values.n2front).enabled }}
+{{- $_ := include "firecell-5gc.n2frontChecks" . }}
+{{- $n := .Values.n2front }}
+{{- $ns := .Values.global.namespace }}
+{{- $nets := list }}
+{{- range $i, $m := $n.network.masterInterfaces }}
+{{- $nets = append $nets (dict "name" (printf "%s-%d" ($n.network.nadNamePrefix | default "n2-front-path") (add1 $i)) "namespace" $ns "interface" (printf "net%d" (add1 $i))) }}
+{{- end }}
+{{- $image := printf "%s:%s" $n.image.repository (toString $n.image.tag) }}
+# AD-152 (LLD-N2-FRONT §10.2, §3.3): the N2 front, one pod per front endpoint.
+# Endpoint ID = ordinal. Containers sctp-holder (owns every SCTP socket) and n2f
+# (NGAP logic) share the Unix socket /run/n2f/holder.sock (mode 0600, same UID).
+# No Service for N2 (N2D-1): the gNBs reach the Multus addresses directly.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: n2-front
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: n2-front
+    tier: core-network
+spec:
+  replicas: {{ include "firecell-5gc.wholeNumber" $n.replicas }}
+  # No Service of this name is rendered (no Service for N2); the field only sets
+  # the pods' DNS subdomain.
+  serviceName: n2-front
+  # The endpoints are peers: no start order.
+  podManagementPolicy: Parallel
+  # LLD-N2-FRONT §10.5: a holder restart drops that endpoint's associations, so pods
+  # are replaced one at a time by the operator (drain first, §7.13); the logic image
+  # is patched in place.
+  updateStrategy:
+    type: OnDelete
+  selector:
+    matchLabels:
+      app: n2-front
+  template:
+    metadata:
+      labels:
+        app: n2-front
+        tier: core-network
+        firecell.io/role: core-nf
+      annotations:
+        # One macvlan network per SCTP path, IPAM none (n2front.network).
+        k8s.v1.cni.cncf.io/networks: {{ toJson $nets | squote }}
+    spec:
+      affinity:
+        podAntiAffinity:
+          # Hard: two endpoints on one node would fail together.
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: n2-front
+              topologyKey: kubernetes.io/hostname
+      {{- with $n.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- /* FIXME(owner: lane8): keep the fronts off the RAN witness node (LLD-N2-FRONT
+             §10.2). The chart has no witness node label convention; until one exists,
+             use n2front.nodeSelector. */}}
+      containers:
+        {{- range $c := list (dict "name" "sctp-holder" "bin" "/usr/local/bin/n2f-sctp-holder") (dict "name" "n2f" "bin" "/usr/local/bin/n2f") }}
+        - name: {{ $c.name }}
+          image: {{ $image }}
+          imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+          # N2F_EXT_ADDRS is per endpoint: read key N2F_ENDPOINT_ID of ConfigMap
+          # n2-front-ext-addrs, then exec the binary.
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              f="/etc/n2f/ext-addrs/${N2F_ENDPOINT_ID}"
+              if [ -z "${N2F_ENDPOINT_ID}" ] || [ ! -s "$f" ]; then
+                echo "n2-front: no N2F_EXT_ADDRS for endpoint '${N2F_ENDPOINT_ID}' ($f, n2front.extAddrs)" >&2
+                exit 2
+              fi
+              N2F_EXT_ADDRS="$(cat "$f")"
+              export N2F_EXT_ADDRS
+              exec {{ $c.bin }}
+          env:
+            - name: TZ
+              value: {{ $.Values.global.timezone }}
+            - name: N2F_SITE
+              value: {{ $n.site | toString | quote }}
+            # The StatefulSet ordinal: pod label apps.kubernetes.io/pod-index, set by the
+            # StatefulSet controller from Kubernetes 1.28 (PodIndexLabel, on by default).
+            - name: N2F_ENDPOINT_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
+            - name: N2F_AMF_NAME
+              value: {{ $n.amfName | toString | quote }}
+            - name: N2F_PLMN
+              value: {{ include "firecell-5gc.n2frontPlmn" $ | quote }}
+            - name: N2F_AMF_REGION_ID
+              value: {{ $.Values.coreConfig.amf.amfRegionId | toString | quote }}
+            # coreConfig.amf.amfSetId is hex for the AMF; the front reads it as decimal.
+            - name: N2F_AMF_SET_ID
+              value: {{ include "firecell-5gc.amfSetIdDecimal" $ | quote }}
+            - name: N2F_SEATS
+              valueFrom:
+                configMapKeyRef:
+                  name: oai-amf-aa-seats
+                  key: N2F_SEATS
+            - name: N2F_EXT_PORT
+              value: {{ include "firecell-5gc.wholeNumber" $n.extPort | quote }}
+            - name: N2F_HOLDER_SOCK
+              value: /run/n2f/holder.sock
+            - name: N2F_HOLDER_MAX_ASSOCS
+              value: {{ include "firecell-5gc.wholeNumber" $n.holderMaxAssocs | quote }}
+            {{- range $k := list (list "relativeAmfCapacity" "N2F_RELATIVE_AMF_CAPACITY") (list "setupWaitMs" "N2F_SETUP_WAIT_MS") (list "fanoutWaitMs" "N2F_FANOUT_WAIT_MS") (list "holdUnreachableMs" "N2F_HOLD_UNREACHABLE_MS") (list "holdNoSeatMs" "N2F_HOLD_NO_SEAT_MS") }}
+            {{- $v := index $n (index $k 0) }}
+            {{- if not (kindIs "invalid" $v) }}
+            - name: {{ index $k 1 }}
+              value: {{ include "firecell-5gc.wholeNumber" $v | quote }}
+            {{- end }}
+            {{- end }}
+            # FIXME(owner: lane8) [P] N2-6/N2-8: the UDSF endpoint and realm for the leases
+            # n2front.{site}.seat-{id}, role-ngc-* and role-addr-0, and N2F_COMPAT_ADDR.
+          securityContext:
+            runAsUser: {{ $n.runAsUser }}
+            runAsGroup: {{ $n.runAsUser }}
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              {{- if eq $c.name "sctp-holder" }}
+              # FIXME(owner: lane8) [P]: NET_ADMIN on sctp-holder only (to add and remove
+              # the N2 addresses under the endpoint lease) comes with N2-6/N2-8. n2f gets
+              # no capability, and neither container gets NET_RAW.
+              {{- end }}
+          {{- /* No startup, liveness or readiness probe (N2 front owner's rule): no probe
+                 may depend on the lease-gated listener (SCTP 38412). [P] startup = holder
+                 socket present and n2f connected; [P] liveness = the logic heartbeat
+                 (accelleran/cn5g-n2-front#8), never tied to the lease or the address;
+                 readiness would be informational only (no Service uses it) and must never
+                 feed liveness. */}}
+          {{- /* FIXME(owner: lane8) [P] LLD-N2-FRONT §12: MnS :9091 (N2-10), no port yet. */}}
+          volumeMounts:
+            - name: run-n2f
+              mountPath: /run/n2f
+            - name: ext-addrs
+              mountPath: /etc/n2f/ext-addrs
+              readOnly: true
+          resources:
+            {{- toYaml ($n.resources | default dict) | nindent 12 }}
+        {{- end }}
+      volumes:
+        - name: run-n2f
+          emptyDir: {}
+        - name: ext-addrs
+          configMap:
+            name: n2-front-ext-addrs
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
