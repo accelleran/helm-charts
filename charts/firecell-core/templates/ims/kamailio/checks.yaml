@@ -10,7 +10,12 @@ look up, so there they check nothing; a missing Secret shows at pod start
   gateway on, cx-db-password must be present and non-empty.
 - mysql.enabled false (an external MySQL): the site's Secret mysql-secrets must have a
   non-empty root-password, which every IMS pod mounts (MYSQL_ROOT_PASSWORD_FILE).
-  With mysql.enabled the chart renders that Secret itself (never empty).
+- mysql.enabled true: the root password the chart renders into mysql-secrets
+  (mysql.rootPassword, coreConfig.database.password, or the live value kept by lookup)
+  must not be empty or only newlines. Checked here, with the IMS on only, so that an
+  install without the IMS keeps the old behaviour of firecell-5gc.mysqlRootPassword.
+- Without existingSecret: explicit ims.credentials.cxDbPassword / kamailioDbPassword
+  values that are only newlines are refused (empty ones are generated).
 This file renders no object.
 */ -}}
 {{- if and .Values.ims.enabled (eq (.Values.ims.engine | default "kamailio") "kamailio") -}}
@@ -30,6 +35,18 @@ This file renders no object.
 {{- if eq (regexReplaceAll "[\\r\\n]+$" $raw "") "" -}}
 {{- fail (printf "Secret %s (ims.credentials.existingSecret) has no non-empty key %s: the IMS pods mount it as a password file, and an empty one stops their start" $sec.metadata.name $k) -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.mysql.enabled -}}
+{{- if eq (regexReplaceAll "[\\r\\n]+$" (include "firecell-5gc.mysqlRootPassword" .) "") "" -}}
+{{- fail "The MySQL root password is empty (mysql.rootPassword, coreConfig.database.password or the live mysql-secrets): every IMS pod mounts it as MYSQL_ROOT_PASSWORD_FILE, and an empty one stops their start" -}}
+{{- end -}}
+{{- end -}}
+{{- if not .Values.ims.credentials.existingSecret -}}
+{{- range $k, $v := dict "ims.credentials.cxDbPassword" .Values.ims.credentials.cxDbPassword "ims.credentials.kamailioDbPassword" .Values.ims.credentials.kamailioDbPassword -}}
+{{- if and $v (eq (regexReplaceAll "[\\r\\n]+$" (toString $v) "") "") -}}
+{{- fail (printf "%s is only newlines: an empty password file stops the IMS start (leave it empty to generate one)" $k) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
