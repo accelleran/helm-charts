@@ -199,9 +199,15 @@
        here as false when that key is absent. A pair without N9 is a PSA pair only: its
        N9 F-TEIDs fall back to the N3 VIP, and it has no N9 supervision, N9 GTP-U
        entity, N9 XDP ingress or fast path, so it cannot be a UL CL edge pair. */ -}}
-{{- with $vips.n9 -}}
-{{- if and $vips.n3 (eq .ip $vips.n3.ip) (ne .dev $vips.n3.dev) -}}
-{{- fail (printf "%s.vips.n9 %s is the N3 VIP on another interface (%s, N3 %s): one address on two devices is not supported; leave vips.n9 empty (N9 then uses the N3 VIP) or give it its own address" $where .cidr .dev $vips.n3.dev) -}}
+{{- /* One service address on two devices is not supported: the agent's address list
+       (upfHaAddrLines) keeps one line per address, so the second device would never
+       get it. vips.n9 empty means the N3 VIP on N3. */ -}}
+{{- range $i, $ka := list "n3" "n4" "n6" "n9" -}}
+{{- range $j, $kb := list "n3" "n4" "n6" "n9" -}}
+{{- $a := get $vips $ka -}}{{- $b := get $vips $kb -}}
+{{- if and (lt $i $j) $a $b (eq $a.ip $b.ip) (ne $a.dev $b.dev) -}}
+{{- fail (printf "%s.vips.%s and vips.%s are the same address %s on two interfaces (%s, %s): one service address on two devices is not supported; give each its own address, or use one interface for both" $where $ka $kb $a.ip $a.dev $b.dev) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $n9cfg := $inst.n9 | default dict -}}
@@ -557,7 +563,12 @@
 {{- fail (printf "%s.pfcpNodeId %q is also the PFCP Node ID of %s: each UPF (each pair member) has its own Node ID, and the SMF tells the UPFs apart by it (LLD §4.1, UF-37)" $h.where $h.pfcpNodeId .) -}}
 {{- end -}}
 {{- $_ := set $nodeIds $h.pfcpNodeId $h.where -}}
-{{- $_ := set $groups $h.group (append (get $groups $h.group | default list) $h) -}}
+{{- /* What the member serves, which both members of a pair must share: a standby that
+       takes over serves the active's sessions with its own SMF entry and UPF config.
+       poolState is left out on purpose (an operator may drain one member). */ -}}
+{{- $snat := ternary $inst.enableSnat $v.upf.enableSnat (hasKey $inst "enableSnat") -}}
+{{- $served := dict "dnns" ($inst.dnns | default list) "nssai" ($inst.nssai | default list) "n9.enabled" $h.n9on "enableSnat" (include "firecell-5gc.flag" (list $snat true)) -}}
+{{- $_ := set $groups $h.group (append (get $groups $h.group | default list) (merge (dict "served" $served) $h)) -}}
 {{- end -}}
 {{- end -}}
 {{- /* Ed25519 member keys (LLD §15.1 item 3: "Each member's private key is in that
@@ -621,6 +632,11 @@
 {{- range $k := list "nodes" "vipCidrs" "witness" "ensEdge" "links" "publicKeys" -}}
 {{- if ne (toJson (get $m0 $k)) (toJson (get $m1 $k)) -}}
 {{- fail (printf "pair %s: ha.%s differs between the members (%s vs %s); both items must carry the same value" $group (ternary "vips" (ternary "linkSecrets" $k (eq $k "links")) (eq $k "vipCidrs")) (toJson (get $m0 $k)) (toJson (get $m1 $k))) -}}
+{{- end -}}
+{{- end -}}
+{{- range $k, $a := $m0.served -}}
+{{- if ne (toJson $a) (toJson (get $m1.served $k)) -}}
+{{- fail (printf "pair %s: %s differs between the members (%s: %s, %s: %s); a hot-standby member must serve what the active serves (its SMF entry and UPF config take over the sessions)" $group $k $m0.where (toJson $a) $m1.where (toJson (get $m1.served $k))) -}}
 {{- end -}}
 {{- end -}}
 {{- if eq $m0.pfcpAddr $m1.pfcpAddr -}}
