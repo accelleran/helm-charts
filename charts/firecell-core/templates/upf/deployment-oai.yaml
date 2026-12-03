@@ -693,7 +693,10 @@ spec:
             # value) does not count either. A marker without a trailing newline is read
             # like one with it. FIXME(limitation): until the new agent has removed claimed
             # and rewritten agent.start (its first step), the old pair of files still
-            # passes; readiness below still tests only that claimed exists.
+            # passes; readiness below still tests only that claimed exists. The wait also
+            # needs the N4 service address on the N4 device (UF-48 / AD-85 second guard; the UPF
+            # checks the same at load, UP-1c #142), so a claimed left after a lease loss
+            # cannot start a second UPF with the same Node ID.
             - /bin/sh
             - -c
             - |
@@ -708,7 +711,8 @@ spec:
                 c=${c%.*}; s=${s%.*}; n=${n%.*}
                 case "${c}:${s}:${n}" in
                   :*|*::*|*:|*[!0-9:]*) ;;
-                  *) [ "${c}" -ge "${s}" ] && [ "${c}" -le $(( n + 2 )) ] && break ;;
+                  *) [ "${c}" -ge "${s}" ] && [ "${c}" -le $(( n + 2 )) ] && \
+                     ip -4 -o addr show dev {{ $h.devs.n4 | quote }} 2>/dev/null | grep -q " {{ $h.pfcpAddr }}/" && break ;;
                 esac
                 sleep 0.2
               done
@@ -819,6 +823,31 @@ spec:
                   - /bin/sh
                   - -c
                   - |
+                    {{- if $haOn }}
+                    # UPF HA (LLD §15.14 item 6, UF-47, AD-84): ask the agent to yield first (pair: a
+                    # planned switch, FENCED then YIELD and DELEGATION to the peer, VIPs off;
+                    # single/takeover: lease released, claimed unlinked, addresses off), and
+                    # detach the data path only once no service address is on its device, at
+                    # most 3 s. On timeout detach anyway: the UPF exit is then a ctl.sock
+                    # disconnect, which fences (UF-46).
+                    # FIXME(limitation, UP-7 daemon): the agent does not read yield yet; until
+                    # it does, the wait times out and the VIPs stay up with no data path until
+                    # the UPF exits or the lease expires.
+                    read -r now _ < /proc/uptime
+                    echo "${now%.*}" > /run/upf-ha/.yield.tmp && mv -f /run/upf-ha/.yield.tmp /run/upf-ha/yield
+                    i=0
+                    while [ "${i}" -lt 15 ]; do
+                      up=0
+                      {{- range (include "firecell-5gc.upfHaAddrLines" (dict "h" $h) | trim | splitList "\n") }}
+                      {{- $f := splitList " " . }}
+                      {{- if eq (len $f) 3 }}
+                      ip -4 -o addr show dev {{ index $f 1 | quote }} 2>/dev/null | grep -q " {{ index (splitList "/" (index $f 2)) 0 }}/" && up=1
+                      {{- end }}
+                      {{- end }}
+                      [ "${up}" -eq 0 ] && break
+                      i=$((i + 1)); sleep 0.2
+                    done
+                    {{- end }}
                     LEASE_DIR=/run/firecell/upf-leases
                     for dev in "${UPF_N3_IF}" "${UPF_N6_IF}"; do
                       [ -n "${dev}" ] || continue
