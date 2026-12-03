@@ -1,5 +1,12 @@
 {{- if .Values.amf.enabled }}
 {{- $amfSvcType := coalesce .Values.amf.serviceType .Values.network.amfServiceType "LoadBalancer" }}
+{{- /* AD-152: with the N2 front, N2 goes only through the front to the seats' headless
+       DNS, so the set-level Service carries no NGAP port and needs no LB. Without the
+       front (preview only), the current N2 path stays. */}}
+{{- $frontOn := include "firecell-5gc.n2frontOn" . }}
+{{- if $frontOn }}
+{{- $amfSvcType = "ClusterIP" }}
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -35,10 +42,12 @@ spec:
       port: 8080
       targetPort: 8080
       protocol: TCP
+    {{- if not $frontOn }}
     - name: ngap
       port: 38412
       targetPort: 38412
       protocol: SCTP
+    {{- end }}
     {{- if .Values.amf.fcaps.enabled }}
     - name: mns
       port: {{ .Values.amf.fcaps.mnsPort }}
