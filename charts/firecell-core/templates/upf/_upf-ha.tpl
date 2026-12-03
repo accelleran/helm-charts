@@ -179,6 +179,10 @@
 {{- if not (regexMatch (include "firecell-5gc.upfHaCidrRe" $) $c) -}}
 {{- fail (printf "%s.vips.%s must be an IPv4 address with its prefix length, e.g. 192.0.2.10/24 (got %q)" $where $k $c) -}}
 {{- end -}}
+{{- $vip := index (splitList "/" $c) 0 -}}
+{{- if or (eq $vip "0.0.0.0") (eq $vip "255.255.255.255") (hasPrefix "127." $vip) -}}
+{{- fail (printf "%s.vips.%s %q is unspecified, broadcast or loopback; the UPF reads 0.0.0.0 as unset" $where $k $c) -}}
+{{- end -}}
 {{- $_ := set $vipCidrs $k $c -}}
 {{- $_ := set $vips $k (dict "cidr" $c "ip" (index (splitList "/" $c) 0) "dev" (get (dict "n3" $n3 "n4" $n4 "n6" $n6 "n9" $n9) $k)) -}}
 {{- end -}}
@@ -195,7 +199,12 @@
        here as false when that key is absent. A pair without N9 is a PSA pair only: its
        N9 F-TEIDs fall back to the N3 VIP, and it has no N9 supervision, N9 GTP-U
        entity, N9 XDP ingress or fast path, so it cannot be a UL CL edge pair. */ -}}
-{{- if and (eq $mode "pair") (eq (include "firecell-5gc.flag" (list (dig "n9" "enabled" false $inst) false)) "true") (not (hasKey $vips "n9")) -}}
+{{- $n9cfg := $inst.n9 | default dict -}}
+{{- if not (kindIs "map" $n9cfg) -}}
+{{- fail (printf "%s: n9 must be a map {enabled, peers, failover} (got %v)" $where $n9cfg) -}}
+{{- end -}}
+{{- $n9on := eq (include "firecell-5gc.flag" (list (get $n9cfg "enabled") false)) "true" -}}
+{{- if and (eq $mode "pair") $n9on (not (hasKey $vips "n9")) -}}
 {{- fail (printf "%s.vips.n9 is required in a pair with n9.enabled true: the UPF (UP-11) refuses a pair with N9 on and no upf.ha.address.n9 and exits at load. Set ha.vips.n9, or n9.enabled false for a PSA-only pair" $where) -}}
 {{- end -}}
 {{- if and (eq $mode "pair") (hasKey $vips "n4") -}}
@@ -480,7 +489,7 @@
   "links" $links "memberKeys" $memberKeys "publicKeys" $pubKeys "ensEdge" (eq (include "firecell-5gc.flag" (list $ha.ensEdge false)) "true")
   "smfHost" $smfHost "pfcpAddr" $pfcpAddr "pfcpNodeId" $nodeId "pfcpNodeIdFqdn" $nodeIdFqdn "pfcpNodeIdIpv4" $nodeIdIpv4 "appName" $appName "where" $where
   "tunDevice" $tun "pinRoot" $pinRoot "pins" $pins
-  "devs" (dict "n3" $n3 "n4" $n4 "n6" $n6 "n9" $n9)) -}}
+  "devs" (dict "n3" $n3 "n4" $n4 "n6" $n6 "n9" $n9) "n9on" $n9on) -}}
 {{- end -}}
 {{- end -}}
 
@@ -660,10 +669,14 @@
 {{- if $h.mode -}}
 {{- $nodes := list $h.node -}}
 {{- if eq $h.mode "takeover" -}}{{- $nodes = list $h.node $h.peerNode -}}{{- end -}}
-{{- $items = append $items (dict "what" (printf "upf.instances[%d] (%s)" (int $idx) $app) "ha" true "nodes" $nodes "tun" $h.tunDevice "pin" $h.pinRoot "group" $h.group "devs" (uniq (list $h.devs.n3 $h.devs.n6 $h.devs.n9))) -}}
+{{- $items = append $items (dict "what" (printf "upf.instances[%d] (%s)" (int $idx) $app) "ha" true "nodes" $nodes "tun" $h.tunDevice "pin" $h.pinRoot "group" $h.group "devs" (uniq (concat (list $h.devs.n3 $h.devs.n6) (ternary (list $h.devs.n9) (list) $h.n9on)))) -}}
 {{- else -}}
 {{- $pn3 := coalesce $inst.n3Interface $v.upf.n3Interface "eth0" | toString -}}
-{{- $pdevs := uniq (list $pn3 (coalesce $inst.n6Interface $v.upf.n6Interface $pn3 | toString) (coalesce $inst.n9Interface $v.upf.n9Interface $pn3 | toString)) -}}
+{{- /* N9 counts only with N9 on (the UPF opens no N9 datapath otherwise), so an item
+       that only inherits a global upf.n9Interface is not refused (review R8-2). */ -}}
+{{- $pn9cfg := $inst.n9 | default dict -}}
+{{- $pn9on := and (kindIs "map" $pn9cfg) (eq (include "firecell-5gc.flag" (list (get $pn9cfg "enabled") false)) "true") -}}
+{{- $pdevs := uniq (concat (list $pn3 (coalesce $inst.n6Interface $v.upf.n6Interface $pn3 | toString)) (ternary (list (coalesce $inst.n9Interface $v.upf.n9Interface $pn3 | toString)) (list) $pn9on)) -}}
 {{- $items = append $items (dict "what" (printf "upf.instances[%d] (%s)" (int $idx) $app) "ha" false "nodes" (ternary (list $anyNode) (list) (ne $anyNode "")) "tun" "tun0" "pin" (printf "/sys/fs/bpf/%s" $app) "group" "" "devs" $pdevs) -}}
 {{- end -}}
 {{- end -}}
@@ -1168,7 +1181,7 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
       {{- if $pl.peer }}
       peer: {{ $pl.peer }}{{ printf "   # Secret %s" (get $h.links $pl.peer) }}
       {{- end }}
-    # TEID range (§4.7): [{{ $h.teidLo }}, {{ $h.teidHi }}]{{ if $h.teidSet }}, ha.teidRange{{ else }}, from member_id{{ end }}
+    # teid [{{ $h.teidLo }}, {{ $h.teidHi }}]{{ if $h.teidSet }}, ha.teidRange{{ else }}, from member_id{{ end }}
     {{- if $h.teidSet }}
     {{- /* FIXME(limitation): teid_range is not an LLD key (in the LLD, UP-1 derives the
            range from member_id); written only for the ha.teidRange override. */}}
@@ -1223,7 +1236,7 @@ ha_agent:
          member mounts it; in takeover the takeover pod is the same member 0 (UF-25). */}}
   # member key: Secret {{ get $h.memberKeys "primary" }}
   member_key_dir: /run/upf-ha-member-key
-  # public keys of the signers ({{ include "firecell-5gc.upfHaSigners" $h }}) and the witness
+  # signers: {{ include "firecell-5gc.upfHaSigners" $h }}
   public_keys: {config_map: {{ $h.publicKeys | quote }}, dir: /run/upf-ha-public-keys}
   counter_state: /var/lib/upf-ha/counter
   n4_switch_hold_ms: {{ $a.n4SwitchHoldMs | default 10000 | int }}
