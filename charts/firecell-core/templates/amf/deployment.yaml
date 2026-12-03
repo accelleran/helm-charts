@@ -1,6 +1,8 @@
 {{- if .Values.amf.enabled }}
 {{- $amfUdsf := or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") }}
 {{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
+{{- /* N2D-1: the helper also fails the render on bad amf.n2Address values. */}}
+{{- $amfN2 := include "firecell-5gc.amfN2Address" . }}
 {{- if and $amfWarm (not $amfUdsf) }}
 {{- fail "amf.warmStandby.enabled needs the UDSF (udsf.enabled or coreConfig.amf.enableUdsf yes): the writer lease decides which replica serves" }}
 {{- end }}
@@ -58,6 +60,11 @@ spec:
         role: active
       annotations:
         {{- include "firecell-5gc.configChecksum" . | nindent 8 }}
+        {{- if $amfN2 }}
+        # N2D-1 (CH-2, CH-3): macvlan net1, no address from the CNI (IPAM none);
+        # the AMF adds amf.n2Address.cidr on it while it holds the writer lease.
+        k8s.v1.cni.cncf.io/networks: '[{"name":"{{ .Values.amf.n2Address.nadName }}","namespace":"{{ .Values.global.namespace }}","interface":"net1"}]'
+        {{- end }}
     spec:
       priorityClassName: {{ .Values.amf.priorityClassName }}
       {{- if $amfWarm }}
@@ -112,6 +119,27 @@ spec:
             # (NF images with the holder-label handling); the Services select it.
             {{- include "firecell-5gc.leaseLabelEnv" (dict "app" "oai-amf") | nindent 12 }}
             {{- end }}
+            {{- if $amfN2 }}
+            # N2D-1 (CH-3): the AMF probes, adds, gARPs and removes this address on
+            # net1 under the UDSF writer lease, and writes its lease deadline
+            # (CLOCK_BOOTTIME ms, 0 at start) to NF_LEASE_HB_FILE for n2-addr-guard.
+            # FIXME(NA-1): render the AMF config's NGAP bind address/interface keys
+            # from these once the AMF change names them; nfs.amf.n2.interface_name stays eth0.
+            - name: N2_ADDR_CIDR
+              value: {{ .Values.amf.n2Address.cidr | quote }}
+            - name: N2_IFACE
+              value: net1
+            {{- with .Values.amf.n2Address.gateway }}
+            - name: N2_GATEWAY
+              value: {{ . | quote }}
+            {{- end }}
+            - name: N2_GARP_COUNT
+              value: {{ include "firecell-5gc.wholeNumber" .Values.amf.n2Address.garpCount | quote }}
+            - name: N2_PROBE_COUNT
+              value: {{ include "firecell-5gc.wholeNumber" .Values.amf.n2Address.probeCount | quote }}
+            - name: NF_LEASE_HB_FILE
+              value: /run/n2-hb/deadline
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.amf.fcaps.datastore.mountPath .Values.amf.fcaps.datastore.file | quote }}
             {{- if .Values.amf.fcaps.enabled }}
@@ -120,6 +148,13 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
+          {{- if $amfN2 }}
+          # N2D-1 (CH-4): netlink address changes, ARP probe and gARP on net1. No
+          # privileged mode, no hostNetwork, no sysctl.
+          securityContext:
+            capabilities:
+              add: [NET_ADMIN, NET_RAW]
+          {{- end }}
           ports:
             {{- toYaml .Values.amf.ports | nindent 12 }}
             {{- if .Values.amf.fcaps.enabled }}
@@ -137,6 +172,10 @@ spec:
             {{- if $readyMarker }}
             - name: nf-ready
               mountPath: /run/nf-ready
+            {{- end }}
+            {{- if $amfN2 }}
+            - name: n2-hb
+              mountPath: /run/n2-hb
             {{- end }}
             - name: cm-state
               mountPath: {{ .Values.amf.fcaps.datastore.mountPath }}
@@ -169,6 +208,9 @@ spec:
             timeoutSeconds: 1
           {{- include "firecell-5gc.nfLivenessProbe" (dict "path" (ternary "/alive" "/health" $amfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $amfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $amfWarm)) | nindent 8 }}
+        {{- if $amfN2 }}
+        {{- include "firecell-5gc.amfN2Guard" . | nindent 8 }}
+        {{- end }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "amf")) }}
 {{ . | indent 8 }}
@@ -198,6 +240,9 @@ spec:
         {{- end }}
         {{- if $amfWarm }}
         {{- include "firecell-5gc.podLabelsVolume" . | nindent 8 }}
+        {{- end }}
+        {{- if $amfN2 }}
+        {{- include "firecell-5gc.amfN2HbVolume" . | nindent 8 }}
         {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:

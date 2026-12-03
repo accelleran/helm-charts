@@ -133,6 +133,14 @@ The NMS and the core can be installed in either order: the bindings grant nothin
 
 Every install and upgrade also writes ConfigMap `<release>-release-info` (label `firecell.io/release-info: "true"`) in the release namespace, for the NMS support bundles and drift checks, since the NMS reads no Helm release Secret. `release.json` holds the release, namespace, chart (`<name>-<version>`), appVersion, revision, render time (`renderedAt`, UTC), a SHA-256 digest of the values (`valuesDigest`) and the image of every container the chart renders (`images`, keyed `<workload>/<container>`, taken from the rendered pods themselves). `history.json` keeps up to 20 earlier `release.json` records, newest first, read back from the live ConfigMap with `lookup`; it starts empty after `helm template` or a client-side dry run. Neither holds any values content or anything from a Secret. `helm rollback` reapplies the stored manifest of the target revision, so the record and its history roll back with it.
 
+### 3.6 N2 address on the AMF pod (N2D-1, `amf.n2Address`)
+With `amf.n2Address.enabled`, the gNB reaches the AMF at one address (`amf.n2Address.cidr`, e.g. `192.168.30.158/24`) on the AMF pod itself, not on a Service (contract CONTRACT-N2-ADDRESS-LEASE-GATED, N2D-1). The chart renders the NetworkAttachmentDefinition `amf.n2Address.nadName` (macvlan on `amf.n2Address.masterInterface`, mode `amf.n2Address.mode`, IPAM none) and attaches it to the AMF pods as `net1`, without an address; with warm standby both pods get it. The AMF adds the address on `net1` only while it holds the UDSF writer lease `amf-control-plane` (ARP probes first, gratuitous ARPs after) and removes it before its lease deadline. The `n2-addr-guard` sidecar removes it once that deadline has passed (an AMF that hangs or crash-loops) and never adds it. The AMF container gets `NET_ADMIN` and `NET_RAW` (address, ARP probes, gARP), the guard `NET_ADMIN` only; nothing runs privileged or on the host network. Service `oai-amf` becomes `ClusterIP` with the SBI (and MnS) ports only, and the post-flight hook skips its NGAP endpoint check.
+
+- Needs: the UDSF; Multus with the macvlan plugin on every node that can run the AMF; the parent NIC under the same name on those nodes, on the N2 L2 segment; AMF images with the lease-gated N2 address (FIXME: link the cn5g-amf PR). An older image never adds the address, so N2 is down.
+- The render fails with `amf.headlessN2.enabled` or the N2 front (`n2front.enabled`).
+- Keep the address out of `network.metallb.cp.poolRange`, Cilium LB-IPAM pools and node-level keepalived.
+- Limits: `net1` bypasses Cilium NetworkPolicy; in macvlan bridge mode a gNB on the AMF's own node cannot reach the address.
+
 ## 4. Configuration Parameters
 The following table lists the configurable parameters of the Firecell Core chart and their default values.
 
@@ -160,6 +168,17 @@ The following table lists the configurable parameters of the Firecell Core chart
 | amf.image | string | `"cn5g-amf"` |  |
 | amf.imageOverride | string | `""` |  |
 | amf.imageTag | string | `""` |  |
+| amf.n2Address.cidr | string | `""` | N2D-1: the N2 address with its prefix length, a.b.c.d/nn (e.g. 192.168.30.158/24). Required when enabled. The AMF gets it as N2_ADDR_CIDR. |
+| amf.n2Address.enabled | bool | `false` | N2D-1: put the N2 address on the AMF pod (macvlan net1), added and removed by the AMF under the UDSF writer lease. Needs AMF images with the lease-gated N2 address (FIXME: link the cn5g-amf PR); an older image never adds the address, so N2 is down. Off: the chart renders as without this block. |
+| amf.n2Address.garpCount | int | `3` | N2D-1: gratuitous ARPs the AMF sends after it adds the address (N2_GARP_COUNT, at 0/50/200 ms). 1 or more. |
+| amf.n2Address.gateway | string | `""` | N2D-1: optional next hop for N2 traffic off the address's subnet (N2_GATEWAY; the AMF adds a policy route). Empty: no route, the gNBs are on the subnet. |
+| amf.n2Address.guard.image | string | `""` | N2D-1 guard sidecar image (busybox sh and ip). Empty: global.busyboxImage. |
+| amf.n2Address.guard.intervalMs | int | `250` | N2D-1 guard sidecar n2-addr-guard: how often it compares the lease deadline the AMF writes with the clock, in ms (50 to 1000). |
+| amf.n2Address.guard.resources | object | `{"limits":{"cpu":"50m","memory":"16Mi"},"requests":{"cpu":"5m","memory":"4Mi"}}` | N2D-1 guard sidecar resources. The CPU limit leaves room for the fork of sleep every interval, so CFS throttling does not delay a removal. |
+| amf.n2Address.masterInterface | string | `""` | N2D-1: parent NIC of the macvlan net1, on the N2 L2 segment. It must have this name on every node that can run the AMF. Required when enabled. |
+| amf.n2Address.mode | string | `"bridge"` | N2D-1: macvlan mode of net1 (bridge, private, vepa or passthru). In bridge mode a node cannot reach its own macvlan children, so a gNB on the AMF's node cannot reach the address. |
+| amf.n2Address.nadName | string | `"oai-amf-n2"` | N2D-1: name of the NetworkAttachmentDefinition for net1. |
+| amf.n2Address.probeCount | int | `3` | N2D-1: ARP probes (RFC 5227 style, 100 ms apart) the AMF sends before it adds the address; any reply means another pod still holds it, and the AMF does not add it (N2_PROBE_COUNT). 1 or more. |
 | amf.ports[0].containerPort | int | `80` |  |
 | amf.ports[0].name | string | `"sbi"` |  |
 | amf.ports[0].protocol | string | `"TCP"` |  |

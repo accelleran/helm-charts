@@ -493,7 +493,10 @@ spec:
               [ -n "${KUBERNETES_SERVICE_HOST:-}" ] || fail "KUBERNETES_SERVICE_HOST is not set"
               TOKEN=$(cat "${TOKEN_FILE}")
 
-              {{- if .Values.amf.enabled }}
+              {{- if include "firecell-5gc.amfN2Address" . }}
+              # N2D-1: Service oai-amf has no NGAP port; N2 is on the AMF pod's net1.
+              echo "[post-flight] Skipping the oai-amf NGAP SCTP 38412 endpoint check: amf.n2Address is on (N2D-1), so N2 is on the lease holder's address {{ .Values.amf.n2Address.cidr }} on net1, not on the Service"
+              {{- else if .Values.amf.enabled }}
               # EndpointSlices (discovery.k8s.io/v1): the v1 Endpoints API is deprecated since
               # Kubernetes 1.33. Endpoints only where the EndpointSlice list does not answer.
               echo "[post-flight] Verifying AMF NGAP SCTP port 38412 (EndpointSlices of Service oai-amf)..."

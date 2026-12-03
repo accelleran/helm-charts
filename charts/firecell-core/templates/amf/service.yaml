@@ -1,5 +1,12 @@
 {{- if .Values.amf.enabled }}
 {{- $amfSvcType := coalesce .Values.amf.serviceType .Values.network.amfServiceType "LoadBalancer" }}
+{{- /* N2D-1 (CH-5): with the N2 address on the AMF pod, oai-amf carries SBI
+       (and MnS) only: ClusterIP, no LoadBalancer address, no NGAP port. The
+       gNB reaches amf.n2Address.cidr on the pod's net1. */}}
+{{- $amfN2 := include "firecell-5gc.amfN2Address" . }}
+{{- if $amfN2 }}
+{{- $amfSvcType = "ClusterIP" }}
+{{- end }}
 {{- /* W3H: with warm standby both AMF pods are Ready; only the pod the AMF
        labels firecell.io/lease=holder serves (SBI, N2, MnS), so both Services
        select it. */}}
@@ -43,10 +50,12 @@ spec:
       port: 8080
       targetPort: 8080
       protocol: TCP
+    {{- if not $amfN2 }}
     - name: ngap
       port: 38412
       targetPort: 38412
       protocol: SCTP
+    {{- end }}
     {{- if .Values.amf.fcaps.enabled }}
     - name: mns
       port: {{ .Values.amf.fcaps.mnsPort }}
