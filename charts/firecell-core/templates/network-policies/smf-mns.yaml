@@ -1,3 +1,9 @@
+{{- /* AD-138: the SMF serves its MnS on 9091 only (oai::fcaps::kDefaultManagementPort; it reads
+       no port from the chart), so another smf.fcaps.mnsPort is refused whether or not this
+       policy renders: the Service would point at a port the SMF does not listen on. */}}
+{{- if and .Values.smf.enabled (.Values.smf.fcaps).enabled (ne (int .Values.smf.fcaps.mnsPort) 9091) }}
+{{- fail (printf "smf.fcaps.mnsPort %v: the SMF serves its MnS on 9091 only (oai::fcaps::kDefaultManagementPort; it reads no port from the chart), so the Service port and the SMF NetworkPolicy (AD-138) must use 9091" .Values.smf.fcaps.mnsPort) }}
+{{- end }}
 {{- if include "firecell-5gc.smfMnsPolicyOn" . }}
 {{- /* AD-138 (contract C-3 §10.3, C3-L5-1/-2): the SMF's FCAPS MnS takes the UPF give-back
        write without MnS authentication in v1, so its port is open only to the NMS backends
@@ -11,9 +17,6 @@
        its ports carry TCP, UDP and SCTP only, so ICMP (ping) to the SMF pod from the
        cp-isolation sources is no longer admitted. */}}
 {{- $mns := 9091 }}
-{{- if and (.Values.smf.fcaps).enabled (ne (int .Values.smf.fcaps.mnsPort) $mns) }}
-{{- fail (printf "smf.fcaps.mnsPort %v: the SMF serves its MnS on 9091 only (oai::fcaps::kDefaultManagementPort; it reads no port from the chart), so the Service port and the SMF NetworkPolicy (AD-138) must use 9091" .Values.smf.fcaps.mnsPort) }}
-{{- end }}
 {{- $np := .Values.networkPolicies | default dict }}
 {{- $apps := list "nms-api" "nms-worker" "nms-control-plane" }}
 {{- if hasKey $np "smfMnsClientApps" }}
@@ -62,8 +65,8 @@ spec:
           port: {{ add $mns 1 }}
           endPort: 65535
         - protocol: UDP
-    # SCTP from the same sources, in its own rule (as cp-isolation's SCTP rule is), so a CNI
-    # without SCTP support cannot take the TCP/UDP rule down with it
+    # SCTP from the same sources, in its own rule, so a CNI without SCTP support cannot take
+    # the TCP/UDP rule down with it (cp-isolation's from-sources rule has no ports at all)
     - from:
         - podSelector: {}
         {{- if $allowNms }}

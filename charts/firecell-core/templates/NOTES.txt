@@ -96,7 +96,8 @@ IPv6 user plane: on (a DNN in coreConfig.dnns has an IPv6 pool).
 {{- if and .Values.networkPolicies.enabled .Values.smf.enabled .Values.smf.hostNetwork }}
 
 WARNING (AD-138): smf.hostNetwork is true, so the SMF NetworkPolicy smf-mns is not rendered: a
-NetworkPolicy does not apply to host-network pods. The SMF's MnS on <node IP>:9091 (an
-FCAPS-built SMF image serves it; its UPF give-back write has no MnS authentication in v1) is
-not limited to the NMS. Run the SMF on the pod network, or limit 9091 on the node.
+NetworkPolicy does not apply to host-network pods. The SMF's MnS on port 9091 of its SBI
+address (smf.sbiInterface, default cni0, or the FCAPS MnS interface when one is set; an
+FCAPS-built SMF image serves it, and its UPF give-back write has no MnS authentication in v1)
+is not limited to the NMS. Run the SMF on the pod network, or limit 9091 on that address.
 {{- end }}
