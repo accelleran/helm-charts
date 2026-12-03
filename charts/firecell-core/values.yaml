@@ -682,16 +682,25 @@ amf:
     publishNotReadyAddresses: true
   # Per-seat active-active (AD-130): one list of AMF seats that renders both
   # AMF_AA_SEAT_POINTERS (read by every AMF seat; position = seat index) and
-  # N2F_SEATS (read by the N2 front), so the two cannot drift. Not wired to a
-  # workload yet: with seats set, the chart only renders ConfigMap
-  # oai-amf-aa-seats with both values (the per-seat AMF StatefulSet and the
-  # N2 front workload come in a later chart change). Empty: nothing rendered.
+  # N2F_SEATS (read by the N2 front), so the two cannot drift. With seats set,
+  # the chart renders ConfigMap oai-amf-aa-seats with both values. With
+  # enabled (AD-152) the AMF runs as one StatefulSet pod per seat (instead of
+  # Deployment oai-amf) and the N2 front (n2front) may be enabled. Empty
+  # seats: nothing rendered.
   activeActive:
+    # -- AD-152: run the AMF as StatefulSet `statefulSetName`, one pod per seat (replicas = number of seats, podManagementPolicy Parallel), with headless Service `headlessServiceName`, instead of Deployment `oai-amf`; Service `oai-amf` stays over all seats. Needs `seats`. Refused with `amf.warmStandby.enabled`, `amf.n2Address.enabled`, `amf.fcaps.intentMode` pvc, and with the UDSF on unless `preview`. Every seat gets AMF_ACTIVE_ACTIVE, AMF_AA_SEAT_POINTERS (ConfigMap oai-amf-aa-seats), STATEFULSET_NAME and AMF_INSTANCE_NAME (the pod name). The shared AMF config keeps one served GUAMI with `coreConfig.amf.amfPointer` (= seat 0).
+    enabled: false
+    # -- AD-152: render the per-seat AMF with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes). Until the AMF seat-lease PR (cs C4) the seats compete for the one NF-wide UDSF writer lease, so active-active is not functional; without preview the render fails.
+    preview: false
+    # -- AD-152: AMF_AA_SEAT0_INSTANCE_ID for every seat, written only when set. FIXME(L3-A1): read by the AMF identity PR (not yet).
+    seat0InstanceId: ""
+    # -- AD-152: AMF_AA_SEAT0_INSTANCE_NAME for every seat, written only when set. FIXME(L3-A1): read by the AMF identity PR (not yet).
+    seat0InstanceName: ""
     # -- AD-130 seats, in seat order (index = position, 0-31). Each entry: `pointer`, the seat's AMF Pointer, exactly 2 hex digits 00-3F as a quoted string, unique; seat 0 must be `coreConfig.amf.amfPointer`. Optional `address`: the seat's N2 address(es) for the front, host[:port] or [IPv6]:port, or a list on one port, unique across seats (default `<statefulSetName>-<index>.<headlessServiceName>.<namespace>.svc.<clusterDomain>:38412`). At most 32 seats until the AMF raises kMaxUsableSeat 31 (accelleran/cn5g-amf#273; codec fix accelleran/cn5g-common-src#141). With --set, use --set-string for pointers like 10.
     seats: []
-    # -- AD-130: the per-seat AMF StatefulSet name, used for the default seat addresses (the AMF reads its seat from the hostname <statefulSetName>-<n>).
+    # -- AD-130: the per-seat AMF StatefulSet name, used for the default seat addresses (the AMF reads its seat from the hostname <statefulSetName>-<n>). AD-152: also the StatefulSet's name and its STATEFULSET_NAME env; a DNS label of at most 52 characters.
     statefulSetName: oai-amf-aa
-    # -- AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses.
+    # -- AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses. AD-152: rendered with `enabled` (clusterIP None, publishNotReadyAddresses false, SCTP 38412 and the SBI ports); must differ from `oai-amf` and from `amf.headlessN2.serviceName`.
     headlessServiceName: oai-amf-aa
     # -- AD-130: the cluster DNS domain of the default seat addresses.
     clusterDomain: cluster.local
@@ -751,6 +760,55 @@ amf:
     # Hashed raw for seedSha256 — the only signal covering parameters no
     # capability manifest models yet. Empty disables the digest.
     seedConfigPath: /openair-amf/etc/config.yaml
+
+# --- N2 front (AD-152, LLD-N2-FRONT §10.2) ---
+# The NGAP front of the per-seat AMF: the gNBs' SCTP peer (TNLAs on Multus
+# macvlan), forwarding to the AMF seats over the pod network. Needs
+# amf.activeActive.enabled with seats. Draft: no published image, no lease env,
+# no probes, no MnS yet (see README §3.7).
+n2front:
+  # -- AD-152: render StatefulSet n2-front (containers sctp-holder and n2f), its PodDisruptionBudget, ConfigMap n2-front-ext-addrs and one NetworkAttachmentDefinition per path. Needs `amf.activeActive.enabled` with seats and Kubernetes 1.28 or later (N2F_ENDPOINT_ID comes from the pod label apps.kubernetes.io/pod-index).
+  enabled: false
+  image:
+    # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required: there is no published image yet (FIXME(owner: lane8): GHCR cn5g-n2-front).
+    repository: ""
+    # -- AD-152: N2 front image tag. Required.
+    tag: ""
+  # -- AD-152: front endpoints (StatefulSet replicas), 1-255; N2F_ENDPOINT_ID = ordinal. Hard pod anti-affinity puts each on its own node.
+  replicas: 2
+  # -- AD-152: N2F_SITE, part of the front's UDSF lease IDs. Required; no : * ? [ ] \ . or space.
+  site: ""
+  # -- AD-152: N2F_AMF_NAME, the AMF Name in NG Setup Response, the same on every front. Required; a PrintableString of at most 150 characters (TS 38.413).
+  amfName: ""
+  # -- AD-152: N2F_EXT_ADDRS per front endpoint, index = ordinal: one list of 1-2 numeric addresses per endpoint (one per path), unique, for example `[["10.0.1.10","10.0.2.10"],["10.0.1.11","10.0.2.11"]]`. Rendered into ConfigMap n2-front-ext-addrs (key = ordinal). [P] (owner: lane8) until N2-6/N2-8 nothing puts them on the pod's N2 interfaces (IPAM none, no NET_ADMIN), so the holder cannot bind them yet.
+  extAddrs: []
+  # -- AD-152: N2F_EXT_PORT, the SCTP port towards the gNBs (1-65535).
+  extPort: 38412
+  # -- AD-152: N2F_HOLDER_MAX_ASSOCS, the holder's association cap: at least 2 x seats + 1, at most 65536.
+  holderMaxAssocs: 4096
+  # -- AD-152: N2F_RELATIVE_AMF_CAPACITY (0-255).
+  relativeAmfCapacity: 255
+  # -- AD-152: N2F_SETUP_WAIT_MS (100-60000).
+  setupWaitMs: 3000
+  # -- AD-152: N2F_FANOUT_WAIT_MS (100-60000).
+  fanoutWaitMs: 3000
+  # -- AD-152: N2F_HOLD_UNREACHABLE_MS (0-60000).
+  holdUnreachableMs: 6000
+  # -- AD-152: N2F_HOLD_NO_SEAT_MS (0-60000).
+  holdNoSeatMs: 6000
+  network:
+    # -- AD-152: host interfaces for the N2 Multus macvlan networks, one per SCTP path (1 or 2); path i is NetworkAttachmentDefinition `<nadNamePrefix>-<i+1>`, attached as net<i+1>, IPAM none.
+    masterInterfaces: []
+    # -- AD-152: macvlan mode of the N2 networks.
+    mode: bridge
+    # -- AD-152: name prefix of the N2 NetworkAttachmentDefinitions.
+    nadNamePrefix: n2-front-path
+  # -- AD-152: nodeSelector of the front pods. Keep them off the RAN witness node (LLD-N2-FRONT §10.2); the chart has no witness label convention yet (FIXME(owner: lane8)).
+  nodeSelector: {}
+  # -- AD-152: resources of each front container (sctp-holder and n2f). Empty: none set (no sizing measured yet).
+  resources: {}
+  # -- AD-152: runAsUser and runAsGroup of both containers: the holder socket is mode 0600 and accepts only its own UID.
+  runAsUser: 10001
 
 # --- SMF (Session Management Function) ---
 smf:
@@ -1611,6 +1669,10 @@ coreConfig:
     enableIms: "yes"
     enableUdsf: "yes"
     amfRegionId: "01"
+    # Hex for the AMF (1-3 digits, 000-3FF: the AMF Set ID is 10 bits). With
+    # n2front.enabled the N2 front gets the same value as decimal 0-1023
+    # (N2F_AMF_SET_ID, helper firecell-5gc.amfSetIdDecimal; "001" -> 1); the render
+    # fails outside that range (AD-152).
     amfSetId: "001"
     amfPointer: "01"
     supportedIntegrityAlgorithms:

@@ -1,0 +1,31 @@
+{{- if (.Values.n2front).enabled }}
+{{- $_ := include "firecell-5gc.n2frontChecks" . }}
+{{- $net := .Values.n2front.network }}
+{{- range $i, $master := $net.masterInterfaces }}
+{{- $name := printf "%s-%d" ($net.nadNamePrefix | default "n2-front-path") (add1 $i) }}
+---
+# AD-152: N2 SCTP path {{ add1 $i }} of the N2 front (net{{ add1 $i }}), macvlan, IPAM none:
+# no address at sandbox creation. The holder puts the per-ordinal N2 addresses on
+# it under its endpoint lease (LLD-N2-FRONT §10.2, §10.3).
+# FIXME(owner: lane8) [P] N2-6/N2-8: until then the holder adds no address.
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app: n2-front
+    tier: core-network
+spec:
+  config: |
+    {
+      "cniVersion": "0.3.1",
+      "name": {{ $name | toJson }},
+      "type": "macvlan",
+      "master": {{ $master | toJson }},
+      "mode": {{ $net.mode | default "bridge" | toJson }},
+      "ipam": {}
+    }
+{{- end }}
+{{- end }}

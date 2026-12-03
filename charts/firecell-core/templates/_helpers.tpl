@@ -1104,3 +1104,182 @@ pointers: {{ join "," $ptrs | quote }}
 n2fSeats: {{ join "," $front | quote }}
 {{- end -}}
 {{- end -}}
+
+{{/*
+AD-152 per-seat AMF workload: "true" when amf.activeActive.enabled, after the
+refusals below, else "". With it the AMF workload is StatefulSet
+amf.activeActive.statefulSetName (one pod per seat) with headless Service
+amf.activeActive.headlessServiceName, instead of Deployment oai-amf.
+*/}}
+{{- define "firecell-5gc.amfAaWorkload" -}}
+{{- $aa := .Values.amf.activeActive | default dict -}}
+{{- if $aa.enabled -}}
+{{- $seats := include "firecell-5gc.amfAaSeats" . | fromYaml -}}
+{{- if not $seats -}}
+{{- fail "amf.activeActive.enabled needs amf.activeActive.seats: the per-seat AMF StatefulSet runs one pod per seat (AD-152)" -}}
+{{- end -}}
+{{- $sts := $aa.statefulSetName | default "oai-amf-aa" -}}
+{{- $svc := $aa.headlessServiceName | default "oai-amf-aa" -}}
+{{- /* The pods are <sts>-<n>; the controller-revision-hash label value is <sts>-<10 chars> (63 max). */ -}}
+{{- if or (gt (len $sts) 52) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $sts)) -}}
+{{- fail (printf "amf.activeActive.statefulSetName %q: a DNS label of at most 52 characters (AD-152)" $sts) -}}
+{{- end -}}
+{{- if or (gt (len $svc) 63) (not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $svc)) -}}
+{{- fail (printf "amf.activeActive.headlessServiceName %q: a DNS-1035 label of at most 63 characters (AD-152)" $svc) -}}
+{{- end -}}
+{{- if eq $svc "oai-amf" -}}
+{{- fail "amf.activeActive.headlessServiceName must not be oai-amf: that is the set-level AMF Service, which stays (AD-152)" -}}
+{{- end -}}
+{{- if dig "warmStandby" "enabled" false .Values.amf -}}
+{{- fail "amf.activeActive.enabled with amf.warmStandby.enabled: per-seat active-active replaces the warm standby, use one of them (AD-152)" -}}
+{{- end -}}
+{{- if dig "n2Address" "enabled" false .Values.amf -}}
+{{- fail "amf.activeActive.enabled with amf.n2Address.enabled: seats cannot be used with amf.n2Address (N2D-1); each seat is reached on its pod address through the headless Service (AD-152)" -}}
+{{- end -}}
+{{- if and (dig "headlessN2" "enabled" false .Values.amf) (eq (toString (dig "headlessN2" "serviceName" "oai-amf-n2" .Values.amf)) $svc) -}}
+{{- fail (printf "amf.headlessN2.serviceName %q is amf.activeActive.headlessServiceName: the two headless Services need different names (AD-152)" $svc) -}}
+{{- end -}}
+{{- if and .Values.amf.fcaps.enabled (ne (toString .Values.amf.fcaps.intentMode) "configmap") -}}
+{{- fail "amf.activeActive.enabled with amf.fcaps.intentMode pvc: every seat would mount the one ReadWriteOnce claim oai-amf-cm-state; use intentMode configmap (AD-152)" -}}
+{{- end -}}
+{{- if and (or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes")) (not $aa.preview) -}}
+{{- fail "amf.activeActive.enabled with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes): the seats compete for the one NF-wide writer lease until the AMF seat-lease PR (cs C4), so active-active is not functional; set amf.activeActive.preview to render anyway (AD-152)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+AD-152: coreConfig.amf.amfSetId as a decimal number for the N2 front
+(N2F_AMF_SET_ID, 0-1023). The AMF reads amfSetId as hex (1-3 digits, 000-3FF,
+10 bits: TS 23.003 2.10.1); the front reads the same value as decimal. The only
+place the conversion is done.
+*/}}
+{{- define "firecell-5gc.amfSetIdDecimal" -}}
+{{- $raw := toString .Values.coreConfig.amf.amfSetId -}}
+{{- if not (regexMatch "^[0-9A-Fa-f]{1,3}$" $raw) -}}
+{{- fail (printf "coreConfig.amf.amfSetId %q: 1-3 hex digits, 000-3FF (AD-152)" $raw) -}}
+{{- end -}}
+{{- $digit := dict "0" 0 "1" 1 "2" 2 "3" 3 "4" 4 "5" 5 "6" 6 "7" 7 "8" 8 "9" 9 "a" 10 "b" 11 "c" 12 "d" 13 "e" 14 "f" 15 -}}
+{{- $v := 0 -}}
+{{- range $c := splitList "" (lower $raw) -}}
+{{- $v = add (mul $v 16) (get $digit $c) -}}
+{{- end -}}
+{{- if gt (int $v) 1023 -}}
+{{- fail (printf "coreConfig.amf.amfSetId %q is %d: the AMF Set ID is 10 bits, 0-1023 (000-3FF) (AD-152)" $raw (int $v)) -}}
+{{- end -}}
+{{- int $v -}}
+{{- end -}}
+
+{{/*
+AD-152: the PLMN for the N2 front, "MCC-MNC" (N2F_PLMN) from coreConfig.mcc and
+coreConfig.mnc.
+*/}}
+{{- define "firecell-5gc.n2frontPlmn" -}}
+{{- $mcc := toString .Values.coreConfig.mcc -}}
+{{- $mnc := toString .Values.coreConfig.mnc -}}
+{{- if not (regexMatch "^[0-9]{3}$" $mcc) -}}
+{{- fail (printf "coreConfig.mcc %q: 3 digits as a quoted string for the N2 front (AD-152)" $mcc) -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9]{2,3}$" $mnc) -}}
+{{- fail (printf "coreConfig.mnc %q: 2 or 3 digits as a quoted string for the N2 front (AD-152)" $mnc) -}}
+{{- end -}}
+{{- printf "%s-%s" $mcc $mnc -}}
+{{- end -}}
+
+{{/*
+AD-152 N2 front: the refusals, then YAML {extAddrs: [<comma list per ordinal>]}.
+Called only with n2front.enabled.
+*/}}
+{{- define "firecell-5gc.n2frontChecks" -}}
+{{- $n := .Values.n2front -}}
+{{- if not (include "firecell-5gc.amfAaWorkload" .) -}}
+{{- fail "n2front.enabled needs amf.activeActive.enabled with amf.activeActive.seats: the front serves the per-seat AMF (AD-152)" -}}
+{{- end -}}
+{{- $seats := include "firecell-5gc.amfAaSeats" . | fromYaml -}}
+{{- if or (not ($n.image).repository) (not ($n.image).tag) -}}
+{{- fail "n2front.image.repository and n2front.image.tag are empty: there is no published N2 front image yet (FIXME(owner: lane8): GHCR cn5g-n2-front); set both to a local build of target oai-n2-front (AD-152)" -}}
+{{- end -}}
+{{- $replicas := include "firecell-5gc.wholeNumber" $n.replicas -}}
+{{- if or (not $replicas) (lt (int64 $replicas) 1) (gt (int64 $replicas) 255) -}}
+{{- fail (printf "n2front.replicas %v: 1-255 (the endpoint ID N2F_ENDPOINT_ID is the ordinal, 0-255) (AD-152)" $n.replicas) -}}
+{{- end -}}
+{{- $site := toString ($n.site | default "") -}}
+{{- if not $site -}}
+{{- fail "n2front.site is empty: the front's UDSF lease IDs carry it (N2F_SITE) (AD-152)" -}}
+{{- end -}}
+{{- if regexMatch "[:*?\\[\\]\\\\. ]" $site -}}
+{{- fail (printf "n2front.site %q must not contain : * ? [ ] \\ . or space (UDSF IDs) (AD-152)" $site) -}}
+{{- end -}}
+{{- $name := toString ($n.amfName | default "") -}}
+{{- if not $name -}}
+{{- fail "n2front.amfName is empty: the AMF Name the front sends in NG Setup Response, the same on every front (N2F_AMF_NAME) (AD-152)" -}}
+{{- end -}}
+{{- if gt (len $name) 150 -}}
+{{- fail (printf "n2front.amfName is %d characters: at most 150 (TS 38.413 AMFName) (AD-152)" (len $name)) -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9 '()+,\\-./:=?]+$" $name) -}}
+{{- fail (printf "n2front.amfName %q is not a PrintableString (letters, digits, space and ' ( ) + , - . / : = ?) (AD-152)" $name) -}}
+{{- end -}}
+{{- $port := include "firecell-5gc.wholeNumber" $n.extPort -}}
+{{- if or (not $port) (lt (int64 $port) 1) (gt (int64 $port) 65535) -}}
+{{- fail (printf "n2front.extPort %v: 1-65535 (AD-152)" $n.extPort) -}}
+{{- end -}}
+{{- $max := include "firecell-5gc.wholeNumber" $n.holderMaxAssocs -}}
+{{- $minMax := add1 (mul 2 (len (splitList "," $seats.pointers))) -}}
+{{- if or (not $max) (lt (int64 $max) (int64 $minMax)) (gt (int64 $max) 65536) -}}
+{{- fail (printf "n2front.holderMaxAssocs %v: %d-65536 (at least 2 x seats + 1) (AD-152)" $n.holderMaxAssocs $minMax) -}}
+{{- end -}}
+{{- $ifs := ($n.network).masterInterfaces | default list -}}
+{{- if or (not (kindIs "slice" $ifs)) (lt (len $ifs) 1) (gt (len $ifs) 2) -}}
+{{- fail "n2front.network.masterInterfaces: 1 or 2 host interfaces, one per SCTP path (AD-152)" -}}
+{{- end -}}
+{{- range $i, $m := $ifs -}}
+{{- if or (not (kindIs "string" $m)) (not $m) -}}
+{{- fail (printf "n2front.network.masterInterfaces[%d] must be a host interface name (AD-152)" $i) -}}
+{{- end -}}
+{{- end -}}
+{{- $ext := $n.extAddrs | default list -}}
+{{- if or (not (kindIs "slice" $ext)) (ne (len $ext) (int64 $replicas)) -}}
+{{- fail (printf "n2front.extAddrs needs one entry per front endpoint (n2front.replicas %v), index = ordinal; each entry a list of 1-2 numeric addresses (AD-152)" $n.replicas) -}}
+{{- end -}}
+{{- $seen := dict -}}
+{{- $out := list -}}
+{{- range $i, $e := $ext -}}
+{{- $addrs := list -}}
+{{- if kindIs "slice" $e -}}
+{{- $addrs = $e -}}
+{{- else -}}
+{{- fail (printf "n2front.extAddrs[%d] must be a list of 1-2 numeric addresses (AD-152)" $i) -}}
+{{- end -}}
+{{- if or (lt (len $addrs) 1) (gt (len $addrs) (len $ifs)) -}}
+{{- fail (printf "n2front.extAddrs[%d] has %d addresses: 1 to %d (one per n2front.network.masterInterfaces path) (AD-152)" $i (len $addrs) (len $ifs)) -}}
+{{- end -}}
+{{- range $a := $addrs -}}
+{{- if or (not (kindIs "string" $a)) (not (regexMatch "^([0-9]{1,3}(\\.[0-9]{1,3}){3}|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)$" (toString $a))) -}}
+{{- fail (printf "n2front.extAddrs[%d]: %v is not a numeric IPv4 or IPv6 address (AD-152)" $i $a) -}}
+{{- end -}}
+{{- if hasKey $seen (lower $a) -}}
+{{- fail (printf "n2front.extAddrs[%d]: %s is also endpoint %v's (AD-152)" $i $a (get $seen (lower $a))) -}}
+{{- end -}}
+{{- $_ := set $seen (lower $a) $i -}}
+{{- end -}}
+{{- $out = append $out (join "," $addrs) -}}
+{{- end -}}
+{{- range $k := list "relativeAmfCapacity" "setupWaitMs" "fanoutWaitMs" "holdUnreachableMs" "holdNoSeatMs" -}}
+{{- $raw := index $n $k -}}
+{{- if not (kindIs "invalid" $raw) -}}
+{{- $lim := get (dict "relativeAmfCapacity" (list 0 255) "setupWaitMs" (list 100 60000) "fanoutWaitMs" (list 100 60000) "holdUnreachableMs" (list 0 60000) "holdNoSeatMs" (list 0 60000)) $k -}}
+{{- $v := include "firecell-5gc.wholeNumber" $raw -}}
+{{- if or (not $v) (lt (int64 $v) (int64 (index $lim 0))) (gt (int64 $v) (int64 (index $lim 1))) -}}
+{{- fail (printf "n2front.%s %v: %v-%v (AD-152)" $k $raw (index $lim 0) (index $lim 1)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not (semverCompare ">=1.28-0" .Capabilities.KubeVersion.Version) -}}
+{{- fail (printf "n2front needs Kubernetes 1.28 or later (cluster %s): N2F_ENDPOINT_ID comes from the StatefulSet pod label apps.kubernetes.io/pod-index (AD-152)" .Capabilities.KubeVersion.Version) -}}
+{{- end -}}
+{{- $_ := include "firecell-5gc.amfSetIdDecimal" . -}}
+{{- $_ := include "firecell-5gc.n2frontPlmn" . -}}
+extAddrs: {{ toJson $out }}
+{{- end -}}

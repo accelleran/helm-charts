@@ -1,10 +1,18 @@
 {{- if .Values.amf.enabled }}
 {{- $seats := include "firecell-5gc.amfAaSeats" . | fromYaml }}
 {{- if $seats }}
+{{- if include "firecell-5gc.amfAaWorkload" . }}
+# AD-130: the seat lists for the per-seat AMF (AMF_AA_SEAT_POINTERS) and the N2
+# front (N2F_SEATS), from the one values list amf.activeActive.seats. Read by the
+# per-seat AMF StatefulSet and, with n2front.enabled, the N2 front (AD-152).
+{{- else }}
+{{- /* AD-152: kept as before so a render with amf.activeActive.enabled false is
+       unchanged; the workloads that read it are off. */}}
 # AD-130: the seat lists for the per-seat AMF (AMF_AA_SEAT_POINTERS) and the N2
 # front (N2F_SEATS), from the one values list amf.activeActive.seats. No workload
 # reads this ConfigMap yet (the per-seat AMF StatefulSet and the N2 front come in
 # a later chart change).
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
