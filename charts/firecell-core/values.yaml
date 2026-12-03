@@ -769,6 +769,8 @@ amf:
 n2front:
   # -- AD-152: render StatefulSet n2-front (containers sctp-holder and n2f), its PodDisruptionBudget, ConfigMap n2-front-ext-addrs and one NetworkAttachmentDefinition per path. Needs `amf.activeActive.enabled` with seats and Kubernetes 1.28 or later (N2F_ENDPOINT_ID comes from the pod label apps.kubernetes.io/pod-index).
   enabled: false
+  # -- AD-152: the N2 front cannot serve N2 on a cluster until it adds its own N2 addresses under its endpoint lease (N2-6; LLD-N2-FRONT §10.2/§10.3, §14), since its NADs have IPAM none. `n2front.enabled` without `preview: true` fails the render.
+  preview: false
   image:
     # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required: there is no published image yet (FIXME(owner: lane8): GHCR cn5g-n2-front).
     repository: ""
