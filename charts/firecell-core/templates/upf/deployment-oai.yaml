@@ -705,6 +705,13 @@ spec:
             - |
               # PID 1 of the container: without a handler SIGTERM is ignored and a fenced
               # pod would wait the whole grace period; exec below gives oai_upf its own.
+              # Claim-wait contract (AD-156-upd2 (f), UF-60 LLD §5.7 item 1): this loop has
+              # no counter and no timeout, and leaves only by exec oai_upf (below) or exit 0
+              # on TERM/INT. A failed read or command just goes round again. Each round
+              # writes /run/upf-ha/claim-waiting (CLOCK_BOOTTIME s), and the startup and
+              # liveness probes pass on "that marker is fresh (< 30 s) OR the oai_upf binary
+              # runs": a hung wait is restarted, a healthy waiting one never is, so no
+              # kubelet back-off builds up while the pod waits for its claim.
               trap 'exit 0' TERM INT
               w=0
               while :; do
@@ -713,6 +720,7 @@ spec:
                 read -r s _ 2>/dev/null < /run/upf-ha/agent.start
                 read -r n _ < /proc/uptime
                 c=${c%.*}; s=${s%.*}; n=${n%.*}
+                echo "${n}" > /run/upf-ha/claim-waiting.tmp 2>/dev/null && mv -f /run/upf-ha/claim-waiting.tmp /run/upf-ha/claim-waiting 2>/dev/null
                 case "${c}:${s}:${n}" in
                   :*|*::*|*:|*[!0-9:]*) ;;
                   *) [ "${c}" -ge "${s}" ] && [ "${c}" -le $(( n + 2 )) ] && \
@@ -725,6 +733,7 @@ spec:
                 fi
                 sleep 0.2
               done
+              rm -f /run/upf-ha/claim-waiting
               exec /openair-upf/bin/oai_upf -c /openair-upf/etc/config.yaml -o
             {{- else }}
             - /openair-upf/bin/oai_upf
@@ -879,7 +888,13 @@ spec:
               command:
                 - /bin/sh
                 - -c
+                {{- if $haClaim }}
+                # Claim-wait contract (AD-156-upd2 (f)): the oai_upf binary runs, or the
+                # claim wait's marker is less than 30 s old (it waits, healthy).
+                - {{ include "firecell-5gc.upfHaAliveCheck" . | quote }}
+                {{- else }}
                 - pgrep -f '[o]ai_upf' >/dev/null
+                {{- end }}
             initialDelaySeconds: 15
             periodSeconds: 5
             failureThreshold: 36
@@ -905,7 +920,12 @@ spec:
               command:
                 - /bin/sh
                 - -c
+                {{- if $haClaim }}
+                # Claim-wait contract (AD-156-upd2 (f)), as the startup probe.
+                - {{ include "firecell-5gc.upfHaAliveCheck" . | quote }}
+                {{- else }}
                 - pgrep -f '[o]ai_upf' >/dev/null
+                {{- end }}
             initialDelaySeconds: 60
             periodSeconds: 20
             failureThreshold: 10
