@@ -1025,7 +1025,9 @@ accelleran/cn5g-amf#273.
 {{- $sts := $aa.statefulSetName | default "oai-amf-aa" -}}
 {{- $svc := $aa.headlessServiceName | default "oai-amf-aa" -}}
 {{- $ns := .Values.global.namespace -}}
+{{- $domain := $aa.clusterDomain | default "cluster.local" -}}
 {{- $seen := dict -}}
+{{- $seenAddr := dict -}}
 {{- $ptrs := list -}}
 {{- $front := list -}}
 {{- range $i, $seat := $seats -}}
@@ -1044,22 +1046,42 @@ accelleran/cn5g-amf#273.
 {{- end -}}
 {{- $_ := set $seen $key $i -}}
 {{- $addrs := list -}}
-{{- if hasKey $seat "address" -}}
-{{- if kindIs "slice" $seat.address -}}
+{{- if kindIs "invalid" $seat.address -}}
+{{- $addrs = list (printf "%s-%d.%s.%s.svc.%s:38412" $sts $i $svc $ns $domain) -}}
+{{- else if kindIs "slice" $seat.address -}}
 {{- $addrs = $seat.address -}}
 {{- else -}}
 {{- $addrs = list $seat.address -}}
 {{- end -}}
-{{- else -}}
-{{- $addrs = list (printf "%s-%d.%s.%s.svc.cluster.local:38412" $sts $i $svc $ns) -}}
-{{- end -}}
 {{- if not $addrs -}}
-{{- fail (printf "amf.activeActive.seats[%d].address is empty (AD-130)" $i) -}}
+{{- fail (printf "amf.activeActive.seats[%d].address is empty (AD-130); leave it out (or null) for the default" $i) -}}
 {{- end -}}
+{{- $seatPort := "" -}}
 {{- range $addrs -}}
-{{- if or (not (kindIs "string" .)) (not .) (regexMatch "[,|\\s]" (toString .)) -}}
-{{- fail (printf "amf.activeActive.seats[%d].address %v: host[:port] without commas, '|' or spaces (AD-130)" $i .) -}}
+{{- /* The N2 front's host[:port] grammar: a host or a bracketed IPv6 literal, an
+       optional port 1-65535 (default 38412). */ -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?$" (toString .))) -}}
+{{- fail (printf "amf.activeActive.seats[%d].address %v: host[:port] or [IPv6]:port, no commas, '|' or spaces (AD-130)" $i .) -}}
 {{- end -}}
+{{- $port := "38412" -}}
+{{- $hostPart := . -}}
+{{- if regexMatch ":[0-9]{1,5}$" . -}}
+{{- $port = trimPrefix ":" (regexFind ":[0-9]{1,5}$" .) -}}
+{{- $hostPart = trimSuffix (printf ":%s" $port) . -}}
+{{- end -}}
+{{- if or (lt (atoi $port) 1) (gt (atoi $port) 65535) -}}
+{{- fail (printf "amf.activeActive.seats[%d].address %s: port must be 1-65535 (AD-130)" $i .) -}}
+{{- end -}}
+{{- if not $seatPort -}}
+{{- $seatPort = $port -}}
+{{- else if ne $seatPort $port -}}
+{{- fail (printf "amf.activeActive.seats[%d]: all addresses of a seat must use one port (%s and %s); the N2 front uses the first address's port and ignores the others (AD-130)" $i $seatPort $port) -}}
+{{- end -}}
+{{- $norm := printf "%s:%s" (lower $hostPart) $port -}}
+{{- if hasKey $seenAddr $norm -}}
+{{- fail (printf "amf.activeActive.seats[%d].address %s is also seat %v's: each seat needs its own N2 address (AD-130)" $i . (get $seenAddr $norm)) -}}
+{{- end -}}
+{{- $_ := set $seenAddr $norm $i -}}
 {{- end -}}
 {{- $ptrs = append $ptrs $seat.pointer -}}
 {{- $front = append $front (printf "%d:%s:%s" $i $seat.pointer (join "|" $addrs)) -}}
