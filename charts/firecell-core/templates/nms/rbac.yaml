@@ -37,6 +37,14 @@ rules:
     resourceNames:
       {{- toYaml . | nindent 6 }}
     verbs: ["get", "patch", "update"]
+  {{- with (include "firecell-5gc.nmsLifecycleStatefulSets" $ | fromJsonArray) }}
+  # AD-152: the per-seat AMF StatefulSet and the N2 front (accelleran/helm-charts#1987).
+  - apiGroups: ["apps"]
+    resources: ["statefulsets", "statefulsets/scale"]
+    resourceNames:
+      {{- toYaml . | nindent 6 }}
+    verbs: ["get", "patch", "update"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
