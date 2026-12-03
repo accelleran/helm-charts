@@ -819,11 +819,13 @@ affinity:
   is only reported here. It also checks that each data macvlan has the node's own
   address (galaxy host_macvlans own_address), which probes, ARP and next-hop
   discovery use (§4.1), and clears the agent's marker files on the shared emptyDir.
-  FIXME(process): the LLD (P2-2) says the UPF refuses to start in pair mode while a
-  VIP is present; at cn5g-upf rc-03 with UP-11 (#143) the pair binds the VIPs with
-  IP_FREEBIND whether or not it holds them, and no such refusal was found. Whether
-  the UP-7 agent may add pair VIPs before the UPF has connected on ctl.sock is to be
-  settled with lane4 (pair mode has no claimed gate here).
+  Pair mode: the UPF does not refuse to start while a VIP is present (UP-11 binds the
+  VIPs with IP_FREEBIND either way, cn5g-upf #143). The UP-7 agent adds VIPs only after
+  the UPF is connected on ctl.sock and healthy, and a ctl.sock disconnect fences it
+  (removes the VIPs) (LLD UF-46), so a VIP never draws traffic to a UPF that is still
+  loading. No claimed-style gate file for pair mode. FIXME(limitation, UP-7 daemon):
+  not in the merged image yet; until then this init step's clean-up is the only
+  guard at pod start.
   FIXME(limitation): the name of the relocated mark file (relocated in the agent
   state directory) is the chart's; the agent's state format is open (UP-7, UP-5b).
   dict keys: ctx, h, appName.
@@ -844,7 +846,7 @@ affinity:
       set -e
       APP="{{ .appName }}"
       echo "[upf-ha-cleanup] ${APP}: mode {{ .h.mode }}, group {{ .h.group }}: service addresses off before the UPF starts"
-      rm -f /run/upf-ha/agent.ready /run/upf-ha/agent.alive /run/upf-ha/agent.start /run/upf-ha/claimed
+      rm -f /run/upf-ha/agent.ready /run/upf-ha/agent.alive /run/upf-ha/agent.start /run/upf-ha/claimed /run/upf-ha/yield
       if [ -e /var/lib/upf-ha/relocated ]; then
         echo "[upf-ha-cleanup] ${APP}: relocated mark set: the service addresses stay off until the give-back"
       fi
@@ -964,8 +966,15 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     # Marker files on the pod's Memory emptyDir /run/upf-ha, which outlives an agent
     # container restart (only the clean-up init step clears it, at pod start).
     # FIXME(UP-7, lane4): agent contract the probes below and the UPF claim wait rely on:
-    # - at start, before anything else, the agent removes agent.ready and claimed,
-    #   then writes agent.start (its own start time);
+    # - at start, before anything else, the agent removes agent.ready, claimed and
+    #   yield, then writes agent.start (its own start time);
+    # - whenever it stops holding the lease (fence, superseded, relocated, yield, the
+    #   ctl.sock-disconnect penalty), it unlinks claimed first, before it removes the
+    #   addresses (LLD §15.14 claimed bullet, UF-48, AD-85);
+    # - on yield (written by the upf container's preStop, LLD §15.14 item 6, UF-47,
+    #   AD-84) it
+    #   hands over (pair: planned switch; single/takeover: lease released) and removes
+    #   the service addresses;
     # - it writes agent.alive before any step that can block, then at least once a
     #   second;
     # - every write is atomic (a temporary file in /run/upf-ha, then rename);
