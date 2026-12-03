@@ -8,14 +8,28 @@ metadata:
   labels:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
 spec:
+  {{- $own := list }}
   {{- if and .Values.ims.enabled .Values.ims.rxN5Iwf.enabled }}
+  {{- $own = append $own "ims-rx-n5-iwf" }}
+  {{- end }}
+  {{- if include "firecell-5gc.smfMnsPolicyOn" . }}
+  {{- $own = append $own "oai-smf" }}
+  {{- end }}
+  {{- if $own }}
+  {{- if has "ims-rx-n5-iwf" $own }}
   # The rx-n5-iwf has its own policy (rx-n5-iwf.yaml): its notify port is for the PCF only.
+  {{- end }}
+  {{- if has "oai-smf" $own }}
+  # The SMF has its own policy (smf-mns.yaml): its MnS port is for the NMS backends only.
+  {{- end }}
   podSelector:
     matchExpressions:
       - key: app
         operator: NotIn
         values:
-          - ims-rx-n5-iwf
+          {{- range $own }}
+          - {{ . }}
+          {{- end }}
   {{- else }}
   podSelector: {}
   {{- end }}

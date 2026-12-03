@@ -132,6 +132,11 @@ With `nms.rbac` (the default), the chart grants ServiceAccount `nms` of the [`fi
 
 The NMS and the core can be installed in either order: the bindings grant nothing until the NMS's ServiceAccount and ClusterRole exist.
 
+**SMF MnS port (AD-138).** With `networkPolicies.enabled` and `smf.fcaps.enabled`, the SMF gets its own NetworkPolicy `smf-mns`, and `cp-isolation` leaves it out. The SMF's FCAPS MnS (`smf.fcaps.mnsPort`, default 9091) takes the UPF give-back write without MnS authentication in v1, so that port is open only to pods of `nms.namespace` whose `app` label is in `networkPolicies.smfMnsClientApps` (default `nms-api`, `nms-worker`, `nms-control-plane`, the firecell-nms backends that call NF MnS). Every other SMF port keeps what `cp-isolation` admits: the same sources on every other TCP port (two `endPort` ranges around the MnS port) and on every UDP and SCTP port. Limitations:
+- A NetworkPolicy does not apply to a host-network pod, so `smf.hostNetwork: true` with `smf.fcaps.enabled` fails the render.
+- The policy filters pod traffic only. Traffic from a node host and traffic on Multus interfaces (the SMF N4 macvlan) are outside it.
+- Port ranges need a CNI that supports `endPort`. Cilium translates it (the firecell-6 stack).
+
 Every install and upgrade also writes ConfigMap `<release>-release-info` (label `firecell.io/release-info: "true"`) in the release namespace, for the NMS support bundles and drift checks, since the NMS reads no Helm release Secret. `release.json` holds the release, namespace, chart (`<name>-<version>`), appVersion, revision, render time (`renderedAt`, UTC), a SHA-256 digest of the values (`valuesDigest`) and the image of every container the chart renders (`images`, keyed `<workload>/<container>`, taken from the rendered pods themselves). `history.json` keeps up to 20 earlier `release.json` records, newest first, read back from the live ConfigMap with `lookup`; it starts empty after `helm template` or a client-side dry run. Neither holds any values content or anything from a Secret. `helm rollback` reapplies the stored manifest of the target revision, so the record and its history roll back with it.
 
 ## 4. Configuration Parameters
