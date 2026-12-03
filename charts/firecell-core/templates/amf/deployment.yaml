@@ -57,8 +57,26 @@ spec:
         role: active
       annotations:
         {{- include "firecell-5gc.configChecksum" . | nindent 8 }}
+        {{- if $aaOn }}
+        # AD-152: the AMF reads AMF_AA_SEAT_POINTERS once at start, so a seat table
+        # change restarts the seats.
+        checksum/aa-seats: {{ include "firecell-5gc.amfAaSeats" . | sha256sum }}
+        {{- end }}
     spec:
       priorityClassName: {{ .Values.amf.priorityClassName }}
+      {{- if $aaOn }}
+      # AD-152: spread the seats over the nodes when possible.
+      # FIXME(owner: lane1): hard anti-affinity and a PDB for the seats are to be decided.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: oai-amf
+      {{- end }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
         {{- if .Values.udsf.enabled }}

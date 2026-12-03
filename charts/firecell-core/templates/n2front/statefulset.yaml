@@ -1,5 +1,5 @@
 {{- if (.Values.n2front).enabled }}
-{{- $_ := include "firecell-5gc.n2frontChecks" . }}
+{{- $chk := include "firecell-5gc.n2frontChecks" . | fromYaml }}
 {{- $n := .Values.n2front }}
 {{- $ns := .Values.global.namespace }}
 {{- $nets := list }}
@@ -44,6 +44,10 @@ spec:
       annotations:
         # One macvlan network per SCTP path, IPAM none (n2front.network).
         k8s.v1.cni.cncf.io/networks: {{ toJson $nets | squote }}
+        # N2F_SEATS and N2F_EXT_ADDRS are read once at start: a change restarts the pods
+        # (updateStrategy OnDelete: on their next deletion).
+        checksum/aa-seats: {{ include "firecell-5gc.amfAaSeats" . | sha256sum }}
+        checksum/n2front-ext-addrs: {{ toJson $chk.extAddrs | sha256sum }}
     spec:
       affinity:
         podAntiAffinity:
@@ -118,7 +122,8 @@ spec:
             {{- end }}
             {{- end }}
             # FIXME(owner: lane8) [P] N2-6/N2-8: the UDSF endpoint and realm for the leases
-            # n2front.{site}.seat-{id}, role-ngc-* and role-addr-0, and N2F_COMPAT_ADDR.
+            # n2front.{site}.seat-{id} (the UDSF seat grammar K-1, LLD-N2-FRONT §5.2),
+            # role-ngc-* and role-addr-0, and N2F_COMPAT_ADDR.
           securityContext:
             runAsUser: {{ $n.runAsUser }}
             runAsGroup: {{ $n.runAsUser }}

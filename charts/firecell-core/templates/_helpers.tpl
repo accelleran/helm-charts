@@ -1255,8 +1255,24 @@ coreConfig.mnc.
 AD-152 N2 front: the refusals, then YAML {extAddrs: [<comma list per ordinal>]}.
 Called only with n2front.enabled.
 */}}
+{{/*
+"true" when the N2 front renders (n2front.enabled with the per-seat AMF). Then N2 goes
+only through the front: Service oai-amf carries no NGAP port (AD-152).
+*/}}
+{{- define "firecell-5gc.n2frontOn" -}}
+{{- if and .Values.amf.enabled (dig "enabled" false (.Values.n2front | default dict)) (include "firecell-5gc.amfAaWorkload" .) -}}true{{- end -}}
+{{- end -}}
 {{- define "firecell-5gc.n2frontChecks" -}}
 {{- $n := .Values.n2front -}}
+{{- if not .Values.amf.enabled -}}
+{{- fail "n2front.enabled needs amf.enabled: the front reads the AMF seat lists (ConfigMap oai-amf-aa-seats) (AD-152)" -}}
+{{- end -}}
+{{- if not $n.preview -}}
+{{- fail "n2front.enabled without n2front.preview: the N2 front cannot serve N2 on a cluster until it adds its own N2 addresses under its endpoint lease (N2-6; LLD-N2-FRONT §10.2/§10.3, §14); the NADs have IPAM none. Set n2front.preview to render it anyway (AD-152)" -}}
+{{- end -}}
+{{- if dig "headlessN2" "enabled" false .Values.amf -}}
+{{- fail "n2front.enabled with amf.headlessN2.enabled: with the front, N2 goes only through the front to the seats' headless DNS; a headless NGAP Service over all seats would let a gNB bypass it (AD-152)" -}}
+{{- end -}}
 {{- if not (include "firecell-5gc.amfAaWorkload" .) -}}
 {{- fail "n2front.enabled needs amf.activeActive.enabled with amf.activeActive.seats: the front serves the per-seat AMF (AD-152)" -}}
 {{- end -}}
@@ -1320,7 +1336,7 @@ Called only with n2front.enabled.
 {{- fail (printf "n2front.extAddrs[%d] has %d addresses: 1 to %d (one per n2front.network.masterInterfaces path) (AD-152)" $i (len $addrs) (len $ifs)) -}}
 {{- end -}}
 {{- range $a := $addrs -}}
-{{- if or (not (kindIs "string" $a)) (not (regexMatch "^([0-9]{1,3}(\\.[0-9]{1,3}){3}|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)$" (toString $a))) -}}
+{{- if or (not (kindIs "string" $a)) (not (regexMatch "^(((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})$" (toString $a))) (eq (toString $a) "::") -}}
 {{- fail (printf "n2front.extAddrs[%d]: %v is not a numeric IPv4 or IPv6 address (AD-152)" $i $a) -}}
 {{- end -}}
 {{- if hasKey $seen (lower $a) -}}
@@ -1340,10 +1356,36 @@ Called only with n2front.enabled.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $uid := include "firecell-5gc.wholeNumber" $n.runAsUser -}}
+{{- if or (not $uid) (lt (int64 $uid) 1) -}}
+{{- fail (printf "n2front.runAsUser %v: an integer of 1 or more, one value for both containers (the holder socket is mode 0600, and the pods run as non-root) (AD-152)" $n.runAsUser) -}}
+{{- end -}}
+{{- $np := toString (($n.network | default dict).nadNamePrefix | default "n2-front-path") -}}
+{{- if or (gt (len $np) 61) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $np)) -}}
+{{- fail (printf "n2front.network.nadNamePrefix %q: a DNS-1123 label of at most 61 characters (the NADs are <prefix>-1 and <prefix>-2) (AD-152)" $np) -}}
+{{- end -}}
+{{- if not (has (toString (($n.network | default dict).mode | default "bridge")) (list "bridge" "private" "vepa" "passthru")) -}}
+{{- fail (printf "n2front.network.mode %v: bridge, private, vepa or passthru (AD-152)" ($n.network).mode) -}}
+{{- end -}}
 {{- if not (semverCompare ">=1.28-0" .Capabilities.KubeVersion.Version) -}}
 {{- fail (printf "n2front needs Kubernetes 1.28 or later (cluster %s): N2F_ENDPOINT_ID comes from the StatefulSet pod label apps.kubernetes.io/pod-index (AD-152)" .Capabilities.KubeVersion.Version) -}}
 {{- end -}}
 {{- $_ := include "firecell-5gc.amfSetIdDecimal" . -}}
 {{- $_ := include "firecell-5gc.n2frontPlmn" . -}}
 extAddrs: {{ toJson $out }}
+{{- end -}}
+
+{{/*
+AD-152: the StatefulSets the NMS may restart, stop, start and scale (lifecycle Role):
+the per-seat AMF StatefulSet and the N2 front. A JSON list, empty when neither renders.
+*/}}
+{{- define "firecell-5gc.nmsLifecycleStatefulSets" -}}
+{{- $l := list -}}
+{{- if and .Values.amf.enabled (include "firecell-5gc.amfAaWorkload" .) -}}
+{{- $l = append $l ((.Values.amf.activeActive).statefulSetName | default "oai-amf-aa") -}}
+{{- end -}}
+{{- if include "firecell-5gc.n2frontOn" . -}}
+{{- $l = append $l "n2-front" -}}
+{{- end -}}
+{{- toJson $l -}}
 {{- end -}}
