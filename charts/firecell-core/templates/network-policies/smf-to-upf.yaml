@@ -55,14 +55,16 @@ spec:
                 values:
                   {{- range (.Values.upf.instances | default (list (dict))) }}
                   - {{ printf "oai-upf%s" (.suffix | default "" | toString) | quote }}
-                  {{- if and (include "firecell-5gc.upfHaOn" .) (eq (toString (dig "ha" "mode" "" .)) "takeover") }}
+                  {{- if and $.Values.upf.enabled (include "firecell-5gc.upfHaOn" .) (eq (toString (dig "ha" "mode" "" .)) "takeover") }}
                   - {{ printf "oai-upf%s-takeover" (.suffix | default "" | toString) | quote }}
                   {{- end }}
                   {{- end }}
         {{- $n4ips := list }}
         {{- range $idx, $inst := (.Values.upf.instances | default (list (dict "hostPfcpMacvlan" .Values.upf.hostPfcpMacvlan "hostPfcpIP" .Values.upf.hostPfcpIP))) }}
-        {{- if include "firecell-5gc.upfHaOn" $inst }}
-        {{- /* UPF HA: the item's PFCP (N4) address (pfcpHost, else hostPfcpIP), a pair
+        {{- if and $.Values.upf.enabled (include "firecell-5gc.upfHaOn" $inst) }}
+        {{- /* Only with upf.enabled, the gate of the HA checks and the SMF HA host; with
+               the UPFs outside this release an item keeps the plain rule below.
+               UPF HA: the item's PFCP (N4) address (pfcpHost, else hostPfcpIP), a pair
                member's own or the lease-moved vips.n4 of single/takeover. HA refuses
                hostPfcpMacvlan, so the plain-item rule below never applies to it. */}}
         {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson }}
