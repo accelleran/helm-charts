@@ -181,6 +181,9 @@ spec:
     spec:
       priorityClassName: firecell-prio-high
       terminationGracePeriodSeconds: 30
+      {{- /* FIXME(UP-7, LLD §15.14 item 6, UF-54): the agent's ha_agent.yield_timeout_s
+             (default 60) must stay above this grace period; when the chart renders that
+             key, assert it is greater. Template comment: no render change. */}}
       {{- if $haOn }}
       {{- include "firecell-5gc.upfHaPlacement" (dict "ctx" $ "h" $h "node" $haNode) | nindent 6 }}
       {{- else }}
