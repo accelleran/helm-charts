@@ -697,6 +697,9 @@ spec:
             - /bin/sh
             - -c
             - |
+              # PID 1 of the container: without a handler SIGTERM is ignored and a fenced
+              # pod would wait the whole grace period; exec below gives oai_upf its own.
+              trap 'exit 0' TERM INT
               while :; do
                 c=; s=; n=
                 read -r c _ 2>/dev/null < /run/upf-ha/claimed
