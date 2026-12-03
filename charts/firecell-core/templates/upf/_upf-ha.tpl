@@ -1554,3 +1554,15 @@ pod cannot set it; the chart cannot check it.
 {{- end }}
 {{- end }}
 {{- end -}}
+
+{{/*
+UPF HA claim-wait contract (AD-156-upd2 (f), UF-60 LLD §5.7 item 1): the startup and
+liveness probe of the upf container in single/takeover mode. It passes while the
+oai_upf binary runs (matched by its path, not by the waiting shell's text), or while
+the claim wait's marker /run/upf-ha/claim-waiting (CLOCK_BOOTTIME seconds, rewritten
+every 0.2 s) is less than 30 s old. A healthy waiting container is never restarted;
+a hung wait is.
+*/}}
+{{- define "firecell-5gc.upfHaAliveCheck" -}}
+pgrep -f '^/openair-upf/bin/oai_upf' >/dev/null && exit 0; m=; n=; read -r m _ < /run/upf-ha/claim-waiting && read -r n _ < /proc/uptime || exit 1; m=${m%.*}; n=${n%.*}; case "${m}:${n}" in *[!0-9:]*|:*|*:) exit 1 ;; esac; [ $((n - m)) -lt 30 ]
+{{- end -}}
