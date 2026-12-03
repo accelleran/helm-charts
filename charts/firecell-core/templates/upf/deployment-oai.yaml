@@ -703,6 +703,7 @@ spec:
               # PID 1 of the container: without a handler SIGTERM is ignored and a fenced
               # pod would wait the whole grace period; exec below gives oai_upf its own.
               trap 'exit 0' TERM INT
+              w=0
               while :; do
                 c=; s=; n=
                 read -r c _ 2>/dev/null < /run/upf-ha/claimed
@@ -714,6 +715,11 @@ spec:
                   *) [ "${c}" -ge "${s}" ] && [ "${c}" -le $(( n + 2 )) ] && \
                      ip -4 -o addr show dev {{ $h.devs.n4 | quote }} 2>/dev/null | grep -q " {{ $h.pfcpAddr }}/" && break ;;
                 esac
+                w=$((w + 1))
+                if [ $((w % 50)) -eq 1 ]; then
+                  ip -4 -o addr show dev {{ $h.devs.n4 | quote }} 2>/dev/null | grep -q " {{ $h.pfcpAddr }}/" && a=on || a=missing
+                  echo "[upf-ha] waiting for the claim: claimed=${c:-none} agent.start=${s:-none} now=${n}, N4 {{ $h.pfcpAddr }} on {{ $h.devs.n4 }}: ${a}"
+                fi
                 sleep 0.2
               done
               exec /openair-upf/bin/oai_upf -c /openair-upf/etc/config.yaml -o
