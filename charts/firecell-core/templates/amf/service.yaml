@@ -70,4 +70,39 @@ spec:
       targetPort: 38412
       protocol: SCTP
 {{- end }}
+{{- if include "firecell-5gc.amfAaWorkload" . }}
+---
+# AD-152: the headless Service of the per-seat AMF StatefulSet (its serviceName).
+# Each seat <statefulSetName>-<n>.<this>.<namespace>.svc is the N2 front's internal
+# SCTP peer (N2F_SEATS default addresses). Only ready seats are published. Service
+# oai-amf above stays the set-level Service over all seats.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ (.Values.amf.activeActive).headlessServiceName | default "oai-amf-aa" }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-amf
+    tier: core-network
+    firecell.io/purpose: amf-aa-seats
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    app: oai-amf
+  ports:
+    - name: sbi
+      port: 80
+      targetPort: 80
+      protocol: TCP
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+    - name: ngap
+      port: 38412
+      targetPort: 38412
+      protocol: SCTP
+{{- end }}
 {{- end }}

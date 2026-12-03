@@ -1,0 +1,19 @@
+{{- if (.Values.n2front).enabled }}
+{{- $chk := include "firecell-5gc.n2frontChecks" . | fromYaml }}
+# AD-152: N2F_EXT_ADDRS per front endpoint, key = StatefulSet ordinal
+# (n2front.extAddrs). One StatefulSet pod template cannot carry a per-pod env
+# value, so each container reads its key at start (n2-front statefulset).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: n2-front-ext-addrs
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: n2-front
+    tier: core-network
+data:
+  {{- range $i, $a := $chk.extAddrs }}
+  {{ $i | toString | quote }}: {{ $a | quote }}
+  {{- end }}
+{{- end }}
