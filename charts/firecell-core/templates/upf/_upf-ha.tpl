@@ -188,6 +188,16 @@
 {{- fail (printf "%s.vips.%s is required in mode %s" $where $k $mode) -}}
 {{- end -}}
 {{- end -}}
+{{- /* N9 in a pair (cn5g-upf UP-11, accelleran/cn5g-upf#143, merged 6f0517a9): with
+       nfs.upf.n9.enabled true the UPF refuses to load a pair without upf.ha.address.n9
+       ("" counts as unset; upf_ha_n9_vip_error) and exits, so the pod crash-loops. The
+       chart writes n9.enabled from upf.instances[].n9.enabled (helm-charts#1969); read
+       here as false when that key is absent. A pair without N9 is a PSA pair only: its
+       N9 F-TEIDs fall back to the N3 VIP, and it has no N9 supervision, N9 GTP-U
+       entity, N9 XDP ingress or fast path, so it cannot be a UL CL edge pair. */ -}}
+{{- if and (eq $mode "pair") (eq (include "firecell-5gc.flag" (list (dig "n9" "enabled" false $inst) false)) "true") (not (hasKey $vips "n9")) -}}
+{{- fail (printf "%s.vips.n9 is required in a pair with n9.enabled true: the UPF (UP-11) refuses a pair with N9 on and no upf.ha.address.n9 and exits at load. Set ha.vips.n9, or n9.enabled false for a PSA-only pair" $where) -}}
+{{- end -}}
 {{- if and (eq $mode "pair") (hasKey $vips "n4") -}}
 {{- fail (printf "%s.vips.n4 must be empty in a pair: N4 never moves, each member keeps its own PFCP address and Node ID (LLD §4.1)" $where) -}}
 {{- end -}}
@@ -250,7 +260,7 @@
          PFCP replies leave from the pod or host address), so it cannot be a stable
          PFCP Node ID or N4 peer address.
          FIXME(limitation): the chart cannot check what the name resolves to.
-       - IPv4: upf.ha.node_id_ipv4 (LLD §7.3; UP-1, lane4, in progress, is to check it equals the N4 address), so
+       - IPv4: upf.ha.node_id_ipv4 (LLD §7.3; UP-1, accelleran/cn5g-upf#139, checks that it equals the N4 address), so
          it must be pfcpHost/hostPfcpIP: pair the member's own pinned N4 address,
          never a pair VIP; single/takeover the N4 address, which is vips.n4 when set
          (the lease-moved address keeps the Node ID across a restart elsewhere,
@@ -282,7 +292,7 @@
 {{- end -}}
 {{- end -}}
 {{- if ne $nodeId $pfcpAddr -}}
-{{- fail (printf "%s.pfcpNodeId %s must be this UPF's N4 address, pfcpHost/hostPfcpIP (%s): UF-37: upf.ha.node_id_ipv4 must equal the N4 address (UP-1, lane4, in progress, is to check it)" $where $nodeId $pfcpAddr) -}}
+{{- fail (printf "%s.pfcpNodeId %s must be this UPF's N4 address, pfcpHost/hostPfcpIP (%s): UF-37: upf.ha.node_id_ipv4 must equal the N4 address (UP-1 checks it)" $where $nodeId $pfcpAddr) -}}
 {{- end -}}
 {{- $nodeIdIpv4 = $nodeId -}}
 {{- else -}}
@@ -305,14 +315,14 @@
        instances that can run on one node. */ -}}
 {{- $tunBase := trimPrefix "-" ($inst.suffix | default "" | toString) | default "upf" -}}
 {{- $tunDef := printf "tun-%s" $tunBase -}}
-{{- if not (regexMatch "^[A-Za-z0-9_.-]{1,15}$" $tunDef) -}}
+{{- if not (regexMatch "^[A-Za-z0-9_-]{1,15}$" $tunDef) -}}
 {{- $tunDef = printf "tun-%s" (trunc 8 (sha256sum $appName)) -}}
 {{- end -}}
 {{- $tun := toString ($ha.tunDevice | default $tunDef) -}}
-{{- if or (not (regexMatch "^[A-Za-z0-9_.-]{1,15}$" $tun)) (has $tun (list "." "..")) -}}
-{{- fail (printf "%s.tunDevice %q is not a netdev name (1-15 of A-Z a-z 0-9 _ . -)" $where $tun) -}}
+{{- if not (regexMatch "^[A-Za-z0-9_-]{1,15}$" $tun) -}}
+{{- fail (printf "%s.tunDevice %q is not a name the UPF accepts for its TUN device (1-15 of A-Z a-z 0-9 _ -; no '.')" $where $tun) -}}
 {{- end -}}
-{{- /* UP-10 (cn5g-upf, not merged yet): in pair mode the UPF refuses tun_device tun0 and
+{{- /* UP-10 (accelleran/cn5g-upf#140, merged 3642a03c): in pair mode the UPF refuses tun_device tun0 and
        the peer's own default name tun-m<1-member_id>. */ -}}
 {{- if and (eq $mode "pair") (has $tun (list "tun0" (printf "tun-m%d" (sub 1 $member)))) -}}
 {{- fail (printf "%s.tunDevice %q: in pair mode the UPF refuses tun0 and the peer member's default name (UP-10); leave ha.tunDevice empty or use another name" $where $tun) -}}
@@ -1103,23 +1113,28 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
 {{- $u := dig "ha" "upf" dict $v.upf -}}
 {{- $a := dig "ha" "agent" "config" dict $v.upf -}}
 {{- $h := .h -}}
+{{- /* Explanatory text in this define stays in template comments, never in the
+       rendered config: the hostnet ConfigMap is hashed into every HA pod's template
+       (checksum/oai-upf-hostnet, the rollout guard), so a rendered comment edit would
+       restart both members of a pair (review R7-1). Only value-derived comments
+       (Secret names, TEID range) are rendered. */ -}}
 {{- if eq .part "upf" }}
-  # UPF hot-standby pair (LLD-UPF-SEAMLESS-FAILOVER §7.3). In pair mode the N3/N6/N9
-  # addresses are these VIPs, not the interface addresses (§4.6); n9 "" = the N3 VIP.
+  {{- /* UPF hot-standby pair (LLD-UPF-SEAMLESS-FAILOVER §7.3). In pair mode the
+         N3/N6/N9 addresses are these VIPs, not the interface addresses (§4.6); n9 ""
+         = the N3 VIP (N9 off; with N9 on a pair needs ha.vips.n9, checked in
+         firecell-5gc.upfHa). */}}
   ha:
     enabled: true
-    {{- if eq $h.mode "takeover" }}
-    # Restart elsewhere (UF-25, §15.7): the UPF runs in single mode on whichever node
-    # claimed; the agent (UPF_HA_MODE takeover, UP-13) decides when it starts.
-    {{- end }}
+    {{- /* takeover = restart elsewhere (UF-25, §15.7): the UPF runs in single mode on
+           whichever node claimed; the agent (UPF_HA_MODE takeover, UP-13) decides when
+           it starts. */}}
     mode: {{ ternary "single" $h.mode (eq $h.mode "takeover") }}
-    {{- if ne $h.mode "pair" }}
-    # single mode: the name of this UPF's witness lease
-    {{- end }}
+    {{- /* single mode: pair is the name of this UPF's witness lease. */}}
     pair: {{ $h.group | quote }}
     member_id: {{ int $h.member }}
-    # HMAC link keys (UF-45 (a), work/lane4/uf45-secret-names.md): each link is a Secret
-    # mounted at auth_dir/<link> ({secret, key_id[, next_secret, next_key_id]}).
+    {{- /* HMAC link keys (UF-45 (a), work/lane4/uf45-secret-names.md): each link is a
+           Secret mounted at auth_dir/<link> ({secret, key_id[, next_secret,
+           next_key_id]}). */}}
     {{- $pl := include "firecell-5gc.upfHaPodLinks" (dict "h" $h) | fromJson }}
     auth_dir: /run/upf-ha-auth
     auth_secrets:
@@ -1129,8 +1144,8 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
       {{- end }}
     # TEID range (§4.7): [{{ $h.teidLo }}, {{ $h.teidHi }}]{{ if $h.teidSet }}, ha.teidRange{{ else }}, from member_id{{ end }}
     {{- if $h.teidSet }}
-    # FIXME(limitation): teid_range is not an LLD key (in the LLD, UP-1 derives the range from
-    # member_id); written only for the ha.teidRange override.
+    {{- /* FIXME(limitation): teid_range is not an LLD key (in the LLD, UP-1 derives the
+           range from member_id); written only for the ha.teidRange override. */}}
     teid_range: {lo: {{ $h.teidLo }}, hi: {{ $h.teidHi }}}
     {{- end }}
     address:
@@ -1138,26 +1153,27 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
       n6: {{ $h.vips.n6.ip | quote }}
       n9: {{ (dig "n9" "ip" "" $h.vips) | quote }}
       {{- if ne $h.mode "pair" }}
-      # N4 (agreed lane4/lane12/lane5, 2 Dec), single and takeover only (UP-1, lane4, in
-      # progress, rejects it in pair mode): the UPF takes its PFCP bind address and an
-      # IPv4 Node ID from this key, checks that it is on the N4 device (primary or
-      # secondary) with a plain bind() and fails closed otherwise; a takeover binds only
-      # after "claimed". It is the lease-moved N4 address (pfcpHost/hostPfcpIP; vips.n4
-      # must equal it). The chart cannot make it the first IPv4 of the device: galaxy
-      # host_macvlans gives the device its own address at boot (LLD §4.1), and the agent
-      # adds the lease address later. A pair member has no such key: its own pinned N4
-      # address is its Node ID (IPv4) or what its FQDN resolves to.
+      {{- /* N4 (agreed lane4/lane12/lane5, 2 Dec), single and takeover only (UP-1 rejects
+             it in pair mode): the UPF takes its PFCP bind address and an IPv4 Node ID
+             from this key, checks that it is on the N4 device (primary or secondary)
+             with a plain bind() and fails closed otherwise; a takeover binds only after
+             "claimed". It is the lease-moved N4 address (pfcpHost/hostPfcpIP; vips.n4
+             must equal it). The chart cannot make it the first IPv4 of the device:
+             galaxy host_macvlans gives the device its own address at boot (LLD §4.1),
+             and the agent adds the lease address later. A pair member has no such key:
+             its own pinned N4 address is its Node ID (IPv4) or what its FQDN resolves
+             to. */}}
       n4: {{ $h.pfcpAddr | quote }}
       {{- end }}
     control_socket: /run/upf-ha/ctl.sock
-    # Per-host resources (UP-10): distinct for UPFs that can share a node; pin_root is
-    # the UPF_BPF_PIN_PREFIX of the pod. The chart always sets tun_device: since UP-10 the
-    # UPF's own pair default is tun-m<member_id> (not tun0, AD-18), the chart's default
-    # is tun-<instance> (ha.tunDevice).
+    {{- /* Per-host resources (UP-10, accelleran/cn5g-upf#140): distinct for UPFs that can share a
+           node; pin_root is the UPF_BPF_PIN_PREFIX of the pod. The chart always sets
+           tun_device: since UP-10 the UPF's own pair default is tun-m<member_id> (not
+           tun0, AD-18); the chart's default is tun-<instance> (ha.tunDevice). */}}
     pin_root: {{ $h.pinRoot | quote }}
     tun_device: {{ $h.tunDevice | quote }}
     {{- with $h.pfcpNodeIdIpv4 }}
-    # PFCP Node ID (ha.pfcpNodeId, UF-37): this UPF's N4 address
+    {{- /* PFCP Node ID (ha.pfcpNodeId, UF-37): this UPF's N4 address. */}}
     node_id_ipv4: {{ . | quote }}
     {{- end }}
     n4_hb:
@@ -1168,19 +1184,20 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     mirror_lease_ms: {{ $u.mirrorLeaseMs | default 1000 | int }}
 {{- else if eq .part "agent" }}
 {{- $w := splitList ":" (index $h.witness 0) }}
-# UPF HA agent (LLD §7.3), read by the upf-ha-agent sidecar from this file.
+{{- /* UPF HA agent (LLD §7.3), read by the upf-ha-agent sidecar from this file. */}}
 ha_agent:
   probe_period_ms: {{ $a.probePeriodMs | default 50 | int }}
   t_lease_ms: {{ $a.tLeaseMs | default 150 | int }}
   t_req_ms: {{ $a.tReqMs | default 150 | int }}
   t_peer_only_max_ms: {{ $a.tPeerOnlyMaxMs | default 5000 | int }}
-  # The HMAC link keys (UF-45 (a)) are in the upf.ha block above (auth_dir, auth_secrets).
-  # Ed25519 (§15.1 item 3, §15.3; UF-29/UF-30). FIXME(limitation): not LLD §7.3 keys;
-  # UP-7 defines the agent's names. member_key_dir holds this member's private key
-  # (Secret {{ get $h.memberKeys "primary" }}; the pod's env UPF_HA_SIGNER names the signer).
-  # No other member mounts it; in takeover the takeover pod is the same member 0 (UF-25).
+  {{- /* The HMAC link keys (UF-45 (a)) are in the upf.ha block (auth_dir,
+         auth_secrets). Ed25519 (§15.1 item 3, §15.3; UF-29/UF-30). FIXME(limitation):
+         not LLD §7.3 keys; UP-7 defines the agent's names. member_key_dir holds this
+         member's private key; the pod's env UPF_HA_SIGNER names the signer. No other
+         member mounts it; in takeover the takeover pod is the same member 0 (UF-25). */}}
+  # member key: Secret {{ get $h.memberKeys "primary" }}
   member_key_dir: /run/upf-ha-member-key
-  # ConfigMap with the public keys of the signers ({{ include "firecell-5gc.upfHaSigners" $h }}) and the witness.
+  # public keys of the signers ({{ include "firecell-5gc.upfHaSigners" $h }}) and the witness
   public_keys: {config_map: {{ $h.publicKeys | quote }}, dir: /run/upf-ha-public-keys}
   counter_state: /var/lib/upf-ha/counter
   n4_switch_hold_ms: {{ $a.n4SwitchHoldMs | default 10000 | int }}

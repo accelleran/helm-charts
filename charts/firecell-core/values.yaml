@@ -1279,7 +1279,12 @@ upf:
   #       vips:                   # service addresses with prefix length; the HA agent adds
   #         n3: 192.0.2.10/24     # them on n3Interface/n6Interface/n9Interface under its
   #         n6: 198.51.100.10/24  # lease (never the boot unit, the CNI or the chart);
-  #         n9: ""                # n9 "" = the N3 VIP. n4 must be empty in a pair (N4 never
+  #         n9: ""                # n9 "" = the N3 VIP: a PSA-only pair (no N9 supervision,
+  #                               # N9 GTP-U entity, N9 XDP ingress or fast path; not a
+  #                               # UL CL edge pair). A pair with n9.enabled true (helm-
+  #                               # charts#1969) needs n9 set: the UPF (UP-11) refuses to
+  #                               # load otherwise, and the render fails.
+  #                               # n4 must be empty in a pair (N4 never
   #                               # moves); takeover needs n4 = the PFCP address (pfcpHost),
   #                               # which moves with the UPF, and no hostPfcpMacvlan.
   #                               # n3IP must be the n3 address; n6Cidr empty or n6.
@@ -1348,7 +1353,8 @@ upf:
   #                               # the leading ->, or tun-<8 hex> when that is over 15
   #                               # characters (IFNAMSIZ). Pair mode refuses tun0 and the
   #                               # peer member's default tun-m<1-member> (the UPF
-  #                               # refuses them since UP-10)
+  #                               # refuses them since UP-10, cn5g-upf#140); no '.'
+  #                               # (the UPF accepts A-Z a-z 0-9 _ - only)
   #       pinRoot: ""             # upf.ha.pin_root and UPF_BPF_PIN_PREFIX (UP-10), under
   #                               # /sys/fs/bpf; "" = /sys/fs/bpf/oai-upf<suffix>.
   #                               # Two items that can run on one node (ha.nodes; an item
