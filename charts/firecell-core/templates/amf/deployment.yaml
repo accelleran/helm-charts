@@ -3,6 +3,19 @@
 {{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
 {{- /* N2D-1: the helper also fails the render on bad amf.n2Address values. */}}
 {{- $amfN2 := include "firecell-5gc.amfN2Address" . }}
+{{- /* N2D-1 I-1: the AMF binds NGAP only after it holds the lease (AM-1 (6)), and
+       /health needs SCTP 38412 bound. So in N2D-1 mode, as with warm standby, the
+       startup and liveness probes read /alive (/health passes OR the standby file
+       the AMF touches while it waits for the lease is at most 30 s old); only
+       readiness (the ready marker) depends on the lease. Without that a UDSF outage
+       or a long restore would kill the waiting AMF and end in CrashLoopBackOff. */}}
+{{- $amfAlive := or $amfWarm (eq $amfN2 "true") }}
+{{- if and $amfN2 (not ((.Values.amf.readyMarker | default dict).enabled)) }}
+{{- fail "amf.n2Address.enabled (N2D-1) needs amf.readyMarker.enabled: the AMF binds NGAP only while it holds the lease, so readiness must come from the ready marker, and startup/liveness from /alive (the standby file in the same in-memory volume)" }}
+{{- end }}
+{{- if and $amfN2 (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "amf.n2Address.enabled (N2D-1) needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered UDSF lease attempt blocks for up to this timeout, and the standby file that keeps a waiting AMF alive goes stale after 30 s" }}
+{{- end }}
 {{- if and $amfWarm (not $amfUdsf) }}
 {{- fail "amf.warmStandby.enabled needs the UDSF (udsf.enabled or coreConfig.amf.enableUdsf yes): the writer lease decides which replica serves" }}
 {{- end }}
@@ -63,7 +76,7 @@ spec:
         {{- if $amfN2 }}
         # N2D-1 (CH-2, CH-3): macvlan net1, no address from the CNI (IPAM none);
         # the AMF adds amf.n2Address.cidr on it while it holds the writer lease.
-        k8s.v1.cni.cncf.io/networks: '[{"name":"{{ .Values.amf.n2Address.nadName }}","namespace":"{{ .Values.global.namespace }}","interface":"net1"}]'
+        k8s.v1.cni.cncf.io/networks: '[{"name":"{{ .Values.amf.n2Address.nadName | default "oai-amf-n2" }}","namespace":"{{ .Values.global.namespace }}","interface":"net1"}]'
         {{- end }}
     spec:
       priorityClassName: {{ .Values.amf.priorityClassName }}
@@ -105,11 +118,14 @@ spec:
             - name: NF_READY_FILE
               value: /run/nf-ready/ready
             {{- end }}
-            {{- if $amfWarm }}
+            {{- if $amfAlive }}
             # WS-6 liveness: touched while waiting for the writer lease
             # (accelleran/cn5g-amf#241); the sidecar's /alive reads it.
+            {{- /* Also in N2D-1 mode (I-1), where NGAP is bound only with the lease. */}}
             - name: NF_STANDBY_FILE
               value: /run/nf-ready/standby
+            {{- end }}
+            {{- if $amfWarm }}
             # M1 (B), two signals: touched only after a lease attempt answered "held by
             # another"; the sidecar's non-holder /ready needs it at most 30 s old.
             # NF side: accelleran/cn5g-amf#255 (fef8ad79); the NF reads the path from this env.
@@ -186,7 +202,7 @@ spec:
               {{- end }}
           resources:
             {{- toYaml .Values.amf.resources | nindent 12 }}
-          {{- include "firecell-5gc.nfStartupProbe" (dict "path" (ternary "/alive" "/health" $amfWarm)) | nindent 10 }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "path" (ternary "/alive" "/health" $amfAlive)) | nindent 10 }}
           readinessProbe:
             httpGet:
               path: {{ ternary "/ready" "/health" $readyMarker }}
@@ -208,8 +224,8 @@ spec:
             {{- end }}
             failureThreshold: {{ ternary $rft 3 $amfWarm }}
             timeoutSeconds: 1
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "path" (ternary "/alive" "/health" $amfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $amfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $amfWarm)) | nindent 8 }}
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "path" (ternary "/alive" "/health" $amfAlive) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfAlive) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $amfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $amfWarm)) | nindent 8 }}
         {{- if $amfN2 }}
         {{- include "firecell-5gc.amfN2Guard" . | nindent 8 }}
         {{- end }}

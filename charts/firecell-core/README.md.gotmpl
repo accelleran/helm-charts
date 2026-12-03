@@ -141,6 +141,8 @@ With `amf.n2Address.enabled`, the gNB reaches the AMF at one address (`amf.n2Add
 - The render fails with `amf.headlessN2.enabled` or the N2 front (`n2front.enabled`).
 - Keep the address out of `network.metallb.cp.poolRange`, Cilium LB-IPAM pools and node-level keepalived.
 - Limits: `net1` bypasses Cilium NetworkPolicy; in macvlan bridge mode a gNB on the AMF's own node cannot reach the address.
+- Needs `amf.readyMarker.enabled` and `coreConfig.httpRequestTimeoutMs` below 30000: the AMF binds NGAP only with the lease, so readiness comes from the ready marker, and the startup and liveness probes read `/alive` (as with warm standby), so an AMF waiting for the lease during a UDSF outage is not restarted.
+- RAN charts: firecell-cu's default `amf.addr` is the headless Service `oai-amf-n2`, which this mode refuses. Set the CU's AMF address to `amf.n2Address.cidr`'s address.
 
 ## 4. Configuration Parameters
 The following table lists the configurable parameters of the Firecell Core chart and their default values.

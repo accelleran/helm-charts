@@ -1603,7 +1603,7 @@ Usage: {{- if include "firecell-5gc.amfN2Address" . }}
 {{- fail (printf "amf.n2Address.cidr (N2D-1): the prefix length of %q must be 1 to 32" $cidr) -}}
 {{- end -}}
 {{- with ($n2.gateway | default "" | toString) -}}
-{{- if not (regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$" .) -}}
+{{- if not (regexMatch "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$" .) -}}
 {{- fail (printf "amf.n2Address.gateway (N2D-1) must be an IPv4 address (a.b.c.d) or empty, got %q" .) -}}
 {{- end -}}
 {{- end -}}
@@ -1670,8 +1670,11 @@ unparsable file counts as 0 (deadline passed). /proc/uptime is the boot-time
 clock (it counts suspend, as CLOCK_BOOTTIME does), so the guard reads it there
 (two decimals, so 10 ms resolution) instead of forking date.
 
-No readiness or liveness probe: the pod's readiness must not depend on the
-guard, and the kubelet restarts it if its shell exits. A probe that could
+No readiness or liveness probe of its own; the kubelet restarts the guard if
+its shell exits. Note: while the guard container is not running (a crash loop,
+for example after a failed start self-check), the pod is NotReady, so the SBI
+endpoints go away while N2 may still be served. That is visible and wanted:
+without the guard the address is not protected. A probe that could
 tell a stuck loop from a sleeping one would need a heartbeat file of its
 own; the loop has no blocking call besides sleep and ip.
 
@@ -1707,6 +1710,7 @@ the address (contract CH-7).
   # needs no NET_RAW (contract CH-11).
   securityContext:
     capabilities:
+      drop: [ALL]
       add: [NET_ADMIN]
   command:
     - /bin/sh
@@ -1725,8 +1729,14 @@ the address (contract CH-7).
       _term=0
       trap '_term=1; echo "n2-addr-guard: SIGTERM, exit once ${N2_ADDR_CIDR} is off ${N2_IFACE}"' TERM
       trap 'exit 0' INT
+      # has_addr: true if the N2 address is on net1, with any prefix length; _cur is
+      # the address/prefix as ip prints it, so the delete removes exactly that.
       has_addr() {
-        ip -4 addr show dev "${N2_IFACE}" 2>/dev/null | grep -Fq "inet ${ADDR}/"
+        _line=$(ip -4 addr show dev "${N2_IFACE}" 2>/dev/null | grep -F "inet ${ADDR}/")
+        [ -n "${_line}" ] || return 1
+        _cur=${_line#*inet }
+        _cur=${_cur%% *}
+        return 0
       }
       _int=0; _now=0; _dl=0
       # to_int VALUE: _int = VALUE as a decimal integer, leading zeros dropped
@@ -1757,7 +1767,21 @@ the address (contract CH-7).
         [ -r "${NF_LEASE_HB_FILE}" ] && read -r _raw < "${NF_LEASE_HB_FILE}" 2>/dev/null
         to_int "${_raw}"
         _dl=${_int}
+        # A deadline far ahead of now is not a lease deadline (the AMF writes at most
+        # now + TTL, 15 s; for example a value in us or ns): fail closed, as 0.
+        if [ "$(( _dl > _now + N2_GUARD_MAX_AHEAD_MS ))" = 1 ]; then
+          echo "n2-addr-guard: deadline_ms=${_dl} is more than ${N2_GUARD_MAX_AHEAD_MS} ms after now_ms=${_now}: treated as expired"
+          _dl=0
+        fi
       }
+      N2_GUARD_MAX_AHEAD_MS=60000
+      # Start self-check: without /proc/uptime or a working ip applet the guard
+      # cannot do its job, so it exits non-zero (the container restarts and the pod
+      # turns NotReady, which shows the fault) instead of looping silently.
+      if ! read -r _chk _rest < /proc/uptime || ! ip -4 addr show dev "${N2_IFACE}" >/dev/null 2>&1; then
+        echo "n2-addr-guard: self-check failed (/proc/uptime or ip -4 addr show dev ${N2_IFACE}); exit 1"
+        exit 1
+      fi
       echo "n2-addr-guard: start: ${N2_ADDR_CIDR} on ${N2_IFACE}, deadline file ${NF_LEASE_HB_FILE}, every ${N2_GUARD_SLEEP} s"
       while :; do
         if [ "${_term}" = 1 ] && ! has_addr; then
@@ -1773,10 +1797,10 @@ the address (contract CH-7).
         if [ "$(( _now > _dl ))" = 1 ] && has_addr; then
           read_deadline
           if [ "$(( _now > _dl ))" = 1 ]; then
-            if ip addr del "${N2_ADDR_CIDR}" dev "${N2_IFACE}"; then
-              echo "n2-addr-guard: removed ${N2_ADDR_CIDR} from ${N2_IFACE}: now_ms=${_now} > deadline_ms=${_dl}"
+            if ip addr del "${_cur}" dev "${N2_IFACE}"; then
+              echo "n2-addr-guard: removed ${_cur} from ${N2_IFACE}: now_ms=${_now} > deadline_ms=${_dl}"
             else
-              echo "n2-addr-guard: removing ${N2_ADDR_CIDR} from ${N2_IFACE} failed (now_ms=${_now}, deadline_ms=${_dl}); next try in ${N2_GUARD_SLEEP} s"
+              echo "n2-addr-guard: removing ${_cur} from ${N2_IFACE} failed (now_ms=${_now}, deadline_ms=${_dl}); next try in ${N2_GUARD_SLEEP} s"
             fi
           fi
         fi
