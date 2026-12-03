@@ -1,18 +1,43 @@
 {{- if .Values.amf.enabled }}
+{{- /*
+  AD-152: with amf.activeActive.enabled the AMF runs as StatefulSet
+  amf.activeActive.statefulSetName, one pod per seat (the AMF takes its seat
+  from the ordinal in the hostname <statefulSetName>-<n>), instead of
+  Deployment oai-amf. One pod spec serves both kinds; off, the Deployment is
+  rendered exactly as before.
+*/}}
+{{- $aaOn := include "firecell-5gc.amfAaWorkload" . }}
+{{- $aa := .Values.amf.activeActive | default dict }}
 apiVersion: apps/v1
+{{- if $aaOn }}
+kind: StatefulSet
+metadata:
+  name: {{ $aa.statefulSetName | default "oai-amf-aa" }}
+{{- else }}
 kind: Deployment
 metadata:
   name: oai-amf
+{{- end }}
   namespace: {{ .Values.global.namespace }}
   labels:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
     app: oai-amf
     tier: core-network
 spec:
+  {{- if $aaOn }}
+  replicas: {{ len (splitList "," (include "firecell-5gc.amfAaSeats" . | fromYaml).pointers) }}
+  serviceName: {{ $aa.headlessServiceName | default "oai-amf-aa" }}
+  # The seats are peers: no start order (each takes its seat from its ordinal).
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  {{- else }}
   replicas: 1
+  {{- end }}
   selector:
     matchLabels:
       app: oai-amf
+  {{- if not $aaOn }}
   strategy:
     {{- if or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") }}
     # With UDSF, a surge pod would write the same UDSF records as the old pod (and, once
@@ -22,6 +47,7 @@ spec:
     {{- else }}
     type: RollingUpdate
     {{- end }}
+  {{- end }}
   template:
     metadata:
       labels:
@@ -55,6 +81,36 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
+            {{- if $aaOn }}
+            # AD-152 per-seat AMF (accelleran/cn5g-amf#273): the seat is the ordinal of
+            # the hostname <STATEFULSET_NAME>-<n>; no NF_SEAT.
+            - name: AMF_ACTIVE_ACTIVE
+              value: "true"
+            - name: AMF_AA_SEAT_POINTERS
+              valueFrom:
+                configMapKeyRef:
+                  name: oai-amf-aa-seats
+                  key: AMF_AA_SEAT_POINTERS
+            - name: STATEFULSET_NAME
+              value: {{ $aa.statefulSetName | default "oai-amf-aa" | quote }}
+            - name: AMF_INSTANCE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- with $aa.seat0InstanceId }}
+            # FIXME(L3-A1): read by the AMF identity PR (not yet).
+            - name: AMF_AA_SEAT0_INSTANCE_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $aa.seat0InstanceName }}
+            # FIXME(L3-A1): read by the AMF identity PR (not yet).
+            - name: AMF_AA_SEAT0_INSTANCE_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- /* FIXME(L3-A1): a per-pod SBI host env (each seat's own SBI address for
+                   the NRF profile and callbacks) once the AMF identity PR defines it; not
+                   rendered: today every seat registers with the shared config's nfs.amf.host. */}}
+            {{- end }}
           ports:
             {{- toYaml .Values.amf.ports | nindent 12 }}
             {{- if .Values.amf.fcaps.enabled }}
@@ -76,6 +132,8 @@ spec:
               {{- end }}
           resources:
             {{- toYaml .Values.amf.resources | nindent 12 }}
+          {{- /* AD-152: with amf.activeActive the probes stay /health as today.
+                 FIXME(accelleran/helm-charts#1969): a ready marker per seat once that lands. */}}
           readinessProbe:
             httpGet:
               path: /health
