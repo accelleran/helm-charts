@@ -129,14 +129,7 @@ Resolve MySQL root password: explicit non-empty .Values first, then live mysql-s
 {{- else -}}
 {{- $existing := lookup "v1" "Secret" .Values.global.namespace "mysql-secrets" -}}
 {{- if and $existing $existing.data (hasKey $existing.data "root-password") -}}
-{{- $live := index $existing.data "root-password" | b64dec -}}
-{{- /* An empty live key would be kept as an empty root password: MySQL and the IMS
-       images (an empty MYSQL_ROOT_PASSWORD_FILE stops their start) cannot use it, and
-       a new value here would not match the database. Refused (L3-H1). */ -}}
-{{- if eq (regexReplaceAll "[\r\n]+$" $live "") "" -}}
-{{- fail "Secret mysql-secrets in the cluster has an empty root-password: set mysql.rootPassword to the database's root password" -}}
-{{- end -}}
-{{- $live -}}
+{{- index $existing.data "root-password" | b64dec -}}
 {{- else -}}
 {{- "linux" -}}
 {{- end -}}
@@ -359,11 +352,6 @@ Volume for the healthz sidecar scripts ConfigMap.
 {{- end }}
 
 {{/*
-Init container that waits for MySQL to be ready.
-HostNetwork IMS (Kamailio/Cx): set ims.mysqlHost to a node/external IP — ClusterIP
-"mysql" is unreachable from hostNetwork pods.
-*/}}
-{{/*
 TCP port of the IMS MySQL (ims.mysqlPort), as a digit string; empty when unset (the
 images then use 3306 and the chart renders no MYSQL_PORT, as before). cn5g-ims
 (accelleran/cn5g-ims#25) stops at start on a MYSQL_PORT that is not 1-65535, so the
@@ -391,22 +379,34 @@ file or --set), with no leading/trailing space.
 {{- end -}}
 {{- end -}}
 
+{{/*
+Init container that waits for MySQL to be ready (UDR, PCF, fc-acs-agent): on the core
+database host (coreConfig.database.host), the host those NFs connect to, and
+coreConfig.database.port or 3306. ims.mysqlHost is the IMS pods' MySQL only
+(waitForImsMysql); before L3-H1 it was used here too.
+*/}}
 {{- define "firecell-5gc.waitForMysql" -}}
-{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "port" (.Values.coreConfig.database.port | default 3306)) -}}
+{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "host" (.Values.coreConfig.database.host | default "mysql") "port" (.Values.coreConfig.database.port | default 3306)) -}}
 {{- end }}
 
 {{/*
-The same wait for the IMS pods (CSCFs, Cx gateway): on ims.mysqlPort when set, the port
-their MYSQL_PORT names (L3-H1). The other pods (UDR, PCF, ...) keep waitForMysql: they
-connect without a port, so on 3306.
+The same wait for the IMS pods that have one (the Cx gateway, and the S-CSCF with the Cx
+gateway on). HostNetwork IMS (Kamailio/Cx): set ims.mysqlHost to a node/external IP;
+ClusterIP "mysql" is unreachable from hostNetwork pods. The port is ims.mysqlPort, the
+port their MYSQL_PORT names, else 3306 (the images' default without MYSQL_PORT) (L3-H1).
+FIXME(limitation): with ims.mysqlHost empty the wait checks coreConfig.database.host
+("mysql") while MYSQL_HOST is mysql.<ns>.svc.cluster.local (the same Service by default).
 */}}
 {{- define "firecell-5gc.waitForImsMysql" -}}
-{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "port" (include "firecell-5gc.imsMysqlPort" . | default .Values.coreConfig.database.port | default 3306)) -}}
+{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "host" (.Values.ims.mysqlHost | default .Values.coreConfig.database.host | default "mysql") "port" (include "firecell-5gc.imsMysqlPort" . | default 3306)) -}}
 {{- end }}
 
+{{/*
+The wait init container itself. Call with (dict "root" $ "host" <host> "port" <port>).
+*/}}
 {{- define "firecell-5gc.waitForMysqlAt" -}}
 {{- $root := .root -}}
-{{- $dbHost := $root.Values.ims.mysqlHost | default $root.Values.coreConfig.database.host | default "mysql" -}}
+{{- $dbHost := .host -}}
 {{- $dbPort := .port -}}
 - name: wait-for-mysql
   image: {{ $root.Values.global.busyboxImage | default (printf "%s/busybox:stable" $root.Values.global.imageRegistry) }}
