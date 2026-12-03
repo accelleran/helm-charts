@@ -129,7 +129,14 @@ Resolve MySQL root password: explicit non-empty .Values first, then live mysql-s
 {{- else -}}
 {{- $existing := lookup "v1" "Secret" .Values.global.namespace "mysql-secrets" -}}
 {{- if and $existing $existing.data (hasKey $existing.data "root-password") -}}
-{{- index $existing.data "root-password" | b64dec -}}
+{{- $live := index $existing.data "root-password" | b64dec -}}
+{{- /* An empty live key would be kept as an empty root password: MySQL and the IMS
+       images (an empty MYSQL_ROOT_PASSWORD_FILE stops their start) cannot use it, and
+       a new value here would not match the database. Refused (L3-H1). */ -}}
+{{- if eq (regexReplaceAll "[\r\n]+$" $live "") "" -}}
+{{- fail "Secret mysql-secrets in the cluster has an empty root-password: set mysql.rootPassword to the database's root password" -}}
+{{- end -}}
+{{- $live -}}
 {{- else -}}
 {{- "linux" -}}
 {{- end -}}
@@ -356,12 +363,54 @@ Init container that waits for MySQL to be ready.
 HostNetwork IMS (Kamailio/Cx): set ims.mysqlHost to a node/external IP — ClusterIP
 "mysql" is unreachable from hostNetwork pods.
 */}}
+{{/*
+TCP port of the IMS MySQL (ims.mysqlPort), as a digit string; empty when unset (the
+images then use 3306 and the chart renders no MYSQL_PORT, as before). cn5g-ims
+(accelleran/cn5g-ims#25) stops at start on a MYSQL_PORT that is not 1-65535, so the
+chart refuses such a value at render: an integer, or a string of digits (a values
+file or --set), with no leading/trailing space.
+*/}}
+{{- define "firecell-5gc.imsMysqlPort" -}}
+{{- $p := .Values.ims.mysqlPort -}}
+{{- if not (or (kindIs "invalid" $p) (eq (toString $p) "")) -}}
+{{- $s := toString $p -}}
+{{- if or (kindIs "float64" $p) (kindIs "int" $p) (kindIs "int64" $p) -}}
+{{- if ne (float64 (int64 $p)) (float64 $p) -}}
+{{- fail (printf "ims.mysqlPort %v is not a TCP port (expected an integer 1-65535, or empty for 3306)" $p) -}}
+{{- end -}}
+{{- $s = toString (int64 $p) -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9]{1,5}$" $s) -}}
+{{- fail (printf "ims.mysqlPort %q is not a TCP port (expected an integer 1-65535, or empty for 3306)" $s) -}}
+{{- end -}}
+{{- $n := atoi $s -}}
+{{- if or (lt $n 1) (gt $n 65535) -}}
+{{- fail (printf "ims.mysqlPort %s is not a TCP port (expected 1-65535, or empty for 3306)" $s) -}}
+{{- end -}}
+{{- $n -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "firecell-5gc.waitForMysql" -}}
-{{- $dbHost := .Values.ims.mysqlHost | default .Values.coreConfig.database.host | default "mysql" -}}
-{{- $dbPort := .Values.coreConfig.database.port | default 3306 -}}
+{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "port" (.Values.coreConfig.database.port | default 3306)) -}}
+{{- end }}
+
+{{/*
+The same wait for the IMS pods (CSCFs, Cx gateway): on ims.mysqlPort when set, the port
+their MYSQL_PORT names (L3-H1). The other pods (UDR, PCF, ...) keep waitForMysql: they
+connect without a port, so on 3306.
+*/}}
+{{- define "firecell-5gc.waitForImsMysql" -}}
+{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "port" (include "firecell-5gc.imsMysqlPort" . | default .Values.coreConfig.database.port | default 3306)) -}}
+{{- end }}
+
+{{- define "firecell-5gc.waitForMysqlAt" -}}
+{{- $root := .root -}}
+{{- $dbHost := $root.Values.ims.mysqlHost | default $root.Values.coreConfig.database.host | default "mysql" -}}
+{{- $dbPort := .port -}}
 - name: wait-for-mysql
-  image: {{ .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}
-  imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+  image: {{ $root.Values.global.busyboxImage | default (printf "%s/busybox:stable" $root.Values.global.imageRegistry) }}
+  imagePullPolicy: {{ $root.Values.global.imagePullPolicy }}
   command:
     - /bin/sh
     - -c
@@ -427,6 +476,10 @@ Kamailio CSCF common env (UDR MySQL).
   value: {{ include "firecell-5gc.mnc" .root | quote }}
 - name: MYSQL_HOST
   value: {{ .root.Values.ims.mysqlHost | default (printf "mysql.%s.svc.cluster.local" .root.Values.global.namespace) | quote }}
+{{- with include "firecell-5gc.imsMysqlPort" .root }}
+- name: MYSQL_PORT
+  value: {{ . | quote }}
+{{- end }}
 # The root password is used at start only (schema + account), then unset by the
 # init; the runtime account password comes from the IMS credentials Secret.
 # File form only: the Kamailio init lets a *_FILE win over the variable.
@@ -456,6 +509,10 @@ Call with (dict "root" $ "mode" "provision|serve|all" "imsDomain" <domain>).
   value: {{ .mode | quote }}
 - name: MYSQL_HOST
   value: {{ $v.ims.mysqlHost | default (printf "mysql.%s.svc.cluster.local" $v.global.namespace) | quote }}
+{{- with include "firecell-5gc.imsMysqlPort" .root }}
+- name: MYSQL_PORT
+  value: {{ . | quote }}
+{{- end }}
 - name: CX_DB_PASSWORD_FILE
   value: /run/secrets/ims/cx-db-password
 {{- with $v.ims.dbAccountHost }}
@@ -501,8 +558,15 @@ Call with (dict "root" $ "key" "cx-db-password" "value" <explicit>).
 {{- .value -}}
 {{- else -}}
 {{- $existing := lookup "v1" "Secret" .root.Values.global.namespace "ims-db-credentials" -}}
+{{- $live := "" -}}
 {{- if and $existing $existing.data (hasKey $existing.data .key) -}}
-{{- index $existing.data .key | b64dec -}}
+{{- $live = index $existing.data .key | b64dec -}}
+{{- end -}}
+{{- /* An empty live key counts as absent (L3-H1): an empty password file stops the
+       cn5g-ims start, and a new value is safe because the images set the account
+       password on every start (ALTER USER). */ -}}
+{{- if ne (regexReplaceAll "[\r\n]+$" $live "") "" -}}
+{{- $live -}}
 {{- else -}}
 {{- randAlphaNum 32 -}}
 {{- end -}}
