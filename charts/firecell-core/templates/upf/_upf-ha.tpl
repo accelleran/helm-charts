@@ -210,18 +210,6 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- /* N4 never shares an address with N3 or N9 (user decision Q7, 9 Nov 2026; the UPF
-       opens its N4-u GTP-U endpoint on the N4 address): firecell-5gc.upfN4N3Check does
-       not compare addresses for HA items, so the VIPs are compared here. */ -}}
-{{- with $vips.n4 -}}
-{{- range $k := list "n3" "n9" -}}
-{{- with get $vips $k -}}
-{{- if eq .ip $vips.n4.ip -}}
-{{- fail (printf "%s.vips.n4 %s is also vips.%s: N4 and %s must not share an IP address (user decision Q7, 9 Nov 2026)" $where $vips.n4.ip $k (upper $k)) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
 {{- $n9cfg := $inst.n9 | default dict -}}
 {{- if not (kindIs "map" $n9cfg) -}}
 {{- fail (printf "%s: n9 must be a map {enabled, peers, failover} (got %v)" $where $n9cfg) -}}
@@ -266,6 +254,18 @@
 {{- end -}}
 {{- if or (eq $pfcpAddr "0.0.0.0") (eq $pfcpAddr "255.255.255.255") (hasPrefix "127." $pfcpAddr) -}}
 {{- fail (printf "%s: the PFCP address %q is unspecified, broadcast or loopback; it must be this UPF's own N4 address (bind address and Node ID)" $where $pfcpAddr) -}}
+{{- end -}}
+{{- /* N4 never shares an address with N3 or N9 (user decision Q7, 9 Nov 2026; the UPF
+       opens its N4-u GTP-U endpoint on the N4 address). The N4 address is the PFCP
+       address in every mode (vips.n4, when set, must equal it), so it is compared
+       itself: firecell-5gc.upfN4N3Check does not compare addresses for HA items, and
+       upfHaAddrCheck lets one item own its VIPs and its PFCP address. */ -}}
+{{- range $k := list "n3" "n9" -}}
+{{- with get $vips $k -}}
+{{- if eq .ip $pfcpAddr -}}
+{{- fail (printf "%s: the N4 (PFCP) address %s is also vips.%s: N4 and %s must not share an IP address (user decision Q7, 9 Nov 2026)" $where $pfcpAddr $k (upper $k)) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- with get $vips "n4" -}}
 {{- if ne $pfcpAddr .ip -}}
@@ -1019,9 +1019,11 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     #   addresses (LLD §15.14 claimed bullet, UF-48, AD-85);
     # - on yield (written by the upf container's preStop, LLD §15.14 item 6, UF-47,
     #   AD-84; the kubelet also runs that preStop when it restarts only the upf
-    #   container, so per LLD UF-54 the agent acts once per stamp, unlinks the file
-    #   on the next UPF disconnect after acting, ignores and unlinks a stamp older
-    #   than the current UPF's HELLO, and makes no switch when it is not ACTIVE; the
+    #   container, so per LLD UF-54 / AD-91 the agent acts once per stamp and ends
+    #   a yield on a UPF generation change (HELLO.upf_start_boot_ns), not on EOF or
+    #   disconnect; a stamp older than the current UPF's HELLO is ignored and
+    #   unlinked; it makes no switch when it is not ACTIVE; its own SIGTERM is a
+    #   yield plus a hold; the
     #   stamp is CLOCK_BOOTTIME (/proc/uptime), never wall clock; the chart never
     #   deletes yield after a restart, only the clean-up init at pod start) it
     #   hands over (pair: planned switch; single/takeover: lease released) and removes
