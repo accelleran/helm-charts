@@ -993,8 +993,9 @@ n2-front
 {{- end }}
 
 {{/*
-dict: ctx (root), nf. The DNS names of an NF's SBI certificate (a YAML list): the Service in its
-short and namespace forms. The NFs dial the UDSF by udsf.host (shared config nfs.udsf.host), which
+dict: ctx (root), nf, base (optional: true = without the AD-214 SMF seat names, i.e. the names a
+certificate made by an earlier chart holds). The DNS names of an NF's SBI certificate (a YAML
+list): the Service in its short and namespace forms. The NFs dial the UDSF by udsf.host (shared config nfs.udsf.host), which
 may differ from the Service name: it must be in the certificate too.
 */}}
 {{- define "firecell-5gc.sbiCertDnsNames" -}}
@@ -1009,6 +1010,22 @@ may differ from the Service name: it must be in the certificate too.
 - {{ $n }}.{{ $ns }}
 - {{ $n }}.{{ $ns }}.svc
 - {{ $n }}.{{ $ns }}.svc.cluster.local
+{{- end }}
+{{- if and (eq .nf "smf") (not .base) (include "firecell-5gc.smfAaWorkload" .ctx) }}
+{{- /* AD-214 / AD-181: every SMF seat's own FQDN, which the seat channel checks against the
+       host of the peer's internalApiRoot (verify_peer), and the set URI host with
+       clusterDomain. FIXME(limitation): one certificate and key for all seats, so a seat
+       can present another seat's name; per-seat certificates need a per-pod issuer
+       (cert-manager). With global.sbi.tls.source secret the site adds these names. */}}
+{{- $aa := .ctx.Values.smf.activeActive }}
+{{- $dom := $aa.clusterDomain | default "cluster.local" }}
+{{- if ne $dom "cluster.local" }}
+- oai-smf.{{ $ns }}.svc.{{ $dom }}
+{{- end }}
+{{- $d := include "firecell-5gc.smfAaDomain" .ctx }}
+{{- range $i := until (int $aa.replicas) }}
+- {{ $aa.statefulSetName | default "oai-smf-aa" }}-{{ $i }}.{{ $d }}
+{{- end }}
 {{- end }}
 {{- end }}
 
@@ -1431,6 +1448,9 @@ the per-seat AMF StatefulSet and the N2 front. A JSON list, empty when neither r
 {{- if include "firecell-5gc.n2frontOn" . -}}
 {{- $l = append $l "n2-front" -}}
 {{- end -}}
+{{- if include "firecell-5gc.smfAaWorkload" . -}}
+{{- $l = append $l ((.Values.smf.activeActive).statefulSetName | default "oai-smf-aa") -}}
+{{- end -}}
 {{- toJson $l -}}
 {{- end -}}
 
@@ -1444,4 +1464,111 @@ same policy for it is a follow-up decision.
 */}}
 {{- define "firecell-5gc.amfMnsPolicyOn" -}}
 {{- if and .Values.networkPolicies.enabled .Values.amf.enabled (include "firecell-5gc.amfAaWorkload" .) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+AD-214 (LLD-SMF-SEATS-DELTA §4 lane5 row; S-D1, S-D6, S-D13; inputs from lane1): "true" when the
+SMF runs as StatefulSet smf.activeActive.statefulSetName, one pod per seat, instead of Deployment
+oai-smf. Fails on a setting the seats cannot run with. Service oai-smf stays the Ready-only
+set-level SBI Service; the headless governing Service gives each seat its own FQDN (PFCP Node ID,
+internalApiRoot of the seat channel, MnS 9091). Context: root.
+*/}}
+{{- define "firecell-5gc.smfAaWorkload" -}}
+{{- $aa := .Values.smf.activeActive | default dict -}}
+{{- if and .Values.smf.enabled $aa.enabled -}}
+{{- $sts := toString ($aa.statefulSetName | default "oai-smf-aa") -}}
+{{- $svc := toString ($aa.headlessServiceName | default "oai-smf-aa") -}}
+{{- if or (gt (len $sts) 52) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $sts)) -}}
+{{- fail (printf "smf.activeActive.statefulSetName %q: a DNS label of at most 52 characters (AD-214)" $sts) -}}
+{{- end -}}
+{{- if or (gt (len $svc) 63) (not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $svc)) -}}
+{{- fail (printf "smf.activeActive.headlessServiceName %q: a DNS-1035 label of at most 63 characters (AD-214)" $svc) -}}
+{{- end -}}
+{{- if eq $svc "oai-smf" -}}
+{{- fail "smf.activeActive.headlessServiceName must not be oai-smf: that is the set-level SBI Service, which lists Ready seats only and stays (AD-214)" -}}
+{{- end -}}
+{{- $n := include "firecell-5gc.wholeNumber" $aa.replicas -}}
+{{- if or (not $n) (lt (int64 $n) 1) (gt (int64 $n) 32) -}}
+{{- fail (printf "smf.activeActive.replicas %v: the number of SMF seats, 1-32 (AD-214)" $aa.replicas) -}}
+{{- end -}}
+{{- if not (or .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes")) -}}
+{{- fail "smf.activeActive.enabled needs the UDSF (udsf.enabled or coreConfig.smf.enableUdsf yes): each seat holds its own seat lease and owns its records there (AD-214)" -}}
+{{- end -}}
+{{- if not $aa.preview -}}
+{{- fail "smf.activeActive.enabled needs smf.activeActive.preview: the SMF does not read the seat settings yet (accelleran/cn5g-smf S-5, owner lane1; the seat lease needs cs C4), so the seats would compete for one NF-wide writer lease (AD-214)" -}}
+{{- end -}}
+{{- if .Values.smf.hostNetwork -}}
+{{- fail "smf.activeActive.enabled with smf.hostNetwork: two seats on one node would bind the same host ports, and seat 0 would lose today's N4 address and Node ID (AD-214, AD-204)" -}}
+{{- end -}}
+{{- if and .Values.smf.fcaps.enabled (ne (toString .Values.smf.fcaps.intentMode) "configmap") -}}
+{{- fail "smf.activeActive.enabled with smf.fcaps.intentMode pvc: every seat would mount the one ReadWriteOnce claim oai-smf-cm-state; use intentMode configmap (AD-214)" -}}
+{{- end -}}
+{{- $multusN4 := and .Values.smf.multus.enabled .Values.smf.n4IP -}}
+{{- if and $multusN4 (gt (int64 $n) 1) -}}
+{{- fail (printf "smf.activeActive.replicas %v with the Multus static N4 address smf.n4IP: one StatefulSet template gives every seat the same address. Seat 0 keeps smf.n4IP (its Node ID and RTS carry over); seats 1 and up need their own N4 address, which is not decided yet (LLD-SMF-SEATS-DELTA GS-22, S-D13, FIXME(owner: lane6, lane4)). Use replicas 1, or the pod network without Multus (AD-214)" $aa.replicas) -}}
+{{- end -}}
+{{- if and (not $multusN4) (gt (int64 $n) 1) (not $aa.n4NoMasquerade) -}}
+{{- fail (printf "smf.activeActive.replicas %v on the pod network needs smf.activeActive.n4NoMasquerade true: each seat's PFCP source address must be its own pod IP, the address in its CP F-SEID (AD-190-upd). With the cluster's default masquerading, N4 traffic to a UPF on another node leaves with the node IP, and the UPF then deletes the sessions moved to that seat at the drain (CT-S11). Set it only after the UPF N4 subnet is excluded from masquerading (galaxy, AD-204; AD-214 S8)" $aa.replicas) -}}
+{{- end -}}
+{{- $d := include "firecell-5gc.wholeNumber" ($aa.drainTimeoutS | default 120) -}}
+{{- if or (not $d) (lt (int64 $d) 1) (gt (int64 $d) 3600) -}}
+{{- fail (printf "smf.activeActive.drainTimeoutS %v: 1-3600 seconds (SMF_AA_DRAIN_TIMEOUT_S, S-D6; AD-214)" $aa.drainTimeoutS) -}}
+{{- end -}}
+{{- with $aa.terminationGracePeriodSeconds -}}
+{{- $g := include "firecell-5gc.wholeNumber" . -}}
+{{- if or (not $g) (lt (int64 $g) (add (int64 $d) 10)) -}}
+{{- fail (printf "smf.activeActive.terminationGracePeriodSeconds %v: at least drainTimeoutS + 10 (%d), so the kubelet does not kill a seat during its drain (LLD-SMF-SEATS-DELTA §3.3; AD-214)" . (add (int64 $d) 10)) -}}
+{{- end -}}
+{{- end -}}
+{{- $set := toString ($aa.setId | default "1") -}}
+{{- /* FIXME(spec, TS 23.003 §28.12): the character set and length of <Set ID> in the NF Set ID
+       are taken as lower-case letters and digits, 1-16 characters, without the spec text at
+       hand; check against the clause. */ -}}
+{{- if not (regexMatch "^[a-z0-9]{1,16}$" $set) -}}
+{{- fail (printf "smf.activeActive.setId %q: 1-16 lower-case letters or digits, the <Set ID> of SMF_SET_ID set<Set ID>.smfset.5gc.mnc<MNC>.mcc<MCC> (AD-214)" $set) -}}
+{{- end -}}
+{{- with .Values.coreConfig.smf.locationApiRoot -}}
+{{- if ne (toString .) (include "firecell-5gc.smfAaSetUri" $) -}}
+{{- fail (printf "coreConfig.smf.locationApiRoot %q with smf.activeActive.enabled: the seats put the set-level URI %q in the Location header (any seat serves the next request, GS-11); leave locationApiRoot empty (AD-214)" . (include "firecell-5gc.smfAaSetUri" $)) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (not $aa.allowDirectSwitch) (lookup "apps/v1" "Deployment" .Values.global.namespace "oai-smf") -}}
+{{- fail "smf.activeActive.enabled while Deployment oai-smf still exists: the move from the single SMF Deployment to the seats is not supported yet (AD-214, as AD-202 for the AMF). In one apply the old SMF would run its grace period next to the starting seats, all of them matching Service oai-smf, and the make-before-break migration to seat 0 (LLD-SMF-SEATS-DELTA §3.8, S-D7) needs the SMF migration code and a chart step that do not exist yet. Until then: a maintenance window (smf.enabled false first; this stops the SMF service and does not meet R-1), or smf.activeActive.allowDirectSwitch (preview)" -}}
+{{- end -}}
+{{- $oldPods := false -}}
+{{- if not $aa.allowDirectSwitch -}}
+{{- range (lookup "v1" "Pod" .Values.global.namespace "").items | default list -}}
+{{- if eq (dig "metadata" "labels" "app" "" .) "oai-smf" -}}
+{{- range (.metadata.ownerReferences | default list) -}}
+{{- if eq .kind "ReplicaSet" -}}{{- $oldPods = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $oldPods -}}
+{{- fail "smf.activeActive.enabled while a pod of Deployment oai-smf still runs (it may still be in its grace period): the move from the single SMF Deployment to the seats is not supported yet (AD-214, as AD-202 for the AMF). Wait until the pod is gone, or set smf.activeActive.allowDirectSwitch (preview)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+AD-214: the set-level SBI URI of the SMF seats, <scheme>://oai-smf.<namespace>.svc.<clusterDomain>:8080
+(SMF_AA_SBI_SET_URI and smf.location_api_root; LLD-SMF-SEATS-DELTA L3-D14, §3.5, GS-11): Service
+oai-smf, which lists Ready seats only; https with SBI TLS. The FQDN resolves from hostNetwork
+peers too, and it is in the SMF certificate. Context: root.
+*/}}
+{{- define "firecell-5gc.smfAaSetUri" -}}
+{{- $aa := .Values.smf.activeActive | default dict -}}
+{{- printf "%s://oai-smf.%s.svc.%s:8080" (ternary "https" "http" (eq (toString .Values.global.sbi.tls.enabled) "true")) .Values.global.namespace ($aa.clusterDomain | default "cluster.local") -}}
+{{- end -}}
+
+{{/*
+AD-214: the per-seat FQDN domain, <headlessServiceName>.<namespace>.svc.<clusterDomain>
+(SMF_AA_NODE_ID_DOMAIN; seat n >= 1 uses <hostname>.<domain> as its PFCP Node ID, seat 0 keeps
+today's). Context: root.
+*/}}
+{{- define "firecell-5gc.smfAaDomain" -}}
+{{- $aa := .Values.smf.activeActive | default dict -}}
+{{- printf "%s.%s.svc.%s" ($aa.headlessServiceName | default "oai-smf-aa") .Values.global.namespace ($aa.clusterDomain | default "cluster.local") -}}
 {{- end -}}
