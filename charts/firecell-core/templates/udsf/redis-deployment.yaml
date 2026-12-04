@@ -26,32 +26,66 @@ spec:
       priorityClassName: {{ . }}
       {{- end }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.udsf.redis "indent" 6) }}
+      {{- /* LLD-REDIS-HA L4 (lane12): Redis placement from udsf.redis.* only, never global.*. */}}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "redis" dict $.Values.udsf) "noGlobal" true "indent" 6) }}
       containers:
         - name: redis
           image: {{ .Values.udsf.redis.imageOverride | default .Values.udsf.redis.image }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- $redisPersist := .Values.udsf.redis.persistence | default dict }}
           command:
             - redis-server
             - --save
             - ""
+            {{- if $redisPersist.enabled }}
+            # Append-only file on the PVC (udsf.redis.persistence); no RDB snapshots.
+            - --appendonly
+            - "yes"
+            - --appendfsync
+            - {{ $redisPersist.appendfsync | default "always" | quote }}
+            - --dir
+            - /data
+            {{- else }}
             - --appendonly
             - "no"
+            {{- end }}
           ports:
             - name: redis
               containerPort: {{ .Values.udsf.redis.port }}
               protocol: TCP
+          # fast-recovery R2: startup probe every 1 s, readiness from 0 s every 2 s.
+          # Startup and readiness need PONG (redis-cli can exit 0 on an error reply
+          # such as LOADING while an AOF is replayed); liveness keeps the plain ping
+          # so a long AOF load never restarts the pod.
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli ping | grep -q PONG"]
+            periodSeconds: 1
+            failureThreshold: 120
+            timeoutSeconds: 1
           readinessProbe:
             exec:
-              command: ["redis-cli", "ping"]
-            initialDelaySeconds: 3
-            periodSeconds: 5
+              command: ["sh", "-c", "redis-cli ping | grep -q PONG"]
+            initialDelaySeconds: 0
+            periodSeconds: 2
           livenessProbe:
             exec:
               command: ["redis-cli", "ping"]
-            initialDelaySeconds: 10
+            initialDelaySeconds: 0
             periodSeconds: 10
           resources:
             {{- toYaml .Values.udsf.redis.resources | nindent 12 }}
+          {{- if $redisPersist.enabled }}
+          volumeMounts:
+            - name: redis-data
+              mountPath: /data
+          {{- end }}
+      {{- if $redisPersist.enabled }}
+      volumes:
+        - name: redis-data
+          persistentVolumeClaim:
+            claimName: udsf-redis-data
+      {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

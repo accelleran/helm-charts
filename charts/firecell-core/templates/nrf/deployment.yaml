@@ -27,6 +27,7 @@ spec:
     spec:
       priorityClassName: {{ .Values.nrf.priorityClassName }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.nrf "indent" 6) }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nrf "indent" 6) }}
       containers:
         - name: nrf
           image: {{ .Values.nrf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.nrf.image "imageTag" .Values.nrf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -65,15 +66,16 @@ spec:
               {{- end }}
           resources:
             {{- toYaml .Values.nrf.resources | nindent 12 }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
             httpGet:
               path: /health
               port: 9090
-            initialDelaySeconds: 20
-            periodSeconds: 5
-            failureThreshold: 5
-            timeoutSeconds: 3
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 45 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
+            initialDelaySeconds: 0
+            periodSeconds: 2
+            failureThreshold: 3
+            timeoutSeconds: 2
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "nrf" "healthPath" "/nnrf-nfm/v1/nf-instances") | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "nrf")) }}

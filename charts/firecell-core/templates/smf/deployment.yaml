@@ -26,6 +26,23 @@
 {{- fail "smf.activeActive.enabled is off while the SMF seat StatefulSet or one of its pods still exists: the move from the seats back to the single SMF Deployment is not supported (AD-214; PLAN-HA-SWITCH §9 scales the seats to 1 instead). In one apply the seats would run their grace period next to the new Deployment. Use a maintenance window (smf.enabled false first; this stops the SMF service and does not meet R-1), or smf.activeActive.allowDirectSwitch (preview)" }}
 {{- end }}
 {{- end }}
+{{- $smfUdsf := or .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes") }}
+{{- $smfWarm := (.Values.smf.warmStandby | default dict).enabled | default false }}
+{{- if and $smfWarm (not $smfUdsf) }}
+{{- fail "smf.warmStandby.enabled needs the UDSF (udsf.enabled or coreConfig.smf.enableUdsf yes): the writer lease decides which replica serves" }}
+{{- end }}
+{{- if and $smfWarm (not ((.Values.smf.readyMarker | default dict).enabled)) }}
+{{- fail "smf.warmStandby.enabled needs smf.readyMarker.enabled: a pod labelled firecell.io/lease=holder is Ready only while the SMF's ready marker exists, so a stale holder label never sends SBI/N4 traffic to a pod that does not serve" }}
+{{- end }}
+{{- if and $smfWarm (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "smf.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered UDSF lease attempt of the standby blocks for up to this timeout, and its standby and answered files go stale after 30 s, so a healthy standby would turn not-Ready (and fail its liveness probe)" }}
+{{- end }}
+{{- if and $smfWarm $smfHostNet }}
+{{- fail "smf.warmStandby.enabled with smf.hostNetwork: the oai-smf Service then has fixed Endpoints (no selector), so it cannot follow the lease holder (W3H); use the pod network" }}
+{{- end }}
+{{- if and $smfWarm (or (and $smfHostNet $smfPfcpIP) $smfMultus) }}
+{{- fail "smf.warmStandby.enabled with a fixed N4 address (smf.hostPfcpIP with hostNetwork, or smf.multus with smf.n4IP) would put the same IP on two nodes; use the pod network for N4" }}
+{{- end }}
 apiVersion: apps/v1
 {{- if $aaOn }}
 kind: StatefulSet
@@ -52,15 +69,31 @@ spec:
   updateStrategy:
     type: RollingUpdate
   {{- else }}
-  replicas: 1
+  replicas: {{ ternary 2 1 $smfWarm }}
   progressDeadlineSeconds: {{ .Values.smf.progressDeadlineSeconds | default 1200 }}
   {{- end }}
   selector:
     matchLabels:
       app: oai-smf
+  {{- if $smfWarm }}
+  # W3H (M2): a new pod counts as available only after it has been Ready this
+  # long, so a rollout deletes the old holder only after the new standby has
+  # stayed alive. 40 s covers the 30 s /alive window: a standby that touched
+  # its standby file once (after a UDSF answer) and then hung goes not Ready
+  # at about 34 s.
+  minReadySeconds: {{ int (dig "minReadySeconds" 40 (.Values.smf.warmStandby | default dict)) }}
+  {{- end }}
   {{- if not $aaOn }}
   strategy:
-    {{- if or $smfHostNet .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes") }}
+    {{- if $smfWarm }}
+    # Warm standby (WS-6, W3H): replace one pod at a time, never a third pod. Both
+    # pods are Ready while alive, so the rollout progresses; the Services follow
+    # the lease holder.
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- else if or $smfHostNet $smfUdsf }}
     # hostNetwork binds 80/8080/8805/9090 on the node; UDSF holds an exclusive writer lease per SMF.
     # RollingUpdate cannot schedule a second pod or deadlocks waiting for the old pod's UDSF lease.
     type: Recreate
@@ -86,6 +119,11 @@ spec:
       # At least SMF_AA_DRAIN_TIMEOUT_S + 10 s, so the kubelet never kills a draining seat
       # (LLD-SMF-SEATS-DELTA §3.3).
       terminationGracePeriodSeconds: {{ $aa.terminationGracePeriodSeconds | default (add $aaDrain 10) | int }}
+      {{- end }}
+      {{- if $smfWarm }}
+      # W3H: the SMF patches the holder label on its pods (lease-rbac.yaml).
+      serviceAccountName: oai-smf-lease
+      automountServiceAccountToken: true
       {{- end }}
       {{- if $smfHostNet }}
       hostNetwork: true
@@ -131,6 +169,12 @@ spec:
               ip addr show dev "${_MAC}" || true
               echo "[smf-pfcp-init] done"
         {{- end }}
+      {{- $smfPlacementNf := $.Values.smf }}
+      {{- if $smfWarm }}
+      {{- $smfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.smf "app" "oai-smf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $smfPlacementNf "indent" 6) }}
+      {{- $readyMarker := (.Values.smf.readyMarker | default dict).enabled | default false }}
       containers:
         - name: smf
           image: {{ .Values.smf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.smf.image "imageTag" .Values.smf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -193,6 +237,26 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.uid
+            {{- if $readyMarker }}
+            # Q2 ready marker (accelleran/cn5g-smf#180): the SMF publishes this file only
+            # while it serves; the readiness probe reads the sidecar's /ready.
+            - name: NF_READY_FILE
+              value: /run/nf-ready/ready
+            {{- end }}
+            {{- if $smfWarm }}
+            # WS-6 liveness: touched while waiting for the writer lease
+            # (accelleran/cn5g-smf#181); the sidecar's /alive reads it.
+            - name: NF_STANDBY_FILE
+              value: /run/nf-ready/standby
+            # M1 (B), two signals: touched only after a lease attempt answered "held by
+            # another"; the sidecar's non-holder /ready needs it at most 30 s old.
+            # NF side: accelleran/cn5g-smf#198 (30bb659a); the NF reads the path from this env.
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: /run/nf-ready/standby-answered
+            # W3H: the lease holder labels its own pod firecell.io/lease=holder
+            # (NF images with the holder-label handling); the Services select it.
+            {{- include "firecell-5gc.leaseLabelEnv" (dict "app" "oai-smf") | nindent 12 }}
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}
@@ -260,6 +324,10 @@ spec:
             - name: common-config
               mountPath: {{ .Values.smf.configMountPath }}
               subPath: {{ if $smfHostNet }}basic_nrf_config_ebpf_smf_hostnet.yaml{{ else }}basic_nrf_config_ebpf_qos.yaml{{ end }}
+            {{- if $readyMarker }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
             - name: cm-state
               mountPath: {{ .Values.smf.fcaps.datastore.mountPath }}
               {{- if and .Values.smf.fcaps.enabled (eq .Values.smf.fcaps.intentMode "configmap") }}
@@ -268,6 +336,7 @@ spec:
           resources:
             {{- toYaml .Values.smf.resources | nindent 12 }}
           {{- $smfHealthPort := .Values.smf.healthPort | default (ternary 9099 9090 $smfHostNet) }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm)) | nindent 10 }}
           {{- if $aaOn }}
           # AD-214 (S-D7, §3.8 step 9): Ready only while NF_READY_FILE exists; the SMF removes
           # it at drain step 1, so Service oai-smf stops sending new connections within 1 s.
@@ -293,15 +362,28 @@ spec:
           {{- else }}
           readinessProbe:
             httpGet:
-              path: /health
+              path: {{ ternary "/ready" "/health" $readyMarker }}
               port: {{ $smfHealthPort }}
-            initialDelaySeconds: 5
-            periodSeconds: 5
-            failureThreshold: 5
-            timeoutSeconds: 3
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            {{- /* W3H: <nf>.warmStandby.readinessFailureThreshold (default 2). 1 dropped a
+                   healthy holder on one failed check.sh run (the sidecar runs it every
+                   1 s on 10m CPU; lane12 L8); 2 still takes a holder that clears its
+                   ready marker on a lease loss (no SIGTERM) out of the endpoints
+                   in about 2-3 s typically, 3.5 s worst case (sidecar loop <= 1 s,
+                   2 probes at 1 s, EndpointSlice propagation). */}}
+            {{- $rft := 2 }}
+            {{- if and $smfWarm (hasKey (.Values.smf.warmStandby | default dict) "readinessFailureThreshold") }}
+            {{- $rft = (.Values.smf.warmStandby.readinessFailureThreshold | int) }}
+            {{- if lt $rft 1 }}
+            {{- fail "smf.warmStandby.readinessFailureThreshold must be 1 or more (Kubernetes failureThreshold minimum)" }}
+            {{- end }}
+            {{- end }}
+            failureThreshold: {{ ternary $rft 3 $smfWarm }}
+            timeoutSeconds: 1
           {{- end }}
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "initialDelaySeconds" 45 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet) | nindent 8 }}
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $smfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $smfWarm)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}
 {{ . | indent 8 }}
@@ -326,6 +408,12 @@ spec:
             claimName: oai-smf-cm-state
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- if $readyMarker }}
+        {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
+        {{- end }}
+        {{- if $smfWarm }}
+        {{- include "firecell-5gc.podLabelsVolume" . | nindent 8 }}
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
