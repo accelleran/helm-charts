@@ -1,0 +1,95 @@
+# n2front.extLinkBounce (cn5g-n2-front 70a32b6fe02258d8f54b0ed37b5c563ebefbd056, #19 N2-6a): the holder's link
+# bounce needs arp_notify, keep_addr_on_down and ndisc_notify on net1/net2; the CNI tuning plugin
+# sets them per interface (IFNAME substitution, containernetworking/plugins v1.9.1 tuning.go:627-640).
+suite: n2 front link bounce and the tuning sysctls
+templates:
+- templates/n2front/network-attachment-definition.yaml
+- templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+  - pointer: '01'
+  - pointer: '02'
+  n2front.preview: true
+  n2front.enabled: true
+  n2front.image.repository: oai-n2-front
+  n2front.image.tag: dev
+  n2front.site: fcha
+  n2front.amfName: FC-AMF-SET-1
+  n2front.extAddrs:
+  - - 10.31.1.10/24
+    - 10.31.2.10/24
+  - - 10.31.1.11/24
+    - 10.31.2.11/24
+  n2front.network.masterInterfaces:
+  - enp1s0f0
+  - enp1s0f1
+tests:
+- it: 'default (extLinkBounce true): each NAD chains tuning after macvlan with the three IFNAME sysctls (net1 and net2)'
+  template: templates/n2front/network-attachment-definition.yaml
+  asserts:
+  - hasDocuments:
+      count: 2
+  - matchRegex:
+      path: spec.config
+      pattern: '"plugins": \[\s*\{\s*"type": "macvlan",\s*"master": "enp1s0f0"'
+    documentIndex: 0
+  - matchRegex:
+      path: spec.config
+      pattern: '"plugins": \[\s*\{\s*"type": "macvlan",\s*"master": "enp1s0f1"'
+    documentIndex: 1
+  - matchRegex:
+      path: spec.config
+      pattern: '\},\s*\{\s*"type": "tuning",\s*"sysctl": \{\s*"net.ipv4.conf.IFNAME.arp_notify": "1",\s*"net.ipv6.conf.IFNAME.keep_addr_on_down": "1",\s*"net.ipv6.conf.IFNAME.ndisc_notify": "1"'
+    documentIndex: 0
+  - matchRegex:
+      path: spec.config
+      pattern: '"type": "tuning"'
+    documentIndex: 1
+- it: 'default: N2F_EXT_LINK_BOUNCE=1 on sctp-holder only'
+  template: templates/n2front/statefulset.yaml
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: N2F_EXT_LINK_BOUNCE
+        value: '1'
+  - notContains:
+      path: spec.template.spec.containers[1].env
+      content:
+        name: N2F_EXT_LINK_BOUNCE
+        value: '1'
+- it: 'extLinkBounce false: plain macvlan NADs, no bounce env'
+  set:
+    n2front.extLinkBounce: false
+  asserts:
+  - notMatchRegex:
+      path: spec.config
+      pattern: tuning
+    documentIndex: 0
+    template: templates/n2front/network-attachment-definition.yaml
+  - matchRegex:
+      path: spec.config
+      pattern: '"type": "macvlan"'
+    documentIndex: 0
+    template: templates/n2front/network-attachment-definition.yaml
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: N2F_EXT_LINK_BOUNCE
+        value: '1'
+    template: templates/n2front/statefulset.yaml
+- it: 'n2front off (the chart default): no n2-front objects'
+  set:
+    n2front.enabled: false
+  asserts:
+  - hasDocuments:
+      count: 0
+    template: templates/n2front/network-attachment-definition.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/n2front/statefulset.yaml
