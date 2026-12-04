@@ -697,3 +697,16 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: "seats: SMF_SET_ID pads a numeric MCC and MNC to 3 digits"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      coreConfig.mcc: 1
+      coreConfig.mnc: 1
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_SET_ID, value: set1.smfset.5gc.mnc001.mcc001}

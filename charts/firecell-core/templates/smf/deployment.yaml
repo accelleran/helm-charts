@@ -210,7 +210,7 @@ spec:
             - name: SMF_AA_SBI_SET_URI
               value: {{ include "firecell-5gc.smfAaSetUri" . | quote }}
             - name: SMF_SET_ID
-              value: {{ printf "set%s.smfset.5gc.mnc%03d.mcc%s" (toString ($aa.setId | default "1")) (int .Values.coreConfig.mnc) (toString .Values.coreConfig.mcc) | quote }}
+              value: {{ printf "set%s.smfset.5gc.mnc%03d.mcc%03d" (toString ($aa.setId | default "1")) (int .Values.coreConfig.mnc) (int .Values.coreConfig.mcc) | quote }}
             - name: SMF_ADVERTISE_NF_SET
               value: {{ ternary "true" "false" (eq (toString $aa.advertiseNfSet) "true") | quote }}
             - name: SMF_AA_DRAIN_TIMEOUT_S
@@ -267,7 +267,9 @@ spec:
           # preStop runs the seat drain (§3.2): it creates NF_DRAIN_FILE and waits for
           # NF_DRAINED_FILE. The kubelet sends SIGTERM (the normal shutdown, which releases the
           # seat lease) only after it returns. The wait is bounded by the drain timeout + 5 s:
-          # until S-5 the SMF never writes NF_DRAINED_FILE (AD-214 S4).
+          # until S-5 the SMF never writes NF_DRAINED_FILE (AD-214 S4). With the grace period
+          # at drain + 10 s, at least 5 s are left for the SIGTERM path (HTTP stop, the NRF
+          # deregistration, the seat lease release).
           lifecycle:
             preStop:
               exec:
