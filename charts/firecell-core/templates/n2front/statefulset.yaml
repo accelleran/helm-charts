@@ -124,6 +124,10 @@ spec:
             {{- if eq $c.name "sctp-holder" }}
             # N2-6a (accelleran/cn5g-n2-front#19): the holder holds its endpoint lease in
             # the UDSF and adds N2F_EXT_ADDRS (addr/prefix) to N2F_EXT_IFACES under it.
+            # AD-203: the holder runs as UID 0; the only peer it accepts on its socket is
+            # the n2f container's UID (n2front.runAsUser). [P] name, owner lane8.
+            - name: N2F_HOLDER_PEER_UID
+              value: {{ $n.runAsUser | quote }}
             - name: POD_UID
               valueFrom:
                 fieldRef:
@@ -156,10 +160,38 @@ spec:
             # The front's UDSF leases are n2front.{site}.seat-{id} (the UDSF seat grammar
             # K-1, LLD-N2-FRONT §5.2), role-ngc-* and role-addr-0. FIXME(owner: lane3): the
             # holder serves only with the UDSF in cas-on mode (UDSF_CAS_ALLOWED=true on every
-            # UDSF replica plus the Redis mode key, `udsf mode cas-on`); the chart has no
-            # setting for it yet, so the holder refuses to serve (reason config) until then.
+            # UDSF replica plus the Redis mode key, `udsf mode cas-on`). The chart sets
+            # UDSF_CAS_ALLOWED when the front is on; until it also runs the mode switch
+            # (FIXME(AD-201)), the holder refuses to serve (reason config) until an operator
+            # runs it.
             # FIXME(owner: lane8) [P]: N2F_COMPAT_ADDR.
           securityContext:
+            {{- if eq $c.name "sctp-holder" }}
+            # AD-203 (lane12 #1988 I1): the holder runs as UID 0 so that NET_ADMIN is
+            # effective. For a non-root UID, capabilities.add only sets the bounding set
+            # (no file or ambient capabilities), so the address add would fail with EPERM.
+            # Root here has no capability but NET_ADMIN (drop ALL), no privilege
+            # escalation, a read-only root filesystem and the runtime seccomp profile.
+            # Its group is the n2f group, so the socket it creates in /run/n2f is group
+            # n2f (no CAP_CHOWN needed); its peer check accepts N2F_HOLDER_PEER_UID.
+            # N2-6a: NET_ADMIN adds and removes the N2 addresses under the endpoint lease.
+            # NET_RAW (gARP/NA) comes with N2-6c (AD-187 R2-I1).
+            # FIXME(owner: lane8) [P]: the holder's peer check and socket mode for a root
+            # holder (N2F_HOLDER_PEER_UID, group-writable socket), and the .18 check of
+            # both cases (UID 10001: CapEff 0; UID 0 + NET_ADMIN only: ip addr add works).
+            runAsUser: 0
+            runAsGroup: {{ $n.runAsUser }}
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - NET_ADMIN
+            {{- else }}
             runAsUser: {{ $n.runAsUser }}
             runAsGroup: {{ $n.runAsUser }}
             runAsNonRoot: true
@@ -167,12 +199,7 @@ spec:
             capabilities:
               drop:
                 - ALL
-              {{- if eq $c.name "sctp-holder" }}
-              # N2-6a: NET_ADMIN on sctp-holder only, to add and remove its N2 addresses
-              # under the endpoint lease. NET_RAW (gARP/NA) comes with N2-6c (AD-187 R2-I1).
-              add:
-                - NET_ADMIN
-              {{- end }}
+            {{- end }}
           {{- /* No startup, liveness or readiness probe (N2 front owner's rule): no probe
                  may depend on the lease-gated listener (SCTP 38412). [P] startup = holder
                  socket present and n2f connected; [P] liveness = the logic heartbeat
