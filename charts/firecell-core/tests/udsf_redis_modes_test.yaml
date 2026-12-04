@@ -1,0 +1,71 @@
+# rc-03 port of accelleran/helm-charts#1973: udsf.redis.mode standalone (default),
+# external and sentinel-sidecar. The refusals are in udsf_redis_refusals_test.yaml.
+suite: udsf redis modes
+templates:
+- templates/udsf/deployment.yaml
+- templates/udsf/redis-deployment.yaml
+- templates/udsf/redis-service.yaml
+- templates/udsf/redis-proxy-configmap.yaml
+tests:
+- it: 'standalone (default): in-chart redis, DB_PORT 6379, no sidecar'
+  asserts:
+  - hasDocuments:
+      count: 1
+    template: templates/udsf/redis-deployment.yaml
+  - hasDocuments:
+      count: 1
+    template: templates/udsf/redis-service.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/udsf/redis-proxy-configmap.yaml
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "redis-proxy")]
+    template: templates/udsf/deployment.yaml
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: DB_PORT
+        value: "6379"
+    template: templates/udsf/deployment.yaml
+- it: 'external: no in-chart redis, DB_HOST is the external host'
+  set:
+    udsf.redis.mode: external
+    udsf.redis.external.host: redis.example
+  asserts:
+  - hasDocuments:
+      count: 0
+    template: templates/udsf/redis-deployment.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/udsf/redis-service.yaml
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: DB_HOST
+        value: redis.example
+    template: templates/udsf/deployment.yaml
+- it: 'sentinel-sidecar: haproxy sidecar, timeout check 300ms, redis-proxy container'
+  set:
+    udsf.redis.mode: sentinel-sidecar
+    udsf.redis.sentinel.instances:
+    - redis-0.ns.svc.cluster.local:6379
+    - 10.0.0.2:6379
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+  asserts:
+  - hasDocuments:
+      count: 0
+    template: templates/udsf/redis-deployment.yaml
+  - hasDocuments:
+      count: 1
+    template: templates/udsf/redis-proxy-configmap.yaml
+  - matchRegex:
+      path: data["haproxy.cfg"]
+      pattern: 'timeout check 300ms'
+    template: templates/udsf/redis-proxy-configmap.yaml
+  - matchRegex:
+      path: data["haproxy.cfg"]
+      pattern: 'server redis-1 10\.0\.0\.2:6379'
+    template: templates/udsf/redis-proxy-configmap.yaml
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "redis-proxy")]
+    template: templates/udsf/deployment.yaml
