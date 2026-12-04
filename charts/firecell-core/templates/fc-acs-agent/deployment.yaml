@@ -25,6 +25,7 @@ spec:
         checksum/acs-config: {{ include (print $.Template.BasePath "/fc-acs-agent/configmap.yaml") . | sha256sum }}
     spec:
       priorityClassName: {{ .Values.fcAcsAgent.priorityClassName }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.fcAcsAgent "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForMysql" . | nindent 8 }}
       containers:

@@ -24,6 +24,7 @@ spec:
         role: active
     spec:
       priorityClassName: {{ .Values.ims.priorityClassName }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.ims "indent" 6) }}
       initContainers:
         - name: copy-ims-config
           image: {{ .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}

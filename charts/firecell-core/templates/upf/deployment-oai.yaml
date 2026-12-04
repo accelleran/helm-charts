@@ -179,7 +179,7 @@ spec:
         k8s.v1.cni.cncf.io/networks: '[{"name":"{{ $upfMultusN3.nadName | default "upf-n3-net" }}","namespace":"{{ $.Values.global.namespace }}","interface":"net1"},{"name":"{{ $upfMultusN6.nadName | default "upf-n6-net" }}","namespace":"{{ $.Values.global.namespace }}","interface":"net2"}]'
         {{- end }}
     spec:
-      priorityClassName: firecell-prio-high
+      priorityClassName: {{ $.Values.upf.priorityClassName | default "firecell-prio-high" }}
       terminationGracePeriodSeconds: 30
       {{- /* FIXME(UP-7, LLD §15.14 item 6, UF-54): the agent's ha_agent.yield_timeout_s
              (default 60) must stay above this grace period; when the chart renders that
@@ -202,22 +202,20 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- end }}
+      {{- /* hostNetwork: ClusterFirstWithHostNet gives the pod the cluster DNS (ClusterFirst alone
+             falls back to the node's resolv.conf). upf.dnsServers / upf.dnsSearchDomains and
+             ndots:2 are the chart's base dnsConfig here; global.dnsConfig / upf.dnsConfig are
+             merged over it (firecell-5gc.podDnsConfig). */}}
+      {{- $upfDnsBase := dict }}
       {{- if $.Values.upf.hostNetwork }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       {{- if $.Values.upf.dnsServers }}
-      dnsConfig:
-        nameservers:
-          {{- toYaml $.Values.upf.dnsServers | nindent 10 }}
-        {{- if $.Values.upf.dnsSearchDomains }}
-        searches:
-          {{- toYaml $.Values.upf.dnsSearchDomains | nindent 10 }}
-        {{- end }}
-        options:
-          - name: ndots
-            value: "2"
+      {{- $upfDnsBase = dict "nameservers" $.Values.upf.dnsServers "options" (list (dict "name" "ndots" "value" "2")) }}
+      {{- with $.Values.upf.dnsSearchDomains }}{{ $_ := set $upfDnsBase "searches" . }}{{ end }}
       {{- end }}
       {{- end }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.upf "base" $upfDnsBase "indent" 6) }}
       initContainers:
         {{- if $haOn }}
         {{- include "firecell-5gc.upfHaCleanupInit" (dict "ctx" $ "h" $h "appName" $appName) | nindent 8 }}

@@ -26,6 +26,7 @@ spec:
         checksum/eir-config: {{ include (print $.Template.BasePath "/eir/secret.yaml") . | sha256sum }}
     spec:
       priorityClassName: {{ .Values.eir.priorityClassName }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.eir "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
         # The EIR creates its two tables at start and fails fast when MySQL is unreachable.
