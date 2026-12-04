@@ -1,0 +1,170 @@
+# AD-152 / AD-202 (lane12 #1988 L1, L3): the AMF switch guards read the cluster with
+# lookup, so `helm template` never runs them. These cases mock the cluster objects
+# (helm-unittest kubernetesProvider) to cover the guard paths in CI.
+suite: amf active-active switch guards and the n2 front holder
+templates:
+  - templates/amf/aa-seats-configmap.yaml
+  - templates/amf/deployment.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+kubernetesProvider:
+  scheme:
+    "v1/Pod":
+      gvr:
+        version: "v1"
+        resource: "pods"
+      namespaced: true
+    "apps/v1/Deployment":
+      gvr:
+        group: "apps"
+        version: "v1"
+        resource: "deployments"
+      namespaced: true
+    "apps/v1/StatefulSet":
+      gvr:
+        group: "apps"
+        version: "v1"
+        resource: "statefulsets"
+      namespaced: true
+tests:
+  - it: renders the seats when no single-AMF Deployment or pod exists
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+    template: templates/amf/aa-seats-configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: refuses A-A on while Deployment oai-amf exists
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+    kubernetesProvider:
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: oai-amf
+            namespace: firecell-core
+    template: templates/amf/aa-seats-configmap.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "while Deployment oai-amf still exists.*AD-202"
+
+  - it: refuses A-A on while a Deployment pod of the AMF still terminates
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-amf-5d8f7c9b4-abcde
+            namespace: firecell-core
+            labels:
+              app: oai-amf
+            ownerReferences:
+              - apiVersion: apps/v1
+                kind: ReplicaSet
+                name: oai-amf-5d8f7c9b4
+                uid: 00000000-0000-0000-0000-000000000001
+    template: templates/amf/aa-seats-configmap.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "while Deployment oai-amf still exists.*AD-202"
+
+  - it: ignores pods of other workloads
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-smf-7c9b4d8f5-abcde
+            namespace: firecell-core
+            labels:
+              app: oai-smf
+            ownerReferences:
+              - apiVersion: apps/v1
+                kind: ReplicaSet
+                name: oai-smf-7c9b4d8f5
+                uid: 00000000-0000-0000-0000-000000000002
+    template: templates/amf/aa-seats-configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: lets amf.activeActive.allowDirectSwitch skip the check
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.allowDirectSwitch: true
+      amf.activeActive.seats:
+        - pointer: "01"
+    kubernetesProvider:
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: oai-amf
+            namespace: firecell-core
+    template: templates/amf/aa-seats-configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: renders the Deployment when no seat StatefulSet or seat pod exists
+    template: templates/amf/deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: metadata.name
+          value: oai-amf
+
+  - it: refuses A-A off while the seat StatefulSet exists
+    kubernetesProvider:
+      objects:
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: oai-amf-aa
+            namespace: firecell-core
+    template: templates/amf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "seat StatefulSet still exists.*AD-202"
+
+  - it: refuses A-A off while a seat pod still terminates
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-amf-aa-0
+            namespace: firecell-core
+            labels:
+              app: oai-amf
+            ownerReferences:
+              - apiVersion: apps/v1
+                kind: StatefulSet
+                name: oai-amf-aa
+                uid: 00000000-0000-0000-0000-000000000003
+    template: templates/amf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "seat StatefulSet still exists.*AD-202"
