@@ -21,6 +21,17 @@
 {{- if and (not $aaOn) (not $aa.allowDirectSwitch) (or (lookup "apps/v1" "StatefulSet" .Values.global.namespace ($aa.statefulSetName | default "oai-amf-aa")) $seatPods) }}
 {{- fail "amf.activeActive.enabled is off while the seat StatefulSet still exists: the move from the seats back to the single-AMF Deployment is not supported (AD-202; under PLAN-HA-SWITCH the AMF always runs as seats, non-HA = 1 seat). In one apply the seats would run their grace period next to the new Deployment. Use a maintenance window (amf.enabled false first; this stops the AMF service and does not meet R-1), or amf.activeActive.allowDirectSwitch (preview)" }}
 {{- end }}
+{{- $amfUdsf := or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") }}
+{{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
+{{- if and $amfWarm (not $amfUdsf) }}
+{{- fail "amf.warmStandby.enabled needs the UDSF (udsf.enabled or coreConfig.amf.enableUdsf yes): the writer lease decides which replica serves" }}
+{{- end }}
+{{- if and $amfWarm (not ((.Values.amf.readyMarker | default dict).enabled)) }}
+{{- fail "amf.warmStandby.enabled needs amf.readyMarker.enabled: a pod labelled firecell.io/lease=holder is Ready only while the AMF's ready marker exists, so a stale holder label never sends N2/SBI traffic to a pod that does not serve" }}
+{{- end }}
+{{- if and $amfWarm (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "amf.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered UDSF lease attempt of the standby blocks for up to this timeout, and its standby and answered files go stale after 30 s, so a healthy standby would turn not-Ready (and fail its liveness probe)" }}
+{{- end }}
 apiVersion: apps/v1
 {{- if $aaOn }}
 kind: StatefulSet
@@ -45,14 +56,30 @@ spec:
   updateStrategy:
     type: RollingUpdate
   {{- else }}
-  replicas: 1
+  replicas: {{ ternary 2 1 $amfWarm }}
   {{- end }}
   selector:
     matchLabels:
       app: oai-amf
+  {{- if $amfWarm }}
+  # W3H (M2): a new pod counts as available only after it has been Ready this
+  # long, so a rollout deletes the old holder only after the new standby has
+  # stayed alive. 40 s covers the 30 s /alive window: a standby that touched
+  # its standby file once (after a UDSF answer) and then hung goes not Ready
+  # at about 34 s.
+  minReadySeconds: {{ int (dig "minReadySeconds" 40 (.Values.amf.warmStandby | default dict)) }}
+  {{- end }}
   {{- if not $aaOn }}
   strategy:
-    {{- if or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") }}
+    {{- if $amfWarm }}
+    # Warm standby (WS-6, W3H): replace one pod at a time, never a third pod (the
+    # anti-affinity leaves no node for it on a two-node core). Both pods are Ready
+    # while alive, so the rollout progresses; the Services follow the lease holder.
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- else if $amfUdsf }}
     # With UDSF, a surge pod would write the same UDSF records as the old pod (and, once
     # amf.instanceName is set, carry the same NF instance ID).
     # One replica on SCTP drops N2 at the switch either way, so RollingUpdate buys no continuity.
@@ -77,25 +104,28 @@ spec:
         {{- end }}
     spec:
       priorityClassName: {{ .Values.amf.priorityClassName }}
-      {{- if $aaOn }}
-      # AD-152: spread the seats over the nodes when possible.
-      # FIXME(owner: lane1): hard anti-affinity and a PDB for the seats are to be decided.
-      affinity:
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                topologyKey: kubernetes.io/hostname
-                labelSelector:
-                  matchLabels:
-                    app: oai-amf
-      {{- end }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
+      {{- if $amfWarm }}
+      # W3H: the AMF patches the holder label on its pods (lease-rbac.yaml).
+      serviceAccountName: oai-amf-lease
+      automountServiceAccountToken: true
+      {{- end }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
         {{- if .Values.udsf.enabled }}
         {{- include "firecell-5gc.waitForUdsf" . | nindent 8 }}
         {{- end }}
+      {{- $amfPlacementNf := $.Values.amf }}
+      {{- if $amfWarm }}
+      {{- $amfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.amf "app" "oai-amf") | fromYaml }}
+      {{- else if $aaOn }}
+      {{- /* AD-152: spread the seats over the nodes when possible (a preferred term added to
+             amf.affinity or global.affinity, so placement renders one affinity).
+             FIXME(owner: lane1): hard anti-affinity and a PDB for the seats are to be decided. */}}
+      {{- $amfPlacementNf = include "firecell-5gc.seatSpreadPlacementNf" (dict "root" $ "nf" $.Values.amf "app" "oai-amf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $amfPlacementNf "indent" 6) }}
+      {{- $readyMarker := (.Values.amf.readyMarker | default dict).enabled | default false }}
       containers:
         - name: amf
           image: {{ .Values.amf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.amf.image "imageTag" .Values.amf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -105,6 +135,33 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            # Pod UID for the AMF's UDSF writer-lease owner (accelleran/cn5g-amf#238, as
+            # accelleran/cn5g-smf#178 for the SMF): a process restarted in the same pod
+            # keeps its lease instead of waiting for the lease TTL. Older images ignore it.
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            {{- if $readyMarker }}
+            # Q2 ready marker (accelleran/cn5g-amf#239): the AMF publishes this file only
+            # while it serves; the readiness probe reads the sidecar's /ready.
+            - name: NF_READY_FILE
+              value: /run/nf-ready/ready
+            {{- end }}
+            {{- if $amfWarm }}
+            # WS-6 liveness: touched while waiting for the writer lease
+            # (accelleran/cn5g-amf#241); the sidecar's /alive reads it.
+            - name: NF_STANDBY_FILE
+              value: /run/nf-ready/standby
+            # M1 (B), two signals: touched only after a lease attempt answered "held by
+            # another"; the sidecar's non-holder /ready needs it at most 30 s old.
+            # NF side: accelleran/cn5g-amf#255 (fef8ad79); the NF reads the path from this env.
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: /run/nf-ready/standby-answered
+            # W3H: the lease holder labels its own pod firecell.io/lease=holder
+            # (NF images with the holder-label handling); the Services select it.
+            {{- include "firecell-5gc.leaseLabelEnv" (dict "app" "oai-amf") | nindent 12 }}
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.amf.fcaps.datastore.mountPath .Values.amf.fcaps.datastore.file | quote }}
             {{- if .Values.amf.fcaps.enabled }}
@@ -157,6 +214,10 @@ spec:
             - name: common-config
               mountPath: {{ .Values.amf.configMountPath }}
               subPath: basic_nrf_config_ebpf_qos.yaml
+            {{- if $readyMarker }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
             - name: cm-state
               mountPath: {{ .Values.amf.fcaps.datastore.mountPath }}
               {{- if and .Values.amf.fcaps.enabled (eq .Values.amf.fcaps.intentMode "configmap") }}
@@ -164,18 +225,34 @@ spec:
               {{- end }}
           resources:
             {{- toYaml .Values.amf.resources | nindent 12 }}
-          {{- /* AD-152: with amf.activeActive the probes stay /health as today.
-                 FIXME(accelleran/helm-charts#1969): a ready marker per seat once that lands. */}}
+          {{- /* AD-152: the seats use the same probes as the Deployment (#1969: startup /health, or
+                 /alive with warm standby, which the seats refuse; readiness /ready with
+                 amf.readyMarker). FIXME(owner: lane1): whether the AMF ready marker is the
+                 per-seat ready marker. */}}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "path" (ternary "/alive" "/health" $amfWarm)) | nindent 10 }}
           readinessProbe:
             httpGet:
-              path: /health
+              path: {{ ternary "/ready" "/health" $readyMarker }}
               port: 9090
-            initialDelaySeconds: 5
-            periodSeconds: 5
-            failureThreshold: 3
-            timeoutSeconds: 3
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 30 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health") | nindent 8 }}
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            {{- /* W3H: <nf>.warmStandby.readinessFailureThreshold (default 2). 1 dropped a
+                   healthy holder on one failed check.sh run (the sidecar runs it every
+                   1 s on 10m CPU; lane12 L8); 2 still takes a holder that clears its
+                   ready marker on a lease loss (no SIGTERM) out of the endpoints
+                   in about 2-3 s typically, 3.5 s worst case (sidecar loop <= 1 s,
+                   2 probes at 1 s, EndpointSlice propagation). */}}
+            {{- $rft := 2 }}
+            {{- if and $amfWarm (hasKey (.Values.amf.warmStandby | default dict) "readinessFailureThreshold") }}
+            {{- $rft = (.Values.amf.warmStandby.readinessFailureThreshold | int) }}
+            {{- if lt $rft 1 }}
+            {{- fail "amf.warmStandby.readinessFailureThreshold must be 1 or more (Kubernetes failureThreshold minimum)" }}
+            {{- end }}
+            {{- end }}
+            failureThreshold: {{ ternary $rft 3 $amfWarm }}
+            timeoutSeconds: 1
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "path" (ternary "/alive" "/health" $amfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $amfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $amfWarm)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "amf")) }}
 {{ . | indent 8 }}
@@ -200,6 +277,12 @@ spec:
             claimName: oai-amf-cm-state
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- if $readyMarker }}
+        {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
+        {{- end }}
+        {{- if $amfWarm }}
+        {{- include "firecell-5gc.podLabelsVolume" . | nindent 8 }}
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
