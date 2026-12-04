@@ -65,14 +65,20 @@ spec:
             {{- include "firecell-nms.acs.clientEnv" . | nindent 12 }}
             - name: FIRECELL_NMS_NG_ALARM_WEBHOOK_TOKEN_FILE
               value: {{ printf "%s/token" (include "firecell-nms.backend.alarmWebhookTokenDir" .) | quote }}
+            {{- with include "firecell-nms.backend.authEnv" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
           ports:
             - {name: http, containerPort: 8080}
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
             failureThreshold: 30
+          {{- /* JWT mode: /readyz also waits for the mounted OIDC ids, so a pod
+          without them stays out of the Service and holds the rollout. Older
+          images have no /readyz; JWT mode needs a newer one anyway. */}}
           readinessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: {{ ternary "/readyz" "/healthz" $be.auth.enabled }}, port: http}
             periodSeconds: 5
             failureThreshold: 3
           livenessProbe:
@@ -88,6 +94,9 @@ spec:
             - name: alarm-webhook-token
               mountPath: {{ include "firecell-nms.backend.alarmWebhookTokenDir" . }}
               readOnly: true
+            {{- with include "firecell-nms.backend.authMounts" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: kubeconfig
           configMap:
@@ -100,6 +109,9 @@ spec:
             secretName: {{ $be.alarmWebhookToken.secretName }}
             optional: true
             defaultMode: 0440
+        {{- with include "firecell-nms.backend.authVolumes" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
 ---
 # The API, the FCAPS notification receiver and the Grafana alert webhook
 # (/api/alarms/webhook) all listen here.
