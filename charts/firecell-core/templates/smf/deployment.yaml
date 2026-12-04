@@ -4,21 +4,61 @@
 {{- $smfPfcpIP := coalesce .Values.smf.hostPfcpIP .Values.smf.n4IP "" }}
 {{- $smfPfcpParent := coalesce .Values.smf.pfcpParentInterface .Values.smf.multus.masterInterface "eno1" }}
 {{- $smfMultus := and (not $smfHostNet) .Values.smf.multus.enabled .Values.smf.n4IP }}
+{{- /*
+  AD-214: with smf.activeActive.enabled the SMF runs as StatefulSet
+  smf.activeActive.statefulSetName, one pod per seat (the SMF takes its seat from the
+  hostname <statefulSetName>-<n>), instead of Deployment oai-smf. One pod spec serves both
+  kinds; off, the Deployment is rendered exactly as before.
+*/}}
+{{- $aaOn := include "firecell-5gc.smfAaWorkload" . }}
+{{- $aa := .Values.smf.activeActive | default dict }}
+{{- $aaDrain := int ($aa.drainTimeoutS | default 120) }}
+{{- if and (not $aaOn) (not $aa.allowDirectSwitch) }}
+{{- $seatPods := false }}
+{{- range (lookup "v1" "Pod" .Values.global.namespace "").items | default list }}
+{{- if eq (dig "metadata" "labels" "app" "" .) "oai-smf" }}
+{{- range (.metadata.ownerReferences | default list) }}
+{{- if eq .kind "StatefulSet" }}{{- $seatPods = true }}{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if or (lookup "apps/v1" "StatefulSet" .Values.global.namespace ($aa.statefulSetName | default "oai-smf-aa")) $seatPods }}
+{{- fail "smf.activeActive.enabled is off while the SMF seat StatefulSet or one of its pods still exists: the move from the seats back to the single SMF Deployment is not supported (AD-214; PLAN-HA-SWITCH §9 scales the seats to 1 instead). In one apply the seats would run their grace period next to the new Deployment. Use a maintenance window (smf.enabled false first; this stops the SMF service and does not meet R-1), or smf.activeActive.allowDirectSwitch (preview)" }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
+{{- if $aaOn }}
+kind: StatefulSet
+metadata:
+  name: {{ $aa.statefulSetName | default "oai-smf-aa" }}
+{{- else }}
 kind: Deployment
 metadata:
   name: oai-smf
+{{- end }}
   namespace: {{ .Values.global.namespace }}
   labels:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
     app: oai-smf
     tier: core-network
 spec:
+  {{- if $aaOn }}
+  replicas: {{ int $aa.replicas }}
+  serviceName: {{ $aa.headlessServiceName | default "oai-smf-aa" }}
+  # The seats are peers: no start order. Seats 1 and up wait for the migration marker
+  # themselves (LLD-SMF-SEATS-DELTA §3.8 step 4).
+  podManagementPolicy: Parallel
+  # One seat at a time: each drains from preStop (§3.2), then starts again (§3.1, S-D6).
+  updateStrategy:
+    type: RollingUpdate
+  {{- else }}
   replicas: 1
   progressDeadlineSeconds: {{ .Values.smf.progressDeadlineSeconds | default 1200 }}
+  {{- end }}
   selector:
     matchLabels:
       app: oai-smf
+  {{- if not $aaOn }}
   strategy:
     {{- if or $smfHostNet .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes") }}
     # hostNetwork binds 80/8080/8805/9090 on the node; UDSF holds an exclusive writer lease per SMF.
@@ -27,6 +67,7 @@ spec:
     {{- else }}
     type: RollingUpdate
     {{- end }}
+  {{- end }}
   template:
     metadata:
       labels:
@@ -41,6 +82,11 @@ spec:
         {{- end }}
     spec:
       priorityClassName: {{ .Values.smf.priorityClassName }}
+      {{- if $aaOn }}
+      # At least SMF_AA_DRAIN_TIMEOUT_S + 10 s, so the kubelet never kills a draining seat
+      # (LLD-SMF-SEATS-DELTA §3.3).
+      terminationGracePeriodSeconds: {{ $aa.terminationGracePeriodSeconds | default (add $aaDrain 10) | int }}
+      {{- end }}
       {{- if $smfHostNet }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
@@ -147,6 +193,38 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
+            {{- if $aaOn }}
+            # AD-214, SMF seats. FIXME(owner: lane1) [P]: accelleran/cn5g-smf S-5 reads these
+            # (lane1, 4 Dec); the SMF on rc-03 reads none of them yet.
+            - name: SMF_ACTIVE_ACTIVE
+              value: "true"
+            # The seat number comes from <STATEFULSET_NAME>-<n> in the hostname (as the AMF,
+            # amf_app.cpp); NF_SEAT, an override, is not set.
+            - name: STATEFULSET_NAME
+              value: {{ $aa.statefulSetName | default "oai-smf-aa" | quote }}
+            # Seat n >= 1: PFCP Node ID <hostname>.<SMF_AA_NODE_ID_DOMAIN>; seat 0 keeps
+            # today's Node ID, so the UPF sees no new SMF when A-A is switched on (GS-5).
+            - name: SMF_AA_NODE_ID_DOMAIN
+              value: {{ include "firecell-5gc.smfAaDomain" . | quote }}
+            # Service oai-smf (Ready seats only), also smf.location_api_root (GS-11).
+            - name: SMF_AA_SBI_SET_URI
+              value: {{ include "firecell-5gc.smfAaSetUri" . | quote }}
+            - name: SMF_SET_ID
+              value: {{ printf "set%s.smfset.5gc.mnc%03d.mcc%s" (toString ($aa.setId | default "1")) (int .Values.coreConfig.mnc) (toString .Values.coreConfig.mcc) | quote }}
+            - name: SMF_ADVERTISE_NF_SET
+              value: {{ ternary "true" "false" (eq (toString $aa.advertiseNfSet) "true") | quote }}
+            - name: SMF_AA_DRAIN_TIMEOUT_S
+              value: {{ $aaDrain | quote }}
+            # File markers (lane1): the SMF writes NF_READY_FILE when it serves and removes it
+            # at drain step 1 (readiness); preStop creates NF_DRAIN_FILE, and the SMF writes
+            # NF_DRAINED_FILE when the drain ends (complete or at the timeout).
+            - name: NF_READY_FILE
+              value: /tmp/nf-ready
+            - name: NF_DRAIN_FILE
+              value: /tmp/nf-drain
+            - name: NF_DRAINED_FILE
+              value: /tmp/nf-drained
+            {{- end }}
           {{- if not $smfHostNet }}
           ports:
             {{- toYaml .Values.smf.ports | nindent 12 }}
@@ -177,6 +255,27 @@ spec:
           resources:
             {{- toYaml .Values.smf.resources | nindent 12 }}
           {{- $smfHealthPort := .Values.smf.healthPort | default (ternary 9099 9090 $smfHostNet) }}
+          {{- if $aaOn }}
+          # AD-214 (S-D7, §3.8 step 9): Ready only while NF_READY_FILE exists; the SMF removes
+          # it at drain step 1, so Service oai-smf stops sending new connections within 1 s.
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "test -f \"$NF_READY_FILE\""]
+            periodSeconds: 1
+            failureThreshold: 1
+            timeoutSeconds: 1
+          # preStop runs the seat drain (§3.2): it creates NF_DRAIN_FILE and waits for
+          # NF_DRAINED_FILE. The kubelet sends SIGTERM (the normal shutdown, which releases the
+          # seat lease) only after it returns. The wait is bounded by the drain timeout + 5 s:
+          # until S-5 the SMF never writes NF_DRAINED_FILE (AD-214 S4).
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - 'touch "$NF_DRAIN_FILE"; t=0; while [ ! -e "$NF_DRAINED_FILE" ] && [ "$t" -lt $((SMF_AA_DRAIN_TIMEOUT_S + 5)) ]; do sleep 1; t=$((t + 1)); done'
+          {{- else }}
           readinessProbe:
             httpGet:
               path: /health
@@ -185,6 +284,7 @@ spec:
             periodSeconds: 5
             failureThreshold: 5
             timeoutSeconds: 3
+          {{- end }}
           {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "initialDelaySeconds" 45 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet) | nindent 8 }}
       volumes:
