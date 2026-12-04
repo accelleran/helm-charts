@@ -2290,3 +2290,248 @@ nf, app. Output: YAML of the NF values, to pass to firecell-5gc.placement as nf.
 {{- end -}}
 {{- if $out }}{{- toYaml $out | nindent (int .indent) }}{{- end -}}
 {{- end -}}
+
+{{/*
+N2D-1 (CONTRACT-N2-ADDRESS-LEASE-GATED.md): "true" when the lease-gated N2
+address on the AMF pod is on (amf.enabled and amf.n2Address.enabled), else "".
+It also checks the amf.n2Address values and fails the render on a bad
+combination, so every template that asks gets the same checks.
+Usage: {{- if include "firecell-5gc.amfN2Address" . }}
+*/}}
+{{- define "firecell-5gc.amfN2Address" -}}
+{{- $n2 := (.Values.amf.n2Address | default dict) -}}
+{{- if and .Values.amf.enabled ($n2.enabled | default false) -}}
+{{- $amfUdsf := or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") -}}
+{{- if not $amfUdsf -}}
+{{- fail "amf.n2Address.enabled (N2D-1) needs the UDSF (udsf.enabled or coreConfig.amf.enableUdsf yes): the AMF holds the N2 address only while it holds the UDSF writer lease amf-control-plane" -}}
+{{- end -}}
+{{- $cidr := $n2.cidr | default "" | toString -}}
+{{- if not $cidr -}}
+{{- fail "amf.n2Address.enabled (N2D-1) needs amf.n2Address.cidr, the N2 address with its prefix length (e.g. 192.168.30.158/24)" -}}
+{{- end -}}
+{{- if not (regexMatch "^(0|[1-9][0-9]{0,2})(\\.(0|[1-9][0-9]{0,2})){3}/[0-9]{1,2}$" $cidr) -}}
+{{- fail (printf "amf.n2Address.cidr (N2D-1) must be an IPv4 address with its prefix length, a.b.c.d/nn (e.g. 192.168.30.158/24), octets without leading zeros, got %q" $cidr) -}}
+{{- end -}}
+{{- $parts := splitList "/" $cidr -}}
+{{- range (splitList "." (first $parts)) -}}
+{{- if gt (atoi .) 255 -}}
+{{- fail (printf "amf.n2Address.cidr (N2D-1): %q has an octet above 255" $cidr) -}}
+{{- end -}}
+{{- end -}}
+{{- if or (lt (atoi (last $parts)) 1) (gt (atoi (last $parts)) 32) -}}
+{{- fail (printf "amf.n2Address.cidr (N2D-1): the prefix length of %q must be 1 to 32" $cidr) -}}
+{{- end -}}
+{{- with ($n2.gateway | default "" | toString) -}}
+{{- if not (regexMatch "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$" .) -}}
+{{- fail (printf "amf.n2Address.gateway (N2D-1) must be an IPv4 address (a.b.c.d) or empty, got %q" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if not ($n2.masterInterface | default "" | toString) -}}
+{{- fail "amf.n2Address.enabled (N2D-1) needs amf.n2Address.masterInterface, the parent NIC of the macvlan net1 on the N2 segment (the same name on every node that can run the AMF)" -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_.@-]{1,15}$" ($n2.masterInterface | toString)) -}}
+{{- fail (printf "amf.n2Address.masterInterface (N2D-1) %q is not a Linux interface name (1-15 characters: letters, digits, . _ @ -)" ($n2.masterInterface | toString)) -}}
+{{- end -}}
+{{- $nad := $n2.nadName | default "oai-amf-n2" | toString -}}
+{{- if or (gt (len $nad) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $nad)) -}}
+{{- fail (printf "amf.n2Address.nadName (N2D-1) %q must be a DNS-1123 label (lower-case letters, digits and -, at most 63)" $nad) -}}
+{{- end -}}
+{{- if not (has ($n2.mode | default "bridge" | toString) (list "bridge" "private" "vepa" "passthru")) -}}
+{{- fail (printf "amf.n2Address.mode (N2D-1) must be bridge, private, vepa or passthru (macvlan modes), got %q" ($n2.mode | toString)) -}}
+{{- end -}}
+{{- range $k := list "garpCount" "probeCount" -}}
+{{- $v := include "firecell-5gc.wholeNumber" (index $n2 $k) -}}
+{{- if or (not $v) (lt (atoi $v) 1) -}}
+{{- fail (printf "amf.n2Address.%s (N2D-1) must be a whole number, 1 or more" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- $iv := include "firecell-5gc.wholeNumber" (dig "guard" "intervalMs" 250 $n2) -}}
+{{- if or (not $iv) (lt (atoi $iv) 50) (gt (atoi $iv) 1000) -}}
+{{- fail "amf.n2Address.guard.intervalMs (N2D-1) must be a whole number from 50 to 1000: the guard removes the address at most this long after the lease deadline (contract S-1: 250 ms), and below 50 ms it only burns CPU" -}}
+{{- end -}}
+{{- if dig "headlessN2" "enabled" false .Values.amf -}}
+{{- fail "amf.n2Address.enabled (N2D-1) and amf.headlessN2.enabled cannot both be on: with N2D-1 the gNB reaches the AMF at amf.n2Address.cidr on net1, not at the pod IPs of the headless Service" -}}
+{{- end -}}
+{{- if dig "enabled" false (.Values.n2front | default dict) -}}
+{{- fail "amf.n2Address.enabled (N2D-1) and n2front.enabled cannot both be on (contract CH-10): the N2 front owns the N2 address in that mode" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+N2D-1: in-memory emptyDir for the AMF's lease deadline file
+(NF_LEASE_HB_FILE=/run/n2-hb/deadline), written by the AMF and read by the
+n2-addr-guard sidecar. A volume of its own, so N2D-1 does not depend on
+amf.readyMarker (nf-ready is rendered only with it). It survives a container
+restart; the AMF writes 0 at start (AM-0).
+*/}}
+{{- define "firecell-5gc.amfN2HbVolume" -}}
+- name: n2-hb
+  emptyDir:
+    medium: Memory
+    sizeLimit: 1Mi
+{{- end -}}
+
+{{/*
+N2D-1 guard sidecar n2-addr-guard (contract CH-11 / S-1, mandatory). Every
+amf.n2Address.guard.intervalMs it compares the boot-time clock with the lease
+deadline the AMF writes into NF_LEASE_HB_FILE; once the deadline has passed
+(re-read once), it removes N2_ADDR_CIDR from net1 if it is there. It never
+adds the address. It covers what the AMF cannot do itself: a hung or
+crash-looping AMF process, or a container restart, leaves the pod netns (and
+the address in it) in place.
+
+Deadline file format [P] (to be confirmed with the AMF change): one
+line, a decimal integer, CLOCK_BOOTTIME in milliseconds; the AMF writes it
+through a temp file and a rename, and writes 0 at start (AM-0). A missing or
+unparsable file counts as 0 (deadline passed). /proc/uptime is the boot-time
+clock (it counts suspend, as CLOCK_BOOTTIME does), so the guard reads it there
+(two decimals, so 10 ms resolution) instead of forking date.
+
+No readiness or liveness probe of its own; the kubelet restarts the guard if
+its shell exits. Note: while the guard container is not running (a crash loop,
+for example after a failed start self-check), the pod is NotReady, so the SBI
+endpoints go away while N2 may still be served. That is visible and wanted:
+without the guard the address is not protected. A probe that could
+tell a stuck loop from a sleeping one would need a heartbeat file of its
+own; the loop has no blocking call besides sleep and ip.
+
+FIXME(limitation): the busybox `ip` applet (addr show/del) and fractional
+sleep must be verified in docker.io/library/busybox:1.38.0-glibc (or
+amf.n2Address.guard.image) on a build host; the SMF pfcp-macvlan-init already
+uses busybox `ip` from global.busyboxImage. Shell arithmetic must be 64-bit
+(busybox ash with SH_MATH_64, the default): the deadline in ms passes 2^31
+after about 25 days of uptime.
+FIXME(limitation): net1 bypasses Cilium NetworkPolicy (contract CH-9); an
+in-pod nftables allow-list comes later.
+FIXME(limitation): in macvlan bridge mode a node cannot reach its own macvlan
+children through the parent NIC, so a gNB on the AMF's own node cannot reach
+the address (contract CH-7).
+*/}}
+{{- define "firecell-5gc.amfN2Guard" -}}
+{{- $n2 := .Values.amf.n2Address -}}
+{{- $g := $n2.guard | default dict -}}
+{{- $iv := atoi (include "firecell-5gc.wholeNumber" ($g.intervalMs | default 250)) -}}
+- name: n2-addr-guard
+  image: {{ $g.image | default .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}
+  imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+  env:
+    - name: N2_ADDR_CIDR
+      value: {{ $n2.cidr | quote }}
+    - name: N2_IFACE
+      value: net1
+    - name: NF_LEASE_HB_FILE
+      value: /run/n2-hb/deadline
+    - name: N2_GUARD_SLEEP
+      value: {{ printf "%d.%03d" (div $iv 1000) (mod $iv 1000) | quote }}
+  # NET_ADMIN only: the guard only deletes an address (no probes, no gARP), so it
+  # needs no NET_RAW (contract CH-11).
+  securityContext:
+    capabilities:
+      drop: [ALL]
+      add: [NET_ADMIN]
+  command:
+    - /bin/sh
+    - -c
+    - |
+      # n2-addr-guard (N2D-1, S-1): removes the N2 address from net1 once the
+      # AMF's lease deadline has passed. It never adds it.
+      # No set -e: a failed grep or ip must not end the loop.
+      set -u
+      ADDR="${N2_ADDR_CIDR%%/*}"
+      # SIGTERM (pod deletion) does not stop the guard while the address is still
+      # on net1: a hung AMF keeps it until the deadline, and the guard must remove
+      # it then. A healthy AMF removes it on its own SIGTERM (AM-4), so the guard
+      # exits on its next tick. The kubelet's SIGKILL after the grace period ends
+      # it in any case.
+      _term=0
+      trap '_term=1; echo "n2-addr-guard: SIGTERM, exit once ${N2_ADDR_CIDR} is off ${N2_IFACE}"' TERM
+      trap 'exit 0' INT
+      # has_addr: true if the N2 address is on net1, with any prefix length; _cur is
+      # the address/prefix as ip prints it, so the delete removes exactly that.
+      has_addr() {
+        _line=$(ip -4 addr show dev "${N2_IFACE}" 2>/dev/null | grep -F "inet ${ADDR}/")
+        [ -n "${_line}" ] || return 1
+        _cur=${_line#*inet }
+        _cur=${_cur%% *}
+        return 0
+      }
+      _int=0; _now=0; _dl=0
+      # to_int VALUE: _int = VALUE as a decimal integer, leading zeros dropped
+      # (ash reads 010 as octal). Empty, non-digits or over 18 digits: 0.
+      to_int() {
+        _int=$1
+        case "${_int}" in ''|*[!0-9]*) _int=0 ;; esac
+        [ "${#_int}" -le 18 ] || _int=0
+        while [ "${#_int}" -gt 1 ] && [ "${_int#0}" != "${_int}" ]; do _int=${_int#0}; done
+      }
+      # now_ms: _now = CLOCK_BOOTTIME in ms, from the first field of
+      # /proc/uptime (seconds with two decimals, e.g. 12345.67).
+      now_ms() {
+        _up=""; _rest=""
+        read -r _up _rest < /proc/uptime
+        _f=0
+        case "${_up}" in *.*) _f=${_up#*.} ;; esac
+        _f="${_f}000"; _f=${_f%"${_f#???}"}
+        to_int "${_up%%.*}"; _sec=${_int}
+        to_int "${_f}"
+        _now=$(( _sec * 1000 + _int ))
+      }
+      # read_deadline: _dl = the deadline in NF_LEASE_HB_FILE (one line,
+      # CLOCK_BOOTTIME ms). Missing or unparsable: 0. read returns 1 on a
+      # last line without a newline but still sets _raw.
+      read_deadline() {
+        _raw=""
+        [ -r "${NF_LEASE_HB_FILE}" ] && read -r _raw < "${NF_LEASE_HB_FILE}" 2>/dev/null
+        to_int "${_raw}"
+        _dl=${_int}
+        # A deadline far ahead of now is not a lease deadline (the AMF writes at most
+        # now + TTL, 15 s; for example a value in us or ns): fail closed, as 0.
+        if [ "$(( _dl > _now + N2_GUARD_MAX_AHEAD_MS ))" = 1 ]; then
+          echo "n2-addr-guard: deadline_ms=${_dl} is more than ${N2_GUARD_MAX_AHEAD_MS} ms after now_ms=${_now}: treated as expired"
+          _dl=0
+        fi
+      }
+      N2_GUARD_MAX_AHEAD_MS=60000
+      # Start self-check: without /proc/uptime or a working ip applet the guard
+      # cannot do its job, so it exits non-zero (the container restarts and the pod
+      # turns NotReady, which shows the fault) instead of looping silently.
+      if ! read -r _chk _rest < /proc/uptime || ! ip -4 addr show dev "${N2_IFACE}" >/dev/null 2>&1; then
+        echo "n2-addr-guard: self-check failed (/proc/uptime or ip -4 addr show dev ${N2_IFACE}); exit 1"
+        exit 1
+      fi
+      echo "n2-addr-guard: start: ${N2_ADDR_CIDR} on ${N2_IFACE}, deadline file ${NF_LEASE_HB_FILE}, every ${N2_GUARD_SLEEP} s"
+      while :; do
+        if [ "${_term}" = 1 ] && ! has_addr; then
+          echo "n2-addr-guard: ${N2_ADDR_CIDR} is off ${N2_IFACE}, exit"
+          exit 0
+        fi
+        now_ms
+        read_deadline
+        # Order: deadline passed, then the address is on net1, then the deadline
+        # is read once more right before the delete. The AMF writes the deadline
+        # before it adds the address (contract AM-1 (3)), so an address seen here
+        # comes with a deadline that the last read sees.
+        if [ "$(( _now > _dl ))" = 1 ] && has_addr; then
+          read_deadline
+          if [ "$(( _now > _dl ))" = 1 ]; then
+            if ip addr del "${_cur}" dev "${N2_IFACE}"; then
+              echo "n2-addr-guard: removed ${_cur} from ${N2_IFACE}: now_ms=${_now} > deadline_ms=${_dl}"
+            else
+              echo "n2-addr-guard: removing ${_cur} from ${N2_IFACE} failed (now_ms=${_now}, deadline_ms=${_dl}); next try in ${N2_GUARD_SLEEP} s"
+            fi
+          fi
+        fi
+        # sleep in the background: wait returns at once on SIGTERM, so the
+        # trap runs without waiting for the sleep to end.
+        sleep "${N2_GUARD_SLEEP}" &
+        wait $!
+      done
+  volumeMounts:
+    - name: n2-hb
+      mountPath: /run/n2-hb
+      readOnly: true
+  resources:
+    {{- toYaml ($g.resources | default dict) | nindent 4 }}
+{{- end -}}
