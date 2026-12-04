@@ -1,0 +1,25 @@
+# helm-unittest values (UF-68): refuses 0.0.0.0 (single; replaces upf.instances of values/upf-ha-single-probe.yaml).
+upf:
+  instances:
+  - suffix: -pool
+    n3IP: 192.168.26.102
+    n3Interface: upf-n3
+    n4Interface: upf-n4
+    n6Interface: upf-n6
+    remoteN6Gw: 192.168.30.165
+    pfcpHost: 192.168.26.112
+    ha:
+      mode: single
+      pfcpNodeId: upf-pool.n4.fc-ha.example
+      nodes:
+      - fc-ha-b
+      vips:
+        n3: 192.168.26.102/24
+        n6: 192.168.30.164/24
+      witness:
+      - 192.168.30.37:7790
+      probe:
+        port: 7791
+        addrs:
+          fc-ha-b:
+            n4: 0.0.0.0
