@@ -185,6 +185,8 @@ mysql:
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
   enabled: true
+  # -- AD-201: UDSF_CAS_ALLOWED on every UDSF replica, so the replica takes part in the UDSF cas-on mode (the A-A seat leases, fences and owner rules need it). Forced on with amf.activeActive.enabled or n2front.enabled. It does not switch the mode on: that is the one-time `udsf mode cas-on --replicas N` (README §3.7).
+  casAllowed: false
   image: cn5g-udsf
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
@@ -702,7 +704,7 @@ amf:
     statefulSetName: oai-amf-aa
     # -- AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses. AD-152: rendered with `enabled` (clusterIP None, publishNotReadyAddresses false, SCTP 38412 and the SBI ports); must differ from `oai-amf` and from `amf.headlessN2.serviceName`. publishNotReadyAddresses true (AD-199-upd): the N2 front re-resolves a seat at every reconnect, and a draining, not-Ready seat must stay reachable until its drain ends. It cannot be changed later for the same `statefulSetName` (a StatefulSet's serviceName is immutable, so `helm upgrade` fails).
     headlessServiceName: oai-amf-aa
-    # -- AD-152 L1: allow turning `enabled` on or off in one release. By default the render fails while the other kind (Deployment oai-amf, or the seat StatefulSet) still exists in the cluster: in one apply the old AMF pod runs its grace period next to the starting seats, and all of them match the AMF Services. Switch in two releases: `amf.enabled: false` first, then the new mode. `helm rollback` skips this check.
+    # -- AD-152 L1, AD-202: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-amf, or the seat StatefulSet) still exists: in one apply the old AMF pod runs its grace period next to the starting seats, all matching the AMF Services. The make-before-break migration (R-1) is not built yet; until then use a maintenance window (`amf.enabled: false` first, which stops the AMF service and does not meet R-1) or this switch. `helm rollback` skips the check.
     allowDirectSwitch: false
     # -- AD-130: the cluster DNS domain of the default seat addresses.
     clusterDomain: cluster.local
@@ -815,7 +817,7 @@ n2front:
   nodeSelector: {}
   # -- AD-152: resources of each front container (sctp-holder and n2f). Empty: none set (no sizing measured yet).
   resources: {}
-  # -- AD-152: runAsUser and runAsGroup of both containers: the holder socket is mode 0600 and accepts only its own UID.
+  # -- AD-152, AD-203: UID and GID of the n2f container (non-root) and GID of sctp-holder. sctp-holder runs as UID 0 with only NET_ADMIN (drop ALL, no privilege escalation, read-only root filesystem), so that it can add its N2 addresses; it accepts only this UID on its socket (`N2F_HOLDER_PEER_UID`).
   runAsUser: 10001
 
 # --- SMF (Session Management Function) ---
