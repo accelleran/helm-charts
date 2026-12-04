@@ -1,0 +1,676 @@
+# AD-214 (LLD-SMF-SEATS-DELTA §4 lane5 row; lane1 inputs, 4 Dec): the SMF seat StatefulSet.
+# The switch guards read the cluster with lookup (silent under helm template), so those
+# cases mock it; the fake client lists a kind only when an object of that kind is given,
+# so every mocked case carries one unrelated Pod, Deployment and StatefulSet. The steady
+# state cases (the workload's own pods present) catch an owner-match edit that would
+# refuse every upgrade (lane12 #1988 R2-L1).
+suite: smf seats
+templates:
+  - templates/smf/deployment.yaml
+  - templates/smf/service.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/udsf/deployment.yaml
+  - templates/nms/rbac.yaml
+  - templates/sbi-security/generated.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default: the SMF stays Deployment oai-smf"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: metadata.name
+          value: oai-smf
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /health
+      - notExists:
+          path: spec.template.spec.containers[0].lifecycle
+
+  - it: "seats: StatefulSet oai-smf-aa with the seat settings"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-smf-aa
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.serviceName
+          value: oai-smf-aa
+      - equal:
+          path: spec.podManagementPolicy
+          value: Parallel
+      - equal:
+          path: spec.updateStrategy.type
+          value: RollingUpdate
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 130
+      - notExists:
+          path: spec.strategy
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_ACTIVE_ACTIVE, value: "true"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: STATEFULSET_NAME, value: oai-smf-aa}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_AA_NODE_ID_DOMAIN, value: oai-smf-aa.firecell-core.svc.cluster.local}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_AA_SBI_SET_URI, value: "https://oai-smf.firecell-core.svc.cluster.local:8080"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_SET_ID, value: set1.smfset.5gc.mnc001.mcc001}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_ADVERTISE_NF_SET, value: "false"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_AA_DRAIN_TIMEOUT_S, value: "120"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NF_READY_FILE, value: /tmp/nf-ready}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NF_DRAIN_FILE, value: /tmp/nf-drain}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NF_DRAINED_FILE, value: /tmp/nf-drained}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NF_SEAT}
+          any: true
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe
+          value:
+            exec:
+              command: ["/bin/sh", "-c", "test -f \"$NF_READY_FILE\""]
+            periodSeconds: 1
+            failureThreshold: 1
+            timeoutSeconds: 1
+      - matchRegex:
+          path: spec.template.spec.containers[0].lifecycle.preStop.exec.command[2]
+          pattern: 'touch "\$NF_DRAIN_FILE".*while \[ ! -e "\$NF_DRAINED_FILE" \] && \[ "\$t" -lt \$\(\(SMF_AA_DRAIN_TIMEOUT_S \+ 5\)\) \]'
+
+  - it: "seats: drain timeout and grace follow drainTimeoutS"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.drainTimeoutS: 30
+      smf.activeActive.setId: "7"
+      coreConfig.mnc: "10"
+      coreConfig.mcc: "208"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 40
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_SET_ID, value: set7.smfset.5gc.mnc010.mcc208}
+
+  - it: "seats: one seat on the Multus static N4 address renders"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 1
+      smf.activeActive.n4NoMasquerade: false
+      smf.multus.enabled: true
+      smf.n4IP: 192.168.26.50
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-smf-aa
+
+  - it: "seats: one seat on the pod network needs no n4NoMasquerade"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 1
+      smf.activeActive.n4NoMasquerade: false
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-smf-aa
+
+  - it: "refuses the seats without preview"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.preview: false
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs smf.activeActive.preview"
+
+  - it: "refuses the seats without the UDSF"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      udsf.enabled: false
+      coreConfig.smf.enableUdsf: "no"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs the UDSF"
+
+  - it: "refuses the seats with smf.hostNetwork"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.hostNetwork: true
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "with smf.hostNetwork"
+
+  - it: "refuses more than one seat on the Multus static N4 address"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.multus.enabled: true
+      smf.n4IP: 192.168.26.50
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "Multus static N4 address"
+
+  - it: "refuses more than one seat on the pod network without n4NoMasquerade"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.n4NoMasquerade: false
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs smf.activeActive.n4NoMasquerade true"
+
+  - it: "refuses a grace period below drainTimeoutS + 10"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.terminationGracePeriodSeconds: 100
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at least drainTimeoutS \\+ 10"
+
+  - it: "refuses a bad setId"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.setId: "Set_1"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.activeActive.setId"
+
+  - it: "refuses a locationApiRoot other than the set URI"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      coreConfig.smf.locationApiRoot: "https://smf.example:8080"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "coreConfig.smf.locationApiRoot"
+
+  - it: "refuses headlessServiceName oai-smf"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.headlessServiceName: oai-smf
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "must not be oai-smf"
+
+  - it: "refuses 33 seats"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 33
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "1-32"
+
+  - it: "refuses fcaps intentMode pvc"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.fcaps.enabled: true
+      smf.fcaps.intentMode: pvc
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "intentMode pvc"
+
+  - it: "guard: refuses A-A on while Deployment oai-smf exists"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated-0, namespace: firecell-core, labels: {app: unrelated}}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: oai-smf, namespace: firecell-core}
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "while Deployment oai-smf still exists"
+
+  - it: "guard: refuses A-A on while a Deployment pod of the SMF still runs"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated-0, namespace: firecell-core, labels: {app: unrelated}}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-smf-6b7c8d9f5-abcde
+            namespace: firecell-core
+            labels: {app: oai-smf}
+            ownerReferences:
+              - {apiVersion: apps/v1, kind: ReplicaSet, name: oai-smf-6b7c8d9f5, uid: 00000000-0000-0000-0000-000000000001}
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "a pod of Deployment oai-smf still runs"
+
+  - it: "guard: A-A on with the seats own pods renders (steady state)"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated-0, namespace: firecell-core, labels: {app: unrelated}}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: oai-smf-aa, namespace: firecell-core}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-smf-aa-0
+            namespace: firecell-core
+            labels: {app: oai-smf}
+            ownerReferences:
+              - {apiVersion: apps/v1, kind: StatefulSet, name: oai-smf-aa, uid: 00000000-0000-0000-0000-000000000002}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-smf-aa-1
+            namespace: firecell-core
+            labels: {app: oai-smf}
+            ownerReferences:
+              - {apiVersion: apps/v1, kind: StatefulSet, name: oai-smf-aa, uid: 00000000-0000-0000-0000-000000000003}
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-smf-aa
+
+  - it: "guard: allowDirectSwitch skips the A-A on check"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.allowDirectSwitch: true
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated-0, namespace: firecell-core, labels: {app: unrelated}}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: oai-smf, namespace: firecell-core}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-smf-6b7c8d9f5-abcde
+            namespace: firecell-core
+            labels: {app: oai-smf}
+            ownerReferences:
+              - {apiVersion: apps/v1, kind: ReplicaSet, name: oai-smf-6b7c8d9f5, uid: 00000000-0000-0000-0000-000000000001}
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-smf-aa
+
+  - it: "guard: refuses A-A off while the seat StatefulSet exists"
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated-0, namespace: firecell-core, labels: {app: unrelated}}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: oai-smf-aa, namespace: firecell-core}
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "seat StatefulSet or one of its pods still exists"
+
+  - it: "guard: refuses A-A off while a seat pod still runs"
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated-0, namespace: firecell-core, labels: {app: unrelated}}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-smf-aa-0
+            namespace: firecell-core
+            labels: {app: oai-smf}
+            ownerReferences:
+              - {apiVersion: apps/v1, kind: StatefulSet, name: oai-smf-aa, uid: 00000000-0000-0000-0000-000000000002}
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "seat StatefulSet or one of its pods still exists"
+
+  - it: "guard: A-A off with the Deployment own pods renders (steady state)"
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated-0, namespace: firecell-core, labels: {app: unrelated}}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: oai-smf, namespace: firecell-core}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-smf-6b7c8d9f5-abcde
+            namespace: firecell-core
+            labels: {app: oai-smf}
+            ownerReferences:
+              - {apiVersion: apps/v1, kind: ReplicaSet, name: oai-smf-6b7c8d9f5, uid: 00000000-0000-0000-0000-000000000001}
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: metadata.name
+          value: oai-smf
+
+  - it: "seats: headless governing Service publishes not-Ready seats"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/smf/service.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-smf-aa
+    asserts:
+      - equal:
+          path: spec.clusterIP
+          value: None
+      - equal:
+          path: spec.publishNotReadyAddresses
+          value: true
+      - equal:
+          path: spec.selector
+          value: {app: oai-smf}
+      - contains:
+          path: spec.ports
+          content: {name: mns, port: 9091, targetPort: 9091, protocol: TCP}
+      - contains:
+          path: spec.ports
+          content: {name: n4, port: 8805, targetPort: 8805, protocol: UDP}
+
+  - it: "seats: Service oai-smf stays the Ready-only set Service"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/smf/service.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-smf
+    asserts:
+      - notExists:
+          path: spec.publishNotReadyAddresses
+      - equal:
+          path: spec.type
+          value: ClusterIP
+
+  - it: "default: no headless seat Service"
+    template: templates/smf/service.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+
+  - it: "seats: location_api_root is the set URI"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'location_api_root: "https://oai-smf\.firecell-core\.svc\.cluster\.local:8080"'
+
+  - it: "default: no location_api_root"
+    template: templates/configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'location_api_root'
+
+  - it: "seats: every UDSF replica may take part in cas-on"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/udsf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_CAS_ALLOWED, value: "true"}
+
+  - it: "seats: the NMS lifecycle Role may patch the seat StatefulSet, not scale it"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/nms/rbac.yaml
+    documentSelector:
+      path: kind
+      value: Role
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["apps"]
+            resources: ["statefulsets"]
+            resourceNames: [oai-smf-aa]
+            verbs: ["get", "patch", "update"]
+
+  - it: "seats: the SMF certificate Secret carries the seat-name digest"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/sbi-security/generated.yaml
+    documentSelector:
+      path: metadata.name
+      value: sbi-tls-smf
+    asserts:
+      - exists:
+          path: metadata.annotations["firecell.io/sbi-dns-names"]
+
+  - it: "default: no NF certificate Secret carries the digest"
+    template: templates/sbi-security/generated.yaml
+    documentSelector:
+      path: metadata.name
+      value: sbi-tls-smf
+    asserts:
+      - notExists:
+          path: metadata.annotations
