@@ -75,7 +75,11 @@ nfs:
       api_version: v1
       interface_name: {{ if $hostNet }}{{ $stub }}{{ else }}eth0{{ end }}
     n2:
-      interface_name: {{ if $hostNet }}{{ $stub }}{{ else }}eth0{{ end }}
+      {{- /* N2D-1 (NA-1): with amf.n2Address the AMF binds NGAP on net1 (cs
+             local_interface reads the address from the interface). An AMF image
+             without the lease-gated N2 address reads net1's address at config
+             validation, before the lease, finds none and does not start. */}}
+      interface_name: {{ if $hostNet }}{{ $stub }}{{ else if include "firecell-5gc.amfN2Address" $ctx }}net1{{ else }}eth0{{ end }}
       port: 38412
   smf:
     host: {{ include "firecell-5gc.oaiSbiHost" (dict "ctx" $ctx "name" "oai-smf" "clusterDNS" (and $useClusterDNS (not $smfHostNet))) }}

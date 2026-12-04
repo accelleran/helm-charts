@@ -59,6 +59,23 @@ images stop at start-up without it.
 {{- end }}
 {{- end }}
 
+{{- if include "firecell-5gc.amfN2Address" . }}
+
+N2 address on the AMF pod (N2D-1, amf.n2Address): on.
+  - The gNBs connect to {{ .Values.amf.n2Address.cidr | regexFind "[^/]+" }} (SCTP 38412). It sits on net1 (macvlan on
+    {{ .Values.amf.n2Address.masterInterface }}, NetworkAttachmentDefinition {{ .Values.amf.n2Address.nadName | default "oai-amf-n2" }}) of the AMF pod that holds the
+    UDSF writer lease. Service oai-amf is ClusterIP, without an NGAP port.
+  - RAN: point the gNB/CU at this address; firecell-cu's default amf.addr
+    (the headless Service oai-amf-n2) does not exist in this mode.
+  - Needs AMF images with the lease-gated N2 address: an older AMF image does not
+    start (its config validation reads the address of net1 before it holds the
+    lease, and net1 has none).
+{{- if eq (.Values.amf.n2Address.mode | default "bridge") "bridge" }}
+  - macvlan bridge mode: a gNB on the AMF's own node cannot reach the address.
+{{- end }}
+  - net1 bypasses Cilium NetworkPolicy: the chart's network policies do not apply to N2.
+{{- end }}
+
 {{- if include "firecell-5gc.ipv6UserPlane" . }}
 
 IPv6 user plane: on (a DNN in coreConfig.dnns has an IPv6 pool).
