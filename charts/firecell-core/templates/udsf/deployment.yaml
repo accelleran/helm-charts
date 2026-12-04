@@ -49,9 +49,9 @@ spec:
               # sentinel-sidecar: the HAProxy sidecar is not up before the init
               # containers end, so wait until any Redis instance (backend) answers
               # TCP. FIXME(limitation): TCP only, it does not wait for a primary.
-              echo "Waiting for a UDSF Redis instance ({{ join " " .Values.udsf.redis.sentinel.instances }})..."
+              echo "Waiting for a UDSF Redis instance ({{ join " " $redis.instances }})..."
               until false; do
-                for hp in {{ join " " .Values.udsf.redis.sentinel.instances }}; do
+                for hp in {{ join " " $redis.instances }}; do
                   if nc -z -w 1 "${hp%:*}" "${hp##*:}"; then
                     echo "Redis instance ${hp} is reachable!"
                     exit 0
@@ -104,11 +104,11 @@ spec:
             # FIXME(limitation): read only by lane3's cn5g-udsf branches (U3
             # evalDurable), not by integration/active-active or master yet.
             - name: UDSF_WAIT_MS
-              value: {{ .Values.udsf.redis.sentinel.waitMs | int64 | toString | quote }}
+              value: {{ $redis.waitMs | int64 | toString | quote }}
             # NF-wide lease durability (RH-28, LR-1). FIXME(limitation): not
             # read by cn5g-udsf until LR-1 is merged (lane3).
             - name: UDSF_NFWIDE_DURABLE
-              value: {{ ternary "true" "false" (eq (.Values.udsf.redis.sentinel.nfWideDurable | toString) "true") | quote }}
+              value: {{ ternary "true" "false" (eq ($redis.nfWideDurable | toString) "true") | quote }}
             {{- end }}
             - name: PORT
               value: {{ .Values.udsf.sbiPort | quote }}
