@@ -1,10 +1,10 @@
 {{- /*
 Redis append-only file for the UDSF (udsf.redis.persistence, fast-recovery R4 /
-FR-8). Rendered only when persistence is enabled. ReadWriteOnce: with a
+FR-8). Rendered only when persistence is enabled, in udsf.redis.mode standalone. ReadWriteOnce: with a
 node-local StorageClass (local-path) the claim pins Redis to that node.
 */ -}}
 {{- $redisPersist := .Values.udsf.redis.persistence | default dict }}
-{{- if and .Values.udsf.enabled $redisPersist.enabled }}
+{{- if and .Values.udsf.enabled $redisPersist.enabled (eq (.Values.udsf.redis.mode | default "standalone") "standalone") }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

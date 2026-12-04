@@ -1,0 +1,23 @@
+{{- /*
+ConfigMap of the UDSF Redis sidecar (udsf.redis.mode sentinel-sidecar,
+LLD-REDIS-HA §7.1 option b3 / RH-4). The haproxy.cfg text is the named
+template firecell-5gc.udsfRedisProxyCfg (_redis-proxy-cfg.tpl); the UDSF pod
+annotation checksum/udsf-redis-proxy hashes the same text.
+*/ -}}
+{{- if .Values.udsf.enabled }}
+{{- $redis := include "firecell-5gc.udsfRedisAddr" . | fromYaml }}
+{{- if eq $redis.mode "sentinel-sidecar" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.udsf.serviceName }}-redis-proxy
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: {{ .Values.udsf.serviceName }}
+    tier: udsf
+data:
+  haproxy.cfg: |
+    {{- include "firecell-5gc.udsfRedisProxyCfg" . | nindent 4 }}
+{{- end }}
+{{- end }}
