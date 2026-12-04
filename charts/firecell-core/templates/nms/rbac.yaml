@@ -38,9 +38,13 @@ rules:
       {{- toYaml . | nindent 6 }}
     verbs: ["get", "patch", "update"]
   {{- with (include "firecell-5gc.nmsLifecycleStatefulSets" $ | fromJsonArray) }}
-  # AD-152: the per-seat AMF StatefulSet and the N2 front (accelleran/helm-charts#1987).
+  # AD-152: the per-seat AMF StatefulSet and the N2 front (accelleran/helm-charts#1987):
+  # restart only (rollout restart patches the pod template), no scale subresource. The
+  # replica counts follow the seat list and n2front.extAddrs, and a scale past them
+  # crash-loops the new pod. FIXME(limitation): a patch on the StatefulSet itself can
+  # still change spec.replicas; the NMS must not scale these (#1987).
   - apiGroups: ["apps"]
-    resources: ["statefulsets", "statefulsets/scale"]
+    resources: ["statefulsets"]
     resourceNames:
       {{- toYaml . | nindent 6 }}
     verbs: ["get", "patch", "update"]
