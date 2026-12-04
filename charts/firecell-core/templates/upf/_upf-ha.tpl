@@ -503,7 +503,7 @@
 {{- fail (printf "%s.%s %q is not a Kubernetes object name (lower case, digits, - and ., at most 253)" $where $k $n) -}}
 {{- end -}}
 {{- end -}}
-{{- /* UF-68 path probe (accelleran/cn5g-upf#159, draft, head 8bf483e1;
+{{- /* UF-68 path probe (accelleran/cn5g-upf#159, merged into rc-03 as 40b64a08; head 8bf483e1;
        src/upf_ha/agent_config.hpp L377 probe_port, L379 own {n4, n3}, L393 peer
        {n4, n3, port}, start checks from L553). ha.probe {port, addrs} gives each node's
        own N4 and N3 macvlan addresses (galaxy host_macvlans), never a service address:
@@ -517,10 +517,12 @@
          lease-moved N4 address).
        port: the agent's probe_port (default 7790, 1024-65535), rendered only when set;
        peer.port is not rendered (the agent defaults it to probe_port; both members carry
-       the same ha.probe, upfHaCheck). FIXME(limitation): ha.probe is optional while
-       #159 is a draft; an agent image from #159 refuses to start without own.n4, so
-       it needs ha.probe. Make it required once #159 merges. */ -}}
+       the same ha.probe, upfHaCheck). ha.probe is required on every HA item: the agent
+       from #159 on refuses to start without own.n4 (agent_config.hpp L554). */ -}}
 {{- $probe := dict -}}
+{{- if not (hasKey $ha "probe") -}}
+{{- fail (printf "%s.probe is required: the HA agent (accelleran/cn5g-upf#159, rc-03 40b64a08) refuses to start without ha_agent.own.n4; set ha.probe.addrs to each node's own N4 (and in a pair N3) macvlan address (values.yaml, upf.instances[].ha.probe)" $where) -}}
+{{- end -}}
 {{- if hasKey $ha "probe" -}}
 {{- $pr := $ha.probe -}}
 {{- if not (kindIs "map" $pr) -}}
