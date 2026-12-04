@@ -129,6 +129,31 @@ subjects:
 
 Until a chart carries these, the NMS sees no pods in that namespace (element readiness is unknown), and its CM writes, support bundles and lifecycle operations there fail with Forbidden.
 
+### 2.2 O1 NETCONF Login
+
+The backend logs in to the NETCONF (O1) server of every DU, CU-CP and CU-UP as `O1_NETCONF_USER` / `O1_NETCONF_PASSWORD`, by default the lab login `netconf`/`netconf`. When the RAN elements take their login from a Secret (firecell-du / firecell-cu `o1.netconf.existingSecret`, KI-026; recommended: one Secret per RAN namespace, one site-wide credential), give the NMS the same credential with `backend.o1.netconf.existingSecret`. The API, worker and control plane then get both variables from that Secret (`secretKeyRef`, keys `username` and `password`, as in the RAN Secret).
+
+```sh
+pw="$(openssl rand -base64 24)"
+# every namespace with RAN elements (e.g. firecell-oran firecell-oran2), plus the NMS namespace
+for ns in <ran-namespace> [<ran-namespace-2> ...] firecell-nms; do
+  kubectl -n "$ns" create secret generic o1-netconf \
+    --from-literal=username=nms --from-literal=password="$pw"
+done
+# then: --set backend.o1.netconf.existingSecret=o1-netconf
+```
+
+- **Backend before nms-backend#286 (6.0.1 and older).** It has one password login and nothing else: no previous password, no lab-login fallback, no key login, host-key pins in each pod's `/tmp`. Set this value on such a backend only when every element moves to the Secret in the same maintenance window.
+- **The Secret must exist; the chart does not check it.** With `optional: true`, a missing or mistyped Secret name looks like no value, and the backend keeps `netconf`/`netconf`.
+- **One credential, a copy per namespace.** The NMS has one login for every element of the site, so every RAN namespace and the NMS release namespace hold a copy of the same Secret, with the same `username` and `password` (Secrets are namespaced). The chart reads none of them and cannot compare them; a mismatch shows as failed NETCONF logins on the elements of that namespace.
+- **Encrypt Secrets at rest.** These Secrets hold the O1 login of every element: enable etcd encryption at rest for Secrets on the cluster (SRCS SEC-CTL-PASS-4), and limit who may read Secrets in these namespaces.
+- **Keys.** Both keys are optional for the pods, which also run core, subscriber and alarm management and so start without them. A missing `password` (or a missing Secret) leaves the backend default `netconf`/`netconf`, which elements with an accelleran/ocudu#724 image and a Secret refuse: they show UNREACHABLE with an authentication failure. Check the Secret first. Without `username` both sides use `netconf`.
+- **Password login only.** The shared Secret must hold the clear password, not a `$6$`/`$5$` crypt hash (the element accepts one; the backend would send the hash itself as the password), and no `authorized_keys`: an element given keys too uses only the keys.
+- **One login for every element.** An element on an image without accelleran/ocudu#724 (RC2 or older) ignores its Secret and keeps `netconf`/`netconf`, which the NMS no longer uses. Move every element first.
+- **Not in `extraEnv` too.** With `backend.o1.netconf.existingSecret` set, the chart refuses `O1_NETCONF_USER` or `O1_NETCONF_PASSWORD` in `backend.extraEnv`.
+- **Restart after a change.** The chart puts no checksum on this Secret, so a change rolls no pod. The elements read theirs at start only too: change both Secrets in one maintenance window, restart the elements, then the backend (`kubectl -n firecell-nms rollout restart deployment/nms-api deployment/nms-worker statefulset/nms-control-plane`).
+- **Host keys.** The backend pins each element's SSH host key on first contact (OpenSSH `accept-new`, in `/tmp/netconf_known_hosts`, an emptyDir of each backend pod) and refuses a changed one. On its first start on an image with accelleran/ocudu#724 (RC3 or later), an element replaces the RSA host key shared by the image with its own ECDSA key (unless `o1.netconf.keepRsaHostKey`). After the RAN elements move to such an image, restart the backend so it pins the new keys: the control plane, a StatefulSet of one, with `kubectl -n firecell-nms rollout restart statefulset/nms-control-plane`, and the API and worker too, which open NETCONF sessions with pins of their own (`deployment/nms-api deployment/nms-worker`). Until then their NETCONF calls fail with `SSH host key of <host>:<port> changed since it was first seen`.
+
 ## 3. Installation
 
 ```sh

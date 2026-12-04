@@ -163,6 +163,21 @@ backend:
     # networkPolicy.enabled: the backend does not check tokens on this path.
     trustGatewayHeaders: false
 
+  # O1 NETCONF login the backend uses on the RAN elements (KI-026), the same
+  # credential as their firecell-du / firecell-cu `o1.netconf.existingSecret`
+  # (README, O1 NETCONF Login).
+  o1:
+    netconf:
+      # -- Existing Secret in the NMS namespace (a quoted string) with keys
+      # `username` and `password`, the same values as the RAN namespace's
+      # Secret (Secrets are namespaced, so it is a copy). A missing Secret or
+      # key leaves the backend default netconf/netconf, which the elements
+      # then refuse (UNREACHABLE, authentication failure); the pods still start. Rendered as O1_NETCONF_USER and O1_NETCONF_PASSWORD into the
+      # API, worker and control plane; do not also set those in extraEnv.
+      # Read at start only: restart the backend after changing the Secret.
+      # Empty: what extraEnv sets, else the backend default netconf/netconf.
+      existingSecret: ""
+
   # -- Extra environment (EnvVar list) for the API, worker and control plane,
   # e.g. FIRECELL_NMS_NG_ALARM_REASSERT_INTERVAL.
   extraEnv: []

@@ -77,11 +77,57 @@ Usage: include "firecell-nms.backend.secretEnv" (list . (dict "DATABASE_URL" "da
 {{- end }}
 
 {{/*
+O1 NETCONF login of the RAN elements (KI-026) from backend.o1.netconf.existingSecret,
+keys username and password as in the firecell-du / firecell-cu Secret. Nothing
+when unset. Both keys are optional: these pods also run core, subscriber and
+alarm management, so a missing Secret or key must not stop them. It leaves the
+backend default netconf/netconf, which elements with the Secret refuse: they
+show UNREACHABLE with an authentication failure.
+*/}}
+{{- define "firecell-nms.backend.o1NetconfEnv" -}}
+{{- $o1 := .Values.backend.o1 | default dict -}}
+{{- range $k := keys $o1 | sortAlpha }}
+{{- if ne $k "netconf" }}
+{{- fail (printf "backend.o1.%s: unknown key (known: netconf)" $k) }}
+{{- end }}
+{{- end }}
+{{- $n := $o1.netconf | default dict -}}
+{{- range $k := keys $n | sortAlpha }}
+{{- if ne $k "existingSecret" }}
+{{- fail (printf "backend.o1.netconf.%s: unknown key (known: existingSecret)" $k) }}
+{{- end }}
+{{- end }}
+{{- with $n.existingSecret }}
+{{- if not (kindIs "string" .) }}
+{{- fail (printf "backend.o1.netconf.existingSecret must be a string; quote it (got %v)" .) }}
+{{- end }}
+{{- range $e := $.Values.backend.extraEnv }}
+{{- if and (kindIs "map" $e) (has $e.name (list "O1_NETCONF_USER" "O1_NETCONF_PASSWORD")) }}
+{{- fail (printf "backend.extraEnv sets %s, which backend.o1.netconf.existingSecret also sets: remove it from extraEnv" $e.name) }}
+{{- end }}
+{{- end }}
+- name: O1_NETCONF_USER
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: username
+      optional: true
+- name: O1_NETCONF_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: password
+      optional: true
+{{- end }}
+{{- end }}
+
+{{/*
 Environment of every long-running backend process. The rest comes from the
 nms-config ConfigMap.
 */}}
 {{- define "firecell-nms.backend.env" -}}
 {{- include "firecell-nms.backend.secretEnv" (list . (dict "DATABASE_URL" "database-url" "API_TOKENS_JSON" "api-tokens-json")) }}
+{{- include "firecell-nms.backend.o1NetconfEnv" . }}
 {{- with .Values.backend.extraEnv }}
 {{ toYaml . }}
 {{- end }}
