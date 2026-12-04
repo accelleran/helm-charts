@@ -387,13 +387,36 @@ listens on it). Runs firecell-5gc.udsfRedisValidate first.
 {{- include "firecell-5gc.udsfRedisValidate" . -}}
 {{- $r := .Values.udsf.redis -}}
 {{- $mode := $r.mode | default "standalone" -}}
+{{- $w4 := eq ($r.layout | default "standalone") "statefulset" -}}
+{{- /* W-4a: layout statefulset uses the sentinel-sidecar client path to the
+       chart's own copies; waitMs, nfWideDurable and the good_slaves check
+       follow udsf.redis.durability (W-4 §3), not their own keys. */ -}}
+{{- if $w4 }}
+mode: sentinel-sidecar
+layout: statefulset
+host: "127.0.0.1"
+instances:
+{{- include "firecell-5gc.udsfRedisW4Instances" . | nindent 0 }}
+waitMs: {{ ternary 200 0 (eq ($r.durability | default "a") "b") }}
+nfWideDurable: {{ eq ($r.durability | default "a") "b" }}
+goodSlaves: {{ eq ($r.durability | default "a") "b" }}
+{{- else }}
 mode: {{ $mode }}
+layout: standalone
 {{- if eq $mode "external" }}
 host: {{ $r.external.host | toString | quote }}
 {{- else if eq $mode "sentinel-sidecar" }}
 host: "127.0.0.1"
+instances:
+{{- range (($r.sentinel | default dict).instances | default list) }}
+- {{ . | toString | quote }}
+{{- end }}
+waitMs: {{ ($r.sentinel | default dict).waitMs | default 0 | int64 }}
+nfWideDurable: {{ eq (($r.sentinel | default dict).nfWideDurable | toString) "true" }}
+goodSlaves: true
 {{- else }}
 host: udsf-redis
+{{- end }}
 {{- end }}
 port: {{ $r.port | default 6379 | toString | quote }}
 {{- end }}
@@ -420,8 +443,12 @@ instances, auth that cannot work).
 {{- if not (regexMatch "^[A-Za-z0-9._-]+$" $host) -}}
 {{- fail (printf "udsf.redis.external.host %q: only letters, digits and . _ - are allowed (a host name or an IPv4 address)" $host) -}}
 {{- end -}}
-{{- else if eq $mode "sentinel-sidecar" -}}
+{{- end -}}
+{{- include "firecell-5gc.udsfRedisW4Validate" . -}}
+{{- $w4 := eq ($r.layout | default "standalone") "statefulset" -}}
+{{- if or (eq $mode "sentinel-sidecar") $w4 -}}
 {{- $s := $r.sentinel | default dict -}}
+{{- if not $w4 -}}
 {{- $instances := $s.instances | default list -}}
 {{- if not $instances -}}
 {{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.instances (host:port of each Redis instance, the sidecar backends)" -}}
@@ -434,6 +461,7 @@ instances, auth that cannot work).
 {{- /* The sidecar re-resolves names with its own DNS client, which does not use the resolv.conf search list: a short name resolves at start (libc) and goes to MAINT about 30 s later. */ -}}
 {{- if not (contains "." (regexReplaceAll ":[0-9]+$" (toString .) "")) -}}
 {{- fail (printf "udsf.redis.sentinel.instances entry %q: the host must be a fully qualified name (e.g. redis-0.<namespace>.svc.cluster.local) or an IPv4 address; HAProxy's run-time resolver does not use the resolv.conf search list" (toString .)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $sc := $s.sidecar | default dict -}}
@@ -464,6 +492,7 @@ instances, auth that cannot work).
 {{- if lt (int64 $grace) (int64 $minGrace) -}}
 {{- fail (printf "udsf.redis.sentinel.adoptionGraceMs %v is below %d: LLD-REDIS-HA RH-21 needs 4500 ms, or 3000 ms only when every lease-holding NF runs the send-based renew schedule (udsf.redis.sentinel.sendBasedRenewSchedule: true, RH-22)" $grace $minGrace) -}}
 {{- end -}}
+{{- if not $w4 -}}
 {{- $waitMs := $s.waitMs -}}
 {{- if or (kindIs "string" $waitMs) (kindIs "invalid" $waitMs) (kindIs "bool" $waitMs) (lt (int64 $waitMs) 0) (ge (int64 $waitMs) 1000) -}}
 {{- fail (printf "udsf.redis.sentinel.waitMs %v: must be 0-999 ms, below the 1 s Redis read timeout (LLD-REDIS-HA C-3, RH-29: 200)" $waitMs) -}}
@@ -475,7 +504,9 @@ instances, auth that cannot work).
 {{- if ne ($s.writeFenceAcknowledged | toString) "true" -}}
 {{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.writeFenceAcknowledged: true. Set it only when (1) every Redis instance runs min-replicas-to-write >= 1 with min-replicas-max-lag (LLD-REDIS-HA RH-2), so an isolated old primary refuses writes, and (2) the UDSF build runs WAIT after the lease scripts (LLD-REDIS-HA RH-7). Without both, a sidecar can route to an isolated old primary and accept lease writes that are lost after the failover. Note: the sidecar check needs min_slaves_good_slaves >= 1 (RH-23), and Redis prints that field only when min-replicas-to-write is set, so without RH-2 no instance passes and the sidecar is never ready (fail-closed)" -}}
 {{- end -}}
-{{- else if ne $mode "standalone" -}}
+{{- end -}}
+{{- end -}}
+{{- if not (has $mode (list "standalone" "external" "sentinel-sidecar")) -}}
 {{- fail (printf "udsf.redis.mode %q is unknown: use standalone, external or sentinel-sidecar (sentinel-client is not supported yet)" $mode) -}}
 {{- end -}}
 {{- if and (ne $mode "standalone") $persist.enabled -}}

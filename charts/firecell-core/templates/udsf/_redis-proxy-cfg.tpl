@@ -80,7 +80,12 @@ backend udsf_redis_primary
   # still says role:master until Sentinel demotes it, but its good count
   # is 0; so is a master still loading its AOF. Both are DOWN here. The
   # field precedes master_repl_offset, so it is in the buffer already.
+  {{- if $redis.goodSlaves }}
   tcp-check expect min-recv 0 rstring min_slaves_good_slaves:[1-9]
+  {{- else }}
+  # layout statefulset with durability a or b-redis (W-4 §3): role:master only;
+  # min_slaves_good_slaves is checked from durability b on.
+  {{- end }}
   tcp-check send QUIT\r\n
   tcp-check expect string +OK
   # balance first (RH-23): with the check above at most one instance
@@ -94,7 +99,7 @@ backend udsf_redis_primary
   # gets traffic only after its first passed check, so a replica is never
   # used before its role is known.
   default-server check inter {{ $sc.checkInterval }} fall 2 rise 1 on-marked-down shutdown-sessions init-state down resolvers udsf_dns init-addr last,libc,none resolve-prefer ipv4
-  {{- range $i, $hp := $s.instances }}
+  {{- range $i, $hp := $redis.instances }}
   server redis-{{ $i }} {{ $hp }}
   {{- end }}
 {{- end }}

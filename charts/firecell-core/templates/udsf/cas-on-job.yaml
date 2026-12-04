@@ -1,0 +1,119 @@
+{{- /*
+One-shot `udsf mode cas-on --replicas <udsf.casOnJob.replicas>` (W-4 U7 / D6,
+AD-201, AD-215), a post-install/post-upgrade hook while udsf.casOnJob.enabled.
+First EXISTS udsf-meta:migration-lock on every Redis copy (cn5g-udsf
+storage/admin.go): a running `udsf migrate` would be stopped by the mode
+write, so the Job fails with "a udsf migrate run is in progress, retry after
+it ends". The window between the check and the write is small and fails safe
+(AD-215: cn5g-udsf also refuses cas-on while the lock is held, exit 1). The
+Job never passes --force; backoffLimit retries a refusal.
+*/ -}}
+{{- if and .Values.udsf.enabled (.Values.udsf.casOnJob | default dict).enabled }}
+{{- $redis := include "firecell-5gc.udsfRedisAddr" . | fromYaml }}
+{{- $r := .Values.udsf.redis }}
+{{- $auth := $r.auth | default dict }}
+{{- $reps := int ((.Values.udsf.casOnJob).replicas | default 1) }}
+{{- if lt $reps 1 }}
+{{- fail (printf "udsf.casOnJob.replicas %d: must be the UDSF replica count (>= 1)" $reps) }}
+{{- end }}
+{{- $copies := list }}
+{{- $primary := "" }}
+{{- if eq $redis.layout "statefulset" }}
+{{- range $hp := $redis.instances }}{{- $copies = append $copies (regexReplaceAll ":[0-9]+$" $hp "") }}{{- end }}
+{{- /* Off-mode (W-4a): ordinal 0 is the primary. FIXME(W-4b): ask a Sentinel for the primary in on-mode. */}}
+{{- $primary = first $copies }}
+{{- else if eq $redis.mode "sentinel-sidecar" }}
+{{- fail "udsf.casOnJob with udsf.redis.mode sentinel-sidecar is not supported: the Job cannot reach the UDSF pod's 127.0.0.1 and does not know which instance is the primary; run `udsf mode cas-on` in the UDSF pod (README §3.7)" }}
+{{- else }}
+{{- $copies = list $redis.host }}
+{{- $primary = $redis.host }}
+{{- end }}
+{{- $port := ternary "6379" $redis.port (eq $redis.layout "statefulset") }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: udsf-mode-cas-on
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: udsf-mode-cas-on
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: udsf-mode-cas-on
+    spec:
+      restartPolicy: Never
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: migration-lock-check
+          image: {{ ($r.statefulset | default dict).image }}
+          imagePullPolicy: IfNotPresent
+          {{- if $auth.existingSecret }}
+          env:
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $auth.existingSecret }}
+                  key: {{ $auth.passwordKey }}
+          {{- end }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              for h in {{ join " " $copies }}; do
+                # A copy that is still starting (post-install) gets 120 s.
+                t=0
+                until out="$(timeout 5 valkey-cli -h "$h" -p {{ $port }} EXISTS udsf-meta:migration-lock 2>&1)" && [ "$out" = 0 -o "$out" = 1 ]; do
+                  t=$((t + 2)); [ "$t" -le 120 ] || { echo "[cas-on] $h: $out" >&2; exit 1; }
+                  sleep 2
+                done
+                case "$out" in
+                  0) ;;
+                  1) echo "[cas-on] a udsf migrate run is in progress, retry after it ends ($h)" >&2; exit 1 ;;
+                  *) echo "[cas-on] $h: unexpected reply to EXISTS: $out" >&2; exit 1 ;;
+                esac
+              done
+              echo "[cas-on] no udsf migrate run in progress"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+      containers:
+        - name: cas-on
+          image: {{ .Values.udsf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.udsf.image "imageTag" .Values.udsf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          command: ["udsf", "mode", "cas-on", "--replicas", {{ $reps | toString | quote }}]
+          env:
+            - name: DB_HOST
+              value: {{ $primary | quote }}
+            - name: DB_PORT
+              value: {{ $port | quote }}
+            {{- if $auth.existingSecret }}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $auth.existingSecret }}
+                  key: {{ $auth.passwordKey }}
+            {{- end }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+{{- end }}
