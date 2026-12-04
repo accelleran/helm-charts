@@ -1,0 +1,146 @@
+# AD-208: the UPF and its HA agent refuse an unknown key in their config sections at
+# start, so a chart key the code does not know stops every HA UPF. These cases check the
+# rendered upf.ha and ha_agent blocks against the code's allowed keys; a new chart key
+# must be added to the code (and here) first.
+# - upf.ha: cn5g-upf 02095c17 (integration/v6.x-rc-03), src/upf_app/app/upf_config_yaml.cpp
+#   L1262-1345 (parse_ha), nested address {n3, n6, n9, n4} and n4_hb {interval_ms,
+#   timeout_ms, misses}.
+# - ha_agent: accelleran/cn5g-upf#154 (UP-7a part 3, draft) 85b94720, src/upf_ha/agent_config.hpp
+#   L265-L340, nested auth_secrets {witness, peer}, public_keys {config_map, dir}, dad
+#   {probes, interval_ms, listen_ms}, witness {address, port}. FIXME(owner: lane4): re-check
+#   when #154 lands.
+# A key line outside the list breaks the run of allowed lines before the block ends, so
+# the pattern does not match.
+suite: upf ha config keys
+templates:
+  - templates/upf/configmap-oai-hostnet.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: firecell-oai-upf-central-0-hostnet (pair) renders only upf.ha keys the UPF accepts
+    values:
+      - values/upf-ha-pair.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+  - it: firecell-oai-upf-central-0-hostnet (pair) renders only ha_agent keys the agent accepts
+    values:
+      - values/upf-ha-pair.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    (?:auth_dir|auth_secrets|teid_range):'
+
+  - it: firecell-oai-upf-central-1-hostnet (pair) renders only upf.ha keys the UPF accepts
+    values:
+      - values/upf-ha-pair.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-1-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+  - it: firecell-oai-upf-central-1-hostnet (pair) renders only ha_agent keys the agent accepts
+    values:
+      - values/upf-ha-pair.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-1-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    (?:auth_dir|auth_secrets|teid_range):'
+
+  - it: firecell-oai-upf-pool-hostnet (single) renders only upf.ha keys the UPF accepts
+    values:
+      - values/upf-ha-single.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-pool-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+  - it: firecell-oai-upf-pool-hostnet (single) renders only ha_agent keys the agent accepts
+    values:
+      - values/upf-ha-single.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-pool-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    (?:auth_dir|auth_secrets|teid_range):'
+
+  - it: firecell-oai-upf-central-hostnet (takeover) renders only upf.ha keys the UPF accepts
+    values:
+      - values/upf-ha-takeover.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+  - it: firecell-oai-upf-central-hostnet (takeover) renders only ha_agent keys the agent accepts
+    values:
+      - values/upf-ha-takeover.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    (?:auth_dir|auth_secrets|teid_range):'
+
+  - it: firecell-oai-upf-central-takeover-hostnet (takeover) renders only upf.ha keys the UPF accepts
+    values:
+      - values/upf-ha-takeover.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-takeover-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+  - it: firecell-oai-upf-central-takeover-hostnet (takeover) renders only ha_agent keys the agent accepts
+    values:
+      - values/upf-ha-takeover.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-takeover-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    (?:auth_dir|auth_secrets|teid_range):'
+
+  - it: refuses ha.teidRange (the UPF has no teid_range key)
+    values:
+      - values/upf-ha-pair-teid.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "teidRange: not supported by the UPF"
