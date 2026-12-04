@@ -9,6 +9,9 @@
 #   L265-L340, nested auth_secrets {witness, peer}, public_keys {config_map, dir}, dad
 #   {probes, interval_ms, listen_ms}, witness {address, port}. FIXME(owner: lane4): re-check
 #   when #154 lands.
+# - ha_agent probe keys (UF-68): accelleran/cn5g-upf#159 (draft) 8bf483e1, agent_config.hpp
+#   L377 probe_port, L379 own {n4, n3}, L393 peer {n4, n3, port}; rendered on one line each
+#   (flow maps), only with ha.probe.
 # A key line outside the list breaks the run of allowed lines before the block ends, so
 # the pattern does not match.
 suite: upf ha config keys
@@ -37,7 +40,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness|probe_port|own|peer):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
       - notMatchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
           pattern: '(?m)^    (?:auth_dir|auth_secrets|teid_range):'
@@ -61,7 +64,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness|probe_port|own|peer):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
       - notMatchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
           pattern: '(?m)^    (?:auth_dir|auth_secrets|teid_range):'
@@ -85,7 +88,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness|probe_port|own|peer):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
       - notMatchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
           pattern: '(?m)^    (?:auth_dir|auth_secrets|teid_range):'
@@ -109,7 +112,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness|probe_port|own|peer):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
       - notMatchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
           pattern: '(?m)^    (?:auth_dir|auth_secrets|teid_range):'
@@ -133,7 +136,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness|probe_port|own|peer):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
       - notMatchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
           pattern: '(?m)^    (?:auth_dir|auth_secrets|teid_range):'
@@ -144,3 +147,73 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "teidRange: not supported by the UPF"
+
+  - it: firecell-oai-upf-central-0-hostnet (pair, probe) renders only ha_agent keys the agent accepts
+    values:
+      - values/upf-ha-pair-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness|probe_port|own|peer):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  own: \{n4: "[0-9.]+"(?:, n3: "[0-9.]+")?\}$'
+
+  - it: firecell-oai-upf-central-1-hostnet (pair, probe) renders only ha_agent keys the agent accepts
+    values:
+      - values/upf-ha-pair-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-1-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness|probe_port|own|peer):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  own: \{n4: "[0-9.]+"(?:, n3: "[0-9.]+")?\}$'
+
+  - it: firecell-oai-upf-pool-hostnet (single, probe) renders only ha_agent keys the agent accepts
+    values:
+      - values/upf-ha-single-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-pool-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness|probe_port|own|peer):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  own: \{n4: "[0-9.]+"(?:, n3: "[0-9.]+")?\}$'
+
+  - it: firecell-oai-upf-central-hostnet (takeover, probe) renders only ha_agent keys the agent accepts
+    values:
+      - values/upf-ha-takeover-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness|probe_port|own|peer):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  own: \{n4: "[0-9.]+"(?:, n3: "[0-9.]+")?\}$'
+
+  - it: firecell-oai-upf-central-takeover-hostnet (takeover pod, probe) renders only ha_agent keys the agent accepts
+    values:
+      - values/upf-ha-takeover-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-takeover-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:\n(?:  (?:probe_period_ms|t_lease_ms|t_req_ms|t_peer_only_max_ms|t_handover_ms|n4_switch_hold_ms|upf_dead_fence_ms|yield_timeout_s|reclaim_hold_s|auth_dir|member_key_dir|counter_state|lab_assume_in_sync|auth_secrets|public_keys|garp_ms|dad|witness|probe_port|own|peer):.*\n|    (?:witness|peer|config_map|dir|probes|interval_ms|listen_ms|address|port):.*\n|  #.*\n)*(?:\S|\z)'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  own: \{n4: "[0-9.]+"(?:, n3: "[0-9.]+")?\}$'

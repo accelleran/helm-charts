@@ -503,12 +503,113 @@
 {{- fail (printf "%s.%s %q is not a Kubernetes object name (lower case, digits, - and ., at most 253)" $where $k $n) -}}
 {{- end -}}
 {{- end -}}
+{{- /* UF-68 path probe (accelleran/cn5g-upf#159, draft, head 8bf483e1;
+       src/upf_ha/agent_config.hpp L377 probe_port, L379 own {n4, n3}, L393 peer
+       {n4, n3, port}, start checks from L553). ha.probe {port, addrs} gives each node's
+       own N4 and N3 macvlan addresses (galaxy host_macvlans), never a service address:
+       - pair: own = addrs[this member's node], own.n4 = its pinned N4 address
+         (pfcpHost/hostPfcpIP, the same value as node_id_ipv4, UF-37); peer = addrs[the
+         other member's node]; n4 and n3 required;
+       - single: own = addrs[its node]; takeover: the primary pod own = addrs[nodes[0]],
+         the takeover pod own = addrs[nodes[1]]; n4 required, n3 optional; no peer;
+       - IPv4 unicast only; own and peer never share an address on a path; no probe
+         address is a service address (the VIPs, and in single/takeover the
+         lease-moved N4 address).
+       port: the agent's probe_port (default 7790, 1024-65535), rendered only when set;
+       peer.port is not rendered (the agent defaults it to probe_port; both members carry
+       the same ha.probe, upfHaCheck). FIXME(limitation): ha.probe is optional while
+       #159 is a draft; an agent image from #159 refuses to start without own.n4, so
+       it needs ha.probe. Make it required once #159 merges. */ -}}
+{{- $probe := dict -}}
+{{- if hasKey $ha "probe" -}}
+{{- $pr := $ha.probe -}}
+{{- if not (kindIs "map" $pr) -}}
+{{- fail (printf "%s.probe must be a map {port, addrs} (got %v)" $where $pr) -}}
+{{- end -}}
+{{- range $k, $_ := $pr -}}
+{{- if not (has $k (list "port" "addrs")) -}}
+{{- fail (printf "%s.probe.%s is not a key (port, addrs)" $where $k) -}}
+{{- end -}}
+{{- end -}}
+{{- $port := "" -}}
+{{- if hasKey $pr "port" -}}
+{{- $port = include "firecell-5gc.wholeNumber" $pr.port -}}
+{{- if or (not $port) (lt (int64 $port) 1024) (gt (int64 $port) 65535) -}}
+{{- fail (printf "%s.probe.port %v: the agent's probe_port, 1024-65535 (default 7790 when unset)" $where $pr.port) -}}
+{{- end -}}
+{{- end -}}
+{{- $addrsIn := $pr.addrs | default dict -}}
+{{- if not (kindIs "map" $addrsIn) -}}
+{{- fail (printf "%s.probe.addrs must be a map of node name to {n4, n3} (got %v)" $where $addrsIn) -}}
+{{- end -}}
+{{- $podNodes := ternary (list $node) (list $node $peerNode) (eq $mode "single") -}}
+{{- range $n, $_ := $addrsIn -}}
+{{- if not (has (toString $n) $podNodes) -}}
+{{- fail (printf "%s.probe.addrs.%s: not a node of ha.nodes (%v)" $where $n $podNodes) -}}
+{{- end -}}
+{{- end -}}
+{{- $svc := dict -}}
+{{- range $k, $a := $vips -}}{{- $_ := set $svc $a.ip (printf "vips.%s" $k) -}}{{- end -}}
+{{- if ne $mode "pair" -}}{{- $_ := set $svc $pfcpAddr "the N4 service address (pfcpHost/hostPfcpIP)" -}}{{- end -}}
+{{- $ipRe := "^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$" -}}
+{{- $addrs := dict -}}
+{{- range $n := $podNodes -}}
+{{- $e := get $addrsIn $n -}}
+{{- if not $e -}}
+{{- fail (printf "%s.probe.addrs.%s is required: the own N4%s address of the UPF pod on node %s" $where $n (ternary " and N3" "" (eq $mode "pair")) $n) -}}
+{{- end -}}
+{{- if not (kindIs "map" $e) -}}
+{{- fail (printf "%s.probe.addrs.%s must be a map {n4, n3} (got %v)" $where $n $e) -}}
+{{- end -}}
+{{- range $k, $_ := $e -}}
+{{- if not (has $k (list "n4" "n3")) -}}
+{{- fail (printf "%s.probe.addrs.%s.%s is not a key (n4, n3)" $where $n $k) -}}
+{{- end -}}
+{{- end -}}
+{{- $req := ternary (list "n4" "n3") (list "n4") (eq $mode "pair") -}}
+{{- $out := dict -}}
+{{- range $k := list "n4" "n3" -}}
+{{- $ip := toString (get $e $k | default "") -}}
+{{- if and (not $ip) (has $k $req) -}}
+{{- fail (printf "%s.probe.addrs.%s.%s is required in mode %s" $where $n $k $mode) -}}
+{{- end -}}
+{{- if $ip -}}
+{{- if not (regexMatch $ipRe $ip) -}}
+{{- fail (printf "%s.probe.addrs.%s.%s %q must be an IPv4 address (no name, no prefix length)" $where $n $k $ip) -}}
+{{- end -}}
+{{- $o1 := int (index (splitList "." $ip) 0) -}}
+{{- if or (eq $ip "0.0.0.0") (eq $o1 127) (ge $o1 224) -}}
+{{- fail (printf "%s.probe.addrs.%s.%s %s is not a unicast address (unspecified, loopback, multicast, reserved or broadcast); the agent binds and sends its probes on it" $where $n $k $ip) -}}
+{{- end -}}
+{{- with get $svc $ip -}}
+{{- fail (printf "%s.probe.addrs.%s.%s %s is %s: a probe address is the node's own macvlan address, never a service address the agent moves (UPF_HA_ADDRESSES)" $where $n $k $ip .) -}}
+{{- end -}}
+{{- $_ := set $out $k $ip -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $addrs $n $out -}}
+{{- end -}}
+{{- if eq $mode "pair" -}}
+{{- if ne (get (get $addrs $node) "n4") $pfcpAddr -}}
+{{- fail (printf "%s.probe.addrs.%s.n4 %s must be this member's pinned N4 address, pfcpHost/hostPfcpIP %s (the same value as node_id_ipv4, UF-37)" $where $node (get (get $addrs $node) "n4") $pfcpAddr) -}}
+{{- end -}}
+{{- end -}}
+{{- if ne $mode "single" -}}
+{{- range $k := list "n4" "n3" -}}
+{{- $a := get (get $addrs $node) $k -}}
+{{- if and $a (eq $a (get (get $addrs $peerNode) $k)) -}}
+{{- fail (printf "%s.probe.addrs: nodes %s and %s both have %s %s; each node has its own probe address on a path" $where $node $peerNode $k $a) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $probe = dict "port" $port "addrs" $addrs -}}
+{{- end -}}
 {{- toJson (dict
   "mode" $mode "group" $group "member" $member "nodes" $nodes "node" $node "peerNode" $peerNode
   "vips" $vips "vipCidrs" $vipCidrs "witness" $wl "teidLo" $lo "teidHi" $hi
   "links" $links "memberKeys" $memberKeys "publicKeys" $pubKeys "ensEdge" (eq (include "firecell-5gc.flag" (list $ha.ensEdge false)) "true")
   "smfHost" $smfHost "pfcpAddr" $pfcpAddr "pfcpNodeId" $nodeId "pfcpNodeIdFqdn" $nodeIdFqdn "pfcpNodeIdIpv4" $nodeIdIpv4 "appName" $appName "where" $where
-  "tunDevice" $tun "pinRoot" $pinRoot "pins" $pins
+  "tunDevice" $tun "pinRoot" $pinRoot "pins" $pins "probe" $probe
   "devs" (dict "n3" $n3 "n4" $n4 "n6" $n6 "n9" $n9) "n9on" $n9on) -}}
 {{- end -}}
 {{- end -}}
@@ -638,7 +739,7 @@
 {{- if eq $m0.node $m1.node -}}
 {{- fail (printf "pair %s: both members on node %s; the members of a pair must run on two nodes (LLD §4.1)" $group $m0.node) -}}
 {{- end -}}
-{{- range $k := list "nodes" "vipCidrs" "witness" "ensEdge" "links" "publicKeys" -}}
+{{- range $k := list "nodes" "vipCidrs" "witness" "ensEdge" "links" "publicKeys" "probe" -}}
 {{- if ne (toJson (get $m0 $k)) (toJson (get $m1 $k)) -}}
 {{- fail (printf "pair %s: ha.%s differs between the members (%s vs %s); both items must carry the same value" $group (ternary "vips" (ternary "linkSecrets" $k (eq $k "links")) (eq $k "vipCidrs")) (toJson (get $m0 $k)) (toJson (get $m1 $k))) -}}
 {{- end -}}
@@ -1202,7 +1303,7 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
   Key names are the LLD's. FIXME(limitation): cn5g-upf has not implemented them yet
   (UP-1 upf.ha keys and explicit VIP addresses; UP-7 ha_agent), so any rename there
   must follow here.
-  dict keys: ctx, h, appName, part.
+  dict keys: ctx, h, appName, part, role (agent part: primary or takeover, default primary).
 */ -}}
 {{- define "firecell-5gc.upfHaUpfConfig" -}}
 {{- $v := .ctx.Values -}}
@@ -1299,6 +1400,19 @@ ha_agent:
   upf_dead_fence_ms: {{ $a.upfDeadFenceMs | default 2000 | int }}
   garp_ms: [{{ range $i, $g := ($a.garpMs | default (list 0 50 200)) }}{{ if $i }}, {{ end }}{{ int $g }}{{ end }}]
   witness: {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
+  {{- /* UF-68 path probe (ha.probe, see firecell-5gc.upfHa): only when set, so a release
+         without it renders as before. The takeover pod probes from its own node. */}}
+  {{- with $h.probe }}
+  {{- with .port }}
+  probe_port: {{ int64 . }}
+  {{- end }}
+  {{- $own := get .addrs (ternary $h.peerNode $h.node (eq ($.role | default "primary") "takeover")) }}
+  own: {n4: {{ $own.n4 | quote }}{{ with $own.n3 }}, n3: {{ . | quote }}{{ end }}}
+  {{- if eq $h.mode "pair" }}
+  {{- $peer := get .addrs $h.peerNode }}
+  peer: {n4: {{ $peer.n4 | quote }}, n3: {{ $peer.n3 | quote }}}
+  {{- end }}
+  {{- end }}
 {{- end }}
 {{- end -}}
 
