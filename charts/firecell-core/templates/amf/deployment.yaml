@@ -8,8 +8,18 @@
 */}}
 {{- $aaOn := include "firecell-5gc.amfAaWorkload" . }}
 {{- $aa := .Values.amf.activeActive | default dict }}
-{{- if and (not $aaOn) (not $aa.allowDirectSwitch) (lookup "apps/v1" "StatefulSet" .Values.global.namespace ($aa.statefulSetName | default "oai-amf-aa")) }}
-{{- fail "amf.activeActive.enabled is off while the seat StatefulSet still exists: in one apply the seats would run their grace period next to the new Deployment oai-amf. Switch in two releases: amf.enabled false first, then amf.enabled without amf.activeActive.enabled. Or set amf.activeActive.allowDirectSwitch (AD-152 L1)" }}
+{{- $seatPods := false }}
+{{- if not $aaOn }}
+{{- range (lookup "v1" "Pod" .Values.global.namespace "").items | default list }}
+{{- if eq (dig "metadata" "labels" "app" "" .) "oai-amf" }}
+{{- range (.metadata.ownerReferences | default list) }}
+{{- if eq .kind "StatefulSet" }}{{- $seatPods = true }}{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and (not $aaOn) (not $aa.allowDirectSwitch) (or (lookup "apps/v1" "StatefulSet" .Values.global.namespace ($aa.statefulSetName | default "oai-amf-aa")) $seatPods) }}
+{{- fail "amf.activeActive.enabled is off while the seat StatefulSet still exists: the move from the seats back to the single-AMF Deployment is not supported (AD-202; under PLAN-HA-SWITCH the AMF always runs as seats, non-HA = 1 seat). In one apply the seats would run their grace period next to the new Deployment. Use a maintenance window (amf.enabled false first; this stops the AMF service and does not meet R-1), or amf.activeActive.allowDirectSwitch (preview)" }}
 {{- end }}
 apiVersion: apps/v1
 {{- if $aaOn }}

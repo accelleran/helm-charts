@@ -1211,8 +1211,24 @@ amf.activeActive.headlessServiceName, instead of Deployment oai-amf.
 {{- if and .Values.amf.fcaps.enabled (ne (toString .Values.amf.fcaps.intentMode) "configmap") -}}
 {{- fail "amf.activeActive.enabled with amf.fcaps.intentMode pvc: every seat would mount the one ReadWriteOnce claim oai-amf-cm-state; use intentMode configmap (AD-152)" -}}
 {{- end -}}
-{{- if and (not $aa.allowDirectSwitch) (lookup "apps/v1" "Deployment" .Values.global.namespace "oai-amf") -}}
-{{- fail "amf.activeActive.enabled while Deployment oai-amf still exists: in one apply the old AMF pod would run its grace period next to the starting seats, and all of them match the AMF Services (and, once seat leases exist, could write the same UE records). Switch in two releases: amf.enabled false first, then amf.enabled with amf.activeActive.enabled. Or set amf.activeActive.allowDirectSwitch (AD-152 L1). FIXME(owner: lane1): a seat must not serve while the NF-wide writer lease is held" -}}
+{{- $oldPods := false -}}
+{{- range (lookup "v1" "Pod" .Values.global.namespace "").items | default list -}}
+{{- if eq (dig "metadata" "labels" "app" "" .) "oai-amf" -}}
+{{- range (.metadata.ownerReferences | default list) -}}
+{{- if eq .kind "ReplicaSet" -}}{{- $oldPods = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* lane12 L1: Helm deletes a dropped Deployment with background propagation, so the
+       object is gone at once while its pod still runs its grace period; check the pods too. */ -}}
+{{- if and (not $aa.allowDirectSwitch) (or (lookup "apps/v1" "Deployment" .Values.global.namespace "oai-amf") $oldPods) -}}
+{{- /* FIXME(R-1, PLAN-HA-SWITCH §2a, AD-202): the make-before-break migration from the
+       single-AMF Deployment to the seats (the old AMF keeps serving while seat 0 starts and
+       pre-restores; the Deployment goes only after the hand-over, as LLD-SMF-SEATS-DELTA
+       §3.8) needs the AMF migration rule (owner: lane1: a seat does not serve while the
+       NF-wide writer lease is held) and a keep-the-Deployment step in the chart (owner:
+       lane5). Until then this one-time move is refused. */ -}}
+{{- fail "amf.activeActive.enabled while Deployment oai-amf still exists: the move from the single-AMF Deployment to the seats is not supported yet (AD-202). In one apply the old AMF pod would run its grace period next to the starting seats, all of them matching the AMF Services, and a make-before-break migration (R-1) needs the AMF migration rule and a chart step that do not exist yet. Until then: a maintenance window (amf.enabled false first; this stops the AMF service and does not meet R-1), or amf.activeActive.allowDirectSwitch (preview; the old pod and the seats overlap for its grace period). Until accelleran/ocudu#1090 lands the gNB re-runs NG Setup towards the N2 front anyway, so this one-time move is the short-window R-1 exception of AD-186(c)" -}}
 {{- end -}}
 {{- if and (or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes")) (not $aa.preview) -}}
 {{- fail "amf.activeActive.enabled with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes): the seats compete for the one NF-wide writer lease until the AMF seat-lease PR (cs C4), so active-active is not functional; set amf.activeActive.preview to render anyway (AD-152)" -}}
@@ -1386,7 +1402,7 @@ only through the front: Service oai-amf carries no NGAP port (AD-152).
 {{- end -}}
 {{- $uid := include "firecell-5gc.wholeNumber" $n.runAsUser -}}
 {{- if or (not $uid) (lt (int64 $uid) 1) -}}
-{{- fail (printf "n2front.runAsUser %v: an integer of 1 or more, one value for both containers (the holder socket is mode 0600, and the pods run as non-root) (AD-152)" $n.runAsUser) -}}
+{{- fail (printf "n2front.runAsUser %v: an integer of 1 or more, the UID and GID of the n2f container and the GID of sctp-holder, which runs as UID 0 and accepts only this UID on its socket (AD-152, AD-203)" $n.runAsUser) -}}
 {{- end -}}
 {{- $np := toString (($n.network | default dict).nadNamePrefix | default "n2-front-path") -}}
 {{- if or (gt (len $np) 61) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $np)) -}}
