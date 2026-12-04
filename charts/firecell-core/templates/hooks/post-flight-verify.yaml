@@ -314,9 +314,9 @@ spec:
                      (a single Redis node down must not fail an upgrade). */}}
               _try=0
               _ok=""
-              echo "[post-flight] Checking UDSF Redis instances ({{ join " " .Values.udsf.redis.sentinel.instances }}), any one..."
+              echo "[post-flight] Checking UDSF Redis instances ({{ join " " $udsfRedis.instances }}), any one..."
               while [ -z "${_ok}" ] && [ "${_try}" -lt "${RETRIES}" ]; do
-                for _hp in {{ join " " .Values.udsf.redis.sentinel.instances }}; do
+                for _hp in {{ join " " $udsfRedis.instances }}; do
                   if tcp_probe "${_hp%:*}" "${_hp##*:}"; then
                     _ok="${_hp}"
                     break
