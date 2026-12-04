@@ -379,6 +379,12 @@ smf:
   {{- fail (printf "coreConfig.smf.locationApiRoot must start with https:// with global.sbi.tls.enabled: the AMF calls it over TLS (got %q)" .) }}
   {{- end }}
   location_api_root: {{ . | quote }}
+  {{- else }}
+  {{- if include "firecell-5gc.smfAaWorkload" $ctx }}
+  {{- /* AD-214 (GS-11): the seats put the set-level URI (Service oai-smf, Ready seats only)
+         in the Location header, so the AMF's next request may reach any seat. */}}
+  location_api_root: {{ include "firecell-5gc.smfAaSetUri" $ctx | quote }}
+  {{- end }}
   {{- end }}
   {{- with $v.coreConfig.smf.mbs }}
   mbs:

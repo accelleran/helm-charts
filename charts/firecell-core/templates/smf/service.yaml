@@ -104,4 +104,44 @@ spec:
     {{- end }}
   selector:
     app: oai-smf
+{{- /* AD-214: with the SMF seats, oai-smf-pfcp resolves to every seat's pod IP. Nothing in
+       the chart dials it; an external UPF configured with this name would reach any seat.
+       Each seat sets up its own PFCP associations (LLD-SMF-SEATS-DELTA §3.1 step 5). */}}
+{{- if include "firecell-5gc.smfAaWorkload" . }}
+---
+# AD-214: the governing Service of the SMF seat StatefulSet. Each seat's own FQDN
+# <statefulSetName>-<n>.<this Service>.<namespace>.svc.<clusterDomain> is its PFCP Node ID
+# (seats 1 and up), the host of its seat-channel internalApiRoot, and its MnS address for
+# the NMS. publishNotReadyAddresses: a starting or draining seat (not Ready on purpose)
+# keeps resolving. Nothing uses this Service's own name as an SBI target: SBI to the set
+# goes only through Service oai-smf, which lists Ready seats.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ (.Values.smf.activeActive).headlessServiceName | default "oai-smf-aa" }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-smf
+    tier: core-network
+    firecell.io/purpose: smf-aa-seats
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: oai-smf
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+    - name: n4
+      port: 8805
+      targetPort: 8805
+      protocol: UDP
+    - name: mns
+      port: {{ .Values.smf.fcaps.mnsPort | default 9091 }}
+      targetPort: {{ .Values.smf.fcaps.mnsPort | default 9091 }}
+      protocol: TCP
+{{- end }}
 {{- end }}
