@@ -308,7 +308,32 @@ spec:
               wait_tcp_service "oai-smf" "8080" "SMF SBI"
               {{- end }}
               {{- if .Values.udsf.enabled }}
-              wait_tcp_service "udsf-redis" "{{ .Values.udsf.redis.port | default 6379 }}" "UDSF Redis"
+              {{- $udsfRedis := include "firecell-5gc.udsfRedisAddr" . | fromYaml }}
+              {{- if eq $udsfRedis.mode "sentinel-sidecar" }}
+              {{- /* The sidecar's 127.0.0.1 is local to the UDSF pod: probe the instances, any one is enough
+                     (a single Redis node down must not fail an upgrade). */}}
+              _try=0
+              _ok=""
+              echo "[post-flight] Checking UDSF Redis instances ({{ join " " .Values.udsf.redis.sentinel.instances }}), any one..."
+              while [ -z "${_ok}" ] && [ "${_try}" -lt "${RETRIES}" ]; do
+                for _hp in {{ join " " .Values.udsf.redis.sentinel.instances }}; do
+                  if tcp_probe "${_hp%:*}" "${_hp##*:}"; then
+                    _ok="${_hp}"
+                    break
+                  fi
+                done
+                if [ -z "${_ok}" ]; then
+                  _try=$((_try + 1))
+                  sleep "${INTERVAL}"
+                fi
+              done
+              [ -n "${_ok}" ] || fail "No UDSF Redis instance is reachable after ${RETRIES} attempts"
+              echo "[post-flight]   OK: UDSF Redis instance ${_ok} is reachable"
+              {{- else if eq $udsfRedis.mode "external" }}
+              wait_tcp_addr "{{ $udsfRedis.host }}" "{{ $udsfRedis.port }}" "UDSF Redis (external)"
+              {{- else }}
+              wait_tcp_service "{{ $udsfRedis.host }}" "{{ $udsfRedis.port }}" "UDSF Redis"
+              {{- end }}
               wait_tcp_service "{{ .Values.udsf.serviceName | default "oai-udsf" }}" "{{ .Values.udsf.sbiPort | default 8080 }}" "UDSF SBI"
               {{- end }}
               {{- if .Values.ims.enabled }}

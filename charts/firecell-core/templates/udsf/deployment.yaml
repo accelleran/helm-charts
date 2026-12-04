@@ -1,4 +1,8 @@
 {{- if .Values.udsf.enabled }}
+{{- /* Redis client address (udsf.redis.mode, LLD-REDIS-HA §9.1); validates the udsf.redis keys. */}}
+{{- $redis := include "firecell-5gc.udsfRedisAddr" . | fromYaml }}
+{{- $redisAuth := .Values.udsf.redis.auth | default dict }}
+{{- $redisSidecar := eq $redis.mode "sentinel-sidecar" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,6 +21,12 @@ spec:
     type: RollingUpdate
   template:
     metadata:
+      {{- if $redisSidecar }}
+      annotations:
+        # The haproxy.cfg text only (not the ConfigMap labels), so a chart
+        # version bump alone does not restart the UDSF.
+        checksum/udsf-redis-proxy: {{ include "firecell-5gc.udsfRedisProxyCfg" . | sha256sum }}
+      {{- end }}
       labels:
         app: {{ .Values.udsf.serviceName }}
         tier: udsf
@@ -35,12 +45,29 @@ spec:
             - /bin/sh
             - -c
             - |
-              echo "Waiting for udsf-redis..."
-              until nc -z -w 1 udsf-redis {{ .Values.udsf.redis.port }}; do
+              {{- if $redisSidecar }}
+              # sentinel-sidecar: the HAProxy sidecar is not up before the init
+              # containers end, so wait until any Redis instance (backend) answers
+              # TCP. FIXME(limitation): TCP only, it does not wait for a primary.
+              echo "Waiting for a UDSF Redis instance ({{ join " " .Values.udsf.redis.sentinel.instances }})..."
+              until false; do
+                for hp in {{ join " " .Values.udsf.redis.sentinel.instances }}; do
+                  if nc -z -w 1 "${hp%:*}" "${hp##*:}"; then
+                    echo "Redis instance ${hp} is reachable!"
+                    exit 0
+                  fi
+                done
+                echo "No Redis instance reachable, retrying in 1s..."
+                sleep 1
+              done
+              {{- else }}
+              echo "Waiting for {{ $redis.host }}..."
+              until nc -z -w 1 {{ $redis.host }} {{ $redis.port }}; do
                 echo "Redis not reachable, retrying in 1s..."
                 sleep 1
               done
               echo "Redis is reachable!"
+              {{- end }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.udsf "indent" 6) }}
       containers:
         - name: udsf
@@ -56,9 +83,33 @@ spec:
               value: "true"
             {{- end }}
             - name: DB_HOST
-              value: udsf-redis
+              value: {{ ternary $redis.host ($redis.host | quote) (eq $redis.mode "standalone") }}
             - name: DB_PORT
-              value: {{ .Values.udsf.redis.port | quote }}
+              value: {{ $redis.port | quote }}
+            {{- if $redisAuth.existingSecret }}
+            # Redis AUTH (udsf.redis.auth); cn5g-udsf config/config.go reads DB_PASSWORD.
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $redisAuth.existingSecret }}
+                  key: {{ $redisAuth.passwordKey }}
+            {{- end }}
+            {{- if $redisSidecar }}
+            # Lease adoption grace G on a Redis HA site (LLD-REDIS-HA §5.2,
+            # RH-21). FIXME(limitation): cn5g-udsf does not read it yet (C-9,
+            # lane3); until then it has no effect.
+            - name: UDSF_ADOPTION_GRACE_MS
+              value: {{ .Values.udsf.redis.sentinel.adoptionGraceMs | int64 | toString | quote }}
+            # WAIT after lease and CAS writes (LLD-REDIS-HA RH-7, RH-29).
+            # FIXME(limitation): read only by lane3's cn5g-udsf branches (U3
+            # evalDurable), not by integration/active-active or master yet.
+            - name: UDSF_WAIT_MS
+              value: {{ .Values.udsf.redis.sentinel.waitMs | int64 | toString | quote }}
+            # NF-wide lease durability (RH-28, LR-1). FIXME(limitation): not
+            # read by cn5g-udsf until LR-1 is merged (lane3).
+            - name: UDSF_NFWIDE_DURABLE
+              value: {{ ternary "true" "false" (eq (.Values.udsf.redis.sentinel.nfWideDurable | toString) "true") | quote }}
+            {{- end }}
             - name: PORT
               value: {{ .Values.udsf.sbiPort | quote }}
             {{- if .Values.global.sbi.tls.enabled }}
@@ -122,10 +173,61 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.udsf.resources | nindent 12 }}
+        {{- if $redisSidecar }}
+        {{- $sc := .Values.udsf.redis.sentinel.sidecar }}
+        # udsf.redis.mode sentinel-sidecar (LLD-REDIS-HA RH-4 b3): HAProxy on
+        # 127.0.0.1:<udsf.redis.port> forwards to the Redis instance whose
+        # health check sees role:master. Config: redis-proxy-configmap.yaml.
+        # Readiness: GET /ready on the monitor frontend (sidecar.monitorPort)
+        # is 503 while no instance passes the role:master check, so the UDSF
+        # pod leaves its Service endpoints after periodSeconds x
+        # failureThreshold (values.yaml: 2 s x 5 = about 10 s, above a 3-6 s
+        # Sentinel failover). No liveness probe: a restart does not help
+        # when no primary is reachable.
+        # FIXME(limitation): a plain container, not a native sidecar (init
+        # container with restartPolicy Always): the UDSF may start before
+        # HAProxy listens (go-redis re-dials) and both get SIGTERM together on
+        # pod stop.
+        - name: redis-proxy
+          image: {{ $sc.image }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          command: ["haproxy", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+          ports:
+            - name: redis-monitor
+              containerPort: {{ $sc.monitorPort }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: redis-monitor
+            periodSeconds: {{ $sc.readinessProbe.periodSeconds }}
+            failureThreshold: {{ $sc.readinessProbe.failureThreshold }}
+            timeoutSeconds: {{ $sc.readinessProbe.timeoutSeconds }}
+          {{- if $redisAuth.existingSecret }}
+          env:
+            # Expanded by HAProxy into the tcp-check AUTH line ("${REDIS_PASSWORD}").
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $redisAuth.existingSecret }}
+                  key: {{ $redisAuth.passwordKey }}
+          {{- end }}
+          volumeMounts:
+            - name: redis-proxy-config
+              mountPath: /usr/local/etc/haproxy
+              readOnly: true
+          resources:
+            {{- toYaml $sc.resources | nindent 12 }}
+        {{- end }}
       {{- $sbiVolumes := include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "udsf") }}
       volumes:
         {{- with $sbiVolumes }}
         {{- . | nindent 8 }}
+        {{- end }}
+        {{- if $redisSidecar }}
+        - name: redis-proxy-config
+          configMap:
+            name: {{ .Values.udsf.serviceName }}-redis-proxy
         {{- end }}
         - name: cm-state
           {{- if not .Values.udsf.fcaps.enabled }}
