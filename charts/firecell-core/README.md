@@ -150,13 +150,18 @@ Both are off by default; with them off the render is the same as without these k
 - **N2 path:** with the front on, Service `oai-amf` is `ClusterIP` with no NGAP port, and `amf.headlessN2` is refused: N2 goes only through the front to the seats' headless DNS (the post-flight hook checks NGAP on the headless Service). With A-A on and the front off, `oai-amf` keeps today's N2 path.
 - **Restarts:** the seats and the front read the seat lists (and the front its addresses) once at start; the pod templates carry `checksum/aa-seats` (and `checksum/n2front-ext-addrs`), so a change restarts the seats; the front (`OnDelete`) takes it at its next pod deletion.
 - **Switching:** turning `amf.activeActive.enabled` on or off replaces the running AMF (Deployment `oai-amf` ↔ StatefulSet): every NGAP association resets, and the old AMF and seat 0 briefly share the AMF Pointer while the old pod terminates. `headlessServiceName` cannot be changed later: a StatefulSet's `serviceName` is immutable, so `helm upgrade` fails.
-- **NMS:** with A-A on, the NMS lifecycle Role also grants get, patch and update on the AMF StatefulSet and `n2-front` (and their `scale`); see accelleran/helm-charts#1987.
+- **Seat DNS (AD-199-upd2):** the headless Service `headlessServiceName` publishes not-Ready seats too (a draining seat stays reachable for the N2 front until its drain ends) and carries port `mns` 9091. The NMS reads a seat's MnS at `<statefulSetName>-<n>.<headlessServiceName>.<namespace>.svc:9091`. Nothing uses the headless Service name itself as an SBI target.
+- **AMF MnS policy (AD-199-upd2):** with network policies on, the seats have their own NetworkPolicy `amf-mns` and `cp-isolation` leaves `oai-amf` out: 9091 only from `nms.namespace` pods whose `app` is in `networkPolicies.amfMnsClientApps`; every other port keeps the `cp-isolation` sources. The AMF serves its MnS on 9091 only, so another `amf.fcaps.mnsPort` fails the render.
+- **Switch guard (L1):** the render fails while the other AMF kind still exists in the cluster (Deployment `oai-amf` when turning A-A on, the seat StatefulSet when turning it off). Switch in two releases (`amf.enabled: false` first), or set `amf.activeActive.allowDirectSwitch`. `helm rollback` skips the check.
+- **NMS (L2):** the lifecycle Role grants get, patch and update on the StatefulSets, without `scale`: their replica counts follow the seat list and `n2front.extAddrs`.
+- **N2 front, N2-6a:** the holder gets `NET_ADMIN`, `POD_UID`, `N2F_UDSF_URI` (the UDSF Service, https with the SBI CA when SBI TLS is on, plus the front's own certificate `<secretPrefix>-n2-front` when client certificates are required) and `N2F_EXT_IFACES`; `n2front.extAddrs` entries are `address/prefix`. The front needs `udsf.enabled`; the UDSF must run in cas-on mode (no chart setting yet). `n2front.site` is 1-32 characters `a-z0-9-`.
 
 ## 4. Configuration Parameters
 The following table lists the configurable parameters of the Firecell Core chart and their default values.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| amf.activeActive.allowDirectSwitch | bool | `false` | AD-152 L1: allow turning `enabled` on or off in one release. By default the render fails while the other kind (Deployment oai-amf, or the seat StatefulSet) still exists in the cluster: in one apply the old AMF pod runs its grace period next to the starting seats, and all of them match the AMF Services. Switch in two releases: `amf.enabled: false` first, then the new mode. `helm rollback` skips this check. |
 | amf.activeActive.clusterDomain | string | `"cluster.local"` | AD-130: the cluster DNS domain of the default seat addresses. |
 | amf.activeActive.enabled | bool | `false` | AD-152: run the AMF as StatefulSet `statefulSetName`, one pod per seat (replicas = number of seats, podManagementPolicy Parallel), with headless Service `headlessServiceName`, instead of Deployment `oai-amf`; Service `oai-amf` stays over all seats. Needs `seats`. Refused with `amf.warmStandby.enabled`, `amf.n2Address.enabled`, `amf.fcaps.intentMode` pvc, and with the UDSF on unless `preview`. Every seat gets AMF_ACTIVE_ACTIVE, AMF_AA_SEAT_POINTERS (ConfigMap oai-amf-aa-seats), STATEFULSET_NAME and AMF_INSTANCE_NAME (the pod name). The shared AMF config keeps one served GUAMI with `coreConfig.amf.amfPointer` (= seat 0). |
 | amf.activeActive.headlessServiceName | string | `"oai-amf-aa"` | AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses. AD-152: rendered with `enabled` (clusterIP None, publishNotReadyAddresses false, SCTP 38412 and the SBI ports); must differ from `oai-amf` and from `amf.headlessN2.serviceName`. |
@@ -556,6 +561,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | mysql.user | string | `""` |  |
 | n2front.amfName | string | `""` | AD-152: N2F_AMF_NAME, the AMF Name in NG Setup Response, the same on every front. Required; a PrintableString of at most 150 characters (TS 38.413). |
 | n2front.enabled | bool | `false` | AD-152: render StatefulSet n2-front (containers sctp-holder and n2f), its PodDisruptionBudget, ConfigMap n2-front-ext-addrs and one NetworkAttachmentDefinition per path. Needs `amf.activeActive.enabled` with seats and Kubernetes 1.28 or later (N2F_ENDPOINT_ID comes from the pod label apps.kubernetes.io/pod-index). |
+| n2front.endpointLeaseTtlS | string | `nil` | AD-152 N2-6a: N2F_ENDPOINT_LEASE_TTL_S of the holder's UDSF endpoint lease, 3-15 s. Empty: the holder default (3). |
 | n2front.preview | bool | `false` | AD-152: the N2 front cannot serve N2 on a cluster until it adds its own N2 addresses under its endpoint lease (N2-6; LLD-N2-FRONT §10.2/§10.3, §14), since its NADs have IPAM none. `n2front.enabled` without `preview: true` fails the render. |
 | n2front.extAddrs | list | `[]` | AD-152: N2F_EXT_ADDRS per front endpoint, index = ordinal: one list of 1-2 numeric addresses per endpoint (one per path), unique, for example `[["10.0.1.10","10.0.2.10"],["10.0.1.11","10.0.2.11"]]`. Rendered into ConfigMap n2-front-ext-addrs (key = ordinal). [P] (owner: lane8) until N2-6/N2-8 nothing puts them on the pod's N2 interfaces (IPAM none, no NET_ADMIN), so the holder cannot bind them yet. |
 | n2front.extPort | int | `38412` | AD-152: N2F_EXT_PORT, the SCTP port towards the gNBs (1-65535). |
@@ -575,6 +581,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | n2front.runAsUser | int | `10001` | AD-152: runAsUser and runAsGroup of both containers: the holder socket is mode 0600 and accepts only its own UID. |
 | n2front.setupWaitMs | int | `3000` | AD-152: N2F_SETUP_WAIT_MS (100-60000). |
 | n2front.site | string | `""` | AD-152: N2F_SITE, part of the front's UDSF lease IDs. Required; no : * ? [ ] \ . or space. |
+| n2front.udsfRpcTimeoutMs | string | `nil` | AD-152 N2-6a: N2F_UDSF_RPC_TIMEOUT_MS of the holder's UDSF calls. Empty: the holder default (500). |
 | namespace.create | bool | `false` |  |
 | namespace.keepOnUninstall | bool | `true` |  |
 | nef.config.interfaceName | string | `"eth0"` |  |
@@ -628,6 +635,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | networkPolicies.allowNmsNamespace | bool | `true` |  |
 | networkPolicies.allowedExternalCIDRs | list | `[]` |  |
 | networkPolicies.allowedNamespaces | list | `[]` |  |
+| networkPolicies.amfMnsClientApps | list | `["nms-api","nms-worker","nms-control-plane"]` | AD-199-upd2: callers of the AMF seats' MnS port 9091. With network policies and the per-seat AMF (amf.activeActive.enabled) on, the seats have their own policy (amf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other AMF port keeps the cp-isolation sources. An empty list closes 9091. |
 | networkPolicies.enabled | bool | `true` |  |
 | nms.namespace | string | `"firecell-nms"` | Namespace of the firecell-nms release: the RBAC subject, and the namespace networkPolicies.allowNmsNamespace admits. |
 | nms.rbac | bool | `true` | Let ServiceAccount nms of the firecell-nms release read pods and logs, write intent ConfigMaps, and restart, stop and start the NF Deployments (AMF, SMF, PCF, UDR, UDM, NRF, AUSF, UDSF and every UPF instance) here. |
