@@ -2,7 +2,9 @@
 # read (cn5g-upf#154: key.pem, the link secret and next_secret). So the member key and
 # link Secrets are mounted 0400 (256), the pod sets no fsGroup (it would make them 0440),
 # and the agent runs as UID 0, so that it can read the root-owned files and its
-# capabilities are effective (AD-203).
+# capabilities are effective (AD-203). AD-211-upd (lane4): NET_ADMIN and NET_RAW only (no
+# BPF, and no bpf-fs mount on the agent), read-only root filesystem, seccomp RuntimeDefault;
+# the key mounts are read-only.
 suite: upf ha key files and agent user
 templates:
   - templates/upf/deployment-oai.yaml
@@ -39,9 +41,26 @@ tests:
             runAsGroup: 0
             runAsNonRoot: false
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop: [ALL]
-              add: [NET_ADMIN, NET_RAW, BPF]
+              add: [NET_ADMIN, NET_RAW]
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].securityContext.capabilities.add
+          content: BPF
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts
+          content:
+            name: bpf-fs
+            mountPath: /sys/fs/bpf
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts[?(@.name == "upf-ha-member-key")].readOnly
+          value: true
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts[?(@.name == "upf-ha-public-keys")].readOnly
+          value: true
 
   - it: oai-upf-central-1 (pair) mounts the keys 0400, sets no fsGroup and runs the agent as root
     template: templates/upf/deployment-oai.yaml
@@ -69,9 +88,26 @@ tests:
             runAsGroup: 0
             runAsNonRoot: false
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop: [ALL]
-              add: [NET_ADMIN, NET_RAW, BPF]
+              add: [NET_ADMIN, NET_RAW]
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].securityContext.capabilities.add
+          content: BPF
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts
+          content:
+            name: bpf-fs
+            mountPath: /sys/fs/bpf
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts[?(@.name == "upf-ha-member-key")].readOnly
+          value: true
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts[?(@.name == "upf-ha-public-keys")].readOnly
+          value: true
 
   - it: oai-upf-pool (single) mounts the keys 0400, sets no fsGroup and runs the agent as root
     template: templates/upf/deployment-oai.yaml
@@ -96,9 +132,26 @@ tests:
             runAsGroup: 0
             runAsNonRoot: false
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop: [ALL]
-              add: [NET_ADMIN, NET_RAW, BPF]
+              add: [NET_ADMIN, NET_RAW]
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].securityContext.capabilities.add
+          content: BPF
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts
+          content:
+            name: bpf-fs
+            mountPath: /sys/fs/bpf
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts[?(@.name == "upf-ha-member-key")].readOnly
+          value: true
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts[?(@.name == "upf-ha-public-keys")].readOnly
+          value: true
 
   - it: oai-upf-central (takeover) mounts the keys 0400, sets no fsGroup and runs the agent as root
     template: templates/upf/deployment-oai.yaml
@@ -123,9 +176,26 @@ tests:
             runAsGroup: 0
             runAsNonRoot: false
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop: [ALL]
-              add: [NET_ADMIN, NET_RAW, BPF]
+              add: [NET_ADMIN, NET_RAW]
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].securityContext.capabilities.add
+          content: BPF
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts
+          content:
+            name: bpf-fs
+            mountPath: /sys/fs/bpf
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts[?(@.name == "upf-ha-member-key")].readOnly
+          value: true
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts[?(@.name == "upf-ha-public-keys")].readOnly
+          value: true
 
   - it: oai-upf-central-takeover (takeover) mounts the keys 0400, sets no fsGroup and runs the agent as root
     template: templates/upf/deployment-oai.yaml
@@ -150,6 +220,23 @@ tests:
             runAsGroup: 0
             runAsNonRoot: false
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop: [ALL]
-              add: [NET_ADMIN, NET_RAW, BPF]
+              add: [NET_ADMIN, NET_RAW]
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].securityContext.capabilities.add
+          content: BPF
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts
+          content:
+            name: bpf-fs
+            mountPath: /sys/fs/bpf
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts[?(@.name == "upf-ha-member-key")].readOnly
+          value: true
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].volumeMounts[?(@.name == "upf-ha-public-keys")].readOnly
+          value: true
