@@ -1,0 +1,107 @@
+# W-4a refusals (W-4 §3 validation). Only redis-sts-services.yaml is listed: helm names
+# the first template that includes firecell-5gc.udsfRedisValidate for a fail.
+suite: udsf redis statefulset refusals (W-4a)
+templates:
+- templates/udsf/redis-sts-services.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'refuses failover true: the ha-agent on-mode is W-4b'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.failover: true
+  asserts:
+  - failedTemplate:
+      errorPattern: failover true needs the ha-agent on-mode, which is not in this chart yet \(W-4b
+- it: refuses 2 copies
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 2
+  asserts:
+  - failedTemplate:
+      errorPattern: use 1 or 3
+- it: refuses b-redis with 1 copy
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.durability: b-redis
+  asserts:
+  - failedTemplate:
+      errorPattern: b-redis needs udsf.redis.instances 3
+- it: refuses b without writeFenceAcknowledged
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+  asserts:
+  - failedTemplate:
+      errorPattern: durability b needs udsf.redis.sentinel.writeFenceAcknowledged
+- it: refuses appendfsync everysec without failover
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.appendfsync: everysec
+  asserts:
+  - failedTemplate:
+      errorPattern: everysec needs udsf.redis.failover true
+- it: refuses an unknown durability
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.durability: c
+  asserts:
+  - failedTemplate:
+      errorPattern: durability "c" is unknown
+- it: refuses mode external with layout statefulset
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.mode: external
+    udsf.redis.external.host: r.example
+  asserts:
+  - failedTemplate:
+      errorPattern: leave udsf.redis.mode at standalone
+- it: refuses auth (W-4b)
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.auth.existingSecret: redis-auth
+  asserts:
+  - failedTemplate:
+      errorPattern: auth with layout statefulset is not supported yet
+- it: refuses the standalone persistence key
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.persistence.enabled: true
+  asserts:
+  - failedTemplate:
+      errorPattern: persistence applies to layout standalone only
+- it: refuses a whole number of CPUs
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.statefulset.resources.redis.cpu: 2000m
+  asserts:
+  - failedTemplate:
+      errorPattern: whole number of CPUs
+- it: refuses CPU not in millicores
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.statefulset.resources.sentinel.cpu: '0.5'
+  asserts:
+  - failedTemplate:
+      errorPattern: give millicores
+- it: refuses templateRevision 0
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 0
+  asserts:
+  - failedTemplate:
+      errorPattern: must be a positive integer
+- it: refuses Kubernetes below 1.32
+  set:
+    udsf.redis.layout: statefulset
+  asserts:
+  - failedTemplate:
+      errorPattern: needs Kubernetes >= 1.32
+  capabilities:
+    majorVersion: '1'
+    minorVersion: '31'
