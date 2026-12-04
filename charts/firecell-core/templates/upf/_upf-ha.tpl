@@ -952,9 +952,14 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
   container (whose start waits for the startup probe), keeps running beside it, and
   stops after it. hostNetwork comes from the pod. No CPU limit (P2-10).
   FIXME(limitation): the agent's command line, environment and marker files are the
-  chart's proposal; UP-7 (agent) defines them. Capabilities: NET_ADMIN (addresses),
-  NET_RAW (gARP, ARP probes, DAD), BPF (the kernel lease map m_ha_role under the pin
-  root, §4.14); SYS_ADMIN is not added.
+  chart's proposal; UP-7 (agent) defines them. Capabilities (AD-211-upd, lane4): NET_ADMIN
+  (rtnetlink add/delete of the VIPs) and NET_RAW (AF_PACKET for gARP and the DAD ARP
+  probes) only. No BPF: under LLD §15.15.5 option (ii) the agent never calls bpf(); it
+  maps the lease map through the fd the UPF passes in HELLO. So the agent has no bpf-fs
+  mount either. No DAC_OVERRIDE, SYS_ADMIN, privileged or hostPID. Writable: only
+  /run/upf-ha (Memory emptyDir, shared with the UPF for ctl.sock; markers and their
+  .tmp files) and /var/lib/upf-ha (hostPath, the dirname of ha_agent.counter_state);
+  everything else is read-only (readOnlyRootFilesystem).
   Keys (LLD §15.1 item 3, §15.3; UF-29/UF-30; UF-45 (a)): /run/upf-ha-auth/<link>
   holds this pod's HMAC link Secrets only (pair member m: w-m<m> and m0-m1; single and
   takeover: w-m0), /run/upf-ha-member-key this member's Ed25519 private key (no other
@@ -1063,17 +1068,20 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
       value: {{ .h.pinRoot | quote }}
   # UID 0 on purpose (lane12 #154/#1974 review): the key Secrets are mounted 0400 and,
   # without a pod fsGroup, owned by root; the agent refuses a key file that group or
-  # other can read (cn5g-upf#154). As root, NET_ADMIN, NET_RAW and BPF are effective
-  # (for a non-root UID capabilities.add only sets the bounding set, AD-203). Never set
-  # a pod fsGroup on an HA UPF pod: it makes the Secret files group-readable (0440).
+  # other can read (cn5g-upf#154). As root, NET_ADMIN and NET_RAW are effective (for a
+  # non-root UID capabilities.add only sets the bounding set, AD-203). Never set a pod
+  # fsGroup on an HA UPF pod: it makes the Secret files group-readable (0440). AD-211-upd.
   securityContext:
     runAsUser: 0
     runAsGroup: 0
     runAsNonRoot: false
     allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    seccompProfile:
+      type: RuntimeDefault
     capabilities:
       drop: [ALL]
-      add: [NET_ADMIN, NET_RAW, BPF]
+      add: [NET_ADMIN, NET_RAW]
   resources:
     {{- toYaml $a.resources | nindent 4 }}
   {{- $pt := $a.probeTimeoutSeconds | default 3 | int }}
@@ -1124,8 +1132,6 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     - name: upf-ha-public-keys
       mountPath: /run/upf-ha-public-keys
       readOnly: true
-    - name: bpf-fs
-      mountPath: /sys/fs/bpf
 {{- end -}}
 
 {{- /* The HMAC links of one pod (UF-45 (a)): JSON {witness: <link>, peer: <link or "">}.
