@@ -15,12 +15,18 @@ spec:
   {{- if include "firecell-5gc.amfMnsPolicyOn" . }}
   {{- $own = append $own "oai-amf" }}
   {{- end }}
+  {{- if include "firecell-5gc.smfMnsPolicyOn" . }}
+  {{- $own = append $own "oai-smf" }}
+  {{- end }}
   {{- if $own }}
   {{- if has "ims-rx-n5-iwf" $own }}
   # The rx-n5-iwf has its own policy (rx-n5-iwf.yaml): its notify port is for the PCF only.
   {{- end }}
   {{- if has "oai-amf" $own }}
   # The AMF seats have their own policy (amf-mns.yaml): their MnS port is for the NMS backends only.
+  {{- end }}
+  {{- if has "oai-smf" $own }}
+  # The SMF has its own policy (smf-mns.yaml): its MnS port is for the NMS backends only.
   {{- end }}
   podSelector:
     matchExpressions:
