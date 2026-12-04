@@ -1,0 +1,335 @@
+# W-4a (rc-03): udsf.redis.layout statefulset (LLD-REDIS-HA v0.3.11 §9.7, W-4 design
+# rev 5, AD-264). The default (layout standalone) renders no StatefulSet object; the
+# byte-identical default render is checked against the parent commit outside these
+# tests (evidence in the PR).
+suite: udsf redis statefulset layout (W-4a)
+templates:
+- templates/udsf/redis-statefulset.yaml
+- templates/udsf/redis-sts-services.yaml
+- templates/udsf/redis-sts-configmaps.yaml
+- templates/udsf/redis-sts-hooks.yaml
+- templates/udsf/redis-deployment.yaml
+- templates/udsf/redis-service.yaml
+- templates/udsf/deployment.yaml
+- templates/udsf/redis-proxy-configmap.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'default (layout standalone): no StatefulSet objects, the udsf-redis Deployment as before'
+  asserts:
+  - hasDocuments:
+      count: 0
+    template: templates/udsf/redis-statefulset.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/udsf/redis-sts-services.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/udsf/redis-sts-configmaps.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/udsf/redis-sts-hooks.yaml
+  - hasDocuments:
+      count: 1
+    template: templates/udsf/redis-deployment.yaml
+  - hasDocuments:
+      count: 1
+    template: templates/udsf/redis-service.yaml
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "redis-proxy")]
+    template: templates/udsf/deployment.yaml
+- it: 'statefulset, 1 copy: frozen fields, retention Retain/Retain, no standalone objects, no PDB'
+  set:
+    udsf.redis.layout: statefulset
+  asserts:
+  - isKind:
+      of: StatefulSet
+    template: templates/udsf/redis-statefulset.yaml
+  - equal:
+      path: spec.replicas
+      value: 1
+    template: templates/udsf/redis-statefulset.yaml
+  - equal:
+      path: spec.serviceName
+      value: udsf-redis-headless
+    template: templates/udsf/redis-statefulset.yaml
+  - equal:
+      path: spec.podManagementPolicy
+      value: Parallel
+    template: templates/udsf/redis-statefulset.yaml
+  - equal:
+      path: spec.persistentVolumeClaimRetentionPolicy
+      value:
+        whenDeleted: Retain
+        whenScaled: Retain
+    template: templates/udsf/redis-statefulset.yaml
+  - equal:
+      path: spec.volumeClaimTemplates[0].metadata.name
+      value: data
+    template: templates/udsf/redis-statefulset.yaml
+  - equal:
+      path: spec.volumeClaimTemplates[0].spec.resources.requests.storage
+      value: 1Gi
+    template: templates/udsf/redis-statefulset.yaml
+  - notExists:
+      path: spec.volumeClaimTemplates[0].metadata.annotations
+    template: templates/udsf/redis-statefulset.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/udsf/redis-deployment.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/udsf/redis-service.yaml
+  - hasDocuments:
+      count: 2
+    template: templates/udsf/redis-sts-services.yaml
+  - equal:
+      path: spec.publishNotReadyAddresses
+      value: true
+    documentIndex: 1
+    template: templates/udsf/redis-sts-services.yaml
+  - equal:
+      path: spec.selector
+      value:
+        statefulset.kubernetes.io/pod-name: udsf-redis-0
+    documentIndex: 1
+    template: templates/udsf/redis-sts-services.yaml
+- it: 'statefulset, 3 copies: 3 per-instance Services and the PDB (maxUnavailable 1)'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 3
+    template: templates/udsf/redis-statefulset.yaml
+  - hasDocuments:
+      count: 5
+    template: templates/udsf/redis-sts-services.yaml
+  - isKind:
+      of: PodDisruptionBudget
+    documentIndex: 4
+    template: templates/udsf/redis-sts-services.yaml
+  - equal:
+      path: spec.maxUnavailable
+      value: 1
+    documentIndex: 4
+    template: templates/udsf/redis-sts-services.yaml
+  - equal:
+      path: data.instances
+      value: '3'
+    documentIndex: 2
+    template: templates/udsf/redis-sts-configmaps.yaml
+- it: 'pod template: selector labels only, no ConfigMap checksum, native sidecars, Guaranteed resources, never-evict tolerations'
+  set:
+    udsf.redis.layout: statefulset
+  template: templates/udsf/redis-statefulset.yaml
+  asserts:
+  - equal:
+      path: spec.template.metadata.labels
+      value:
+        app: udsf-redis
+        firecell.io/redis-layout: statefulset
+  - notExists:
+      path: spec.template.metadata.annotations
+  - equal:
+      path: spec.template.spec.initContainers[0].name
+      value: sentinel
+  - equal:
+      path: spec.template.spec.initContainers[0].restartPolicy
+      value: Always
+  - equal:
+      path: spec.template.spec.initContainers[1].name
+      value: ha-agent
+  - equal:
+      path: spec.template.spec.initContainers[1].restartPolicy
+      value: Always
+  - equal:
+      path: spec.template.spec.containers[0].name
+      value: redis
+  - notExists:
+      path: spec.template.spec.containers[0].startupProbe
+  - equal:
+      path: spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 1500m
+          memory: 768Mi
+        limits:
+          cpu: 1500m
+          memory: 768Mi
+  - equal:
+      path: spec.template.spec.initContainers[0].resources
+      value:
+        requests:
+          cpu: 200m
+          memory: 64Mi
+        limits:
+          cpu: 200m
+          memory: 64Mi
+  - equal:
+      path: spec.template.spec.initContainers[1].resources
+      value:
+        requests:
+          cpu: 500m
+          memory: 320Mi
+        limits:
+          cpu: 500m
+          memory: 320Mi
+  - contains:
+      path: spec.template.spec.tolerations
+      content:
+        key: node.kubernetes.io/out-of-service
+        operator: Exists
+        effect: NoExecute
+  - notExists:
+      path: spec.template.spec.tolerations[0].tolerationSeconds
+  - equal:
+      path: spec.template.spec.terminationGracePeriodSeconds
+      value: 40
+  - equal:
+      path: spec.template.spec.volumes[1].configMap.name
+      value: udsf-redis-agent-r1
+- it: 'durability a: the UDSF on 127.0.0.1 with WAIT 0, the sidecar check without good_slaves'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: DB_HOST
+        value: 127.0.0.1
+    template: templates/udsf/deployment.yaml
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_WAIT_MS
+        value: '0'
+    template: templates/udsf/deployment.yaml
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_NFWIDE_DURABLE
+        value: 'false'
+    template: templates/udsf/deployment.yaml
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "redis-proxy")]
+    template: templates/udsf/deployment.yaml
+  - notMatchRegex:
+      path: data["haproxy.cfg"]
+      pattern: rstring min_slaves_good_slaves
+    template: templates/udsf/redis-proxy-configmap.yaml
+  - matchRegex:
+      path: data["haproxy.cfg"]
+      pattern: server redis-2 udsf-redis-2\.firecell-core\.svc\.cluster\.local:6379
+    template: templates/udsf/redis-proxy-configmap.yaml
+  - matchRegex:
+      path: data["redis.conf"]
+      pattern: min-replicas-to-write 0
+    documentIndex: 1
+    template: templates/udsf/redis-sts-configmaps.yaml
+- it: 'durability b-redis: Redis fence in the seed, the UDSF still WAIT 0'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b-redis
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_WAIT_MS
+        value: '0'
+    template: templates/udsf/deployment.yaml
+  - notMatchRegex:
+      path: data["haproxy.cfg"]
+      pattern: rstring min_slaves_good_slaves
+    template: templates/udsf/redis-proxy-configmap.yaml
+  - matchRegex:
+      path: data["redis.conf"]
+      pattern: min-replicas-to-write 1
+    documentIndex: 1
+    template: templates/udsf/redis-sts-configmaps.yaml
+- it: 'durability b: UDSF WAIT 200, NF-wide durable, the good_slaves check'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_WAIT_MS
+        value: '200'
+    template: templates/udsf/deployment.yaml
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_NFWIDE_DURABLE
+        value: 'true'
+    template: templates/udsf/deployment.yaml
+  - matchRegex:
+      path: data["haproxy.cfg"]
+      pattern: rstring min_slaves_good_slaves:\[1-9\]
+    template: templates/udsf/redis-proxy-configmap.yaml
+- it: 'agent ConfigMap: immutable, kept by Helm, named after templateRevision, content sha pinned (bump templateRevision when the scripts change)'
+  set:
+    udsf.redis.layout: statefulset
+  template: templates/udsf/redis-sts-configmaps.yaml
+  documentIndex: 0
+  asserts:
+  - equal:
+      path: metadata.name
+      value: udsf-redis-agent-r1
+  - equal:
+      path: immutable
+      value: true
+  - equal:
+      path: metadata.annotations["helm.sh/resource-policy"]
+      value: keep
+  - equal:
+      path: metadata.annotations["firecell.io/content-sha256"]
+      value: 3f474bf8bf5370b8f7c82a95255744b86df50170c250e8e830e29946b2f05e6f
+  - exists:
+      path: data["ha-agent.sh"]
+  - matchRegex:
+      path: data["ha-agent.sh"]
+      pattern: on-mode is not in this chart yet
+- it: 'first statefulset release: no converge hook (no live state), the agent cleanup hook with its Role'
+  set:
+    udsf.redis.layout: statefulset
+  template: templates/udsf/redis-sts-hooks.yaml
+  asserts:
+  - hasDocuments:
+      count: 4
+  - isKind:
+      of: Role
+    documentIndex: 1
+  - equal:
+      path: rules
+      value:
+      - apiGroups:
+        - ''
+        resources:
+        - pods
+        verbs:
+        - get
+        - list
+      - apiGroups:
+        - ''
+        resources:
+        - configmaps
+        verbs:
+        - list
+        - delete
+    documentIndex: 1
+  - equal:
+      path: metadata.annotations["helm.sh/hook"]
+      value: post-upgrade
+    documentIndex: 3
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: N - 2
+    documentIndex: 3
