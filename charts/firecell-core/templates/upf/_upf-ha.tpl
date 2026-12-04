@@ -431,20 +431,17 @@
 {{- if gt (len $wl) 1 -}}
 {{- fail (printf "%s.witness: one witness for now (got %d): the agent and SMF configs of LLD §7.2/§7.3 hold one {address, port}; the majority of §15.5 (b) has no config shape yet" $where (len $wl)) -}}
 {{- end -}}
-{{- /* TEID range (LLD §4.7): pair member 0 [1, 2^31-1], member 1 [2^31, 2^32-1].
-       ha.teidRange {lo, hi} overrides it; the pair check refuses overlaps. */ -}}
+{{- /* TEID range (LLD §4.7): pair member 0 [1, 2^31-1], member 1 [2^31, 2^32-1], single
+       and takeover [1, 2^32-1]. The UPF derives it from member_id and mode
+       (upf_ha_teid_range, cn5g-upf 02095c17 upf_ha_config.hpp); the chart only
+       repeats it in a rendered comment. There is no override (AD-208): UP-1 has no
+       teid_range key and refuses unknown upf.ha keys. */ -}}
 {{- $lo := "1" -}}{{- $hi := "4294967295" -}}
 {{- if eq $mode "pair" -}}
 {{- if eq $member 0 -}}{{- $hi = "2147483647" -}}{{- else -}}{{- $lo = "2147483648" -}}{{- end -}}
 {{- end -}}
-{{- $teidSet := false -}}
-{{- with $ha.teidRange -}}
-{{- $lo = include "firecell-5gc.wholeNumber" .lo -}}
-{{- $hi = include "firecell-5gc.wholeNumber" .hi -}}
-{{- if or (not $lo) (not $hi) (lt (int64 $lo) 1) (gt (int64 $hi) 4294967295) (gt (int64 $lo) (int64 $hi)) -}}
-{{- fail (printf "%s.teidRange must be {lo, hi} with 1 <= lo <= hi <= 4294967295 (got %v)" $where .) -}}
-{{- end -}}
-{{- $teidSet = true -}}
+{{- if hasKey $ha "teidRange" -}}
+{{- fail (printf "%s.teidRange: not supported by the UPF; it derives the TEID range from member_id (pair member 0 [1, 2^31-1], member 1 [2^31, 2^32-1], single [1, 2^32-1]) and refuses an unknown upf.ha key at start (cn5g-upf parse_ha, AD-208)" $where) -}}
 {{- end -}}
 {{- /* Key references (LLD §15.1 item 3, §15.3; UF-29 incl. UF-30; UF-45 (a)). The chart
        never creates or holds key bytes; the site creates these objects before the install.
@@ -508,7 +505,7 @@
 {{- end -}}
 {{- toJson (dict
   "mode" $mode "group" $group "member" $member "nodes" $nodes "node" $node "peerNode" $peerNode
-  "vips" $vips "vipCidrs" $vipCidrs "witness" $wl "teidLo" $lo "teidHi" $hi "teidSet" $teidSet
+  "vips" $vips "vipCidrs" $vipCidrs "witness" $wl "teidLo" $lo "teidHi" $hi
   "links" $links "memberKeys" $memberKeys "publicKeys" $pubKeys "ensEdge" (eq (include "firecell-5gc.flag" (list $ha.ensEdge false)) "true")
   "smfHost" $smfHost "pfcpAddr" $pfcpAddr "pfcpNodeId" $nodeId "pfcpNodeIdFqdn" $nodeIdFqdn "pfcpNodeIdIpv4" $nodeIdIpv4 "appName" $appName "where" $where
   "tunDevice" $tun "pinRoot" $pinRoot "pins" $pins
@@ -1211,22 +1208,11 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     {{- /* single mode: pair is the name of this UPF's witness lease. */}}
     pair: {{ $h.group | quote }}
     member_id: {{ int $h.member }}
-    {{- /* HMAC link keys (UF-45 (a), work/lane4/uf45-secret-names.md): each link is a
-           Secret mounted at auth_dir/<link> ({secret, key_id[, next_secret,
-           next_key_id]}). */}}
-    {{- $pl := include "firecell-5gc.upfHaPodLinks" (dict "h" $h) | fromJson }}
-    auth_dir: /run/upf-ha-auth
-    auth_secrets:
-      witness: {{ $pl.witness }}{{ printf "   # Secret %s" (get $h.links $pl.witness) }}
-      {{- if $pl.peer }}
-      peer: {{ $pl.peer }}{{ printf "   # Secret %s" (get $h.links $pl.peer) }}
-      {{- end }}
-    # teid [{{ $h.teidLo }}, {{ $h.teidHi }}]{{ if $h.teidSet }}, ha.teidRange{{ else }}, from member_id{{ end }}
-    {{- if $h.teidSet }}
-    {{- /* FIXME(limitation): teid_range is not an LLD key (in the LLD, UP-1 derives the
-           range from member_id); written only for the ha.teidRange override. */}}
-    teid_range: {lo: {{ $h.teidLo }}, hi: {{ $h.teidHi }}}
-    {{- end }}
+    {{- /* AD-208: only the keys cn5g-upf parse_ha accepts (02095c17
+           upf_config_yaml.cpp L1262-1345; it refuses any other key at start). The HMAC
+           link keys are the agent's (ha_agent, LLD §7.3); tests/upf_ha_keys_test.yaml
+           checks this block against that list. */}}
+    # teid [{{ $h.teidLo }}, {{ $h.teidHi }}], from member_id
     address:
       n3: {{ $h.vips.n3.ip | quote }}
       n6: {{ $h.vips.n6.ip | quote }}
@@ -1269,8 +1255,18 @@ ha_agent:
   t_lease_ms: {{ $a.tLeaseMs | default 150 | int }}
   t_req_ms: {{ $a.tReqMs | default 150 | int }}
   t_peer_only_max_ms: {{ $a.tPeerOnlyMaxMs | default 5000 | int }}
-  {{- /* The HMAC link keys (UF-45 (a)) are in the upf.ha block (auth_dir,
-         auth_secrets). Ed25519 (§15.1 item 3, §15.3; UF-29/UF-30). FIXME(limitation):
+  {{- /* HMAC link keys (UF-45 (a), work/lane4/uf45-secret-names.md; LLD §7.3 places
+         auth_secrets under ha_agent, AD-208): each link is a Secret mounted at
+         auth_dir/<link> ({secret, key_id[, next_secret, next_key_id]}); UPF_HA_AUTH_DIR
+         gives the same directory. */}}
+  {{- $pl := include "firecell-5gc.upfHaPodLinks" (dict "h" $h) | fromJson }}
+  auth_dir: /run/upf-ha-auth
+  auth_secrets:
+    witness: {{ $pl.witness }}{{ printf "   # Secret %s" (get $h.links $pl.witness) }}
+    {{- if $pl.peer }}
+    peer: {{ $pl.peer }}{{ printf "   # Secret %s" (get $h.links $pl.peer) }}
+    {{- end }}
+  {{- /* Ed25519 (§15.1 item 3, §15.3; UF-29/UF-30). FIXME(limitation):
          not LLD §7.3 keys; UP-7 defines the agent's names. member_key_dir holds this
          member's private key; the pod's env UPF_HA_SIGNER names the signer. No other
          member mounts it; in takeover the takeover pod is the same member 0 (UF-25). */}}
