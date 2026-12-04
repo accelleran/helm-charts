@@ -1,7 +1,7 @@
 # UF-68 (lane4, 4 Dec): the HA agent path probe, accelleran/cn5g-upf#159 (draft) head
 # 8bf483e1, src/upf_ha/agent_config.hpp: probe_port L377 (default 7790, 1024-65535), own
 # {n4, n3} L379, peer {n4, n3, port} L393, start checks from L553. The chart renders them
-# from ha.probe only when it is set; the addresses are each node's own macvlan addresses,
+# from ha.probe, which every HA item must set (#159 merged, rc-03 40b64a08); the addresses are each node's own macvlan addresses,
 # never a service address (lane4: pair own.n4 = the pinned N4 address = node_id_ipv4).
 # The refusals run in upfHa, which configmap-oai-hostnet.yaml includes first, so this
 # suite lists that template only (the pair consistency case is in upf_ha_probe_pair_test).
@@ -83,19 +83,13 @@ tests:
   - notMatchRegex:
       path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
       pattern: '(?m)^  peer:'
-- it: 'no ha.probe: no probe keys (render as before)'
+- it: refuses an HA item without ha.probe (the agent does not start without own.n4)
   values:
   - values/upf-ha-pair.yaml
-  documentSelector:
-    path: metadata.name
-    value: firecell-oai-upf-central-0-hostnet
+  - values/probe/no-probe.yaml
   asserts:
-  - matchRegex:
-      path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-      pattern: '(?m)^ha_agent:'
-  - notMatchRegex:
-      path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-      pattern: '(?m)^  (?:probe_port|own|peer):'
+  - failedTemplate:
+      errorPattern: 'ha\.probe is required: the HA agent \(accelleran/cn5g-upf#159'
 - it: refuses an unknown probe key
   values:
   - values/upf-ha-single-probe.yaml
