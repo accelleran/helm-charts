@@ -32,13 +32,18 @@ spec:
         searches:
           {{- toYaml .Values.upf.dnsSearchDomains | nindent 10 }}
       {{- end }}
-      {{- with .Values.upf.nodeSelector }}
+      {{- /* I1 (lane12 #1966): the same chain as the UPF pods, upf.* then global.*
+             (firecell-5gc.upfPlacementValue), so the Job lands where the UPF does.
+             FIXME(chart): one Job for all upf.instances[], so an instance placed on another
+             node by its own nodeSelector is not checked or cleaned there; the fix is one Job
+             per instance with that instance's placement. */}}
+      {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "key" "nodeSelector")) }}
       nodeSelector:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.upf.tolerations }}
+      {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "key" "tolerations")) }}
       tolerations:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
       {{- with .Values.upf.affinity }}
       affinity:

@@ -39,6 +39,7 @@ spec:
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
       {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nef "indent" 6) }}
       containers:
         - name: nef
           image: {{ $nef.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" $nef.image "imageTag" $nef.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -135,17 +136,25 @@ spec:
           resources:
             {{- toYaml $nef.resources | nindent 12 }}
           # The image HEALTHCHECK script.
+          # fast-recovery R2: startup probe every 1 s (exec only until it passes),
+          # readiness from 0 s every 2 s; liveness starts after startup.
+          startupProbe:
+            exec:
+              command: ["/openair-nef/bin/healthcheck.sh"]
+            periodSeconds: 1
+            failureThreshold: 60
+            timeoutSeconds: 1
           readinessProbe:
             exec:
               command: ["/openair-nef/bin/healthcheck.sh"]
-            initialDelaySeconds: 10
-            periodSeconds: 10
+            initialDelaySeconds: 0
+            periodSeconds: 2
             timeoutSeconds: 5
             failureThreshold: 3
           livenessProbe:
             exec:
               command: ["/openair-nef/bin/healthcheck.sh"]
-            initialDelaySeconds: 30
+            initialDelaySeconds: 0
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 5

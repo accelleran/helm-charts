@@ -13,6 +13,7 @@
 {{- end }}
 {{- range $i, $inst := $instances }}
 {{- $appName := printf "oai-upf%s" (($inst.suffix | default "" | toString)) }}
+{{- $fcapsOn := include "firecell-5gc.upfFcapsOn" (dict "ctx" $ "inst" $inst) }}
 ---
 apiVersion: v1
 kind: Service
@@ -27,12 +28,16 @@ metadata:
   annotations:
     {{- /* SR-IOV multi-UPF: each VIP lives in its own per-VF pool (firecell-up-pool-N),
            announced on that UPF's own VF, so gNB ARP resolves to the correct VF. */}}
+    {{- if eq (include "firecell-5gc.lbProvider" $) "cilium" }}
+    lbipam.cilium.io/ips: {{ $inst.n3IP | quote }}
+    {{- else }}
     {{- if $.Values.network.metallb.upInstances }}
     metallb.universe.tf/address-pool: firecell-up-pool-{{ $i }}
     {{- else }}
     metallb.universe.tf/address-pool: firecell-up-pool
     {{- end }}
     metallb.universe.tf/loadBalancerIPs: {{ $inst.n3IP }}
+    {{- end }}
   {{- end }}
 spec:
   type: {{ $.Values.upf.serviceType | default "LoadBalancer" }}
@@ -48,7 +53,7 @@ spec:
       port: 8805
       targetPort: 8805
       protocol: UDP
-    {{- if ($.Values.upf.fcaps.enabled | default false) }}
+    {{- if $fcapsOn }}
     # The NMS reaches the MnS producer through this port. The UPF Service is
     # already a LoadBalancer for GTP-U; the in-cluster ClusterIP of the same
     # object is what the NMS uses.

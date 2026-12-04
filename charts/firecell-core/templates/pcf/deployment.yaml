@@ -32,6 +32,7 @@ spec:
         {{- if .Values.pcf.waitForMysql }}
         {{- include "firecell-5gc.waitForMysql" . | nindent 8 }}
         {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.pcf "indent" 6) }}
       containers:
         - name: pcf
           image: {{ .Values.pcf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.pcf.image "imageTag" .Values.pcf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -41,6 +42,13 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            # Pod UID for the PCF's UDSF writer-lease owner (accelleran/cn5g-pcf#67, as
+            # accelleran/cn5g-smf#178 for the SMF): a process restarted in the same pod
+            # keeps its lease instead of waiting for the lease TTL. Older images ignore it.
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.pcf.fcaps.datastore.mountPath .Values.pcf.fcaps.datastore.file | quote }}
             {{- if .Values.pcf.fcaps.enabled }}
@@ -76,15 +84,16 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.pcf.resources | nindent 12 }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
             httpGet:
               path: /health
               port: 9090
-            initialDelaySeconds: 5
-            periodSeconds: 5
+            initialDelaySeconds: 0
+            periodSeconds: 2
             failureThreshold: 3
-            timeoutSeconds: 3
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 30 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+            timeoutSeconds: 2
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "pcf" "healthPath" "/npcf-smpolicycontrol/v1/health") | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "pcf")) }}

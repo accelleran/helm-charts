@@ -25,13 +25,18 @@ spec:
       restartPolicy: Never
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
-      {{- with .Values.upf.nodeSelector }}
+      {{- /* I1 (lane12 #1966): the same chain as the UPF pods, upf.* then global.*
+             (firecell-5gc.upfPlacementValue), so the Job lands where the UPF does.
+             FIXME(chart): one Job for all upf.instances[], so an instance placed on another
+             node by its own nodeSelector is not checked or cleaned there; the fix is one Job
+             per instance with that instance's placement. */}}
+      {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "key" "nodeSelector")) }}
       nodeSelector:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.upf.tolerations }}
+      {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "key" "tolerations")) }}
       tolerations:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
       {{- with .Values.upf.affinity }}
       affinity:
@@ -164,9 +169,17 @@ spec:
                     echo "[post-delete] Removing N3 VIP ${N3_IP}/32 from ${N3_IF}..."
                     ip addr del "${N3_IP}/32" dev "${N3_IF}" 2>/dev/null || true
                   fi
+                {{- if eq (include "firecell-5gc.flag" (list $cleanup.deleteHostN3Macvlan true)) "true" }}
                 elif [ "${AUTO_N3_MAC}" = "true" ] || [ "${N3_IF}" = "upf-n3" ] || ( ip -d link show "${N3_IF}" 2>/dev/null | grep -q "macvlan" ); then
                   echo "[post-delete] Deleting N3 macvlan interface ${N3_IF}..."
                   ip link del "${N3_IF}" 2>/dev/null || true
+                {{- else }}
+                elif [ "${AUTO_N3_MAC}" = "true" ]; then
+                  echo "[post-delete] Deleting N3 macvlan interface ${N3_IF}..."
+                  ip link del "${N3_IF}" 2>/dev/null || true
+                elif [ "${N3_IF}" = "upf-n3" ] || ( ip -d link show "${N3_IF}" 2>/dev/null | grep -q "macvlan" ); then
+                  echo "[post-delete] Keeping N3 macvlan ${N3_IF} and its addresses: autoCreateN3Macvlan is false and hooks.postDelete.deleteHostN3Macvlan is false (host-provisioned netdev)"
+                {{- end }}
                 elif [ -n "${N3_IP}" ]; then
                   echo "[post-delete] Removing N3 VIP ${N3_IP}/32 from ${N3_IF}..."
                   ip addr del "${N3_IP}/32" dev "${N3_IF}" 2>/dev/null || true
