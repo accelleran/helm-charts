@@ -7,6 +7,10 @@
 {{- if $frontOn }}
 {{- $amfSvcType = "ClusterIP" }}
 {{- end }}
+{{- /* W3H: with warm standby both AMF pods are Ready; only the pod the AMF
+       labels firecell.io/lease=holder serves (SBI, N2, MnS), so both Services
+       select it. */}}
+{{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -16,10 +20,18 @@ metadata:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
     app: oai-amf
     tier: core-network
-  {{- if eq $amfSvcType "LoadBalancer" }}
+  {{- /* L2 (lane12 #1966): an empty lbipam.cilium.io/ips is refused by Cilium LB-IPAM, so with
+         the Cilium provider and no network.amfExternalIP no annotation is rendered and the
+         address comes from the pool. */}}
+  {{- $ciliumLb := eq (include "firecell-5gc.lbProvider" .) "cilium" }}
+  {{- if and (eq $amfSvcType "LoadBalancer") (or (not $ciliumLb) .Values.network.amfExternalIP) }}
   annotations:
+    {{- if $ciliumLb }}
+    lbipam.cilium.io/ips: {{ .Values.network.amfExternalIP | quote }}
+    {{- else }}
     metallb.universe.tf/address-pool: firecell-cp-pool
     metallb.universe.tf/loadBalancerIPs: {{ .Values.network.amfExternalIP }}
+    {{- end }}
   {{- end }}
 spec:
   {{- /*
@@ -31,7 +43,7 @@ spec:
   */}}
   type: {{ $amfSvcType }}
   {{- if eq $amfSvcType "LoadBalancer" }}
-  externalTrafficPolicy: {{ .Values.network.amfExternalTrafficPolicy | default "Local" }}
+  externalTrafficPolicy: {{ .Values.network.amfExternalTrafficPolicy | default (ternary "Cluster" "Local" (eq (include "firecell-5gc.lbProvider" .) "cilium")) }}
   {{- end }}
   ports:
     - name: sbi
@@ -56,6 +68,9 @@ spec:
     {{- end }}
   selector:
     app: oai-amf
+    {{- if $amfWarm }}
+    firecell.io/lease: holder
+    {{- end }}
 {{- if dig "headlessN2" "enabled" false .Values.amf }}
 ---
 apiVersion: v1
@@ -70,9 +85,20 @@ metadata:
     firecell.io/purpose: n2-ngap
 spec:
   clusterIP: None
-  publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}true{{ end }}
+  {{- if and $amfWarm (hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses") }}
+  # W3H: amf.headlessN2.publishNotReadyAddresses is set explicitly, so it is kept.
+  # With true, a pod that still has the holder label but is not Ready (stale
+  # label, or the 1-2 s between clearing the ready marker and the label PATCH)
+  # stays in the N2 DNS answer.
+  {{- end }}
+  {{- /* Unset: true without warm standby (as before), false with it (W3H: a
+         labelled pod that is not Ready must leave the N2 DNS answer). */}}
+  publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}{{ not $amfWarm }}{{ end }}
   selector:
     app: oai-amf
+    {{- if $amfWarm }}
+    firecell.io/lease: holder
+    {{- end }}
   ports:
     - name: ngap
       port: 38412

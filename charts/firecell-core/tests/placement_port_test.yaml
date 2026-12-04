@@ -1,0 +1,102 @@
+# rc-03 port of accelleran/helm-charts#1966 + #1969 (AD-229): the lane12 #1966 review fixes
+# and the per-seat AMF spread through the placement helper.
+# - I1: the hostNetwork UPF hook Jobs take upf.* then global.* nodeSelector/tolerations.
+# - LLD-REDIS-HA L4: the UDSF Redis never takes global placement.
+# - AD-152: the AMF seats' preferred spread term joins global.affinity (one affinity).
+suite: placement fixes (rc-03 port of 1966 and 1969)
+templates:
+  - templates/hooks/pre-flight-check.yaml
+  - templates/hooks/post-delete-cleanup.yaml
+  - templates/udsf/redis-deployment.yaml
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "I1: the pre-flight Job takes global.nodeSelector when upf.nodeSelector is unset"
+    template: templates/hooks/pre-flight-check.yaml
+    set:
+      upf.hostNetwork: true
+      global.nodeSelector:
+        zone: a
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            zone: a
+  - it: "I1: the post-delete Job takes global.tolerations when upf.tolerations is unset"
+    template: templates/hooks/post-delete-cleanup.yaml
+    set:
+      upf.hostNetwork: true
+      global.tolerations:
+        - key: site
+          operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: site
+              operator: Exists
+  - it: "I1: upf.nodeSelector wins over global.nodeSelector for the hook Jobs"
+    template: templates/hooks/pre-flight-check.yaml
+    set:
+      upf.hostNetwork: true
+      global.nodeSelector:
+        zone: a
+      upf.nodeSelector:
+        zone: b
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            zone: b
+  - it: "L4: the UDSF Redis ignores global.nodeSelector"
+    template: templates/udsf/redis-deployment.yaml
+    set:
+      global.nodeSelector:
+        zone: a
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+  - it: "L4: the UDSF Redis takes udsf.redis.nodeSelector"
+    template: templates/udsf/redis-deployment.yaml
+    set:
+      udsf.redis.nodeSelector:
+        zone: b
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            zone: b
+  - it: "AD-152: the AMF seats add their spread term to global.affinity"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      global.affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: site
+                    operator: In
+                    values: ["central"]
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - exists:
+          path: spec.template.spec.affinity.nodeAffinity
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution
+          value:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: oai-amf

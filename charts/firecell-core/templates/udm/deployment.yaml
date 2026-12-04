@@ -29,6 +29,7 @@ spec:
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.udm "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.udm "indent" 6) }}
       containers:
         - name: udm
           image: {{ .Values.udm.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.udm.image "imageTag" .Values.udm.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -75,15 +76,16 @@ spec:
               {{- end }}
           resources:
             {{- toYaml .Values.udm.resources | nindent 12 }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
             httpGet:
               path: /health
               port: 9090
-            initialDelaySeconds: 5
-            periodSeconds: 5
+            initialDelaySeconds: 0
+            periodSeconds: 2
             failureThreshold: 3
-            timeoutSeconds: 3
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 30 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+            timeoutSeconds: 2
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "udm" "healthPath" "/nudm-uecm/v1/health") | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "udm")) }}

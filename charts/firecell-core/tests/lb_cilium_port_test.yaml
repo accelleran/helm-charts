@@ -1,0 +1,63 @@
+# rc-03 port of accelleran/helm-charts#1966 (lane12 L1, L2).
+# - L2: no empty lbipam.cilium.io/ips on Service oai-amf.
+# - L1: the remote-node CiliumNetworkPolicy follows the cluster API (or
+#   networkPolicies.ciliumPolicies), not the load balancer provider.
+suite: amf lb annotations and cilium remote-node policy
+templates:
+  - templates/amf/service.yaml
+  - templates/network-policies/upf-hostnet-remote-node.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "L2: Cilium provider with an address sets lbipam.cilium.io/ips"
+    template: templates/amf/service.yaml
+    documentIndex: 0
+    set:
+      network.loadBalancer.provider: cilium
+      network.amfExternalIP: 192.0.2.101
+    asserts:
+      - equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: 192.0.2.101
+  - it: "L2: Cilium provider without an address renders no annotation"
+    template: templates/amf/service.yaml
+    documentIndex: 0
+    set:
+      network.loadBalancer.provider: cilium
+      network.amfExternalIP: ""
+    asserts:
+      - notExists:
+          path: metadata.annotations
+  - it: "L1: no remote-node policy without the Cilium API, even with the Cilium LB provider"
+    template: templates/network-policies/upf-hostnet-remote-node.yaml
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      network.loadBalancer.provider: cilium
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: "L1: the remote-node policies render when the cluster serves CiliumNetworkPolicy"
+    template: templates/network-policies/upf-hostnet-remote-node.yaml
+    values:
+      - values/upf-ha-pair.yaml
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata.name
+          value: upf-hostnet-to-smf-pfcp
+        documentIndex: 0
+  - it: "L1: networkPolicies.ciliumPolicies renders them without the API list"
+    template: templates/network-policies/upf-hostnet-remote-node.yaml
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      networkPolicies.ciliumPolicies: true
+    asserts:
+      - hasDocuments:
+          count: 2

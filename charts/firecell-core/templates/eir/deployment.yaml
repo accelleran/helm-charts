@@ -37,10 +37,11 @@ spec:
             - /bin/sh
             - -c
             - |
-              until nc -z "{{ .Values.coreConfig.database.host }}" {{ .Values.coreConfig.database.port | default 3306 }}; do
-                echo "MySQL not ready, retrying in 5s..."
-                sleep 5
+              until nc -z -w 1 "{{ .Values.coreConfig.database.host }}" {{ .Values.coreConfig.database.port | default 3306 }}; do
+                echo "MySQL not ready, retrying in 1s..."
+                sleep 1
               done
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.eir "indent" 6) }}
       containers:
         - name: eir
           image: {{ .Values.eir.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.eir.image "imageTag" .Values.eir.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -80,6 +81,19 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.eir.resources | nindent 12 }}
+          # fast-recovery R2: startup probe every 1 s, readiness from 0 s every 2 s.
+          startupProbe:
+            {{- if gt (int (include "firecell-5gc.eirHealthPort" .)) 0 }}
+            httpGet:
+              path: /health
+              port: {{ include "firecell-5gc.eirHealthPort" . }}
+            {{- else }}
+            tcpSocket:
+              port: {{ .Values.eir.config.listenPort }}
+            {{- end }}
+            periodSeconds: 1
+            failureThreshold: 60
+            timeoutSeconds: 1
           readinessProbe:
             {{- if gt (int (include "firecell-5gc.eirHealthPort" .)) 0 }}
             httpGet:
@@ -89,10 +103,10 @@ spec:
             tcpSocket:
               port: {{ .Values.eir.config.listenPort }}
             {{- end }}
-            initialDelaySeconds: 5
-            periodSeconds: 5
+            initialDelaySeconds: 0
+            periodSeconds: 2
             failureThreshold: 6
-            timeoutSeconds: 3
+            timeoutSeconds: 2
       volumes:
         - name: eir-config
           secret:
