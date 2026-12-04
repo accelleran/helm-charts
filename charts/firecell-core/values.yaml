@@ -300,6 +300,19 @@ udsf:
   sbiPort: 8080
   healthPath: /nudsf-data-mgmt/v1/healthz
   redis:
+    # Where the UDSF finds Redis (LLD-REDIS-HA §9.1 / RH-14):
+    #   standalone       (default) the chart's udsf-redis Deployment + Service
+    #                    (image, persistence and resources below apply only here).
+    #   external         one master-only Redis at external.host:port, outside
+    #                    this chart.
+    #   sentinel-sidecar an HAProxy sidecar in the UDSF pod on 127.0.0.1:port
+    #                    forwards to the instance of sentinel.instances that
+    #                    reports role:master (RH-4 option b3). The Redis/Sentinel
+    #                    StatefulSet is not in this chart (RH-11). Needs
+    #                    sentinel.writeFenceAcknowledged: true (RH-2, RH-7).
+    #   sentinel-client  not supported yet: needs the UDSF Sentinel client.
+    # Only standalone renders udsf-redis (Deployment, Service, PVC).
+    mode: standalone
     image: redis:7-alpine
     # Full image reference, winning over the verbatim image above.
     # Same escape hatch every workload has: without it a registry mirror
@@ -308,7 +321,117 @@ udsf:
     # PriorityClass of the UDSF Redis pod (the AMF/SMF lease and context store). Empty
     # (default): no priorityClassName, priority 0, as before. Suggested firecell-prio-crit (R14).
     priorityClassName: ""
+    # The port the UDSF dials (DB_PORT). standalone: the udsf-redis port;
+    # external: the port of external.host; sentinel-sidecar: the sidecar's
+    # listen port on 127.0.0.1.
     port: 6379
+    # Redis AUTH for the UDSF (env DB_PASSWORD) and the sidecar health check.
+    # existingSecret "" = no AUTH (today). Not allowed with standalone: the
+    # chart's udsf-redis has no requirepass.
+    auth:
+      existingSecret: ""
+      passwordKey: password
+    # mode external: a single master-only Redis (host name or IPv4 address,
+    # without ':' and without a port; the port is udsf.redis.port).
+    external:
+      host: ""
+    # modes sentinel-*.
+    sentinel:
+      # Used by sentinel-client (not supported yet); the sidecar does not ask
+      # the Sentinels, it checks each instance's role.
+      masterName: udsf
+      # host:port of each Redis instance (the sidecar backends), e.g. the
+      # per-instance ClusterIP Services of RH-13 (one stable address per
+      # instance; a headless pod name disappears while its pod is down).
+      # The host is a fully qualified name
+      # (redis-0.<namespace>.svc.cluster.local) or an IPv4 address: HAProxy
+      # re-resolves names at run time with its own DNS client, which does
+      # not use the resolv.conf search list. A name that does not resolve
+      # when the sidecar starts leaves that server down until it resolves;
+      # HAProxy still starts.
+      instances: []
+      # host:port of each Sentinel (sentinel-client, not supported yet).
+      sentinels: []
+      # Required for sentinel-sidecar (the render fails without it). By
+      # setting true the operator confirms two safety prerequisites that this
+      # chart cannot enforce:
+      #   1. every Redis instance runs min-replicas-to-write >= 1 together
+      #      with min-replicas-max-lag (LLD-REDIS-HA RH-2), so an old primary
+      #      cut off from its replicas refuses writes;
+      #   2. the UDSF build runs WAIT after the lease scripts
+      #      (LLD-REDIS-HA RH-7), so a lease write counts only once a replica
+      #      has it.
+      # Without both, a sidecar that still sees the old primary as
+      # role:master (failover window, partition) routes lease writes to it,
+      # and they are lost after the failover.
+      writeFenceAcknowledged: false
+      # Lease adoption grace G in ms, rendered as UDSF_ADOPTION_GRACE_MS on
+      # the UDSF container in sentinel-sidecar only (nothing in the other
+      # modes). LLD-REDIS-HA §5.2 / RH-21: the invariant
+      # G >= delta_max - 2.85 s + skew + 0.115 s, because a renew acked by
+      # WAIT can still be lost in a failover. delta_max is the send gap
+      # between two renews: about 5.25 s with the send-based renew schedule
+      # of the lease-holding NFs (RH-22), 7 s with the older "sleep after the
+      # answer" loop. So G = 3000 is enough only with the send-based
+      # schedule, 4500 otherwise. The render fails below 4500 unless
+      # sendBasedRenewSchedule is true, and below 3000 in any case.
+      # The UDSF must read this env (C-9, lane3); until it does, the value
+      # has no effect (contract default 2000).
+      adoptionGraceMs: 4500
+      # true only when every lease-holding NF on the site (AMF, SMF) runs
+      # the send-based renew schedule (RH-22: next renew = previous send +
+      # renew interval, deadline from the send time on CLOCK_BOOTTIME). It
+      # only allows adoptionGraceMs down to 3000; it changes nothing else.
+      sendBasedRenewSchedule: false
+      # WAIT 1 <waitMs> after every lease and CAS script that wrote
+      # (UDSF_WAIT_MS, LLD-REDIS-HA RH-7 gate, RH-29). Must stay below the
+      # Redis read timeout (1 s, C-3). 0 turns WAIT off and is refused
+      # while nfWideDurable is true.
+      waitMs: 200
+      # UDSF_NFWIDE_DURABLE (LLD-REDIS-HA RH-28, lane3 request LR-1): the
+      # NF-wide leases (amf-control-plane, smf-control-plane) also run WAIT,
+      # set PEXPIRE = TTL + adoptionGraceMs and refuse other owners until
+      # then. FIXME(limitation): cn5g-udsf does not read it yet (LR-1, lane3).
+      nfWideDurable: true
+      sidecar:
+        # Official HAProxy image, 3.2 LTS branch (docs.haproxy.org, 2 Dec
+        # 2026: 3.4 and 3.2 are LTS), pinned to a patch tag: 3.2.28-alpine
+        # was the newest 3.2.x-alpine on Docker Hub on 2 Dec 2026. Verbatim:
+        # a mirror goes here as a full reference.
+        image: haproxy:3.2.28-alpine
+        # Health check interval (HAProxy "inter"); fall 2, rise 1.
+        checkInterval: 500ms
+        maxconn: 1024
+        # HTTP monitor frontend of the sidecar (all pod addresses):
+        # GET /ready = 200 while at least one instance passes the
+        # role:master check, 503 otherwise. Must differ from udsf.redis.port,
+        # udsf.sbiPort and udsf.fcaps.mnsPort.
+        monitorPort: 8405
+        # Readiness probe of the sidecar on /ready. While it fails, the UDSF
+        # pod is not Ready and leaves the UDSF Service. Trade-off: 2 s x 5
+        # = about 10 s before the pod leaves, so a Sentinel failover of
+        # 3-6 s (no primary for that time) does not flap the UDSF out of its
+        # Service; requests in that window get the UDSF's store error
+        # instead. A smaller product removes a pod with no primary sooner
+        # but drops it during every failover.
+        readinessProbe:
+          periodSeconds: 2
+          failureThreshold: 5
+          timeoutSeconds: 1
+        timeouts:
+          connect: 1s
+          # HAProxy "timeout check" (LLD-REDIS-HA §7.2, RH-23): 300ms, so a
+          # hung primary is marked DOWN within inter x fall + 0.3 s.
+          check: 300ms
+          # client/server idle timeout, above the go-redis pool IdleTimeout (5 min).
+          idle: 10m
+        resources:
+          requests:
+            memory: 32Mi
+            cpu: 10m
+          limits:
+            memory: 128Mi
+            cpu: 200m
     # Redis persistence (fast-recovery R4 / FR-8): with enabled true, Redis keeps
     # an append-only file on a PVC, so a Redis pod restart no longer wipes every
     # UE/session context and writer lease in the UDSF (AA-UDSF-03). Off by
