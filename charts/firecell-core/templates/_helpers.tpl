@@ -89,6 +89,75 @@ Renders "true" or "false".
 {{- end }}
 
 {{/*
+Pod dnsConfig of a workload (global.dnsConfig, <nf>.dnsConfig; fast-recovery review R12).
+dict keys:
+  root   - root context
+  nf     - the workload's values block; its dnsConfig wins
+  parent - optional (ims for the Kamailio CSCFs, the Cx gateway and the Rx-N5 IWF)
+  base   - optional dnsConfig the chart renders anyway (the hostNetwork UPF's upf.dnsServers,
+           upf.dnsSearchDomains and ndots:2); the configured one is merged over it
+  indent - spaces before "dnsConfig:"
+The first of nf, parent, global that has a dnsConfig key that is not null is used; an empty map
+there (dnsConfig: {}) turns the global one off for that workload. Allowed keys: nameservers,
+searches, options (the PodDNSConfig fields). Merge with base as the kubelet merges dnsConfig into
+the resolv.conf of the dnsPolicy: nameservers and searches appended without duplicates, options
+by name with the configured entry winning. Option values are rendered as strings (the API type).
+Nothing configured and no base: renders nothing, so the pod spec is unchanged.
+*/}}
+{{- define "firecell-5gc.podDnsConfig" -}}
+{{- $sel := dict -}}
+{{- $found := false -}}
+{{- range $src := list (.nf | default dict) (.parent | default dict) (.root.Values.global | default dict) -}}
+{{- if and (not $found) (kindIs "map" $src) (hasKey $src "dnsConfig") (not (kindIs "invalid" (index $src "dnsConfig"))) -}}
+{{- $found = true -}}
+{{- $sel = index $src "dnsConfig" -}}
+{{- end -}}
+{{- end -}}
+{{- if not (kindIs "map" $sel) -}}
+{{- fail "dnsConfig must be a map (keys nameservers, searches, options)" -}}
+{{- end -}}
+{{- range $k, $_ := $sel -}}
+{{- if not (has $k (list "nameservers" "searches" "options")) -}}
+{{- fail (printf "dnsConfig: unknown key %q (allowed: nameservers, searches, options)" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- $base := .base | default dict -}}
+{{- $ns := list -}}
+{{- range concat ($base.nameservers | default list) ($sel.nameservers | default list) -}}
+{{- if not (has (toString .) $ns) }}{{ $ns = append $ns (toString .) }}{{ end -}}
+{{- end -}}
+{{- if gt (len $ns) 3 -}}
+{{- fail (printf "dnsConfig.nameservers: at most 3 addresses (Kubernetes PodDNSConfig), got %d" (len $ns)) -}}
+{{- end -}}
+{{- $srch := list -}}
+{{- range concat ($base.searches | default list) ($sel.searches | default list) -}}
+{{- if not (has (toString .) $srch) }}{{ $srch = append $srch (toString .) }}{{ end -}}
+{{- end -}}
+{{- $opts := list -}}
+{{- range $o := concat ($base.options | default list) ($sel.options | default list) -}}
+{{- if not (and (kindIs "map" $o) (hasKey $o "name") $o.name) -}}
+{{- fail "dnsConfig.options: every entry needs a name (and an optional value)" -}}
+{{- end -}}
+{{- $e := dict "name" (toString $o.name) -}}
+{{- if and (hasKey $o "value") (not (kindIs "invalid" $o.value)) }}{{ $_ := set $e "value" (toString $o.value) }}{{ end -}}
+{{- $next := list -}}
+{{- $replaced := false -}}
+{{- range $p := $opts -}}
+{{- if eq $p.name $e.name }}{{ $next = append $next $e }}{{ $replaced = true }}{{ else }}{{ $next = append $next $p }}{{ end -}}
+{{- end -}}
+{{- if not $replaced }}{{ $next = append $next $e }}{{ end -}}
+{{- $opts = $next -}}
+{{- end -}}
+{{- if or $ns $srch $opts -}}
+{{- $i := int .indent -}}
+{{- "dnsConfig:" | nindent $i -}}
+{{- if $ns }}{{ "nameservers:" | nindent (int (add $i 2)) }}{{ toYaml $ns | nindent (int (add $i 4)) }}{{ end -}}
+{{- if $srch }}{{ "searches:" | nindent (int (add $i 2)) }}{{ toYaml $srch | nindent (int (add $i 4)) }}{{ end -}}
+{{- if $opts }}{{ "options:" | nindent (int (add $i 2)) }}{{ toYaml $opts | nindent (int (add $i 4)) }}{{ end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 The P-CSCF IPv4 address for the SMF (and the hostNetwork UPF config): coreConfig.ims.pcscfIpv4,
 else ims.pcscf.ip when the IMS is on, else 0.0.0.0 ("no IPv4 P-CSCF"). Never "": the SMF
 refuses an empty value at start.

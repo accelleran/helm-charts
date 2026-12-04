@@ -22,6 +22,10 @@ spec:
         tier: udsf
         role: active
     spec:
+      {{- with $.Values.udsf.redis.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.udsf.redis "indent" 6) }}
       containers:
         - name: redis
           image: {{ .Values.udsf.redis.imageOverride | default .Values.udsf.redis.image }}

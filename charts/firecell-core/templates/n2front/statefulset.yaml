@@ -49,6 +49,9 @@ spec:
         checksum/aa-seats: {{ include "firecell-5gc.amfAaSeats" . | sha256sum }}
         checksum/n2front-ext-addrs: {{ toJson $chk.extAddrs | sha256sum }}
     spec:
+      {{- /* R12 (rc-03 port of #1970): the front looks up the UDSF (N2F_UDSF_URI) for its
+             endpoint and seat leases, so it takes the same pod dnsConfig as the NFs. */}}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" .Values.n2front "indent" 6) }}
       affinity:
         podAntiAffinity:
           # Hard: two endpoints on one node would fail together.
