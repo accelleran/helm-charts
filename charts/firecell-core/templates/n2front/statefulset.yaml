@@ -121,9 +121,44 @@ spec:
               value: {{ include "firecell-5gc.wholeNumber" $v | quote }}
             {{- end }}
             {{- end }}
-            # FIXME(owner: lane8) [P] N2-6/N2-8: the UDSF endpoint and realm for the leases
-            # n2front.{site}.seat-{id} (the UDSF seat grammar K-1, LLD-N2-FRONT §5.2),
-            # role-ngc-* and role-addr-0, and N2F_COMPAT_ADDR.
+            {{- if eq $c.name "sctp-holder" }}
+            # N2-6a (accelleran/cn5g-n2-front#19): the holder holds its endpoint lease in
+            # the UDSF and adds N2F_EXT_ADDRS (addr/prefix) to N2F_EXT_IFACES under it.
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: N2F_UDSF_URI
+              value: {{ printf "%s://%s:%v" (ternary "https" "http" $.Values.global.sbi.tls.enabled) ($.Values.udsf.host | default $.Values.udsf.serviceName | default "oai-udsf") ($.Values.udsf.sbiPort | default 8080) | quote }}
+            {{- if $.Values.global.sbi.tls.enabled }}
+            - name: N2F_UDSF_TLS_CA
+              value: /etc/firecell/sbi-tls/ca.crt
+            {{- if $.Values.global.sbi.tls.requireClientCert }}
+            # The UDSF requires a client certificate (global.sbi.tls.requireClientCert):
+            # the front's own SBI certificate (Secret <secretPrefix>-n2-front).
+            - name: N2F_UDSF_TLS_CERT
+              value: /etc/firecell/sbi-tls/tls.crt
+            - name: N2F_UDSF_TLS_KEY
+              value: /etc/firecell/sbi-tls/tls.key
+            {{- end }}
+            {{- end }}
+            - name: N2F_EXT_IFACES
+              value: {{ join "," (slice (list "net1" "net2") 0 (len $n.network.masterInterfaces)) | quote }}
+            {{- with $n.endpointLeaseTtlS }}
+            - name: N2F_ENDPOINT_LEASE_TTL_S
+              value: {{ include "firecell-5gc.wholeNumber" . | quote }}
+            {{- end }}
+            {{- with $n.udsfRpcTimeoutMs }}
+            - name: N2F_UDSF_RPC_TIMEOUT_MS
+              value: {{ include "firecell-5gc.wholeNumber" . | quote }}
+            {{- end }}
+            {{- end }}
+            # The front's UDSF leases are n2front.{site}.seat-{id} (the UDSF seat grammar
+            # K-1, LLD-N2-FRONT §5.2), role-ngc-* and role-addr-0. FIXME(owner: lane3): the
+            # holder serves only with the UDSF in cas-on mode (UDSF_CAS_ALLOWED=true on every
+            # UDSF replica plus the Redis mode key, `udsf mode cas-on`); the chart has no
+            # setting for it yet, so the holder refuses to serve (reason config) until then.
+            # FIXME(owner: lane8) [P]: N2F_COMPAT_ADDR.
           securityContext:
             runAsUser: {{ $n.runAsUser }}
             runAsGroup: {{ $n.runAsUser }}
@@ -133,9 +168,10 @@ spec:
               drop:
                 - ALL
               {{- if eq $c.name "sctp-holder" }}
-              # FIXME(owner: lane8) [P]: NET_ADMIN on sctp-holder only (to add and remove
-              # the N2 addresses under the endpoint lease) comes with N2-6/N2-8. n2f gets
-              # no capability, and neither container gets NET_RAW.
+              # N2-6a: NET_ADMIN on sctp-holder only, to add and remove its N2 addresses
+              # under the endpoint lease. NET_RAW (gARP/NA) comes with N2-6c (AD-187 R2-I1).
+              add:
+                - NET_ADMIN
               {{- end }}
           {{- /* No startup, liveness or readiness probe (N2 front owner's rule): no probe
                  may depend on the lease-gated listener (SCTP 38412). [P] startup = holder
@@ -147,6 +183,11 @@ spec:
           volumeMounts:
             - name: run-n2f
               mountPath: /run/n2f
+            {{- if and (eq $c.name "sctp-holder") $.Values.global.sbi.tls.enabled }}
+            - name: sbi-tls
+              mountPath: /etc/firecell/sbi-tls
+              readOnly: true
+            {{- end }}
             - name: ext-addrs
               mountPath: /etc/n2f/ext-addrs
               readOnly: true
@@ -159,6 +200,11 @@ spec:
         - name: ext-addrs
           configMap:
             name: n2-front-ext-addrs
+        {{- if .Values.global.sbi.tls.enabled }}
+        - name: sbi-tls
+          secret:
+            secretName: {{ printf "%s-n2-front" .Values.global.sbi.tls.secretPrefix }}
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
