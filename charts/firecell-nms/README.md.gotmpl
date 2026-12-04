@@ -143,6 +143,8 @@ done
 # then: --set backend.o1.netconf.existingSecret=o1-netconf
 ```
 
+- **Backend before nms-backend#286 (6.0.1 and older).** It has one password login and nothing else: no previous password, no lab-login fallback, no key login, host-key pins in each pod's `/tmp`. Set this value on such a backend only when every element moves to the Secret in the same maintenance window.
+- **The Secret must exist; the chart does not check it.** With `optional: true`, a missing or mistyped Secret name looks like no value, and the backend keeps `netconf`/`netconf`.
 - **One credential, a copy per namespace.** The NMS has one login for every element of the site, so every RAN namespace and the NMS release namespace hold a copy of the same Secret, with the same `username` and `password` (Secrets are namespaced). The chart reads none of them and cannot compare them; a mismatch shows as failed NETCONF logins on the elements of that namespace.
 - **Encrypt Secrets at rest.** These Secrets hold the O1 login of every element: enable etcd encryption at rest for Secrets on the cluster (SRCS SEC-CTL-PASS-4), and limit who may read Secrets in these namespaces.
 - **Keys.** Both keys are optional for the pods, which also run core, subscriber and alarm management and so start without them. A missing `password` (or a missing Secret) leaves the backend default `netconf`/`netconf`, which elements with an accelleran/ocudu#724 image and a Secret refuse: they show UNREACHABLE with an authentication failure. Check the Secret first. Without `username` both sides use `netconf`.
