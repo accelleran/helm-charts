@@ -1,0 +1,208 @@
+# AD-214: the SMF seat refusals and the A-A on switch guards live in the helper
+# firecell-5gc.smfAaWorkload. Helm reports a fail at the first top-level template that
+# includes the helper, so in a suite with the configmap or the other seat templates the
+# error lands on one of those and a failedTemplate on smf/deployment.yaml sees no failed
+# document. This suite lists only smf/pdb-seats.yaml, which includes the helper first
+# and needs no other template, so every refusal is attributed to it. The guard cases
+# mock the cluster as in smf_aa_test.yaml (one unrelated Pod, Deployment, StatefulSet).
+suite: smf seats refusals
+templates:
+  - templates/smf/pdb-seats.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "refuses the seats without preview"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: false
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs smf.activeActive.preview"
+
+  - it: "refuses the seats without the UDSF"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      udsf.enabled: false
+      coreConfig.smf.enableUdsf: "no"
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs the UDSF"
+
+  - it: "refuses the seats with smf.hostNetwork"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.hostNetwork: true
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "with smf.hostNetwork"
+
+  - it: "refuses more than one seat on the Multus static N4 address"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.multus.enabled: true
+      smf.n4IP: 192.168.26.50
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "Multus static N4 address"
+
+  - it: "refuses more than one seat on the pod network without n4NoMasquerade"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: false
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs smf.activeActive.n4NoMasquerade true"
+
+  - it: "refuses a grace period below drainTimeoutS + 10"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.terminationGracePeriodSeconds: 100
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at least drainTimeoutS \\+ 10"
+
+  - it: "refuses a bad setId"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.setId: "Set_1"
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.activeActive.setId"
+
+  - it: "refuses a locationApiRoot other than the set URI"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      coreConfig.smf.locationApiRoot: "https://smf.example:8080"
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "coreConfig.smf.locationApiRoot"
+
+  - it: "refuses headlessServiceName oai-smf"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.headlessServiceName: oai-smf
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "must not be oai-smf"
+
+  - it: "refuses 33 seats"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 33
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "1-32"
+
+  - it: "refuses fcaps intentMode pvc"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.fcaps.enabled: true
+      smf.fcaps.intentMode: pvc
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "intentMode pvc"
+
+  - it: "guard: refuses A-A on while Deployment oai-smf exists"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated-0, namespace: firecell-core, labels: {app: unrelated}}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: oai-smf, namespace: firecell-core}
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "while Deployment oai-smf still exists"
+
+  - it: "guard: refuses A-A on while a Deployment pod of the SMF still runs"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated-0, namespace: firecell-core, labels: {app: unrelated}}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: firecell-core}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-smf-6b7c8d9f5-abcde
+            namespace: firecell-core
+            labels: {app: oai-smf}
+            ownerReferences:
+              - {apiVersion: apps/v1, kind: ReplicaSet, name: oai-smf-6b7c8d9f5, uid: 00000000-0000-0000-0000-000000000001}
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "a pod of Deployment oai-smf still runs"
