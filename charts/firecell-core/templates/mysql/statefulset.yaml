@@ -23,6 +23,10 @@ spec:
         tier: database
         role: active
     spec:
+      {{- with $.Values.mysql.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.mysql "indent" 6) }}
       containers:
         - name: mysql
           image: {{ .Values.mysql.imageOverride | default (printf "%s/%s" .Values.global.imageRegistry .Values.mysql.image) }}

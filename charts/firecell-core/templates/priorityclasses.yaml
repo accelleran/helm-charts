@@ -1,4 +1,18 @@
 {{- if eq (include "firecell-5gc.flag" (list (.Values.priorityClasses | default dict).create true)) "true" }}
+{{- $corePolicy := (.Values.priorityClasses | default dict).corePreemptionPolicy | default "Never" }}
+{{- if not (has $corePolicy (list "Never" "PreemptLowerPriority")) }}
+{{- fail (printf "priorityClasses.corePreemptionPolicy must be Never or PreemptLowerPriority, got %q" $corePolicy) }}
+{{- end }}
+{{- /* crit, high, normal take corePreemptionPolicy; support and nms are always Never. With
+       PreemptLowerPriority a store at priority 0 could be evicted by the NFs that use it, so
+       the enabled stores must have a class first. */}}
+{{- if eq $corePolicy "PreemptLowerPriority" }}
+{{- range $k, $pc := dict "udsf" (and .Values.udsf.enabled (not .Values.udsf.priorityClassName)) "udsf.redis" (and .Values.udsf.enabled (not .Values.udsf.redis.priorityClassName)) "mysql" (and .Values.mysql.enabled (not .Values.mysql.priorityClassName)) }}
+{{- if $pc }}
+{{- fail (printf "priorityClasses.corePreemptionPolicy PreemptLowerPriority needs %s.priorityClassName (at priority 0 the core NFs could preempt it)" $k) }}
+{{- end }}
+{{- end }}
+{{- end }}
 # PriorityClasses for 5G Core components
 # Higher value = higher scheduling priority
 # preemptionPolicy: Never = No pod eviction, only affects scheduling order
@@ -13,7 +27,7 @@ metadata:
     helm.sh/resource-policy: keep
 value: 1000000
 globalDefault: false
-preemptionPolicy: Never
+preemptionPolicy: {{ $corePolicy }}
 description: "Critical 5G core control plane components (AMF, UDR, NRF)"
 ---
 apiVersion: scheduling.k8s.io/v1
@@ -24,7 +38,7 @@ metadata:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
 value: 900000
 globalDefault: false
-preemptionPolicy: Never
+preemptionPolicy: {{ $corePolicy }}
 description: "High priority for data plane components (SMF, UPF)"
 ---
 apiVersion: scheduling.k8s.io/v1
@@ -35,7 +49,7 @@ metadata:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
 value: 800000
 globalDefault: false
-preemptionPolicy: Never
+preemptionPolicy: {{ $corePolicy }}
 description: "Standard 5G core components (PCF, UDM, AUSF, Agent)"
 ---
 apiVersion: scheduling.k8s.io/v1
