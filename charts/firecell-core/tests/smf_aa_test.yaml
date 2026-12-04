@@ -710,3 +710,55 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: SMF_SET_ID, value: set1.smfset.5gc.mnc001.mcc001}
+
+  - it: "seats: SMF_SET_ID keeps the digits of mcc 001 / mnc 08 (no octal)"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      coreConfig.mcc: "001"
+      coreConfig.mnc: "08"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_SET_ID, value: set1.smfset.5gc.mnc008.mcc001}
+
+  - it: "seats: SMF_SET_ID keeps the digits of mcc 001 / mnc 09 (no octal)"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      coreConfig.mcc: "001"
+      coreConfig.mnc: "09"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_SET_ID, value: set1.smfset.5gc.mnc009.mcc001}
+
+  - it: "seats: SMF_SET_ID keeps the digits of mcc 208 / mnc 010 (no octal)"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      coreConfig.mcc: "208"
+      coreConfig.mnc: "010"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_SET_ID, value: set1.smfset.5gc.mnc010.mcc208}
+
+  - it: "seats: SMF_SET_ID keeps the digits of mcc 010 / mnc 93 (no octal)"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      coreConfig.mcc: "010"
+      coreConfig.mnc: "93"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_SET_ID, value: set1.smfset.5gc.mnc093.mcc010}
