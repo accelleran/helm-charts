@@ -13,6 +13,7 @@ templates:
   - templates/udsf/deployment.yaml
   - templates/nms/rbac.yaml
   - templates/sbi-security/generated.yaml
+  - templates/smf/pdb-seats.yaml
 capabilities:
   majorVersion: "1"
   minorVersion: "35"
@@ -674,3 +675,25 @@ tests:
     asserts:
       - notExists:
           path: metadata.annotations
+
+  - it: "seats: at most one seat down for a voluntary disruption"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - isKind:
+          of: PodDisruptionBudget
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+      - equal:
+          path: spec.selector.matchLabels
+          value: {app: oai-smf}
+
+  - it: "default: no seat PodDisruptionBudget"
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
