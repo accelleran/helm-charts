@@ -13,7 +13,14 @@ Secret {{ . }} must exist there too with keys username and password: the
 O1 NETCONF login of the RAN elements, the same as their Secret in the RAN
 namespace (see the README, O1 NETCONF Login). The chart does not check that
 it exists: a missing or mistyped Secret looks unset, the backend falls back
-to netconf/netconf and the elements show UNREACHABLE (authentication).
+to netconf/netconf and the elements show nms-o1-auth-failed (UNREACHABLE on
+a backend before nms-backend#286).
+{{- end }}{{ with .keySecret }}
+Secret {{ . }} must exist there too with key private-key (unencrypted
+ed25519 or ECDSA): the NMS's O1 key, whose public key is in the RAN
+Secrets' authorized_keys. It is not checked either: a missing or unusable
+key is skipped with an ERROR in the backend log and the password logins
+are tried.
 {{- end }}{{ end }}
 The core chart (in {{ .Values.rbac.coreNamespace }}) and the CU-CP, CU-UP and DU charts
 must bind ServiceAccount nms to ClusterRole nms-core-{{ .Release.Namespace }} or
