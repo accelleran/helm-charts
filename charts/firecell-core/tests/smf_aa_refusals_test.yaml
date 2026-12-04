@@ -206,3 +206,25 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "a pod of Deployment oai-smf still runs"
+
+  - it: "refuses smf.warmStandby with the seats"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.warmStandby.enabled: true
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "with smf.warmStandby.enabled: the SMF seats replace the warm standby"
+
+  - it: "refuses smf.readyMarker with the seats"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.readyMarker.enabled: true
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "with smf.readyMarker.enabled: the seats publish their own ready file"
