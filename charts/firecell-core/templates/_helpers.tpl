@@ -273,12 +273,33 @@ Real liveness probe for OAI control-plane NFs via the healthz sidecar.
 {{- define "firecell-5gc.nfLivenessProbe" -}}
 livenessProbe:
   httpGet:
-    path: /health
+    path: {{ .path | default "/health" }}
     port: {{ .healthPort | default 9090 }}
-  initialDelaySeconds: {{ .initialDelaySeconds | default 45 }}
+  {{- /* hasKey: 0 is a valid delay (a startup probe gates the liveness probe);
+         `default` would turn it into 45. */}}
+  initialDelaySeconds: {{ ternary .initialDelaySeconds 45 (hasKey . "initialDelaySeconds") }}
   periodSeconds: {{ .periodSeconds | default 10 }}
   failureThreshold: {{ .failureThreshold | default 6 }}
   timeoutSeconds: {{ .timeoutSeconds | default 5 }}
+{{- end -}}
+
+{{/*
+Startup probe for OAI control-plane NFs via the healthz sidecar (fast-recovery
+R2 / FR-7): asked every 1 s, so the pod turns Ready within about 1 s of the NF
+being up, and the readiness and liveness probes start only after it passes (no
+initialDelaySeconds guess). failureThreshold x 1 s is the start-up budget
+(default 60 s: the AMF/SMF writer-lease acquire budget is 30 s, plus the UDSF
+restore). The probe reads the static file the sidecar publishes (busybox httpd),
+so it runs no check per probe.
+*/}}
+{{- define "firecell-5gc.nfStartupProbe" -}}
+startupProbe:
+  httpGet:
+    path: {{ .path | default "/health" }}
+    port: {{ .healthPort | default 9090 }}
+  periodSeconds: 1
+  failureThreshold: {{ .failureThreshold | default 60 }}
+  timeoutSeconds: 1
 {{- end -}}
 
 {{/*
@@ -300,19 +321,19 @@ Init container that waits for NRF to be ready.
         DNS=$(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf 2>/dev/null || true)
         if [ -n "${DNS}" ]; then
           IP=$(nslookup "oai-nrf.${NS}.svc.cluster.local" "${DNS}" 2>/dev/null | awk '/^Address: / { print $2; exit }')
-          if [ -n "${IP}" ] && nc -z "${IP}" "${NRF_PORT}" 2>/dev/null; then
+          if [ -n "${IP}" ] && nc -z -w 1 "${IP}" "${NRF_PORT}" 2>/dev/null; then
             echo "NRF reachable at ${IP}:${NRF_PORT} (cluster DNS)"
             exit 0
           fi
         fi
         for h in "oai-nrf.${NS}.svc.cluster.local" oai-nrf; do
-          if nc -z "${h}" "${NRF_PORT}" 2>/dev/null; then
+          if nc -z -w 1 "${h}" "${NRF_PORT}" 2>/dev/null; then
             echo "NRF reachable at ${h}:${NRF_PORT}"
             exit 0
           fi
         done
-        echo "NRF not reachable yet, retrying in 3s..."
-        sleep 3
+        echo "NRF not reachable yet, retrying in 1s..."
+        sleep 1
       done
 {{- end }}
 {{- end }}
@@ -336,19 +357,19 @@ Init container that waits for UDSF SBI when stateless mode is enabled.
         DNS=$(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf 2>/dev/null || true)
         if [ -n "${DNS}" ]; then
           IP=$(nslookup "${SVC}.${NS}.svc.cluster.local" "${DNS}" 2>/dev/null | awk '/^Address: / { print $2; exit }')
-          if [ -n "${IP}" ] && nc -z "${IP}" "${UDSF_PORT}" 2>/dev/null; then
+          if [ -n "${IP}" ] && nc -z -w 1 "${IP}" "${UDSF_PORT}" 2>/dev/null; then
             echo "UDSF reachable at ${IP}:${UDSF_PORT} (cluster DNS)"
             exit 0
           fi
         fi
         for h in "${SVC}.${NS}.svc.cluster.local" "${SVC}.${NS}" "${SVC}"; do
-          if nc -z "${h}" "${UDSF_PORT}" 2>/dev/null; then
+          if nc -z -w 1 "${h}" "${UDSF_PORT}" 2>/dev/null; then
             echo "UDSF reachable at ${h}:${UDSF_PORT}"
             exit 0
           fi
         done
-        echo "UDSF not reachable, retrying in 3s..."
-        sleep 3
+        echo "UDSF not reachable, retrying in 1s..."
+        sleep 1
       done
 {{- end }}
 
@@ -358,12 +379,78 @@ Runs /scripts/check.sh every 2 s; /health returns 200 if it exited 0, 404 otherw
 
 Optional dict key healthPort — required when multiple hostNetwork pods share a node.
 
+Optional dict key readyFile (fast-recovery Q2, "ready means serving"): the marker
+file the NF publishes while it serves (env NF_READY_FILE in the NF container,
+the nf-ready emptyDir mounted in both containers). The sidecar also publishes
+/ready: check.sh passed AND, when readyFile is set, the marker exists. Without
+readyFile /ready mirrors /health. Only the readiness probe should read /ready;
+the startup and liveness probes stay on /health, so a pod that is up but not
+serving (lease not held yet, demotion, shutdown) leaves the Service endpoints
+without being restarted.
+
+Optional dict key standbyFile (warm standby, WS-6 liveness): the file the NF
+touches on every poll while it waits for the UDSF writer lease (env
+NF_STANDBY_FILE in the NF container, same nf-ready emptyDir). The sidecar also
+publishes /alive: /health passes OR the standby file is at most 30 s old
+(above the http_request_timeout of a blocking UDSF attempt; with warm standby the
+render refuses coreConfig.httpRequestTimeoutMs of 30000 or more).
+Without standbyFile /alive mirrors /health. In warm-standby mode the startup
+and liveness probes read /alive: an active NF keeps the /health liveness, a
+standby stays alive while its wait loop polls, a hung wait loop goes stale.
+
+Optional dict key leaseLabelsFile (warm standby W3H, needs readyFile): the
+downward-API file with the pod's own labels (metadata.labels, volume from
+firecell-5gc.podLabelsVolume, mounted read-only into this sidecar at the file's
+directory). Both replicas are Ready while alive; the Services select only the
+pod that the NF itself labels firecell.io/lease=holder. /ready then is:
+  - the file has the line firecell.io/lease="holder": /health passes AND the
+    ready marker exists (the /ready rule above, unchanged for the holder);
+  - the file is readable and has no such line: /alive passes (a waiting
+    standby is Ready, so a rollout with maxUnavailable 1 can progress);
+  - the file is missing or unreadable: not Ready (fail closed).
+The lease stays the only authority: a stale holder label (a pod that came
+back after a partition, or an NF that died before it removed the label) has
+no ready marker (the NF removes a stale marker at start and publishes it only
+while it holds the lease and serves), so that pod is not Ready and gets no
+traffic although the Service selects it.
+FIXME(limitation): the kubelet rewrites the downward-API file on its pod sync,
+so the file can lag the API object (measured in kind v1.37: 1.8 s after a
+label add, 0.7 s after a removal; the bound is the kubelet sync period,
+--sync-frequency, default 1 min, plus its cache delay). Order required of the
+NF (agreed for the NF side):
+  - on grant: publish the ready marker first, then set the label and the
+    deletion-cost annotation (one JSON merge patch);
+  - on lease loss, demotion or SIGTERM: (1) AM-3 (1)-(3) locally: delete the
+    N2 address, clear the ready marker, close the listener; (2) then the JSON
+    merge patch that sets the label and annotation to null (about 1 s, best
+    effort); (3) then release the lease.
+The successor strips another pod's label with the same null merge patch, so a
+key that is already gone is a no-op update, not an error.
+With that order, once the file shows the holder line (any holder for longer
+than the file lag) clearing the marker makes the pod not Ready at once (the
+readiness probe reads a local file, failureThreshold 1 in warm-standby mode),
+before the label PATCH lands. Between clearing the marker and the EndpointSlice
+update (PATCH plus controller, about 1-2 s) the pod is still selected but not
+Ready, which matters only for a Service with publishNotReadyAddresses true;
+the chart renders it false on oai-amf-n2 in warm-standby mode unless the user
+set it explicitly.
+Residual: a pod that loses the lease within the file lag after it set the
+label (the file does not show the holder line yet) falls back to the /alive
+rule and stays Ready, and selected, until the label PATCH or the file refresh
+lands, whichever is first (about 1-2 s). If that PATCH also fails (API server
+unreachable), it lasts until the next holder strips the label (about one lease
+TTL plus a poll), the NF removes its own label at restart, or the file catches
+up.
+
 Usage:
   {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health") | nindent 8 }}
 */}}
 {{- define "firecell-5gc.healthzSidecar" -}}
 {{- $healthPort := .healthPort | default 9090 }}
 {{- $omitHealthzPort := .omitContainerPort | default false }}
+{{- if and .leaseLabelsFile (not .readyFile) }}
+{{- fail (printf "healthzSidecar (%s): leaseLabelsFile needs readyFile (the holder is Ready only with the ready marker)" .nfName) }}
+{{- end }}
 - name: healthz
   image: {{ .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}
   imagePullPolicy: {{ .Values.global.imagePullPolicy }}
@@ -372,6 +459,28 @@ Usage:
       value: {{ .nfName | quote }}
     - name: HEALTH_PATH
       value: {{ .healthPath | quote }}
+    {{- with .readyFile }}
+    - name: READY_FILE
+      value: {{ . | quote }}
+    {{- end }}
+    {{- with .standbyFile }}
+    - name: STANDBY_FILE
+      value: {{ . | quote }}
+    {{- end }}
+    {{- with .standbyAnsweredFile }}
+    # M1 (B), two signals (user, 2 Dec): the NF touches this file only after a
+    # lease attempt that the UDSF answered "held by another"; a non-holder is
+    # Ready only while it is at most 30 s old (the UDSF path works).
+    - name: STANDBY_ANSWERED_FILE
+      value: {{ . | quote }}
+    {{- end }}
+    {{- if .leaseLabelsFile }}
+    - name: LEASE_LABELS_FILE
+      value: {{ .leaseLabelsFile | quote }}
+    # The line the downward-API labels file has while the NF has set its holder label.
+    - name: LEASE_HOLDER_LINE
+      value: 'firecell.io/lease="holder"'
+    {{- end }}
   command:
     - /bin/sh
     - -c
@@ -383,12 +492,79 @@ Usage:
       mkdir -p /tmp/www
       (
         while true; do
+          {{- if .leaseLabelsFile }}
+          # W3H: _nh=1 when the labels file is readable and has no holder line.
+          # A missing or unreadable file counts as the holder (fail closed).
+          _nh=0
+          if [ -r "${LEASE_LABELS_FILE}" ] && ! grep -Fqx "${LEASE_HOLDER_LINE}" "${LEASE_LABELS_FILE}"; then
+            _nh=1
+          fi
+          # _ans=1: no answered file configured (as before), or it is at most 30 s
+          # old (the last lease attempt was answered "held by another").
+          _ans=1
+          if [ -n "${STANDBY_ANSWERED_FILE:-}" ]; then
+            _ans=0
+            if [ -e "${STANDBY_ANSWERED_FILE}" ]; then
+              _aa=$(( $(date +%s) - $(stat -c %Y "${STANDBY_ANSWERED_FILE}" 2>/dev/null || echo 0) ))
+              if [ "${_aa}" -ge 0 ] && [ "${_aa}" -le 30 ]; then _ans=1; fi
+            fi
+          fi
           if sh /scripts/check.sh >/dev/null 2>&1; then
             echo OK > /tmp/www/.health && mv /tmp/www/.health /tmp/www/health
+            echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
+            # /ready: healthy AND (not the holder and answered, OR the NF published the marker)
+            if { [ "${_nh}" = 1 ] && [ "${_ans}" = 1 ]; } || { [ "${_nh}" = 0 ] && [ -e "${READY_FILE}" ]; }; then
+              echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
+            else
+              rm -f /tmp/www/ready
+            fi
           else
             rm -f /tmp/www/health
+            # /alive: a waiting or starting NF touches STANDBY_FILE (lease polls, restore)
+            _age=999
+            if [ -n "${STANDBY_FILE:-}" ] && [ -e "${STANDBY_FILE}" ]; then
+              _age=$(( $(date +%s) - $(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0) ))
+            fi
+            if [ "${_age}" -ge 0 ] && [ "${_age}" -le 30 ]; then
+              echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
+            else
+              rm -f /tmp/www/alive
+            fi
+            # /ready without /health: only a pod without the holder label, while alive
+            # and while its last lease attempt was answered (standby answered file)
+            if [ "${_nh}" = 1 ] && [ "${_ans}" = 1 ] && [ -e /tmp/www/alive ]; then
+              echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
+            else
+              rm -f /tmp/www/ready
+            fi
           fi
-          sleep 2
+          {{- else }}
+          if sh /scripts/check.sh >/dev/null 2>&1; then
+            echo OK > /tmp/www/.health && mv /tmp/www/.health /tmp/www/health
+            echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
+            # /ready: healthy AND (no marker configured OR the NF published it)
+            if [ -z "${READY_FILE:-}" ] || [ -e "${READY_FILE}" ]; then
+              echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
+            else
+              rm -f /tmp/www/ready
+            fi
+          else
+            rm -f /tmp/www/health /tmp/www/ready
+            # /alive: a waiting or starting NF touches STANDBY_FILE (lease polls, restore)
+            _age=999
+            if [ -n "${STANDBY_FILE:-}" ] && [ -e "${STANDBY_FILE}" ]; then
+              _age=$(( $(date +%s) - $(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0) ))
+            fi
+            if [ "${_age}" -ge 0 ] && [ "${_age}" -le 30 ]; then
+              echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
+            else
+              rm -f /tmp/www/alive
+            fi
+          fi
+          {{- end }}
+          # 1 s (was 2 s): with the 1 s readiness probe the pod is Ready within
+          # about 2 s of the NF being healthy (fast-recovery R2).
+          sleep 1
         done
       ) &
       exec busybox httpd -f -p {{ $healthPort }} -h /tmp/www
@@ -401,6 +577,16 @@ Usage:
   volumeMounts:
     - name: healthz-scripts
       mountPath: /scripts
+    {{- if or .readyFile .standbyFile }}
+    - name: nf-ready
+      mountPath: {{ dir (.readyFile | default .standbyFile) }}
+      readOnly: true
+    {{- end }}
+    {{- with .leaseLabelsFile }}
+    - name: podinfo
+      mountPath: {{ dir . }}
+      readOnly: true
+    {{- end }}
   resources:
     requests:
       memory: 4Mi
@@ -408,6 +594,278 @@ Usage:
     limits:
       memory: 8Mi
       cpu: 10m
+{{- end }}
+
+{{/*
+Ready-marker emptyDir shared by the NF and its healthz sidecar (fast-recovery Q2).
+In memory and tiny: it holds one marker file. It survives a container restart;
+the NF removes a stale marker at start.
+*/}}
+{{- define "firecell-5gc.nfReadyVolume" -}}
+- name: nf-ready
+  emptyDir:
+    medium: Memory
+    sizeLimit: 1Mi
+{{- end }}
+
+{{/*
+Warm standby W3H: downward-API volume with the pod's own labels (file
+"labels", one key="value" line per label). The healthz sidecar reads it for
+/ready (leaseLabelsFile), see firecell-5gc.healthzSidecar.
+*/}}
+{{- define "firecell-5gc.podLabelsVolume" -}}
+- name: podinfo
+  downwardAPI:
+    items:
+      - path: labels
+        fieldRef:
+          fieldPath: metadata.labels
+{{- end }}
+
+{{/*
+Warm standby W3H: env for the NF container. The NF that holds the UDSF writer
+lease sets the label NF_LEASE_LABEL=holder (and the annotation
+controller.kubernetes.io/pod-deletion-cost "1000") on its own pod POD_NAME in
+POD_NAMESPACE, after it first removes that label from every other pod matching
+NF_LEASE_SELECTOR; it removes both on lease loss, demotion or SIGTERM (JSON
+merge patches that set the keys to null; order in firecell-5gc.healthzSidecar).
+The Services select only that pod. Input: dict app (oai-amf, oai-smf).
+*/}}
+{{- define "firecell-5gc.leaseLabelEnv" -}}
+- name: POD_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.name
+- name: POD_NAMESPACE
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.namespace
+- name: NF_LEASE_LABEL
+  value: firecell.io/lease
+- name: NF_LEASE_SELECTOR
+  value: {{ printf "app=%s" .app | quote }}
+{{- end }}
+
+{{/*
+Warm standby W3H: ServiceAccount, Role and RoleBinding for the NF that sets
+the holder label on its pods, plus a ValidatingAdmissionPolicy and its binding
+that narrow what that ServiceAccount may write. Input: dict root, app.
+
+RBAC: pods get, list, patch in the core namespace. resourceNames cannot be used
+(pod names are generated), so the Role covers every pod in the namespace; the
+policy below narrows the writes (user decision N2C-10).
+
+Policy: for pod UPDATE requests by this ServiceAccount only:
+  - the pod (before the update) has the app label of this NF;
+  - labels: only firecell.io/lease may be added, changed or removed, and when
+    present its value is "holder";
+  - annotations: only controller.kubernetes.io/pod-deletion-cost may be added,
+    changed or removed, and when present its value is "1000";
+  - adding the label or the annotation is allowed only on the caller's own pod:
+    the bound ServiceAccount token's user extra
+    authentication.kubernetes.io/pod-name and pod-uid must name the target pod
+    (projected tokens carry them since Kubernetes 1.30); without them the add
+    is denied. Removing both from ANOTHER pod stays allowed: the new holder
+    strips the old holder's label. A merge patch that nulls an absent key is
+    a no-op update and passes;
+  - spec, finalizers and ownerReferences are unchanged.
+The policy and binding are cluster-scoped, so their names carry the namespace.
+The ServiceAccount has no other pod verbs (no create, delete, subresources).
+
+Order (fail closed): Helm creates release resources in its kind order
+(ServiceAccount, Role, RoleBinding, ..., Deployment) and kinds it does not know,
+such as ValidatingAdmissionPolicy, last; if the policy create failed, the Role
+would already be bound without the policy. So the policy and binding are
+rendered twice:
+  Rollback note: a helm rollback to a revision without warm standby, or older than the
+  pre-rollback hook (accelleran/helm-charts#1969 655232b4), keeps the newer gate copy
+  (hooks of the target revision run, and an older revision has none; a hook object
+  is never deleted by a rollback). That fails closed: it only restricts the lease
+  ServiceAccount.
+  - "<ns>-<app>-lease-gate": pre-install, pre-upgrade and pre-rollback hooks (weights -20,
+    -19, delete policy before-hook-creation). Helm (and Flux, which runs
+    Helm install/upgrade) creates them before any release resource; if that
+    fails, the install or upgrade stops before the Role exists;
+  - "<ns>-<app>-lease": normal release resources, so the policy is tracked,
+    drift-checked by Flux, removed on uninstall, and stays in force while the
+    gate copy is deleted and recreated on every upgrade.
+Both copies are identical; a request must pass both.
+Cost of the hook copy: it is not part of the release manifest (helm get
+manifest, Flux drift detection), helm uninstall leaves it (cluster-scoped; it
+only restricts this ServiceAccount, so a leftover fails closed), turning warm
+standby off leaves it in place for the same reason, and --no-hooks skips it
+(then only the normal copy exists, created after the Role).
+FIXME(limitation): a new policy is enforced once the API server's policy
+informer has it (normally well under a second); the NF pods start later
+(image pull, init waits, lease acquire), so the grant is not used before.
+*/}}
+{{- define "firecell-5gc.leaseLabelRbac" -}}
+{{- $root := .root -}}
+{{- $ns := $root.Values.global.namespace -}}
+{{- $sa := printf "%s-lease" .app -}}
+{{- /* Against a live API server Helm's APIVersions lists group/version/Kind
+       entries (v1/Pod is always there), so the VAP kind must be listed. An
+       offline render (helm template or lint without a cluster) lists only
+       group/versions; then the Kubernetes version (helm default, or
+       --kube-version) must be 1.30 or later, or pass --api-versions
+       admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy. */ -}}
+{{- $caps := $root.Capabilities -}}
+{{- $vapOk := $caps.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" -}}
+{{- if and (not $vapOk) (not ($caps.APIVersions.Has "v1/Pod")) (semverCompare ">=1.30.0-0" $caps.KubeVersion.Version) -}}
+{{- $vapOk = true -}}
+{{- end -}}
+{{- if not $vapOk -}}
+{{- fail (printf "%s warm standby (W3H) needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30 or later) to narrow the pod-patch RBAC of ServiceAccount %s; the target API server (Kubernetes %s) does not offer it" .app $sa $caps.KubeVersion.Version) -}}
+{{- end }}
+{{ include "firecell-5gc.leaseLabelPolicy" (dict "root" $root "app" .app "name" (printf "%s-%s-lease-gate" $ns .app) "hook" true) }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $sa }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $sa }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $sa }}
+---
+{{ include "firecell-5gc.leaseLabelPolicy" (dict "root" $root "app" .app "name" (printf "%s-%s-lease" $ns .app) "hook" false) }}
+{{- end }}
+
+{{/*
+The ValidatingAdmissionPolicy and binding of firecell-5gc.leaseLabelRbac.
+Input: dict root, app, name, hook (true: pre-install/pre-upgrade hook copy).
+*/}}
+{{- define "firecell-5gc.leaseLabelPolicy" -}}
+{{- $root := .root -}}
+{{- $ns := $root.Values.global.namespace -}}
+{{- $sa := printf "%s-lease" .app -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+  {{- if .hook }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade,pre-rollback
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: lease-service-account
+      expression: {{ printf "request.userInfo.username == 'system:serviceaccount:%s:%s'" $ns $sa | quote }}
+  variables:
+    - name: newLabels
+      expression: "object.metadata.?labels.orValue({})"
+    - name: oldLabels
+      expression: "oldObject.metadata.?labels.orValue({})"
+    - name: newAnnotations
+      expression: "object.metadata.?annotations.orValue({})"
+    - name: oldAnnotations
+      expression: "oldObject.metadata.?annotations.orValue({})"
+    # Bound ServiceAccount token: the pod the token belongs to.
+    - name: ownPod
+      expression: >-
+        request.userInfo.?extra[?'authentication.kubernetes.io/pod-name'].orValue([]) == [object.metadata.name] &&
+        request.userInfo.?extra[?'authentication.kubernetes.io/pod-uid'].orValue([]) == [object.metadata.uid]
+  validations:
+    - expression: {{ printf "variables.oldLabels[?'app'].orValue('') == '%s'" .app | quote }}
+      message: {{ printf "%s may only update pods with the label app=%s" $sa .app | quote }}
+      reason: Forbidden
+    - expression: >-
+        variables.newLabels.all(k, k == 'firecell.io/lease' ||
+        (k in variables.oldLabels && variables.oldLabels[k] == variables.newLabels[k])) &&
+        variables.oldLabels.all(k, k == 'firecell.io/lease' || k in variables.newLabels)
+      message: {{ printf "%s may change only the label firecell.io/lease" $sa | quote }}
+      reason: Forbidden
+    - expression: "!('firecell.io/lease' in variables.newLabels) || variables.newLabels['firecell.io/lease'] == 'holder'"
+      message: "the label firecell.io/lease may only have the value holder"
+      reason: Forbidden
+    - expression: "!('firecell.io/lease' in variables.newLabels) || 'firecell.io/lease' in variables.oldLabels || variables.ownPod"
+      message: {{ printf "%s may add the label firecell.io/lease only to its own pod (bound token pod-name and pod-uid)" $sa | quote }}
+      reason: Forbidden
+    - expression: >-
+        variables.newAnnotations.all(k, k == 'controller.kubernetes.io/pod-deletion-cost' ||
+        (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k])) &&
+        variables.oldAnnotations.all(k, k == 'controller.kubernetes.io/pod-deletion-cost' || k in variables.newAnnotations)
+      message: {{ printf "%s may change only the annotation controller.kubernetes.io/pod-deletion-cost" $sa | quote }}
+      reason: Forbidden
+    - expression: "!('controller.kubernetes.io/pod-deletion-cost' in variables.newAnnotations) || variables.newAnnotations['controller.kubernetes.io/pod-deletion-cost'] == '1000'"
+      message: "the annotation controller.kubernetes.io/pod-deletion-cost may only have the value 1000"
+      reason: Forbidden
+    - expression: "!('controller.kubernetes.io/pod-deletion-cost' in variables.newAnnotations) || 'controller.kubernetes.io/pod-deletion-cost' in variables.oldAnnotations || variables.ownPod"
+      message: {{ printf "%s may add the annotation controller.kubernetes.io/pod-deletion-cost only to its own pod (bound token pod-name and pod-uid)" $sa | quote }}
+      reason: Forbidden
+    - expression: >-
+        object.spec == oldObject.spec &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])
+      message: {{ printf "%s may not change the pod spec, finalizers or ownerReferences" $sa | quote }}
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+  {{- if .hook }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade,pre-rollback
+    helm.sh/hook-weight: "-19"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
+spec:
+  policyName: {{ .name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
 {{- end }}
 
 {{/*
@@ -485,9 +943,9 @@ The wait init container itself. Call with (dict "root" $ "host" <host> "port" <p
     - -c
     - |
       echo "Waiting for MySQL ({{ $dbHost }}:{{ $dbPort }}) to be ready..."
-      until nc -z "{{ $dbHost }}" {{ $dbPort }}; do
-        echo "MySQL not ready, retrying in 5s..."
-        sleep 5
+      until nc -z -w 1 "{{ $dbHost }}" {{ $dbPort }}; do
+        echo "MySQL not ready, retrying in 1s..."
+        sleep 1
       done
       echo "MySQL is ready!"
 {{- end }}
@@ -800,6 +1258,56 @@ single UPF).
 {{- end }}
 
 {{/*
+Per-NF log level overrides: coreConfig.logLevelPerNf, a map NF -> level, rendered as
+extra keys under log_level: next to general. cn5g-common-src nf_features_config reads
+log_level.general, then log_level.<nf name>, the NF key winning. Allowed: the NFs that
+read the chart's shared config (firecell-common-config) or the hostNetwork UPF config:
+amf, ausf, nrf, pcf, smf, udm, udr, upf. The NSSF has its own config
+(nssf.config.logLevel); the UDSF does not read the shared config. Levels as the NF
+validates them (LOG_LVL_VALIDATOR_REGEX): debug, info, warning, error, off.
+dict keys: ctx (root context), only (optional: render just this NF's key), indent.
+Renders nothing when the map is empty, so existing configs are unchanged.
+*/}}
+{{- define "firecell-5gc.logLevelPerNf" -}}
+{{- $m := .ctx.Values.coreConfig.logLevelPerNf | default dict -}}
+{{- if not (kindIs "map" $m) -}}
+{{- fail (printf "coreConfig.logLevelPerNf must be a map such as {smf: debug} (got %v)" $m) -}}
+{{- end -}}
+{{- $nfs := list "amf" "ausf" "nrf" "pcf" "smf" "udm" "udr" "upf" -}}
+{{- $levels := list "debug" "info" "warning" "error" "off" -}}
+{{- range $nf, $lvl := $m -}}
+{{- if not (has $nf $nfs) -}}
+{{- fail (printf "coreConfig.logLevelPerNf: unknown NF %q (the OAI NFs read log_level.<nf> for %s)" $nf (join ", " $nfs)) -}}
+{{- end -}}
+{{- if not (has ($lvl | toString) $levels) -}}
+{{- fail (printf "coreConfig.logLevelPerNf.%s: %q is not one of %s" $nf ($lvl | toString) (join ", " $levels)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $nf, $lvl := $m -}}
+{{- if or (not $.only) (eq $.only $nf) }}
+{{ printf "%s: %s" $nf ($lvl | toString) | indent (int $.indent) }}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+"true" when FCAPS (the MnS producer and its intent ConfigMap) is on for one UPF:
+the instance's fcaps.enabled when that key is set, else upf.fcaps.enabled (read
+as before: any non-empty value is on). Empty string when off.
+dict keys: ctx (root context), inst (upf.instances entry, or the single-UPF dict).
+*/}}
+{{- define "firecell-5gc.upfFcapsOn" -}}
+{{- $f := .inst.fcaps | default dict -}}
+{{- if not (kindIs "map" $f) -}}
+{{- fail (printf "upf.instances[] oai-upf%s: fcaps must be a map {enabled} (got %v)" (.inst.suffix | default "" | toString) $f) -}}
+{{- end -}}
+{{- if hasKey $f "enabled" -}}
+{{- if eq (include "firecell-5gc.flag" (list $f.enabled false)) "true" }}true{{ end -}}
+{{- else if (.ctx.Values.upf.fcaps | default dict).enabled -}}true
+{{- end -}}
+{{- end }}
+
+{{/*
 N4 != N3 (user decision Q7, 9 Nov 2026: N4 and N3 shall not share an IP address).
 Mirrors cn5g-upf cp_relay_config_error (P23-e): with enable_cp_relay on, the UPF
 opens its N4-u GTP-U endpoint (UDP 2152) on the N4 IPv4 address and refuses to
@@ -807,9 +1315,9 @@ load when that is the N3 or the N9 address. The chart fails earlier, from what i
 knows: the interface names the UPF config gets (same coalesce chains as the two
 config templates), and the N3/N4 addresses when both are set in the values. Two
 different interfaces that carry the same address are left to the UPF check. N9 is
-not checked: the UPF compares N4 with N9 only with n9.enabled, which only
-helm-charts#1969 writes (upf.instances[].n9.enabled); FIXME(limitation): add the N9
-address to this check when #1969 merges.
+not checked here: with an instance's n9.enabled the hostNetwork UPF config template
+(firecell-5gc.oaiUpfHostnetConfig) already fails when the N9 interface is the N3,
+N6, N4 or SBI one, which covers N4 = N9 by interface name.
 dict keys: ctx, inst, appName.
 */}}
 {{- define "firecell-5gc.upfN4N3Check" -}}
@@ -1574,6 +2082,15 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- if .Values.smf.hostNetwork -}}
 {{- fail "smf.activeActive.enabled with smf.hostNetwork: two seats on one node would bind the same host ports, and seat 0 would lose today's N4 address and Node ID (AD-214, AD-204)" -}}
 {{- end -}}
+{{- if dig "warmStandby" "enabled" false .Values.smf -}}
+{{- fail "smf.activeActive.enabled with smf.warmStandby.enabled: the SMF seats replace the warm standby, use one of them (AD-214, as AD-152 for the AMF)" -}}
+{{- end -}}
+{{- /* The seats have their own ready file (NF_READY_FILE /tmp/nf-ready, read by an exec
+       readiness probe, lane1 4 Dec); smf.readyMarker sets the same env to the sidecar's file.
+       FIXME(owner: lane1): one ready-marker contract for both, then drop this refusal. */ -}}
+{{- if dig "readyMarker" "enabled" false .Values.smf -}}
+{{- fail "smf.activeActive.enabled with smf.readyMarker.enabled: the seats publish their own ready file (NF_READY_FILE, exec readiness probe); the two settings would set NF_READY_FILE twice (AD-214)" -}}
+{{- end -}}
 {{- if and .Values.smf.fcaps.enabled (ne (toString .Values.smf.fcaps.intentMode) "configmap") -}}
 {{- fail "smf.activeActive.enabled with smf.fcaps.intentMode pvc: every seat would mount the one ReadWriteOnce claim oai-smf-cm-state; use intentMode configmap (AD-214)" -}}
 {{- end -}}
@@ -1665,3 +2182,111 @@ app: oai-smf, so the policy covers every seat.
 true
 {{- end -}}
 {{- end }}
+
+{{/*
+Load balancer provider for type LoadBalancer Services: "metallb" (default) or
+"cilium" (network.loadBalancer.provider).
+*/}}
+{{- define "firecell-5gc.lbProvider" -}}
+{{- $p := dig "loadBalancer" "provider" "metallb" (.Values.network | default dict) -}}
+{{- if not (has $p (list "metallb" "cilium")) -}}
+{{- fail (printf "network.loadBalancer.provider must be metallb or cilium, got %q" $p) -}}
+{{- end -}}
+{{- $p -}}
+{{- end -}}
+
+{{/*
+Pod placement for one pod spec: nodeSelector, tolerations, affinity and
+topologySpreadConstraints. Each of the four keys is taken from the first of
+these that has it: the NF's own block (nf), the parent block (parent: ims for
+the Kamailio IMS pods), then global. A key that is present but empty ({} or
+[]) counts as set: it keeps that pod out of the global value, e.g.
+udsf.redis.tolerations: [] or mysql.affinity: {}. A key set to null counts as
+not set. affinity and topologySpreadConstraints are used as written (no merge
+with the global value). Renders nothing when no key is set anywhere, so the
+default render is unchanged.
+With "noGlobal" true the global values are not used (the UDSF Redis).
+Usage (pod spec at indent 6):
+  {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
+  {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "pcscf" dict $.Values.ims) "parent" $.Values.ims "indent" 6) }}
+*/}}
+{{/*
+Warm standby (fast-recovery Q4, WS-6): the NF values with one more REQUIRED
+podAntiAffinity term on kubernetes.io/hostname for its own pods (app label),
+added to the NF's affinity (or, when it has none, global.affinity), so the
+two replicas never share a node. Input: dict root, nf, app. Output: YAML of
+the NF values, to pass to firecell-5gc.placement as nf.
+*/}}
+{{- define "firecell-5gc.warmStandbyPlacementNf" -}}
+{{- $nf := deepCopy (.nf | default dict) -}}
+{{- $aff := dict -}}
+{{- if and (hasKey $nf "affinity") $nf.affinity -}}
+{{- $aff = deepCopy $nf.affinity -}}
+{{- else if .root.Values.global.affinity -}}
+{{- $aff = deepCopy .root.Values.global.affinity -}}
+{{- end -}}
+{{- $paa := get $aff "podAntiAffinity" | default dict -}}
+{{- $req := get $paa "requiredDuringSchedulingIgnoredDuringExecution" | default list -}}
+{{- $term := dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "app" .app)) -}}
+{{- $_ := set $paa "requiredDuringSchedulingIgnoredDuringExecution" (append $req $term) -}}
+{{- $_ := set $aff "podAntiAffinity" $paa -}}
+{{- $_ := set $nf "affinity" $aff -}}
+{{- toYaml $nf -}}
+{{- end -}}
+
+{{/*
+UPF node placement (lane12 #1966 I1): nodeSelector or tolerations (key) for a UPF pod or a
+hostNetwork UPF hook Job: the instance's own value (inst), else upf.<key>, else global.<key>
+(an empty value counts as unset). YAML, or "" when none is set. Shared by
+upf/deployment-oai.yaml and the pre-flight, post-flight and post-delete hook Jobs, so the
+Jobs land where the UPF does. dict keys: root, key, inst (optional).
+*/}}
+{{- define "firecell-5gc.upfPlacementValue" -}}
+{{- $v := .root.Values -}}
+{{- $inst := .inst | default dict -}}
+{{- with (get $inst .key | default (get $v.upf .key | default (get ($v.global | default dict) .key))) -}}
+{{- toYaml . -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+AD-152 per-seat AMF: the NF values with one more PREFERRED podAntiAffinity term (weight 100)
+on kubernetes.io/hostname for its own pods (app label), added to the NF's affinity (or, when it
+has none, global.affinity), so the seats spread over the nodes when possible. Input: dict root,
+nf, app. Output: YAML of the NF values, to pass to firecell-5gc.placement as nf.
+*/}}
+{{- define "firecell-5gc.seatSpreadPlacementNf" -}}
+{{- $nf := deepCopy (.nf | default dict) -}}
+{{- $aff := dict -}}
+{{- if and (hasKey $nf "affinity") $nf.affinity -}}
+{{- $aff = deepCopy $nf.affinity -}}
+{{- else if .root.Values.global.affinity -}}
+{{- $aff = deepCopy .root.Values.global.affinity -}}
+{{- end -}}
+{{- $paa := get $aff "podAntiAffinity" | default dict -}}
+{{- $pref := get $paa "preferredDuringSchedulingIgnoredDuringExecution" | default list -}}
+{{- $term := dict "weight" 100 "podAffinityTerm" (dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "app" .app))) -}}
+{{- $_ := set $paa "preferredDuringSchedulingIgnoredDuringExecution" (append $pref $term) -}}
+{{- $_ := set $aff "podAntiAffinity" $paa -}}
+{{- $_ := set $nf "affinity" $aff -}}
+{{- toYaml $nf -}}
+{{- end -}}
+
+{{- define "firecell-5gc.placement" -}}
+{{- /* noGlobal: the NF's (and parent's) keys only, never global.* (the UDSF Redis, LLD-REDIS-HA
+       L4: its placement comes from udsf.redis.* only, so a global value for the NFs never
+       moves the store). */ -}}
+{{- $sources := list (.nf | default dict) (.parent | default dict) -}}
+{{- if not .noGlobal -}}{{- $sources = append $sources (.root.Values.global | default dict) -}}{{- end -}}
+{{- $out := dict -}}
+{{- range $key := list "nodeSelector" "tolerations" "affinity" "topologySpreadConstraints" -}}
+{{- $found := false -}}
+{{- range $src := $sources -}}
+{{- if and (not $found) (kindIs "map" $src) (hasKey $src $key) (not (kindIs "invalid" (index $src $key))) -}}
+{{- $found = true -}}
+{{- with (index $src $key) }}{{- $_ := set $out $key . -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $out }}{{- toYaml $out | nindent (int .indent) }}{{- end -}}
+{{- end -}}

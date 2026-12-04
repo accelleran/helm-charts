@@ -36,11 +36,12 @@ spec:
             - -c
             - |
               echo "Waiting for udsf-redis..."
-              until nc -z udsf-redis {{ .Values.udsf.redis.port }}; do
-                echo "Redis not reachable, retrying in 3s..."
-                sleep 3
+              until nc -z -w 1 udsf-redis {{ .Values.udsf.redis.port }}; do
+                echo "Redis not reachable, retrying in 1s..."
+                sleep 1
               done
               echo "Redis is reachable!"
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.udsf "indent" 6) }}
       containers:
         - name: udsf
           image: {{ .Values.udsf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.udsf.image "imageTag" .Values.udsf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -90,16 +91,23 @@ spec:
               protocol: TCP
             {{- end }}
           # UDSF v5.1.0.2 Gin app has no /healthz route (record API only); TCP probe on SBI port.
+          # fast-recovery R2: startup probe every 1 s, readiness from 0 s every 2 s.
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 1
+            failureThreshold: 60
+            timeoutSeconds: 1
           readinessProbe:
             tcpSocket:
               port: http
-            initialDelaySeconds: 3
-            periodSeconds: 5
+            initialDelaySeconds: 0
+            periodSeconds: 2
             failureThreshold: 6
           livenessProbe:
             tcpSocket:
               port: http
-            initialDelaySeconds: 10
+            initialDelaySeconds: 0
             periodSeconds: 10
             failureThreshold: 6
           {{- $sbiMounts := include "firecell-5gc.sbiSecurityMounts" (dict "ctx" . "nf" "udsf") }}

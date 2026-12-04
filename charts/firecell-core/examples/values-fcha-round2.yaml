@@ -1,0 +1,168 @@
+# Round-2 placement for a two-core-node site with a witness node, as on the fc-ha HA lab.
+# DRAFT: the placement is not agreed with product yet. Layer it on top of the site values:
+#
+#   helm template firecell-core ./charts/firecell-core -n firecell-core \
+#     -f <site values> -f examples/values-fcha-round2.yaml
+#
+# Node labels this overlay expects (the site labels exist on fc-ha; add firecell.io/core first,
+# or every core NF pod stays Pending):
+#   fc-ha-a  site=central  firecell.io/core=true    core node 1: data stores, central UPF, IMS
+#   fc-ha-b  site=edge     firecell.io/core=true    core node 2: edge UPF
+#   fc-ha-c  site=ran      (no core label)          witness / RAN node, taint node-role.firecell/ran=true:NoSchedule
+#
+# Still ONE replica per NF. This is not active-active:
+# - Losing fc-ha-a is still a total outage: MySQL (local-path volume), the UDSF Redis (no
+#   persistence), the central UPF and the IMS host addresses stay on fc-ha-a.
+# - Losing fc-ha-b now also stops the NFs preferred on fc-ha-b (NRF, AUSF, UDM, UDR, PCF, NEF, EIR)
+#   until Kubernetes starts them again on fc-ha-a: node-monitor grace period + tolerationSeconds
+#   below + pod start. Before this overlay a fc-ha-b loss stopped only the edge UPF.
+# - What it buys: every core NF except the pinned ones can run on either core node, so the
+#   cross-node paths (SBI, N4 from a hostNetwork UPF, NetworkPolicies, the N2 VIP) get tested
+#   before the data stores become HA, and eviction from a lost node takes 60 s instead of 300 s.
+
+global:
+  # Core NFs may run on either core node, never on the witness/RAN node.
+  # Helm merges maps across -f files: when the site values already set global.nodeSelector
+  # (fc-ha revisions 7-22 set site: central), remove it there. Layered on top, the two keys
+  # would add up and keep every core NF on the central node.
+  nodeSelector:
+    firecell.io/core: "true"
+  # Evict from a NotReady/unreachable node after 60 s (Kubernetes default: 300 s).
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 60
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 60
+
+# --- Pinned to the central node (state or host addresses live there) ---
+# tolerations: [] keeps these pods out of the global tolerations above, so their pod
+# template stays as it was and the pods are not restarted by this overlay. A restart of
+# the UDSF Redis wipes every lease and UE context (it has no persistence).
+udsf:
+  # UE-state chain next to the Redis: preferred on central, may move to edge.
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [central]}
+  redis:
+    nodeSelector:
+      site: central
+    tolerations: []
+mysql:
+  # The local-path volume binds mysql-0 to the node that holds it anyway.
+  nodeSelector:
+    site: central
+  tolerations: []
+ims:
+  # The CSCFs bind host addresses that exist on the central node only; the Rx-N5 IWF stays
+  # with the P-CSCF (its Diameter port admits pod and same-node sources only).
+  nodeSelector:
+    site: central
+  tolerations: []
+
+# --- AMF and SMF: preferred on central, next to the UDSF Redis and the N2 VIP holder ---
+amf:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [central]}
+smf:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [central]}
+
+# --- Preferred on the edge core node: one of each single instance away from the data stores ---
+nrf:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [edge]}
+ausf:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [edge]}
+udm:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [edge]}
+udr:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [edge]}
+pcf:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [edge]}
+nef:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [edge]}
+eir:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [edge]}
+nssf:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [edge]}
+
+# --- UPFs: each upf.instances[] entry keeps its own site nodeSelector ---
+# For a hard rule "never two UPFs on one node", give EACH instance this affinity in the site
+# values (upf.instances is a list, so an overlay cannot add a key to one entry). Do not put it
+# in upf.affinity: the hook Jobs (preflight, post-flight, post-delete) read upf.affinity and
+# must run next to a UPF, so they would never schedule.
+#   upf:
+#     instances:
+#       - suffix: -central
+#         affinity:
+#           podAntiAffinity:
+#             requiredDuringSchedulingIgnoredDuringExecution:
+#               - topologyKey: kubernetes.io/hostname
+#                 labelSelector:
+#                   matchExpressions:
+#                     - {key: firecell.io/upf-instance, operator: Exists}
