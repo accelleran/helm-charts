@@ -1,32 +1,16 @@
 # AD-152 / AD-202 (lane12 #1988 L1, L3): the AMF switch guards read the cluster with
 # lookup, so `helm template` never runs them. These cases mock the cluster objects
-# (helm-unittest kubernetesProvider) to cover the guard paths in CI.
-suite: amf active-active switch guards and the n2 front holder
+# (helm-unittest kubernetesProvider) to cover the guard paths in CI. The fake client
+# lists a kind only when an object of that kind is given, so every case carries one
+# unrelated Pod, Deployment and StatefulSet.
+suite: amf active-active switch guards
 templates:
-  - templates/amf/aa-seats-configmap.yaml
   - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
 capabilities:
   majorVersion: "1"
   minorVersion: "35"
-kubernetesProvider:
-  scheme:
-    "v1/Pod":
-      gvr:
-        version: "v1"
-        resource: "pods"
-      namespaced: true
-    "apps/v1/Deployment":
-      gvr:
-        group: "apps"
-        version: "v1"
-        resource: "deployments"
-      namespaced: true
-    "apps/v1/StatefulSet":
-      gvr:
-        group: "apps"
-        version: "v1"
-        resource: "statefulsets"
-      namespaced: true
 tests:
   - it: renders the seats when no single-AMF Deployment or pod exists
     set:
@@ -35,10 +19,42 @@ tests:
       amf.activeActive.seats:
         - pointer: "01"
         - pointer: "02"
-    template: templates/amf/aa-seats-configmap.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+    template: templates/amf/deployment.yaml
     asserts:
-      - hasDocuments:
-          count: 1
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-amf-aa
 
   - it: refuses A-A on while Deployment oai-amf exists
     set:
@@ -46,14 +62,42 @@ tests:
       amf.activeActive.preview: true
       amf.activeActive.seats:
         - pointer: "01"
+        - pointer: "02"
     kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
       objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
         - apiVersion: apps/v1
           kind: Deployment
           metadata:
             name: oai-amf
             namespace: firecell-core
-    template: templates/amf/aa-seats-configmap.yaml
+    template: templates/amf/deployment.yaml
     asserts:
       - failedTemplate:
           errorPattern: "while Deployment oai-amf still exists.*AD-202"
@@ -64,8 +108,36 @@ tests:
       amf.activeActive.preview: true
       amf.activeActive.seats:
         - pointer: "01"
+        - pointer: "02"
     kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
       objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
         - apiVersion: v1
           kind: Pod
           metadata:
@@ -77,20 +149,48 @@ tests:
               - apiVersion: apps/v1
                 kind: ReplicaSet
                 name: oai-amf-5d8f7c9b4
-                uid: 00000000-0000-0000-0000-000000000001
-    template: templates/amf/aa-seats-configmap.yaml
+                uid: 00000000-0000-0000-0000-000000000005
+    template: templates/amf/deployment.yaml
     asserts:
       - failedTemplate:
           errorPattern: "while Deployment oai-amf still exists.*AD-202"
 
-  - it: ignores pods of other workloads
+  - it: ignores ReplicaSet pods of other workloads
     set:
       amf.activeActive.enabled: true
       amf.activeActive.preview: true
       amf.activeActive.seats:
         - pointer: "01"
+        - pointer: "02"
     kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
       objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
         - apiVersion: v1
           kind: Pod
           metadata:
@@ -102,32 +202,107 @@ tests:
               - apiVersion: apps/v1
                 kind: ReplicaSet
                 name: oai-smf-7c9b4d8f5
-                uid: 00000000-0000-0000-0000-000000000002
-    template: templates/amf/aa-seats-configmap.yaml
+                uid: 00000000-0000-0000-0000-000000000005
+    template: templates/amf/deployment.yaml
     asserts:
-      - hasDocuments:
-          count: 1
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-amf-aa
 
   - it: lets amf.activeActive.allowDirectSwitch skip the check
     set:
       amf.activeActive.enabled: true
       amf.activeActive.preview: true
-      amf.activeActive.allowDirectSwitch: true
       amf.activeActive.seats:
         - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.allowDirectSwitch: true
     kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
       objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
         - apiVersion: apps/v1
           kind: Deployment
           metadata:
             name: oai-amf
             namespace: firecell-core
-    template: templates/amf/aa-seats-configmap.yaml
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: oai-amf-5d8f7c9b4-abcde
+            namespace: firecell-core
+            labels:
+              app: oai-amf
+            ownerReferences:
+              - apiVersion: apps/v1
+                kind: ReplicaSet
+                name: oai-amf-5d8f7c9b4
+                uid: 00000000-0000-0000-0000-000000000005
+    template: templates/amf/deployment.yaml
     asserts:
-      - hasDocuments:
-          count: 1
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-amf-aa
 
   - it: renders the Deployment when no seat StatefulSet or seat pod exists
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
     template: templates/amf/deployment.yaml
     asserts:
       - isKind:
@@ -138,7 +313,34 @@ tests:
 
   - it: refuses A-A off while the seat StatefulSet exists
     kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
       objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
         - apiVersion: apps/v1
           kind: StatefulSet
           metadata:
@@ -151,7 +353,34 @@ tests:
 
   - it: refuses A-A off while a seat pod still terminates
     kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
       objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
         - apiVersion: v1
           kind: Pod
           metadata:
@@ -168,3 +397,12 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "seat StatefulSet still exists.*AD-202"
+
+  - it: "renders the Deployment with no cluster access (helm template, lookup is empty)"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: metadata.name
+          value: oai-amf
