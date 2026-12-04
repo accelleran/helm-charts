@@ -1,0 +1,113 @@
+{{- if include "firecell-5gc.amfMnsPolicyOn" . }}
+{{- /* AD-199-upd2 (AD-138 counterpart for the per-seat AMF): the AMF seats' MnS takes
+       CM writes without MnS authentication in v1, so 9091 is open only to the NMS
+       backends that call NF MnS (networkPolicies.amfMnsClientApps in nms.namespace).
+       cp-isolation leaves oai-amf out, so this is the seats' only policy. Every other TCP
+       port (two endPort ranges; Cilium translates endPort) and every UDP and SCTP port
+       keep the cp-isolation sources, as do cp-isolation's from-anywhere SCTP 38412 / TCP
+       7547. The AMF listens on the fixed oai::fcaps::kDefaultManagementPort (9091) and
+       reads no port from the chart. FIXME(limitation): NetworkPolicy matches pod traffic
+       only (node-host and Multus traffic are outside it), and its ports carry TCP, UDP and
+       SCTP only, so ICMP to the seat pods is no longer admitted. */}}
+{{- $mns := 9091 }}
+{{- if and (.Values.amf.fcaps).enabled (ne (int .Values.amf.fcaps.mnsPort) $mns) }}
+{{- fail (printf "amf.fcaps.mnsPort %v: the AMF serves its MnS on 9091 only (oai::fcaps::kDefaultManagementPort; it reads no port from the chart), so the seat Services and the AMF NetworkPolicy (AD-199-upd2) must use 9091" .Values.amf.fcaps.mnsPort) }}
+{{- end }}
+{{- $np := .Values.networkPolicies | default dict }}
+{{- $apps := list "nms-api" "nms-worker" "nms-control-plane" }}
+{{- if hasKey $np "amfMnsClientApps" }}
+{{- $apps = $np.amfMnsClientApps | default list }}
+{{- end }}
+{{- $allowNms := .Values.fcAcsAgent.enabled }}
+{{- if hasKey $np "allowNmsNamespace" }}
+{{- $allowNms = $np.allowNmsNamespace }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: amf-mns
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: oai-amf
+  policyTypes:
+    - Ingress
+  ingress:
+    # Every port but the MnS port: the sources cp-isolation admits for every other pod
+    - from:
+        - podSelector: {}
+        {{- if $allowNms }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "firecell-5gc.nmsNamespace" . }}
+        {{- end }}
+        {{- range (.Values.networkPolicies).allowedNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+        {{- range .Values.networkPolicies.allowedExternalCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 1
+          endPort: {{ sub $mns 1 }}
+        - protocol: TCP
+          port: {{ add $mns 1 }}
+          endPort: 65535
+        - protocol: UDP
+    # SCTP from the same sources, in its own rule, so a CNI without SCTP support cannot take
+    # the TCP/UDP rule down with it (cp-isolation's from-sources rule has no ports at all)
+    - from:
+        - podSelector: {}
+        {{- if $allowNms }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "firecell-5gc.nmsNamespace" . }}
+        {{- end }}
+        {{- range (.Values.networkPolicies).allowedNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+        {{- range .Values.networkPolicies.allowedExternalCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: SCTP
+    # As cp-isolation: gNB NGAP (SCTP 38412) from anywhere
+    - ports:
+        - protocol: SCTP
+          port: 38412
+    {{- if .Values.fcAcsAgent.enabled }}
+    # As cp-isolation: TR-069 ACS (TCP 7547) from anywhere
+    - ports:
+        - protocol: TCP
+          port: 7547
+    {{- end }}
+    {{- if and $allowNms $apps }}
+    # The MnS port: the NMS backends only (AD-199-upd2). Closed to all with allowNmsNamespace
+    # false or an empty amfMnsClientApps.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "firecell-5gc.nmsNamespace" . }}
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  {{- range $apps }}
+                  - {{ . | quote }}
+                  {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ $mns }}
+    {{- end }}
+{{- end }}

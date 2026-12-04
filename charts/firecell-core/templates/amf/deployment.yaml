@@ -8,6 +8,9 @@
 */}}
 {{- $aaOn := include "firecell-5gc.amfAaWorkload" . }}
 {{- $aa := .Values.amf.activeActive | default dict }}
+{{- if and (not $aaOn) (not $aa.allowDirectSwitch) (lookup "apps/v1" "StatefulSet" .Values.global.namespace ($aa.statefulSetName | default "oai-amf-aa")) }}
+{{- fail "amf.activeActive.enabled is off while the seat StatefulSet still exists: in one apply the seats would run their grace period next to the new Deployment oai-amf. Switch in two releases: amf.enabled false first, then amf.enabled without amf.activeActive.enabled. Or set amf.activeActive.allowDirectSwitch (AD-152 L1)" }}
+{{- end }}
 apiVersion: apps/v1
 {{- if $aaOn }}
 kind: StatefulSet

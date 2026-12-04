@@ -700,8 +700,10 @@ amf:
     seats: []
     # -- AD-130: the per-seat AMF StatefulSet name, used for the default seat addresses (the AMF reads its seat from the hostname <statefulSetName>-<n>). AD-152: also the StatefulSet's name and its STATEFULSET_NAME env; a DNS label of at most 52 characters.
     statefulSetName: oai-amf-aa
-    # -- AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses. AD-152: rendered with `enabled` (clusterIP None, publishNotReadyAddresses false, SCTP 38412 and the SBI ports); must differ from `oai-amf` and from `amf.headlessN2.serviceName`.
+    # -- AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses. AD-152: rendered with `enabled` (clusterIP None, publishNotReadyAddresses false, SCTP 38412 and the SBI ports); must differ from `oai-amf` and from `amf.headlessN2.serviceName`. publishNotReadyAddresses true (AD-199-upd): the N2 front re-resolves a seat at every reconnect, and a draining, not-Ready seat must stay reachable until its drain ends. It cannot be changed later for the same `statefulSetName` (a StatefulSet's serviceName is immutable, so `helm upgrade` fails).
     headlessServiceName: oai-amf-aa
+    # -- AD-152 L1: allow turning `enabled` on or off in one release. By default the render fails while the other kind (Deployment oai-amf, or the seat StatefulSet) still exists in the cluster: in one apply the old AMF pod runs its grace period next to the starting seats, and all of them match the AMF Services. Switch in two releases: `amf.enabled: false` first, then the new mode. `helm rollback` skips this check.
+    allowDirectSwitch: false
     # -- AD-130: the cluster DNS domain of the default seat addresses.
     clusterDomain: cluster.local
   priorityClassName: firecell-prio-crit
@@ -777,6 +779,10 @@ n2front:
     # -- AD-152: N2 front image tag. Required.
     tag: ""
   # -- AD-152: front endpoints (StatefulSet replicas), 1-255; N2F_ENDPOINT_ID = ordinal. Hard pod anti-affinity puts each on its own node.
+  # -- AD-152 N2-6a: N2F_ENDPOINT_LEASE_TTL_S of the holder's UDSF endpoint lease, 3-15 s. Empty: the holder default (3).
+  endpointLeaseTtlS: null
+  # -- AD-152 N2-6a: N2F_UDSF_RPC_TIMEOUT_MS of the holder's UDSF calls. Empty: the holder default (500).
+  udsfRpcTimeoutMs: null
   replicas: 2
   # -- AD-152: N2F_SITE, part of the front's UDSF lease IDs. Required; no : * ? [ ] \ . or space.
   site: ""
@@ -1948,6 +1954,8 @@ networkPolicies:
   enabled: true
   # Whether to allow ingress from nms.namespace (defaults to true when fcAcsAgent enabled)
   allowNmsNamespace: true
+  # -- AD-199-upd2: callers of the AMF seats' MnS port 9091. With network policies and the per-seat AMF (amf.activeActive.enabled) on, the seats have their own policy (amf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other AMF port keeps the cp-isolation sources. An empty list closes 9091.
+  amfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
   allowedNamespaces: []
   # CIDRs allowed to reach core NFs from outside the cluster (RAN, gNB, test hosts)
   # Example: ["10.218.184.0/24"] to allow the Multipass lab subnet

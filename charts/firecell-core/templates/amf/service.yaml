@@ -83,8 +83,11 @@ spec:
 ---
 # AD-152: the headless Service of the per-seat AMF StatefulSet (its serviceName).
 # Each seat <statefulSetName>-<n>.<this>.<namespace>.svc is the N2 front's internal
-# SCTP peer (N2F_SEATS default addresses). Only ready seats are published. Service
-# oai-amf above stays the set-level Service over all seats.
+# SCTP peer (N2F_SEATS default addresses). Service oai-amf above stays the set-level
+# Service over all seats. AD-199-upd: not-Ready seats are published too. The front
+# re-resolves a seat at every reconnect, and a draining seat (not Ready from drain
+# start) keeps its UEs until drain step 2 (LLD-N2-FRONT §7.14); new UEs are steered
+# by the front's admission, not by DNS.
 apiVersion: v1
 kind: Service
 metadata:
@@ -97,7 +100,7 @@ metadata:
     firecell.io/purpose: amf-aa-seats
 spec:
   clusterIP: None
-  publishNotReadyAddresses: false
+  publishNotReadyAddresses: true
   selector:
     app: oai-amf
   ports:
@@ -113,5 +116,13 @@ spec:
       port: 38412
       targetPort: 38412
       protocol: SCTP
+{{- /* AD-199-upd2 (NMSD N-15): the NMS reads each seat's MnS at
+       <statefulSetName>-<n>.<this Service>.<namespace>.svc:9091; with not-Ready seats
+       published, that works while a seat drains. No extra MnS Services: per-pod records
+       exist only under the StatefulSet's own Service. */}}
+    - name: mns
+      port: {{ .Values.amf.fcaps.mnsPort | default 9091 }}
+      targetPort: {{ .Values.amf.fcaps.mnsPort | default 9091 }}
+      protocol: TCP
 {{- end }}
 {{- end }}

@@ -908,6 +908,9 @@ volumes and mounts of an NF container. All empty when both are off.
 {{- if include "firecell-5gc.rxN5IwfEnabled" . }}
 - rx-n5-iwf
 {{- end }}
+{{- if include "firecell-5gc.n2frontOn" . }}
+- n2-front
+{{- end }}
 {{- end }}
 
 {{/*
@@ -982,6 +985,8 @@ new random one at every start without it). The NRF checks the version 4 form (va
 {{- .ctx.Values.udsf.serviceName | default "oai-udsf" -}}
 {{- else if eq .nf "rx-n5-iwf" -}}
 ims-rx-n5-iwf
+{{- else if eq .nf "n2-front" -}}
+n2-front
 {{- else -}}
 {{- printf "oai-%s" .nf -}}
 {{- end -}}
@@ -1206,6 +1211,9 @@ amf.activeActive.headlessServiceName, instead of Deployment oai-amf.
 {{- if and .Values.amf.fcaps.enabled (ne (toString .Values.amf.fcaps.intentMode) "configmap") -}}
 {{- fail "amf.activeActive.enabled with amf.fcaps.intentMode pvc: every seat would mount the one ReadWriteOnce claim oai-amf-cm-state; use intentMode configmap (AD-152)" -}}
 {{- end -}}
+{{- if and (not $aa.allowDirectSwitch) (lookup "apps/v1" "Deployment" .Values.global.namespace "oai-amf") -}}
+{{- fail "amf.activeActive.enabled while Deployment oai-amf still exists: in one apply the old AMF pod would run its grace period next to the starting seats, and all of them match the AMF Services (and, once seat leases exist, could write the same UE records). Switch in two releases: amf.enabled false first, then amf.enabled with amf.activeActive.enabled. Or set amf.activeActive.allowDirectSwitch (AD-152 L1). FIXME(owner: lane1): a seat must not serve while the NF-wide writer lease is held" -}}
+{{- end -}}
 {{- if and (or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes")) (not $aa.preview) -}}
 {{- fail "amf.activeActive.enabled with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes): the seats compete for the one NF-wide writer lease until the AMF seat-lease PR (cs C4), so active-active is not functional; set amf.activeActive.preview to render anyway (AD-152)" -}}
 {{- end -}}
@@ -1288,8 +1296,20 @@ only through the front: Service oai-amf carries no NGAP port (AD-152).
 {{- if not $site -}}
 {{- fail "n2front.site is empty: the front's UDSF lease IDs carry it (N2F_SITE) (AD-152)" -}}
 {{- end -}}
-{{- if regexMatch "[:*?\\[\\]\\\\. ]" $site -}}
-{{- fail (printf "n2front.site %q must not contain : * ? [ ] \\ . or space (UDSF IDs) (AD-152)" $site) -}}
+{{- if not (regexMatch "^[a-z0-9-]{1,32}$" $site) -}}
+{{- fail (printf "n2front.site %q: 1-32 characters a-z, 0-9 and - (the UDSF seat-lease ID grammar, contract K-1; the holder refuses anything else) (AD-152)" $site) -}}
+{{- end -}}
+{{- if not .Values.udsf.enabled -}}
+{{- fail "n2front.enabled needs udsf.enabled: the holder holds its endpoint lease in the UDSF (N2F_UDSF_URI, N2-6a) (AD-152)" -}}
+{{- end -}}
+{{- range $k := list (list "endpointLeaseTtlS" 3 15) (list "udsfRpcTimeoutMs" 50 10000) -}}
+{{- $raw := index $n (index $k 0) -}}
+{{- if not (kindIs "invalid" $raw) -}}
+{{- $v := include "firecell-5gc.wholeNumber" $raw -}}
+{{- if or (not $v) (lt (int64 $v) (int64 (index $k 1))) (gt (int64 $v) (int64 (index $k 2))) -}}
+{{- fail (printf "n2front.%s %v: %v-%v (AD-152)" (index $k 0) $raw (index $k 1) (index $k 2)) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- $name := toString ($n.amfName | default "") -}}
 {{- if not $name -}}
@@ -1336,13 +1356,21 @@ only through the front: Service oai-amf carries no NGAP port (AD-152).
 {{- fail (printf "n2front.extAddrs[%d] has %d addresses: 1 to %d (one per n2front.network.masterInterfaces path) (AD-152)" $i (len $addrs) (len $ifs)) -}}
 {{- end -}}
 {{- range $a := $addrs -}}
-{{- if or (not (kindIs "string" $a)) (not (regexMatch "^(((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})$" (toString $a))) (eq (toString $a) "::") -}}
-{{- fail (printf "n2front.extAddrs[%d]: %v is not a numeric IPv4 or IPv6 address (AD-152)" $i $a) -}}
+{{- /* N2-6a: addr/prefix (the holder adds the address to its interface under the endpoint
+       lease); the front takes all entries in that form or none, and in Kubernetes the
+       addresses exist only once the holder adds them, so the prefix is required. */ -}}
+{{- $as := toString $a -}}
+{{- $ip := regexReplaceAll "/[0-9]{1,3}$" $as "" -}}
+{{- $pfx := trimPrefix "/" (regexFind "/[0-9]{1,3}$" $as) -}}
+{{- $v4 := regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$" $ip -}}
+{{- $v6 := and (regexMatch "^([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}$" $ip) (ne $ip "::") -}}
+{{- if or (not (kindIs "string" $a)) (not $pfx) (not (or $v4 $v6)) (lt (atoi $pfx) 1) (gt (atoi $pfx) (ternary 32 128 $v4)) -}}
+{{- fail (printf "n2front.extAddrs[%d]: %v must be address/prefix, a numeric IPv4 (prefix 1-32) or IPv6 (prefix 1-128) address, for example 10.0.2.10/24 (N2-6a; AD-152)" $i $a) -}}
 {{- end -}}
-{{- if hasKey $seen (lower $a) -}}
-{{- fail (printf "n2front.extAddrs[%d]: %s is also endpoint %v's (AD-152)" $i $a (get $seen (lower $a))) -}}
+{{- if hasKey $seen (lower $ip) -}}
+{{- fail (printf "n2front.extAddrs[%d]: %s is also endpoint %v's (AD-152)" $i $ip (get $seen (lower $ip))) -}}
 {{- end -}}
-{{- $_ := set $seen (lower $a) $i -}}
+{{- $_ := set $seen (lower $ip) $i -}}
 {{- end -}}
 {{- $out = append $out (join "," $addrs) -}}
 {{- end -}}
@@ -1388,4 +1416,16 @@ the per-seat AMF StatefulSet and the N2 front. A JSON list, empty when neither r
 {{- $l = append $l "n2-front" -}}
 {{- end -}}
 {{- toJson $l -}}
+{{- end -}}
+
+{{/*
+"true" when the AMF seats get their own NetworkPolicy amf-mns (AD-199-upd2, the AMF
+counterpart of AD-138's smf-mns) and cp-isolation leaves the AMF out: network policies on
+and the per-seat AMF on. The AMF serves its MnS on 9091 (oai::fcaps::kDefaultManagementPort,
+cn5g-amf src/oai-amf/main.cpp) with no MnS authentication in v1, so that port is open only
+to the NMS backends. FIXME: the single-AMF Deployment (A-A off) stays under cp-isolation; the
+same policy for it is a follow-up decision.
+*/}}
+{{- define "firecell-5gc.amfMnsPolicyOn" -}}
+{{- if and .Values.networkPolicies.enabled .Values.amf.enabled (include "firecell-5gc.amfAaWorkload" .) -}}true{{- end -}}
 {{- end -}}
