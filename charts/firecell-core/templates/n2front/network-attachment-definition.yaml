@@ -18,6 +18,34 @@ metadata:
     app: n2-front
     tier: core-network
 spec:
+  {{- if eq (toString ($.Values.n2front.extLinkBounce | default false)) "true" }}
+  {{- /* n2front.extLinkBounce: the CNI tuning plugin sets the three per-interface
+         sysctls of the holder's link bounce in the pod netns when the interface is
+         attached ("IFNAME" is the interface name, cni.dev tuning docs). They are not
+         on the Kubernetes safe sysctl list, and /proc/sys is read-only in the
+         container, so the holder only finds them set and skips its own write. */}}
+  config: |
+    {
+      "cniVersion": "0.3.1",
+      "name": {{ $name | toJson }},
+      "plugins": [
+        {
+          "type": "macvlan",
+          "master": {{ $master | toJson }},
+          "mode": {{ $net.mode | default "bridge" | toJson }},
+          "ipam": {}
+        },
+        {
+          "type": "tuning",
+          "sysctl": {
+            "net.ipv4.conf.IFNAME.arp_notify": "1",
+            "net.ipv6.conf.IFNAME.keep_addr_on_down": "1",
+            "net.ipv6.conf.IFNAME.ndisc_notify": "1"
+          }
+        }
+      ]
+    }
+  {{- else }}
   config: |
     {
       "cniVersion": "0.3.1",
@@ -27,5 +55,6 @@ spec:
       "mode": {{ $net.mode | default "bridge" | toJson }},
       "ipam": {}
     }
+  {{- end }}
 {{- end }}
 {{- end }}
