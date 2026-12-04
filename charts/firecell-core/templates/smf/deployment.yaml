@@ -210,7 +210,12 @@ spec:
             - name: SMF_AA_SBI_SET_URI
               value: {{ include "firecell-5gc.smfAaSetUri" . | quote }}
             - name: SMF_SET_ID
-              value: {{ printf "set%s.smfset.5gc.mnc%03d.mcc%03d" (toString ($aa.setId | default "1")) (int .Values.coreConfig.mnc) (int .Values.coreConfig.mcc) | quote }}
+              {{- /* TS 23.003 §28.12: MNC and MCC with 3 digits, a 2-digit MNC with a "0" on the
+                     left. The digit strings come from firecell-5gc.mcc / mnc (no int on a quoted
+                     value: "08" would parse as octal; lane12 #1992 R2-I1). */}}
+              {{- $mnc := include "firecell-5gc.mnc" . }}
+              {{- if eq (len $mnc) 2 }}{{- $mnc = printf "0%s" $mnc }}{{- end }}
+              value: {{ printf "set%s.smfset.5gc.mnc%s.mcc%s" (toString ($aa.setId | default "1")) $mnc (include "firecell-5gc.mcc" .) | quote }}
             - name: SMF_ADVERTISE_NF_SET
               value: {{ ternary "true" "false" (eq (toString $aa.advertiseNfSet) "true") | quote }}
             - name: SMF_AA_DRAIN_TIMEOUT_S
