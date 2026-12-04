@@ -1521,9 +1521,11 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- end -}}
 {{- end -}}
 {{- $set := toString ($aa.setId | default "1") -}}
-{{- /* FIXME(spec, TS 23.003 §28.12): the character set and length of <Set ID> in the NF Set ID
-       are taken as lower-case letters and digits, 1-16 characters, without the spec text at
-       hand; check against the clause. */ -}}
+{{- /* TS 23.003 V18.8.0 §28.12: the Set ID "shall consist of alphabetic characters (A-Z and
+       a-z), digits (0-9) and/or the hyphen (-) and that shall end with either an alphabetic
+       character or a digit"; case is not significant; no length limit. The chart allows a
+       stricter subset: lower-case letters and digits, 1-16 characters (lane12 #1992 L1). The
+       MCC and MNC are written with 3 digits each. */ -}}
 {{- if not (regexMatch "^[a-z0-9]{1,16}$" $set) -}}
 {{- fail (printf "smf.activeActive.setId %q: 1-16 lower-case letters or digits, the <Set ID> of SMF_SET_ID set<Set ID>.smfset.5gc.mnc<MNC>.mcc<MCC> (AD-214)" $set) -}}
 {{- end -}}
