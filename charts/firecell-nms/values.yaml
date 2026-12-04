@@ -163,6 +163,45 @@ backend:
     # networkPolicy.enabled: the backend does not check tokens on this path.
     trustGatewayHeaders: false
 
+  # O1 NETCONF login the backend uses on the RAN elements (KI-026), the same
+  # credential as their firecell-du / firecell-cu `o1.netconf.existingSecret`
+  # (README, O1 NETCONF Login).
+  o1:
+    netconf:
+      # -- Existing Secret in the NMS namespace (a quoted string) with keys
+      # `username` and `password`, the same values as the RAN namespace's
+      # Secret (Secrets are namespaced, so it is a copy). A missing Secret or
+      # key leaves the backend default netconf/netconf, which the elements
+      # then refuse (UNREACHABLE, authentication failure); the pods still start. Rendered as O1_NETCONF_USER and O1_NETCONF_PASSWORD into the
+      # API, worker and control plane; do not also set those in extraEnv.
+      # Optional key `previous-password` (O1_NETCONF_PASSWORD_PREVIOUS, needs
+      # nms-backend#286): the password before a rotation, tried after the
+      # current one until every element has moved.
+      # Read at start only: restart the backend after changing the Secret.
+      # Empty: what extraEnv sets, else the backend default netconf/netconf.
+      existingSecret: ""
+      # -- Existing Secret in the NMS namespace (a quoted string) with key
+      # `private-key`: the NMS's ed25519 or ECDSA private key for key-based
+      # login (recommended for production: the RAN Secrets then carry only
+      # the public key in `authorized_keys`). Mounted read-only at
+      # /etc/firecell-nms/o1-netconf-key and passed as O1_NETCONF_KEY_FILE,
+      # which replaces the password. Optional mount: a missing Secret, or one
+      # without a usable key, is skipped with an ERROR and the password logins
+      # are tried. Read at every login, no restart needed.
+      # Needs a backend with nms-backend#286 (key login).
+      keySecret: ""
+      # -- O1_NETCONF_DEFAULT_FALLBACK (true or false): the backend tries the
+      # lab login netconf/netconf last, for elements that have not taken the
+      # site credential yet. Unset: the backend default, true (RC3). Turn it
+      # off once every element uses the site credential; also changeable at
+      # runtime (PUT /api/settings). Needs nms-backend#286.
+      defaultFallback: null
+      # -- O1_NETCONF_HOSTKEY_STORE: where the backend pins the elements' SSH
+      # host keys: db (kept across restarts, a changed key is accepted in the
+      # CM console) or tmp (each pod's /tmp, as before). Empty: the backend
+      # default, db. Needs nms-backend#286.
+      hostKeyStore: ""
+
   # -- Extra environment (EnvVar list) for the API, worker and control plane,
   # e.g. FIRECELL_NMS_NG_ALARM_REASSERT_INTERVAL.
   extraEnv: []

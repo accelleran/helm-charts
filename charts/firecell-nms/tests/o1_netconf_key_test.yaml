@@ -1,0 +1,112 @@
+# The nms-backend#286 values: key-based login, the previous password, the lab-login fallback and the host-key store.
+suite: O1 NETCONF key login, previous password, fallback and host-key store
+release:
+  name: t
+  namespace: firecell-nms
+templates:
+  - templates/backend/api.yaml
+  - templates/backend/worker.yaml
+  - templates/backend/control-plane.yaml
+  - templates/backend/configmap.yaml
+tests:
+  - it: keySecret mounts the key read-only and points O1_NETCONF_KEY_FILE at it
+    template: templates/backend/control-plane.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    set:
+      backend.o1.netconf.keySecret: nms-o1-key
+    asserts: &key
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_KEY_FILE, value: /etc/firecell-nms/o1-netconf-key/private-key}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: o1-netconf-key, mountPath: /etc/firecell-nms/o1-netconf-key, readOnly: true}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: o1-netconf-key
+            secret:
+              secretName: nms-o1-key
+              optional: true
+              items: [{key: private-key, path: private-key}]
+              defaultMode: 0440
+
+  - it: the API gets the key too
+    template: templates/backend/api.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      backend.o1.netconf.keySecret: nms-o1-key
+    asserts: *key
+
+  - it: the worker gets the key too
+    template: templates/backend/worker.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      backend.o1.netconf.keySecret: nms-o1-key
+    asserts: *key
+
+  - it: existingSecret also offers the previous password
+    template: templates/backend/api.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      backend.o1.netconf.existingSecret: o1-netconf
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: O1_NETCONF_PASSWORD_PREVIOUS
+            valueFrom:
+              secretKeyRef: {name: o1-netconf, key: previous-password, optional: true}
+
+  - it: defaultFallback false and hostKeyStore tmp are passed as strings
+    template: templates/backend/worker.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      backend.o1.netconf.defaultFallback: false
+      backend.o1.netconf.hostKeyStore: tmp
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_DEFAULT_FALLBACK, value: "false"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_HOSTKEY_STORE, value: tmp}
+
+  - it: nothing new is rendered by default
+    template: templates/backend/api.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_DEFAULT_FALLBACK}
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf-key}
+          any: true
+
+  - it: refuses a defaultFallback that is not a bool
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.defaultFallback: "no"
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.defaultFallback must be true or false (got no)"
+
+  - it: refuses an unknown hostKeyStore
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.hostKeyStore: disk
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.hostKeyStore must be db or tmp (got disk)"
+
+  - it: refuses O1_NETCONF_KEY_FILE in extraEnv when keySecret is set
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.keySecret: nms-o1-key
+      backend.extraEnv:
+        - {name: O1_NETCONF_KEY_FILE, value: /x}
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.extraEnv sets O1_NETCONF_KEY_FILE, which backend.o1.netconf also sets: remove it from extraEnv"
