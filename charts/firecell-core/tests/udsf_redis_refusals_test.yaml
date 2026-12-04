@@ -1,0 +1,67 @@
+# rc-03 port of accelleran/helm-charts#1973: udsf.redis.mode refusals. Only
+# udsf/redis-proxy-configmap.yaml is listed: helm attributes a fail in
+# firecell-5gc.udsfRedisAddr to the first template that includes it (that one in a
+# full render), and helm-unittest then finds no failed document in the others.
+suite: udsf redis refusals
+templates:
+- templates/udsf/redis-proxy-configmap.yaml
+tests:
+- it: 'external without a host is refused'
+  set:
+    udsf.redis.mode: external
+  asserts:
+  - failedTemplate:
+      errorPattern: 'needs udsf.redis.external.host'
+- it: 'external host:port is refused'
+  set:
+    udsf.redis.mode: external
+    udsf.redis.external.host: 'redis.example:6380'
+  asserts:
+  - failedTemplate:
+      errorPattern: 'without'
+- it: 'sentinel-sidecar without instances is refused'
+  set:
+    udsf.redis.mode: sentinel-sidecar
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+  asserts:
+  - failedTemplate:
+      errorPattern: 'needs udsf.redis.sentinel.instances'
+- it: 'sentinel-sidecar with a short instance name is refused'
+  set:
+    udsf.redis.mode: sentinel-sidecar
+    udsf.redis.sentinel.instances:
+    - redis-0:6379
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+  asserts:
+  - failedTemplate:
+      errorPattern: 'fully qualified name'
+- it: 'sentinel-sidecar without writeFenceAcknowledged is refused'
+  set:
+    udsf.redis.mode: sentinel-sidecar
+    udsf.redis.sentinel.instances:
+    - 10.0.0.2:6379
+  asserts:
+  - failedTemplate:
+      errorPattern: 'needs udsf.redis.sentinel.writeFenceAcknowledged: true'
+- it: 'adoptionGraceMs below 4500 without the send-based schedule is refused'
+  set:
+    udsf.redis.mode: sentinel-sidecar
+    udsf.redis.sentinel.instances:
+    - 10.0.0.2:6379
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.sentinel.adoptionGraceMs: 3000
+  asserts:
+  - failedTemplate:
+      errorPattern: 'is below 4500'
+- it: 'an unknown mode is refused'
+  set:
+    udsf.redis.mode: cluster
+  asserts:
+  - failedTemplate:
+      errorPattern: 'is unknown'
+- it: 'auth with standalone is refused'
+  set:
+    udsf.redis.auth.existingSecret: redis-auth
+  asserts:
+  - failedTemplate:
+      errorPattern: 'runs without requirepass'
