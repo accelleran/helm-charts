@@ -1,0 +1,61 @@
+# R12/R14 (rc-03 port of accelleran/helm-charts#1970): optional pod dnsConfig for the 5GC
+# workloads (firecell-5gc.podDnsConfig) and the store PriorityClasses with the core
+# preemption guard.
+suite: pod dnsConfig and priority classes
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/priorityclasses.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default: no dnsConfig on the AMF"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.dnsConfig
+  - it: "global.dnsConfig reaches the AMF"
+    template: templates/amf/deployment.yaml
+    set:
+      global.dnsConfig:
+        options:
+          - name: timeout
+            value: "1"
+          - name: attempts
+            value: "2"
+    asserts:
+      - equal:
+          path: spec.template.spec.dnsConfig.options
+          value:
+            - name: timeout
+              value: "1"
+            - name: attempts
+              value: "2"
+  - it: "amf.dnsConfig {} turns the global one off for the AMF"
+    template: templates/amf/deployment.yaml
+    set:
+      global.dnsConfig:
+        options:
+          - name: timeout
+            value: "1"
+      amf.dnsConfig: {}
+    asserts:
+      - notExists:
+          path: spec.template.spec.dnsConfig
+  - it: "refuses an unknown dnsConfig key"
+    template: templates/amf/deployment.yaml
+    set:
+      global.dnsConfig:
+        resolvers: ["10.0.0.1"]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'dnsConfig: unknown key "resolvers"'
+  - it: "refuses core preemption while UDSF, Redis or MySQL have no class"
+    template: templates/priorityclasses.yaml
+    set:
+      priorityClasses.corePreemptionPolicy: PreemptLowerPriority
+    asserts:
+      - failedTemplate:
+          errorPattern: "PreemptLowerPriority needs .*priorityClassName"

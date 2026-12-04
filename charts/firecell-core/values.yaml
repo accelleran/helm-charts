@@ -107,6 +107,39 @@ global:
       # Lifetime of a token issued by the NRF (60..86400; NRF default 3600).
       tokenValiditySeconds: 3600
 
+  # Pod dnsConfig (Kubernetes PodDNSConfig: nameservers, searches, options) for every 5GC
+  # workload of this chart: the NFs, the UDSF and its Redis, MySQL, the IMS pods, ext-dn, the
+  # ACS agent and the N2 front (not the hook Jobs). Empty (the default): no dnsConfig is rendered and each pod gets
+  # the resolv.conf of its dnsPolicy, as before. A workload's own dnsConfig (<nf>.dnsConfig; for
+  # the IMS pods also ims.dnsConfig above ims.pcscf.dnsConfig etc.) replaces this one, and
+  # <nf>.dnsConfig: {} turns it off for that workload. Workload keys: the NF names, udsf.redis,
+  # mysql, extDn, fcAcsAgent, n2front, ims, ims.pcscf, ims.pcscf.alternative, ims.icscf, ims.scscf,
+  # ims.cxGateway, ims.rxN5Iwf.
+  # The kubelet merges it into the resolv.conf of the dnsPolicy (ClusterFirst; the hostNetwork
+  # pods use ClusterFirstWithHostNet, which keeps the cluster DNS): nameservers and searches are
+  # appended, options are merged by name with these winning (ndots:2 replaces the ClusterFirst
+  # ndots:5). Nameservers: the chart refuses more than 3 configured, but under ClusterFirst /
+  # ClusterFirstWithHostNet the kubelet also adds the cluster DNS and keeps at most 3 in
+  # resolv.conf (the extra ones are dropped with a warning event), so configure at most 2 there.
+  # The hostNetwork UPF already renders a dnsConfig from
+  # upf.dnsServers / upf.dnsSearchDomains with ndots:2; this one is merged over it.
+  # Why (fast-recovery review 2 Dec, R12): when a node dies its CoreDNS replica stays a Service
+  # endpoint until the node is NotReady (~50 s); with the glibc defaults (timeout 5 s, attempts 2,
+  # resolv.h RES_TIMEOUT / RES_DFLRETRY) a lookup sent to it stalls for seconds, and the AMF/SMF
+  # lost their UDSF lease that way (AA-PLAT-12/13; AA-PLAT-11/12 re-runs 2 Dec: 46.5-50 s of
+  # degraded lookups until the dead node was NotReady). The window itself shrinks only with faster
+  # node detection (galaxy node-timing draft); these options cut each failed try to 1 s.
+  # Suggested, not lab-tested (target AA-DNS-02):
+  #   dnsConfig:
+  #     options:
+  #       - name: timeout
+  #         value: "1"
+  #       - name: attempts
+  #         value: "2"
+  #       - name: ndots
+  #         value: "2"
+  dnsConfig: {}
+
 # --- Namespace Management ---
 # Set create: false when using `helm upgrade --install --create-namespace` or when
 # the namespace is pre-created externally (e.g., to hold registry pull secrets).
@@ -158,6 +191,12 @@ network:
 mysql:
   enabled: true
   image: mysql:8.4
+  # PriorityClass of the MySQL pod. Empty (default): no priorityClassName, priority 0, as
+  # before. At priority 0 it is queued behind the NFs that need it when capacity is short, and
+  # could be preempted by them with priorityClasses.corePreemptionPolicy PreemptLowerPriority
+  # (fast-recovery review R14). Suggested firecell-prio-crit (as AMF, UDR, NRF); not lab-tested
+  # (later: AA-PLAT-09 at load).
+  priorityClassName: ""
   # Full image reference, winning over registry + image composition.
   # image is "mysql:8.4" (includes a tag); without this override the chart
   # would ask Hub for accelleran/mysql:8.4.
@@ -192,6 +231,12 @@ udsf:
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
   imageOverride: ""
+  # PriorityClass of the UDSF pod. Empty (default): no priorityClassName, priority 0, as
+  # before. At priority 0 it is queued behind the NFs that need it when capacity is short, and
+  # could be preempted by them with priorityClasses.corePreemptionPolicy PreemptLowerPriority
+  # (fast-recovery review R14). Suggested firecell-prio-crit (as AMF, UDR, NRF); not lab-tested
+  # (later: AA-PLAT-09 at load).
+  priorityClassName: ""
   serviceName: oai-udsf
   # The name the NFs dial (nfs.udsf.host; with hostNetwork NFs <host>.<namespace>.svc.cluster.local).
   # With global.sbi.tls it must be in the UDSF certificate: source certManager adds it when it
@@ -205,6 +250,9 @@ udsf:
     # Same escape hatch every workload has: without it a registry mirror
     # or retag cannot be named.
     imageOverride: ""
+    # PriorityClass of the UDSF Redis pod (the AMF/SMF lease and context store). Empty
+    # (default): no priorityClassName, priority 0, as before. Suggested firecell-prio-crit (R14).
+    priorityClassName: ""
     port: 6379
     resources:
       requests:
@@ -998,6 +1046,9 @@ pcf:
 # --- UPF (User Plane Function) ---
 upf:
   enabled: true
+  # PriorityClass of the UPF pods. Empty (default): firecell-prio-high, as the template wrote
+  # it before this key existed (R14 named the UPF as having none: it had this one, hard-coded).
+  priorityClassName: ""
   oaiImage: cn5g-upf
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   oaiImageTag: ""
@@ -2274,7 +2325,34 @@ coreConfig:
     generateRandom: true
     connectionTimeout: 10
 
+# --- Priority classes ---
+# PriorityClasses (templates/priorityclasses.yaml): firecell-prio-crit 1000000 (AMF, UDR, NRF),
+# -high 900000 (SMF, UPF), -normal 800000 (PCF, UDM, AUSF, ...), -support 700000 (IMS, ext-dn),
+# -nms 500000 (NMS chart). create false: the chart renders none (they must exist already).
+priorityClasses:
+  create: true
+  # preemptionPolicy of the core classes crit, high and normal: Never (default, as before: they
+  # only go first in the scheduling queue) or PreemptLowerPriority (fast-recovery review R14:
+  # a core pod that does not fit may evict lower-priority pods, firecell-prio-nms first).
+  # support and nms stay Never. Kubernetes cannot limit the victims to one class: the scheduler
+  # "attempts to choose a set of targets with the lowest priority", so the nms pods (500000) and
+  # pods without a class (0) go first, but a crit pod may also evict high/normal/support pods
+  # when that is the only fit. PDBs are respected best effort only. PreemptLowerPriority needs
+  # udsf, udsf.redis and mysql priorityClassName set (when enabled): the render fails otherwise.
+  # preemptionPolicy of a PriorityClass is immutable: switching it on an installed release fails
+  # the upgrade until the three classes are deleted (kubectl delete priorityclass
+  # firecell-prio-crit firecell-prio-high firecell-prio-normal; crit has helm.sh/resource-policy
+  # keep). Pods take the policy at admission, so only pods created afterwards use it.
+  # NMS impact when switched on (accelleran/helm-charts#1975): the NMS pods
+  # (firecell-prio-nms) and every platform pod without a class (Flux helm-controller, CNPG,
+  # cert-manager, platform-monitor: priority 0 on fc-ha) are the first victims, so after a node
+  # loss a core NF can evict nms-db or helm-controller and stop the NMS or core-deploy.
+  # Precondition before using it: PriorityClasses for the platform controllers in galaxy
+  # (LLD-MGMT-PLANE-HA §2).
+  corePreemptionPolicy: Never
+
 # --- Network Policies ---
+
 networkPolicies:
   enabled: true
   # Whether to allow ingress from nms.namespace (defaults to true when fcAcsAgent enabled)
