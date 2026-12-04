@@ -878,7 +878,12 @@ affinity:
 - name: upf-ha-addr-cleanup
   image: {{ $v.global.busyboxImage | default (printf "%s/busybox:stable" $v.global.imageRegistry) }}
   imagePullPolicy: {{ $v.global.imagePullPolicy }}
+  # UID 0 stated, not inherited from the busybox image (lane12 r10 n2): NET_ADMIN is
+  # effective only for root (AD-203), and the step removes files on /run/upf-ha.
   securityContext:
+    runAsUser: 0
+    runAsNonRoot: false
+    allowPrivilegeEscalation: false
     capabilities:
       drop: [ALL]
       add: [NET_ADMIN]
