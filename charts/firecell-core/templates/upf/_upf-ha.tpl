@@ -1061,7 +1061,16 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
       value: /run/upf-ha-public-keys
     - name: UPF_BPF_PIN_PREFIX
       value: {{ .h.pinRoot | quote }}
+  # UID 0 on purpose (lane12 #154/#1974 review): the key Secrets are mounted 0400 and,
+  # without a pod fsGroup, owned by root; the agent refuses a key file that group or
+  # other can read (cn5g-upf#154). As root, NET_ADMIN, NET_RAW and BPF are effective
+  # (for a non-root UID capabilities.add only sets the bounding set, AD-203). Never set
+  # a pod fsGroup on an HA UPF pod: it makes the Secret files group-readable (0440).
   securityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    runAsNonRoot: false
+    allowPrivilegeEscalation: false
     capabilities:
       drop: [ALL]
       add: [NET_ADMIN, NET_RAW, BPF]

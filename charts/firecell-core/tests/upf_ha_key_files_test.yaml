@@ -1,0 +1,155 @@
+# lane12 (#154 / #1974 review): the HA agent refuses a key file that group or other can
+# read (cn5g-upf#154: key.pem, the link secret and next_secret). So the member key and
+# link Secrets are mounted 0400 (256), the pod sets no fsGroup (it would make them 0440),
+# and the agent runs as UID 0, so that it can read the root-owned files and its
+# capabilities are effective (AD-203).
+suite: upf ha key files and agent user
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: oai-upf-central-0 (pair) mounts the keys 0400, sets no fsGroup and runs the agent as root
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-pair.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-0
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext.fsGroup
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-member-key")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-link-w-m0")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-link-m0-m1")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].securityContext
+          value:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [NET_ADMIN, NET_RAW, BPF]
+
+  - it: oai-upf-central-1 (pair) mounts the keys 0400, sets no fsGroup and runs the agent as root
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-pair.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-1
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext.fsGroup
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-member-key")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-link-w-m1")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-link-m0-m1")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].securityContext
+          value:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [NET_ADMIN, NET_RAW, BPF]
+
+  - it: oai-upf-pool (single) mounts the keys 0400, sets no fsGroup and runs the agent as root
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-single.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-pool
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext.fsGroup
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-member-key")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-link-w-m0")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].securityContext
+          value:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [NET_ADMIN, NET_RAW, BPF]
+
+  - it: oai-upf-central (takeover) mounts the keys 0400, sets no fsGroup and runs the agent as root
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-takeover.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext.fsGroup
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-member-key")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-link-w-m0")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].securityContext
+          value:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [NET_ADMIN, NET_RAW, BPF]
+
+  - it: oai-upf-central-takeover (takeover) mounts the keys 0400, sets no fsGroup and runs the agent as root
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-takeover.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-takeover
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext.fsGroup
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-member-key")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "upf-ha-link-w-m0")].secret.defaultMode
+          value: 256
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].securityContext
+          value:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [NET_ADMIN, NET_RAW, BPF]
