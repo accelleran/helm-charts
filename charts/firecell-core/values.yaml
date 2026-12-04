@@ -2281,6 +2281,12 @@ networkPolicies:
   allowNmsNamespace: true
   # -- AD-199-upd2: callers of the AMF seats' MnS port 9091. With network policies and the per-seat AMF (amf.activeActive.enabled) on, the seats have their own policy (amf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other AMF port keeps the cp-isolation sources. An empty list closes 9091.
   amfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
+  # -- Callers of the SMF MnS port 9091 (AD-138). With network policies on, the SMF has its own
+  # policy (smf-mns): 9091 only from pods of nms.namespace with one of these app labels (the
+  # firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other SMF
+  # port keeps the cp-isolation sources. An empty list closes 9091. A host-network SMF gets
+  # no policy (NOTES warns).
+  smfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
   allowedNamespaces: []
   # CIDRs allowed to reach core NFs from outside the cluster (RAN, gNB, test hosts)
   # Example: ["10.218.184.0/24"] to allow the Multipass lab subnet
