@@ -1,0 +1,110 @@
+# AD-138 (rc-03 port of accelleran/helm-charts#1983): the SMF has its own NetworkPolicy
+# smf-mns, and cp-isolation leaves app oai-smf out. Port 9091 (the SMF's fixed MnS port)
+# is open only to the NMS backends (networkPolicies.smfMnsClientApps in nms.namespace).
+suite: smf mns network policy
+templates:
+- templates/network-policies/smf-mns.yaml
+- templates/network-policies/cp-isolation.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'default: smf-mns selects oai-smf and opens 9091 to the NMS backends only'
+  template: templates/network-policies/smf-mns.yaml
+  asserts:
+  - isKind:
+      of: NetworkPolicy
+  - equal:
+      path: metadata.name
+      value: smf-mns
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-smf
+  - contains:
+      path: spec.ingress[0].ports
+      content:
+        protocol: TCP
+        port: 1
+        endPort: 9090
+  - contains:
+      path: spec.ingress[0].ports
+      content:
+        protocol: TCP
+        port: 9092
+        endPort: 65535
+  - contains:
+      path: spec.ingress
+      content: &id001
+        from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: firecell-nms
+          podSelector:
+            matchExpressions:
+            - key: app
+              operator: In
+              values:
+              - nms-api
+              - nms-worker
+              - nms-control-plane
+        ports:
+        - protocol: TCP
+          port: 9091
+- it: 'default: cp-isolation leaves oai-smf out'
+  template: templates/network-policies/cp-isolation.yaml
+  asserts:
+  - contains:
+      path: spec.podSelector.matchExpressions[0].values
+      content: oai-smf
+- it: an empty smfMnsClientApps closes 9091
+  template: templates/network-policies/smf-mns.yaml
+  set:
+    networkPolicies.smfMnsClientApps: []
+  asserts:
+  - notContains:
+      path: spec.ingress
+      content: *id001
+  - notContains:
+      path: spec.ingress[0].ports
+      content:
+        protocol: TCP
+        port: 9091
+- it: allowNmsNamespace false closes 9091
+  template: templates/network-policies/smf-mns.yaml
+  set:
+    networkPolicies.allowNmsNamespace: false
+  asserts:
+  - notContains:
+      path: spec.ingress
+      content: *id001
+  - notContains:
+      path: spec.ingress[0].ports
+      content:
+        protocol: TCP
+        port: 9091
+- it: 'host-network SMF: no smf-mns, and cp-isolation keeps the SMF'
+  set:
+    smf.hostNetwork: true
+  asserts:
+  - hasDocuments:
+      count: 0
+    template: templates/network-policies/smf-mns.yaml
+  - equal:
+      path: spec.podSelector
+      value: {}
+    template: templates/network-policies/cp-isolation.yaml
+- it: 'network policies off: no smf-mns'
+  set:
+    networkPolicies.enabled: false
+  template: templates/network-policies/smf-mns.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: refuses an smf.fcaps.mnsPort other than 9091
+  set:
+    smf.fcaps.enabled: true
+    smf.fcaps.mnsPort: 9092
+  template: templates/network-policies/smf-mns.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: 'smf.fcaps.mnsPort 9092: the SMF serves its MnS on 9091 only'
