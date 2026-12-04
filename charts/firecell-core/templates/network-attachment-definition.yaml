@@ -26,3 +26,39 @@ spec:
       }
     }
 {{- end }}
+{{- if include "firecell-5gc.amfN2Address" . }}
+{{- /*
+  N2D-1 (contract CH-2): net1 of the AMF pods. macvlan on
+  amf.n2Address.masterInterface with IPAM none: the interface comes up with
+  its own MAC and no address, and the CNI never adds one. The AMF adds and
+  removes amf.n2Address.cidr itself under the UDSF writer lease.
+  "ipam": {} is the explicit IPAM-none form. The reference macvlan plugin
+  (containernetworking/plugins, macvlan.go: isLayer3 := n.IPAM.Type != "")
+  treats an empty IPAM type as layer 2 only: it skips the IPAM plugin on ADD
+  and DEL and only sets the link up. An empty object and no "ipam" key both
+  decode to an empty type, so they behave the same; the empty object states
+  the intent. FIXME(limitation): confirm on a node that the macvlan plugin
+  installed with Multus there brings net1 up with this config (not checked
+  from the dev host).
+*/}}
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: {{ .Values.amf.n2Address.nadName | default "oai-amf-n2" }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-amf
+    tier: core-network
+spec:
+  config: |
+    {
+      "cniVersion": "0.3.1",
+      "name": "{{ .Values.amf.n2Address.nadName | default "oai-amf-n2" }}",
+      "type": "macvlan",
+      "master": "{{ .Values.amf.n2Address.masterInterface }}",
+      "mode": "{{ .Values.amf.n2Address.mode | default "bridge" }}",
+      "ipam": {}
+    }
+{{- end }}

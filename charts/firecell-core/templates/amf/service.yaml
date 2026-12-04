@@ -4,7 +4,11 @@
        DNS, so the set-level Service carries no NGAP port and needs no LB. Without the
        front (preview only), the current N2 path stays. */}}
 {{- $frontOn := include "firecell-5gc.n2frontOn" . }}
-{{- if $frontOn }}
+{{- /* N2D-1 (CH-5): with the N2 address on the AMF pod, oai-amf carries SBI
+       (and MnS) only: ClusterIP, no LoadBalancer address, no NGAP port. The
+       gNB reaches amf.n2Address.cidr on the pod's net1. */}}
+{{- $amfN2 := include "firecell-5gc.amfN2Address" . }}
+{{- if or $frontOn $amfN2 }}
 {{- $amfSvcType = "ClusterIP" }}
 {{- end }}
 {{- /* W3H: with warm standby both AMF pods are Ready; only the pod the AMF
@@ -54,7 +58,7 @@ spec:
       port: 8080
       targetPort: 8080
       protocol: TCP
-    {{- if not $frontOn }}
+    {{- if not (or $frontOn $amfN2) }}
     - name: ngap
       port: 38412
       targetPort: 38412
