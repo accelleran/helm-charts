@@ -1,0 +1,21 @@
+# helm-unittest values (AD-208): the HC-1 single case, render only.
+upf:
+  hostNetwork: true
+  serviceType: ClusterIP
+  sbiInterface: eno8303
+  n3IP: ""
+  ha: {agent: {image: registry.example/cn5g-upf-ha-agent:test}}
+  instances:
+    - suffix: "-pool"
+      n3IP: 192.168.26.102
+      n3Interface: upf-n3
+      n4Interface: upf-n4
+      n6Interface: upf-n6
+      remoteN6Gw: 192.168.30.165
+      pfcpHost: 192.168.26.112
+      ha:
+        mode: single
+        pfcpNodeId: upf-pool.n4.fc-ha.example
+        nodes: [fc-ha-b]
+        vips: {n3: 192.168.26.102/24, n6: 192.168.30.164/24}
+        witness: ["192.168.30.37:7790"]
