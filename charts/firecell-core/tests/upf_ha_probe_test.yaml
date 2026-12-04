@@ -1,0 +1,229 @@
+# UF-68 (lane4, 4 Dec): the HA agent path probe, accelleran/cn5g-upf#159 (draft) head
+# 8bf483e1, src/upf_ha/agent_config.hpp: probe_port L377 (default 7790, 1024-65535), own
+# {n4, n3} L379, peer {n4, n3, port} L393, start checks from L553. The chart renders them
+# from ha.probe only when it is set; the addresses are each node's own macvlan addresses,
+# never a service address (lane4: pair own.n4 = the pinned N4 address = node_id_ipv4).
+# The refusals run in upfHa, which configmap-oai-hostnet.yaml includes first, so this
+# suite lists that template only (the pair consistency case is in upf_ha_probe_pair_test).
+suite: upf ha path probe
+templates:
+  - templates/upf/configmap-oai-hostnet.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "pair member 0: own is its node, peer the other member, no probe_port"
+    values:
+      - values/upf-ha-pair-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  own: \{n4: "192\.168\.26\.111", n3: "192\.168\.26\.121"\}$'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  peer: \{n4: "192\.0\.2\.12", n3: "192\.168\.26\.122"\}$'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  probe_port:'
+
+  - it: "pair member 1: own and peer swap"
+    values:
+      - values/upf-ha-pair-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-1-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  own: \{n4: "192\.0\.2\.12", n3: "192\.168\.26\.122"\}$'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  peer: \{n4: "192\.168\.26\.111", n3: "192\.168\.26\.121"\}$'
+
+  - it: "single: probe_port when set, own n4 only, no peer"
+    values:
+      - values/upf-ha-single-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-pool-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  probe_port: 7791$'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  own: \{n4: "192\.168\.26\.132"\}$'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  peer:'
+
+  - it: "takeover primary: own is nodes[0]"
+    values:
+      - values/upf-ha-takeover-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  own: \{n4: "192\.168\.26\.131", n3: "192\.168\.26\.141"\}$'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  peer:'
+
+  - it: "takeover pod: own is nodes[1]"
+    values:
+      - values/upf-ha-takeover-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-takeover-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  own: \{n4: "192\.168\.26\.132"\}$'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  peer:'
+
+  - it: "no ha.probe: no probe keys (render as before)"
+    values:
+      - values/upf-ha-pair.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ha_agent:'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  (?:probe_port|own|peer):'
+
+  - it: "refuses an unknown probe key"
+    values:
+      - values/upf-ha-single-probe.yaml
+    set:
+      upf.instances[0].ha.probe.bind: x
+    asserts:
+      - failedTemplate:
+          errorPattern: "probe\\.bind is not a key"
+
+  - it: "refuses probe.port below 1024"
+    values:
+      - values/upf-ha-single-probe.yaml
+    set:
+      upf.instances[0].ha.probe.port: 80
+    asserts:
+      - failedTemplate:
+          errorPattern: "probe\\.port 80: the agent's probe_port, 1024-65535"
+
+  - it: "refuses addrs for a node outside ha.nodes"
+    values:
+      - values/upf-ha-single-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-c.n4: 192.168.26.133
+    asserts:
+      - failedTemplate:
+          errorPattern: "probe\\.addrs\\.fc-ha-c: not a node of ha.nodes"
+
+  - it: "refuses a missing node entry (takeover pod)"
+    values:
+      - values/upf-ha-takeover-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-b: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "probe\\.addrs\\.fc-ha-b is required"
+
+  - it: "refuses a pair node without n3"
+    values:
+      - values/upf-ha-pair-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-b.n3: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "probe\\.addrs\\.fc-ha-b\\.n3 is required in mode pair"
+
+  - it: "refuses an unknown address key"
+    values:
+      - values/upf-ha-single-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-b.n6: 192.168.30.10
+    asserts:
+      - failedTemplate:
+          errorPattern: "probe\\.addrs\\.fc-ha-b\\.n6 is not a key"
+
+  - it: "refuses a name as a probe address"
+    values:
+      - values/upf-ha-single-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-b.n4: upf-n4.example
+    asserts:
+      - failedTemplate:
+          errorPattern: "must be an IPv4 address"
+
+  - it: "refuses 0.0.0.0"
+    values:
+      - values/upf-ha-single-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-b.n4: 0.0.0.0
+    asserts:
+      - failedTemplate:
+          errorPattern: "is not a unicast address"
+
+  - it: "refuses a multicast address"
+    values:
+      - values/upf-ha-single-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-b.n4: 239.1.1.1
+    asserts:
+      - failedTemplate:
+          errorPattern: "is not a unicast address"
+
+  - it: "refuses broadcast"
+    values:
+      - values/upf-ha-single-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-b.n4: 255.255.255.255
+    asserts:
+      - failedTemplate:
+          errorPattern: "is not a unicast address"
+
+  - it: "refuses a VIP as a probe address"
+    values:
+      - values/upf-ha-single-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-b.n3: 192.168.26.102
+    asserts:
+      - failedTemplate:
+          errorPattern: "is vips\\.n3: a probe address is the node's own macvlan address"
+
+  - it: "refuses the lease-moved N4 address in single mode"
+    values:
+      - values/upf-ha-single-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-b.n4: 192.168.26.112
+    asserts:
+      - failedTemplate:
+          errorPattern: "is the N4 service address"
+
+  - it: "refuses a pair own.n4 other than the pinned N4 address"
+    values:
+      - values/upf-ha-pair-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-a.n4: 192.168.26.119
+    asserts:
+      - failedTemplate:
+          errorPattern: "must be this member's pinned N4 address, pfcpHost/hostPfcpIP 192\\.168\\.26\\.111"
+
+  - it: "refuses one probe address on both nodes"
+    values:
+      - values/upf-ha-takeover-probe.yaml
+    set:
+      upf.instances[0].ha.probe.addrs.fc-ha-b.n4: 192.168.26.131
+    asserts:
+      - failedTemplate:
+          errorPattern: "both have n4 192\\.168\\.26\\.131"

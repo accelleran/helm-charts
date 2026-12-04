@@ -14,8 +14,9 @@
 {{- end }}
 {{- range $idx, $inst := $instances }}
 {{- $suffix := ($inst.suffix | default "" | toString) }}
-{{- /* UPF HA takeover: the takeover Deployment gets its own copy of the config (same
-       content), so ha.takeoverPin can hold one pod's config while the other moves. */}}
+{{- /* UPF HA takeover: the takeover Deployment gets its own copy of the config, so
+       ha.takeoverPin can hold one pod's config while the other moves. The copies are the
+       same except ha_agent.own with ha.probe (each pod probes from its own node, UF-68). */}}
 {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson }}
 {{- $roles := list "primary" }}
 {{- if eq ($h.mode | default "") "takeover" }}
