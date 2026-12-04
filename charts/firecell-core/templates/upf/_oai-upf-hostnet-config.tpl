@@ -9,6 +9,10 @@
 {{- /* UPF HA (HC-1): the item's list index (third element) only names it in errors. */ -}}
 {{- $hidx := 0 -}}
 {{- if gt (len .) 2 -}}{{- $hidx = index . 2 -}}{{- end -}}
+{{- /* UPF HA: the pod role (fourth element; primary or takeover), for the takeover
+       pod's own probe addresses (ha.probe). */ -}}
+{{- $role := "primary" -}}
+{{- if gt (len .) 3 -}}{{- $role = index . 3 -}}{{- end -}}
 {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $root "inst" $inst "idx" $hidx) | fromJson -}}
 {{- $suffix := ($inst.suffix | default "" | toString) -}}
 {{- $appName := printf "oai-upf%s" $suffix -}}
@@ -237,7 +241,7 @@ upf:
     max_redundant_transmission_params_per_session: 0
 {{- end }}
 {{- if hasKey $h "mode" }}
-{{- include "firecell-5gc.upfHaUpfConfig" (dict "ctx" $root "h" $h "appName" $appName "part" "agent") }}
+{{- include "firecell-5gc.upfHaUpfConfig" (dict "ctx" $root "h" $h "appName" $appName "part" "agent" "role" $role) }}
 {{- end }}
 {{- end }}
 
@@ -252,6 +256,6 @@ upf:
 {{- with get ($h.pins | default dict) .role -}}
 {{ trim .config }}
 {{- else -}}
-{{ include "firecell-5gc.oaiUpfHostnetConfig" (list .ctx .inst .idx) }}
+{{ include "firecell-5gc.oaiUpfHostnetConfig" (list .ctx .inst .idx .role) }}
 {{- end -}}
 {{- end }}

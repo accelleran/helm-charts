@@ -1,0 +1,31 @@
+# UF-68: both members of a pair carry the same ha.probe (the peer of one is the own of the
+# other); upfHaCheck compares them, and deployment-oai.yaml includes it first.
+suite: upf ha path probe, pair consistency
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: refuses a pair whose members carry different ha.probe
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-pair-probe.yaml
+    set:
+      upf.instances[1].ha.probe.port: 7791
+    asserts:
+      - failedTemplate:
+          errorPattern: "pair upf-central: ha.probe differs between the members"
+  - it: renders a pair with the same ha.probe on both members
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-pair-probe.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-0
+    asserts:
+      - isKind:
+          of: Deployment

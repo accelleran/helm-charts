@@ -1430,6 +1430,23 @@ upf:
   #                               # witness; "" = <pairId>-ha-public-keys.
   #                               # The witness (not in this chart) needs the same public
   #                               # keys.
+  #       probe:                  # agent path probe (UF-68, accelleran/cn5g-upf#159, draft):
+  #                               # optional while #159 is a draft, but an agent image from
+  #                               # #159 does not start without it (own.n4). Rendered only
+  #                               # when set. Same value in both pair members.
+  #         port: 7790            # agent probe_port (UDP), 1024-65535; unset = the agent's
+  #                               # default 7790. Both members use it (peer.port).
+  #         addrs:                # node -> that node's own macvlan addresses (galaxy
+  #                               # host_macvlans), one entry per ha.nodes node; never a
+  #                               # VIP or the lease-moved N4 address. IPv4 unicast only.
+  #           fc-ha-a: {n4: 192.0.2.11, n3: 198.51.100.11}
+  #           fc-ha-b: {n4: 192.0.2.12, n3: 198.51.100.12}
+  #                               # pair: n4 = that member's pfcpHost (its pinned N4 address,
+  #                               # = node_id_ipv4) and n3 required; own = this member's
+  #                               # node, peer = the other one. single/takeover: n4
+  #                               # required (the node's own N4 address, not pfcpHost), n3
+  #                               # optional; the takeover pod uses the nodes[1] entry.
+  #                               # The two nodes never share a probe address on a path.
   #       ensEdge: false          # SMF upf_ha.pairs[].ens_edge
   #                               # No teidRange: the UPF derives the TEID range from
   #                               # member_id and refuses a teid_range key (AD-208).
