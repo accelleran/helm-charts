@@ -374,6 +374,122 @@ Init container that waits for UDSF SBI when stateless mode is enabled.
 {{- end }}
 
 {{/*
+UDSF Redis client address (udsf.redis.mode, LLD-REDIS-HA §9.1 / RH-14). Emits
+YAML with mode, host and port. Callers:
+  include "firecell-5gc.udsfRedisAddr" . | fromYaml
+  standalone (default) the chart's udsf-redis Deployment and Service, as before
+  external             udsf.redis.external.host: one master-only Redis
+  sentinel-sidecar     127.0.0.1: the HAProxy sidecar in the UDSF pod (RH-4 b3)
+The port is udsf.redis.port in every mode (in sentinel-sidecar the sidecar
+listens on it). Runs firecell-5gc.udsfRedisValidate first.
+*/}}
+{{- define "firecell-5gc.udsfRedisAddr" -}}
+{{- include "firecell-5gc.udsfRedisValidate" . -}}
+{{- $r := .Values.udsf.redis -}}
+{{- $mode := $r.mode | default "standalone" -}}
+mode: {{ $mode }}
+{{- if eq $mode "external" }}
+host: {{ $r.external.host | toString | quote }}
+{{- else if eq $mode "sentinel-sidecar" }}
+host: "127.0.0.1"
+{{- else }}
+host: udsf-redis
+{{- end }}
+port: {{ $r.port | default 6379 | toString | quote }}
+{{- end }}
+
+{{/*
+Fails the render on an invalid udsf.redis block (unknown mode, missing host or
+instances, auth that cannot work).
+*/}}
+{{- define "firecell-5gc.udsfRedisValidate" -}}
+{{- $r := .Values.udsf.redis -}}
+{{- $mode := $r.mode | default "standalone" -}}
+{{- $auth := $r.auth | default dict -}}
+{{- $persist := $r.persistence | default dict -}}
+{{- if eq $mode "sentinel-client" -}}
+{{- fail "udsf.redis.mode sentinel-client needs the UDSF Sentinel client (lane3), not supported yet; use sentinel-sidecar" -}}
+{{- else if eq $mode "external" -}}
+{{- $host := (($r.external | default dict).host | default "") | toString -}}
+{{- if not $host -}}
+{{- fail "udsf.redis.mode external needs udsf.redis.external.host (one master-only Redis host)" -}}
+{{- end -}}
+{{- if contains ":" $host -}}
+{{- fail (printf "udsf.redis.external.host %q: give the host only, without ':' (no host:port, no IPv6 literal); the port is udsf.redis.port" $host) -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9._-]+$" $host) -}}
+{{- fail (printf "udsf.redis.external.host %q: only letters, digits and . _ - are allowed (a host name or an IPv4 address)" $host) -}}
+{{- end -}}
+{{- else if eq $mode "sentinel-sidecar" -}}
+{{- $s := $r.sentinel | default dict -}}
+{{- $instances := $s.instances | default list -}}
+{{- if not $instances -}}
+{{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.instances (host:port of each Redis instance, the sidecar backends)" -}}
+{{- end -}}
+{{- range $instances -}}
+{{- /* FIXME(limitation): no IPv6 literals in instances; the init container and the post-flight hook split host:port on the last colon. */ -}}
+{{- if not (regexMatch "^[A-Za-z0-9._-]+:[0-9]+$" (toString .)) -}}
+{{- fail (printf "udsf.redis.sentinel.instances entry %q: must be host:port (a host name or an IPv4 address)" (toString .)) -}}
+{{- end -}}
+{{- /* The sidecar re-resolves names with its own DNS client, which does not use the resolv.conf search list: a short name resolves at start (libc) and goes to MAINT about 30 s later. */ -}}
+{{- if not (contains "." (regexReplaceAll ":[0-9]+$" (toString .) "")) -}}
+{{- fail (printf "udsf.redis.sentinel.instances entry %q: the host must be a fully qualified name (e.g. redis-0.<namespace>.svc.cluster.local) or an IPv4 address; HAProxy's run-time resolver does not use the resolv.conf search list" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- $sc := $s.sidecar | default dict -}}
+{{- if not $sc.image -}}
+{{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.sidecar.image" -}}
+{{- end -}}
+{{- $inter := $sc.checkInterval | default "" | toString -}}
+{{- if not (regexMatch "^[0-9]+(us|ms|s|m)?$" $inter) -}}
+{{- fail (printf "udsf.redis.sentinel.sidecar.checkInterval %q: must be an HAProxy delay such as 500ms" $inter) -}}
+{{- end -}}
+{{- $mon := $sc.monitorPort | default 0 | int -}}
+{{- if or (lt $mon 1) (gt $mon 65535) -}}
+{{- fail (printf "udsf.redis.sentinel.sidecar.monitorPort %v: must be a TCP port (1-65535)" $sc.monitorPort) -}}
+{{- end -}}
+{{- if has $mon (list (int $r.port) (int $.Values.udsf.sbiPort) (int $.Values.udsf.fcaps.mnsPort)) -}}
+{{- fail (printf "udsf.redis.sentinel.sidecar.monitorPort %d is already used in the UDSF pod (udsf.redis.port, udsf.sbiPort or udsf.fcaps.mnsPort)" $mon) -}}
+{{- end -}}
+{{- $rp := $sc.readinessProbe | default dict -}}
+{{- if not (and $rp.periodSeconds $rp.failureThreshold $rp.timeoutSeconds) -}}
+{{- fail "udsf.redis.sentinel.sidecar.readinessProbe needs periodSeconds, failureThreshold and timeoutSeconds" -}}
+{{- end -}}
+{{- $grace := $s.adoptionGraceMs -}}
+{{- if or (kindIs "string" $grace) (kindIs "invalid" $grace) (kindIs "bool" $grace) (lt (int64 $grace) 1) -}}
+{{- fail (printf "udsf.redis.sentinel.adoptionGraceMs %v: must be a positive number of milliseconds (3000 on Redis HA sites, LLD-REDIS-HA RH-21)" $grace) -}}
+{{- end -}}
+{{- $sendBased := eq ($s.sendBasedRenewSchedule | toString) "true" -}}
+{{- $minGrace := ternary 3000 4500 $sendBased -}}
+{{- if lt (int64 $grace) (int64 $minGrace) -}}
+{{- fail (printf "udsf.redis.sentinel.adoptionGraceMs %v is below %d: LLD-REDIS-HA RH-21 needs 4500 ms, or 3000 ms only when every lease-holding NF runs the send-based renew schedule (udsf.redis.sentinel.sendBasedRenewSchedule: true, RH-22)" $grace $minGrace) -}}
+{{- end -}}
+{{- $waitMs := $s.waitMs -}}
+{{- if or (kindIs "string" $waitMs) (kindIs "invalid" $waitMs) (kindIs "bool" $waitMs) (lt (int64 $waitMs) 0) (ge (int64 $waitMs) 1000) -}}
+{{- fail (printf "udsf.redis.sentinel.waitMs %v: must be 0-999 ms, below the 1 s Redis read timeout (LLD-REDIS-HA C-3, RH-29: 200)" $waitMs) -}}
+{{- end -}}
+{{- if and (eq ($s.nfWideDurable | toString) "true") (eq (int64 $waitMs) 0) -}}
+{{- fail "udsf.redis.sentinel.nfWideDurable: true needs waitMs > 0 (LLD-REDIS-HA LR-1 item 6: the UDSF refuses to start with UDSF_NFWIDE_DURABLE=true and UDSF_WAIT_MS=0)" -}}
+{{- end -}}
+{{- /* RH-2 and RH-7 are outside this chart; the operator states them. */ -}}
+{{- if ne ($s.writeFenceAcknowledged | toString) "true" -}}
+{{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.writeFenceAcknowledged: true. Set it only when (1) every Redis instance runs min-replicas-to-write >= 1 with min-replicas-max-lag (LLD-REDIS-HA RH-2), so an isolated old primary refuses writes, and (2) the UDSF build runs WAIT after the lease scripts (LLD-REDIS-HA RH-7). Without both, a sidecar can route to an isolated old primary and accept lease writes that are lost after the failover. Note: the sidecar check needs min_slaves_good_slaves >= 1 (RH-23), and Redis prints that field only when min-replicas-to-write is set, so without RH-2 no instance passes and the sidecar is never ready (fail-closed)" -}}
+{{- end -}}
+{{- else if ne $mode "standalone" -}}
+{{- fail (printf "udsf.redis.mode %q is unknown: use standalone, external or sentinel-sidecar (sentinel-client is not supported yet)" $mode) -}}
+{{- end -}}
+{{- if and (ne $mode "standalone") $persist.enabled -}}
+{{- fail (printf "udsf.redis.persistence.enabled applies to mode standalone only (the chart's udsf-redis); mode %s uses a Redis outside this chart" $mode) -}}
+{{- end -}}
+{{- if and (eq $mode "standalone") $auth.existingSecret -}}
+{{- fail "udsf.redis.auth.existingSecret is set with mode standalone: the chart's udsf-redis runs without requirepass, so the UDSF AUTH would fail; use auth with mode external or sentinel-sidecar" -}}
+{{- end -}}
+{{- if and $auth.existingSecret (not $auth.passwordKey) -}}
+{{- fail "udsf.redis.auth.existingSecret is set but udsf.redis.auth.passwordKey is empty" -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Sidecar that serves /health (default port 9090) with busybox httpd.
 Runs /scripts/check.sh every 2 s; /health returns 200 if it exited 0, 404 otherwise.
 
