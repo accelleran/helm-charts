@@ -1,0 +1,51 @@
+# accelleran/cn5g-smf#198: refusals of firecell-5gc.smfShutdown. Only smf/deployment.yaml includes it, so
+# this suite lists that template alone and every refusal is attributed to it (the seat
+# grace refusal is in smf_aa_refusals_test.yaml, on pdb-seats.yaml).
+suite: smf shutdown refusals
+templates:
+  - templates/smf/deployment.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "refuses a grace below the default budget + 5 s (the SMF would not start)"
+    set:
+      smf.terminationGracePeriodSeconds: 20
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.shutdownDrainBudgetMs 20000 \\+ 5000 is more than smf.terminationGracePeriodSeconds 20 x 1000"
+
+  - it: "refuses a set budget that does not fit the grace"
+    set:
+      smf.shutdownDrainBudgetMs: 25001
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.shutdownDrainBudgetMs 25001 \\+ 5000 is more than smf.terminationGracePeriodSeconds 30"
+
+  - it: "refuses a budget of 0"
+    set:
+      smf.shutdownDrainBudgetMs: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.shutdownDrainBudgetMs 0: a whole number of milliseconds, 1-3600000"
+
+  - it: "refuses a budget above 3600000"
+    set:
+      smf.shutdownDrainBudgetMs: 3600001
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.shutdownDrainBudgetMs 3600001: a whole number of milliseconds"
+
+  - it: "refuses a budget that is not a whole number"
+    set:
+      smf.shutdownDrainBudgetMs: "20s"
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.shutdownDrainBudgetMs 20s: a whole number of milliseconds"
+
+  - it: "refuses a grace of 0"
+    set:
+      smf.terminationGracePeriodSeconds: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.terminationGracePeriodSeconds 0: a whole number of seconds, 1-1000000000"

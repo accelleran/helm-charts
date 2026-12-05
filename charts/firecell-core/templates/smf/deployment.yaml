@@ -13,6 +13,7 @@
 {{- $aaOn := include "firecell-5gc.smfAaWorkload" . }}
 {{- $aa := .Values.smf.activeActive | default dict }}
 {{- $aaDrain := int ($aa.drainTimeoutS | default 120) }}
+{{- $smfShutdown := include "firecell-5gc.smfShutdown" . | fromJson }}
 {{- if and (not $aaOn) (not $aa.allowDirectSwitch) }}
 {{- $seatPods := false }}
 {{- range (lookup "v1" "Pod" .Values.global.namespace "").items | default list }}
@@ -115,11 +116,9 @@ spec:
         {{- end }}
     spec:
       priorityClassName: {{ .Values.smf.priorityClassName }}
-      {{- if $aaOn }}
-      # At least SMF_AA_DRAIN_TIMEOUT_S + 10 s, so the kubelet never kills a draining seat
-      # (LLD-SMF-SEATS-DELTA §3.3).
-      terminationGracePeriodSeconds: {{ $aa.terminationGracePeriodSeconds | default (add $aaDrain 10) | int }}
-      {{- end }}
+      # accelleran/cn5g-smf#198: the same value as SMF_TERMINATION_GRACE_SECONDS. Seats: at least the preStop
+      # wait (drainTimeoutS + 5 s) + the SMF shutdown budget + 5 s (LLD-SMF-SEATS-DELTA §3.3).
+      terminationGracePeriodSeconds: {{ $smfShutdown.grace | int }}
       {{- if $smfWarm }}
       # W3H: the SMF patches the holder label on its pods (lease-rbac.yaml).
       serviceAccountName: oai-smf-lease
@@ -230,6 +229,14 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            # accelleran/cn5g-smf#198: the SMF refuses to start unless its shutdown
+            # budget + 5 s fits in the pod's grace period; both come from the chart.
+            - name: SMF_TERMINATION_GRACE_SECONDS
+              value: {{ $smfShutdown.grace | int | quote }}
+            {{- if $smfShutdown.budgetSet }}
+            - name: SMF_SHUTDOWN_DRAIN_BUDGET_MS
+              value: {{ $smfShutdown.budget | int | quote }}
+            {{- end }}
             # Pod UID for the SMF's UDSF writer-lease owner (accelleran/cn5g-smf#178):
             # a process restarted in the same pod keeps its lease instead of
             # waiting for the lease TTL. Older SMF images ignore it.
