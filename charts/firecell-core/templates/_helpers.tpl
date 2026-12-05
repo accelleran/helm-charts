@@ -2308,7 +2308,7 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- fail "smf.activeActive.enabled needs the UDSF (udsf.enabled or coreConfig.smf.enableUdsf yes): each seat holds its own seat lease and owns its records there (AD-214)" -}}
 {{- end -}}
 {{- if not $aa.preview -}}
-{{- fail "smf.activeActive.enabled needs smf.activeActive.preview: the SMF does not read the seat settings yet (accelleran/cn5g-smf S-5, owner lane1; the seat lease needs cs C4), so the seats would compete for one NF-wide writer lease (AD-214)" -}}
+{{- fail "smf.activeActive.enabled needs smf.activeActive.preview: P1 seat identity/lease is merged in cn5g-smf (2470c135, db007880); P2-P7 are pending (per-SUPI owner, associations and N4 per seat, UE IP, drain, ...), so an SMF in seat mode is not active-active complete and not for production (AD-214, AD-287)" -}}
 {{- end -}}
 {{- if .Values.smf.hostNetwork -}}
 {{- fail "smf.activeActive.enabled with smf.hostNetwork: two seats on one node would bind the same host ports, and seat 0 would lose today's N4 address and Node ID (AD-214, AD-204)" -}}
@@ -2331,6 +2331,14 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- end -}}
 {{- if and (not $multusN4) (gt (int64 $n) 1) (not $aa.n4NoMasquerade) -}}
 {{- fail (printf "smf.activeActive.replicas %v on the pod network needs smf.activeActive.n4NoMasquerade true: each seat's PFCP source address must be its own pod IP, the address in its CP F-SEID (AD-190-upd). With the cluster's default masquerading, N4 traffic to a UPF on another node leaves with the node IP, and the UPF then deletes the sessions moved to that seat at the drain (CT-S11). Set it only after the UPF N4 subnet is excluded from masquerading (galaxy, AD-204; AD-214 S8)" $aa.replicas) -}}
+{{- end -}}
+{{- /* AD-287: before cn5g-smf P2 (per-SUPI owner) every seat restores every SMF record at
+       start (smf_app.cpp:2335, FIXME S-9/P2: no search_owned), so two seats would each adopt
+       every session. The SMF refuses a seat index > 0 too (lane6, same AD). Checked after the
+       N4 rules above, which stay valid once P2 lands. FIXME(owner: lane6, P2): drop when P2
+       is merged. */ -}}
+{{- if gt (int64 $n) 1 -}}
+{{- fail (printf "smf.activeActive.replicas %v: more than one SMF seat needs per-SUPI ownership (cn5g-smf P2, owner lane6); until then each seat would adopt every session. Use replicas 1 (AD-287)" $aa.replicas) -}}
 {{- end -}}
 {{- $d := include "firecell-5gc.wholeNumber" ($aa.drainTimeoutS | default 120) -}}
 {{- if or (not $d) (lt (int64 $d) 1) (gt (int64 $d) 3600) -}}
