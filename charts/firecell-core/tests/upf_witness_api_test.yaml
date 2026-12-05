@@ -1,0 +1,240 @@
+# W-3: the SMF side of the witness SMF API (LLD-UPF-SEAMLESS-FAILOVER §15.16, "Chart and galaxy (W-3)").
+suite: upf witness smf api (W-3)
+templates:
+- templates/upf/witness-api-certificates.yaml
+- templates/smf/deployment.yaml
+- templates/configmap.yaml
+- templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'default: off, no certificates, no SMF mounts, no witness_api'
+  values:
+  - values/upf-ha-pair.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+    template: templates/upf/witness-api-certificates.yaml
+  - notExists:
+      path: spec.template.spec.volumes[?(@.name == "smf-witness-tls")]
+    template: templates/smf/deployment.yaml
+  - notMatchRegex:
+      path: data["basic_nrf_config_ebpf_qos.yaml"]
+      pattern: witness_api
+    template: templates/configmap.yaml
+- it: 'on: witness_api in smf.upf_ha with the witness host, the TLS name and 1000 ms'
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+  template: templates/configmap.yaml
+  asserts:
+  - matchRegex:
+      path: data["basic_nrf_config_ebpf_qos.yaml"]
+      pattern: 'witness_api:\n\s+address: "192\.168\.30\.37"\n\s+port: 7791\n\s+server_name: "witness\.site1\.firecell\.local"\n\s+request_timeout_ms: 1000'
+  - matchRegex:
+      path: data["basic_nrf_config_ebpf_qos.yaml"]
+      pattern: 'key_dir: /run/smf-witness-key\n\s+public_keys_dir: /run/smf-witness-public-keys'
+- it: 'on: SMF mounts the TLS Secret, the key Secret and the public keys as whole directories (no subPath)'
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+  template: templates/smf/deployment.yaml
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].volumeMounts
+      content:
+        name: smf-witness-tls
+        mountPath: /run/smf-witness-tls
+        readOnly: true
+  - contains:
+      path: spec.template.spec.containers[0].volumeMounts
+      content:
+        name: smf-witness-key
+        mountPath: /run/smf-witness-key
+        readOnly: true
+  - contains:
+      path: spec.template.spec.containers[0].volumeMounts
+      content:
+        name: smf-witness-public-keys
+        mountPath: /run/smf-witness-public-keys
+        readOnly: true
+  - notExists:
+      path: spec.template.spec.containers[0].volumeMounts[?(@.name == "smf-witness-tls")].subPath
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: smf-witness-tls
+        secret:
+          secretName: smf-witness-client-tls
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: smf-witness-key
+        secret:
+          secretName: smf-witness-key
+          defaultMode: 256
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: smf-witness-public-keys
+        configMap:
+          name: upf-witness-public-keys
+- it: 'on: client and server certificates, 24h/12h, one dnsName each, no wildcard, client auth / server auth, from the witness CA'
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+  template: templates/upf/witness-api-certificates.yaml
+  asserts:
+  - equal:
+      path: spec.dnsNames
+      value:
+      - smf.site1.firecell.local
+    documentSelector:
+      path: metadata.name
+      value: smf-witness-client
+  - equal:
+      path: spec.usages
+      value:
+      - digital signature
+      - client auth
+    documentSelector:
+      path: metadata.name
+      value: smf-witness-client
+  - equal:
+      path: spec.secretName
+      value: smf-witness-client-tls
+    documentSelector:
+      path: metadata.name
+      value: smf-witness-client
+  - equal:
+      path: spec.dnsNames
+      value:
+      - witness.site1.firecell.local
+    documentSelector:
+      path: metadata.name
+      value: upf-witness-server
+  - equal:
+      path: spec.usages
+      value:
+      - digital signature
+      - server auth
+    documentSelector:
+      path: metadata.name
+      value: upf-witness-server
+  - equal:
+      path: spec.duration
+      value: 24h
+    documentSelector:
+      path: metadata.name
+      value: upf-witness-server
+  - equal:
+      path: spec.renewBefore
+      value: 12h
+    documentSelector:
+      path: metadata.name
+      value: upf-witness-server
+  - equal:
+      path: spec.issuerRef
+      value:
+        name: upf-witness-ca
+        kind: Issuer
+        group: cert-manager.io
+    documentSelector:
+      path: metadata.name
+      value: smf-witness-client
+  - equal:
+      path: spec.issuerRef
+      value:
+        name: upf-witness-ca
+        kind: Issuer
+        group: cert-manager.io
+    documentSelector:
+      path: metadata.name
+      value: upf-witness-server
+  # The CA Certificate and the CA Issuer share the name upf-witness-ca: select
+  # each by a field only it has.
+  - equal:
+      path: spec.isCA
+      value: true
+    documentSelector:
+      path: spec.secretName
+      value: upf-witness-ca
+  - equal:
+      path: kind
+      value: Certificate
+    documentSelector:
+      path: spec.secretName
+      value: upf-witness-ca
+  - equal:
+      path: kind
+      value: Issuer
+    documentSelector:
+      path: spec.ca.secretName
+      value: upf-witness-ca
+  - hasDocuments:
+      count: 8
+- it: 'on: the TLS reader may only get the server Secret'
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+  template: templates/upf/witness-api-certificates.yaml
+  asserts:
+  - equal:
+      path: rules
+      value:
+      - apiGroups:
+        - ''
+        resources:
+        - secrets
+        resourceNames:
+        - upf-witness-server-tls
+        verbs:
+        - get
+    documentSelector:
+      path: kind
+      value: Role
+- it: an existing issuer replaces the chart's witness CA
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+    upf.ha.witnessApi.certificates.issuerRef.name: site-ca
+    upf.ha.witnessApi.certificates.issuerRef.kind: ClusterIssuer
+  template: templates/upf/witness-api-certificates.yaml
+  asserts:
+  - equal:
+      path: spec.issuerRef
+      value:
+        name: site-ca
+        kind: ClusterIssuer
+        group: cert-manager.io
+    documentSelector:
+      path: metadata.name
+      value: upf-witness-server
+  - hasDocuments:
+      count: 5

@@ -1699,6 +1699,63 @@ upf:
       standbyWriteTimeoutMs: 300
       mirrorHbIntervalMs: 250
       roleReportWaitMs: 1000
+    # W-3: the SMF's connection to the witness SMF API (UP-7w-smf; LLD-UPF-SEAMLESS-FAILOVER
+    # §15.16, cn5g-upf#167): TLS 1.3 with mutual authentication on witnessApi.port of the
+    # witness host, plus Ed25519-signed request tokens. Off by default: cn5g-smf does not
+    # read smf.upf_ha.witness_api yet (personal-1's SM chain). With enabled true the chart
+    # writes the witness_api block into smf.upf_ha, issues the SMF client certificate and
+    # the witness server certificate with cert-manager (one issuer for both), and mounts
+    # the TLS Secret, the SMF key set and the witness public keys into the SMF pods as
+    # whole directories (never subPath: a subPath mount never sees a rotation).
+    # NTP on the SMF nodes and the witness host is an install requirement: cert-manager
+    # sets notBefore to the signing time (no backdating), so a skewed clock refuses a
+    # freshly renewed certificate until the skew has passed.
+    witnessApi:
+      enabled: false
+      # TCP port of the witness SMF API on the witness host (witness.smf_api.port). The
+      # address is the host of the pair's ha.witness entry (the same witness).
+      port: 7791
+      # The witness's TLS name (smf.upf_ha.witness_api.server_name): a lowercase DNS name
+      # without '*'. It is the dnsName of the witness server certificate.
+      serverName: ""
+      # SMF request timeout (smf.upf_ha.witness_api.request_timeout_ms): at most 1000,
+      # the §5.7 U1 one-second no-holder rule.
+      requestTimeoutMs: 1000
+      # Client identity granularity: set = one identity, certificate and key for every
+      # SMF pod of this release. Per seat follows the C-3 SMF seat design (not decided).
+      identityScope: set
+      # The SMF's TLS identity (witness.smf_api.clients[].identity): a lowercase DNS name
+      # without '*', the dnsName of the SMF client certificate.
+      clientIdentity: ""
+      # Secret with the SMF's Ed25519 signing key, in the member key layout of LLD §7.3
+      # (signer smf). The site creates it; the chart never generates keys. Mounted at
+      # smf.upf_ha.witness_api.key_dir.
+      keySecret: ""
+      # ConfigMap with the witness's public key(s) (signer witness), mounted at
+      # smf.upf_ha.witness_api.public_keys_dir.
+      witnessPublicKeysConfigMap: ""
+      # cert-manager: one issuer signs the witness server and the SMF client certificates.
+      # Default (issuerRef.name ""): the chart's own witness CA, not the SBI CA (a CA
+      # change closes every witness connection, §15.16): self-signed Issuer
+      # upf-witness-selfsigned, CA Certificate upf-witness-ca, CA Issuer upf-witness-ca.
+      certificates:
+        # An existing issuer instead of the chart's witness CA.
+        issuerRef:
+          name: ""
+          kind: Issuer
+        # Leaf certificates: short-lived, no CRL or OCSP (§15.16, R-16).
+        duration: 24h
+        renewBefore: 12h
+        # The chart's witness CA certificate.
+        caDuration: 87600h
+        caRenewBefore: 720h
+      # The galaxy upf_witness role copies Secret upf-witness-server-tls to the witness
+      # host every 15 min (§15.16 "Chart and galaxy (W-3)"). The chart gives it a
+      # ServiceAccount upf-witness-tls-reader whose Role can only get that Secret
+      # (resourceNames). No long-lived token: before each copy a root helper on the
+      # witness node mints a 1 h bound token for it (TokenRequest).
+      tlsReader:
+        enabled: true
     # Rollout guard (pair and takeover groups). The pods of a group are separate
     # Recreate Deployments with no rollout order between them, so a release that
     # changes the pod template of all of them restarts them at the same time (pair:
