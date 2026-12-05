@@ -9,8 +9,12 @@ udsf-redis-converge (pre-upgrade): sets min-replicas-max-lag 2,
   counts as done, so a re-run with the same values is a no-op. Before the
   first min-replicas-to-write 1 (U3) it checks that the primary has both
   replicas online. Rendered only when the live udsf-redis-w4-state shows
-  layout statefulset (on the first release the seed redis.conf applies).
-  redis-cli exits 0 on an error reply, so every reply is compared with OK.
+  layout statefulset (on the first release the seed redis.conf applies) and
+  this release changes durability or appendfsync against it (lane12 #2008
+  I1): any other release (another NF, instances, templateRevision) skips the
+  hook, so one copy down does not fail it. A W-4 step during an outage still
+  fails closed. redis-cli exits 0 on an error reply, so every reply is
+  compared with OK.
 
 udsf-redis-agent-cleanup (post-upgrade): deletes udsf-redis-agent-r<N-2> and
   older when no udsf-redis pod mounts them (r<N> and r<N-1> stay; a roll can
@@ -27,7 +31,8 @@ re-run the same values or take the opposite step forward.
 {{- $st := $r.statefulset | default dict }}
 {{- $dom := printf "%s.svc.%s" .Values.global.namespace ($st.clusterDomain | default "cluster.local") }}
 {{- $live := lookup "v1" "ConfigMap" .Values.global.namespace "udsf-redis-w4-state" }}
-{{- if and $live $live.data (eq (index $live.data "layout" | default "") "statefulset") }}
+{{- $w := include "firecell-5gc.udsfRedisW4" . | fromYaml }}
+{{- if and $live $live.data (eq (index $live.data "layout" | default "") "statefulset") (or (ne (index $live.data "durability" | default "a" | toString) $w.durability) (ne (index $live.data "appendfsync" | default "always" | toString) $w.appendfsync)) }}
 {{- $prevN := int (index $live.data "instances" | default "1") }}
 {{- $n := min $prevN (int $r.instances) }}
 apiVersion: batch/v1
@@ -51,7 +56,10 @@ spec:
         app.kubernetes.io/component: udsf-redis-converge
     spec:
       restartPolicy: Never
-      {{- with .Values.global.imagePullSecrets }}
+      # No API access needed (lane12 #2008 n1).
+      automountServiceAccountToken: false
+      {{- /* The Valkey image: the StatefulSet's pull secrets (lane12 #2008 L2). */}}
+      {{- with $st.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -212,8 +220,12 @@ spec:
               SA=/var/run/secrets/kubernetes.io/serviceaccount
               API="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT:-443}"
               k() { curl -sS --fail --max-time 10 --cacert "$SA/ca.crt" -H "Authorization: Bearer $(cat "$SA/token")" "$@"; }
-              used="$(k "$API/api/v1/namespaces/$NS/pods?labelSelector=app%3Dudsf-redis" | grep -o 'udsf-redis-agent-r[0-9]*' | sort -u)"
-              cms="$(k "$API/api/v1/namespaces/$NS/configmaps?labelSelector=app.kubernetes.io%2Fcomponent%3Dudsf-redis-agent" | grep -o '"name": *"udsf-redis-agent-r[0-9]*"' | grep -o 'udsf-redis-agent-r[0-9]*' | sort -u)"
+              # Each list call on its own (no pipefail in sh): a failed pods list must
+              # stop the cleanup, or every old ConfigMap would look unused (lane12 #2008 L1).
+              pods="$(k "$API/api/v1/namespaces/$NS/pods?labelSelector=app%3Dudsf-redis")" || { echo "[cleanup] FATAL: listing the udsf-redis pods failed; nothing deleted" >&2; exit 1; }
+              cmlist="$(k "$API/api/v1/namespaces/$NS/configmaps?labelSelector=app.kubernetes.io%2Fcomponent%3Dudsf-redis-agent")" || { echo "[cleanup] FATAL: listing the agent ConfigMaps failed; nothing deleted" >&2; exit 1; }
+              used="$(printf '%s\n' "$pods" | grep -o 'udsf-redis-agent-r[0-9]*' | sort -u)"
+              cms="$(printf '%s\n' "$cmlist" | grep -o '"name": *"udsf-redis-agent-r[0-9]*"' | grep -o 'udsf-redis-agent-r[0-9]*' | sort -u)"
               for cm in $cms; do
                 rev="${cm##*-r}"
                 [ "$rev" -le $((N - 2)) ] || continue
