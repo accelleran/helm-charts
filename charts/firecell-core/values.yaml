@@ -1368,6 +1368,15 @@ smf:
   n4Interface: eth0
   # Time before Deployment marks ProgressDeadlineExceeded (image pull + Multus + NRF wait).
   progressDeadlineSeconds: 1200
+  # -- accelleran/cn5g-smf#198: terminationGracePeriodSeconds of Deployment oai-smf,
+  # also SMF_TERMINATION_GRACE_SECONDS (1-1000000000). The seats use
+  # smf.activeActive.terminationGracePeriodSeconds instead.
+  terminationGracePeriodSeconds: 30
+  # -- accelleran/cn5g-smf#198: SMF_SHUTDOWN_DRAIN_BUDGET_MS, the bound of the SMF's whole SIGTERM shutdown,
+  # 1-3600000 ms; empty = not set, the SMF default 20000. The SMF refuses to start unless
+  # budget + 5000 <= terminationGracePeriodSeconds x 1000, and so does the render: a grace
+  # below 25 s also needs a lower budget.
+  shutdownDrainBudgetMs: ""
   # Explicit PFCP bind IP — must match the Multus secondary NIC IP when Multus is enabled.
   # When set: UPF connects to this IP directly (no ClusterIP SNAT = no PFCP split-peer).
   # When empty: UPF uses ClusterIP DNS (subject to SNAT — known PFCP instability).
@@ -1405,7 +1414,7 @@ smf:
     advertiseNfSet: false
     # -- AD-214: SMF_AA_DRAIN_TIMEOUT_S, the bound of a seat's drain (S-D6), 1-3600 s. The preStop hook waits at most this + 5 s.
     drainTimeoutS: 120
-    # -- AD-214: terminationGracePeriodSeconds of the seats; empty = drainTimeoutS + 10, and a smaller value is refused (§3.3).
+    # -- AD-214; accelleran/cn5g-smf#198: terminationGracePeriodSeconds of the seats (also SMF_TERMINATION_GRACE_SECONDS); empty = drainTimeoutS + 5 (preStop wait) + ceil(smf.shutdownDrainBudgetMs / 1000) + 5, 150 s at the defaults, and a smaller value is refused (§3.3).
     terminationGracePeriodSeconds: ""
     # -- AD-214: the site asserts that SMF → UPF N4 traffic from the pod network is not masqueraded (the UPF N4 subnet is excluded from SNAT; galaxy change, AD-204). Needed for more than one seat without Multus: each seat's CP F-SEID must be the source address of its own PFCP association (AD-190-upd), or the UPF deletes the sessions moved to it at the drain.
     n4NoMasquerade: false
