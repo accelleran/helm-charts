@@ -274,8 +274,10 @@ spec:
             {{- end }}
             {{- end }}
             {{- if $aaOn }}
-            # AD-214, SMF seats. FIXME(owner: lane1) [P]: accelleran/cn5g-smf S-5 reads these
-            # (lane1, 4 Dec); the SMF on rc-03 reads none of them yet.
+            # AD-214, SMF seats. P1 seat identity/lease merged in cn5g-smf 2470c135/db007880:
+            # the SMF reads SMF_ACTIVE_ACTIVE, STATEFULSET_NAME, SMF_AA_NODE_ID_DOMAIN,
+            # SMF_SET_ID, SMF_ADVERTISE_NF_SET and SMF_AA_MPAS. P2-P7 pending; not for
+            # production (smf.activeActive.preview, AD-287).
             - name: SMF_ACTIVE_ACTIVE
               value: "true"
             # The seat number comes from <STATEFULSET_NAME>-<n> in the hostname (as the AMF,
@@ -287,6 +289,7 @@ spec:
             - name: SMF_AA_NODE_ID_DOMAIN
               value: {{ include "firecell-5gc.smfAaDomain" . | quote }}
             # Service oai-smf (Ready seats only), also smf.location_api_root (GS-11).
+            # FIXME(owner: lane1, S-5): not read before S-5 (the seat drain).
             - name: SMF_AA_SBI_SET_URI
               value: {{ include "firecell-5gc.smfAaSetUri" . | quote }}
             - name: SMF_SET_ID
@@ -298,6 +301,13 @@ spec:
               value: {{ printf "set%s.smfset.5gc.mnc%s.mcc%s" (toString ($aa.setId | default "1")) $mnc (include "firecell-5gc.mcc" .) | quote }}
             - name: SMF_ADVERTISE_NF_SET
               value: {{ ternary "true" "false" (eq (toString $aa.advertiseNfSet) "true") | quote }}
+            {{- if eq (toString $aa.mpas) "true" }}
+            # AD-220: off by default; not supported before cn5g-smf P3.
+            - name: SMF_AA_MPAS
+              value: "true"
+            {{- end }}
+            # FIXME(owner: lane1, S-5): not read before S-5; the preStop wait below runs to
+            # this bound until then.
             - name: SMF_AA_DRAIN_TIMEOUT_S
               value: {{ $aaDrain | quote }}
             # File markers (lane1): the SMF writes NF_READY_FILE when it serves and removes it
