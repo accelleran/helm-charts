@@ -88,6 +88,27 @@ tests:
       content:
         name: DB_HOST
         value: redis.example
+- it: 'statefulset: the pod pulls the UDSF image and the Valkey lock-check image, so it carries both pull-secret lists (lane12 #2008 L2)'
+  set:
+    udsf.casOnJob.enabled: true
+    udsf.redis.layout: statefulset
+    udsf.casAllowed: true
+    global.imagePullSecrets: [{name: chart-registry}]
+    udsf.redis.statefulset.imagePullSecrets: [{name: valkey-mirror}]
+  asserts:
+  - equal:
+      path: spec.template.spec.imagePullSecrets
+      value: [{name: chart-registry}, {name: valkey-mirror}]
+- it: 'standalone: only the chart pull secrets (no Valkey image in the pod)'
+  set:
+    udsf.casOnJob.enabled: true
+    udsf.casAllowed: true
+    global.imagePullSecrets: [{name: chart-registry}]
+    udsf.redis.statefulset.imagePullSecrets: [{name: valkey-mirror}]
+  asserts:
+  - equal:
+      path: spec.template.spec.imagePullSecrets
+      value: [{name: chart-registry}]
 - it: refuses mode sentinel-sidecar
   set:
     udsf.casOnJob.enabled: true

@@ -50,7 +50,10 @@ spec:
         app.kubernetes.io/component: udsf-mode-cas-on
     spec:
       restartPolicy: Never
-      {{- with .Values.global.imagePullSecrets }}
+      {{- /* The UDSF image (chart registry) and, with layout statefulset, the Valkey image
+             of the lock check: both pull-secret lists (lane12 #2008 L2). */}}
+      {{- $pull := concat (.Values.global.imagePullSecrets | default list) (ternary (($r.statefulset | default dict).imagePullSecrets | default list) (list) (eq $redis.layout "statefulset")) | uniq }}
+      {{- with $pull }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
