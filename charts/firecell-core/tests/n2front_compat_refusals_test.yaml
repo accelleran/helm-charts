@@ -1,0 +1,78 @@
+# N2-6c refusals of n2front.compat (firecell-5gc.n2frontChecks). This suite lists only
+# n2front/statefulset.yaml, so every refusal is attributed to it.
+suite: n2 front compatibility address refusals
+templates:
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+  n2front.preview: true
+  n2front.enabled: true
+  n2front.image.repository: oai-n2-front
+  n2front.image.tag: dev
+  n2front.site: fcha
+  n2front.amfName: FC-AMF-SET-1
+  n2front.extAddrs:
+    - ["10.31.1.10/24", "10.31.2.10/24"]
+    - ["10.31.1.11/24", "10.31.2.11/24"]
+  n2front.network.masterInterfaces: [enp1s0f0, enp1s0f1]
+tests:
+  - it: "refuses an IPv4 wildcard"
+    set: {n2front.compat.addrs: ["0.0.0.0/24"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: 0.0.0.0/24 is a wildcard address"}
+  - it: "refuses an IPv6 wildcard"
+    set: {n2front.compat.addrs: ["::/64"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: ::/64 is a wildcard address"}
+  - it: "refuses a wildcard in extAddrs while compat is on"
+    set:
+      n2front.compat.addrs: ["192.168.30.158/24"]
+      n2front.compat.ifaces: [net1]
+      n2front.extAddrs:
+        - ["0.0.0.0/24", "10.31.2.10/24"]
+        - ["10.31.1.11/24", "10.31.2.11/24"]
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.extAddrs: 0.0.0.0/24 is a wildcard address; with n2front.compat"}
+  - it: "refuses a v4-mapped IPv6 address"
+    set: {n2front.compat.addrs: ["::ffff:1.2.3.4/96"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "v4-mapped IPv6"}
+  - it: "refuses an address that is also in extAddrs"
+    set: {n2front.compat.addrs: ["10.31.1.10/24"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "10.31.1.10 is also in n2front.extAddrs \\(endpoint 0\\)"}
+  - it: "refuses an address listed twice"
+    set: {n2front.compat.addrs: ["192.168.30.158/24", "192.168.30.158/24"], n2front.compat.ifaces: [net1, net2]}
+    asserts:
+      - failedTemplate: {errorPattern: "192.168.30.158 is listed twice"}
+  - it: "refuses a bare address"
+    set: {n2front.compat.addrs: ["192.168.30.158"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "192.168.30.158 must be address/prefix"}
+  - it: "refuses three addresses"
+    set: {n2front.compat.addrs: ["1.1.1.1/24", "1.1.1.2/24", "1.1.1.3/24"], n2front.compat.ifaces: [net1, net2, net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "1-2 addrs and exactly one interface per address"}
+  - it: "refuses an interface count that does not match"
+    set: {n2front.compat.addrs: ["192.168.30.158/24"], n2front.compat.ifaces: []}
+    asserts:
+      - failedTemplate: {errorPattern: "got 1 addrs"}
+  - it: "refuses an interface that is not an N2 path"
+    set: {n2front.compat.addrs: ["192.168.30.158/24"], n2front.compat.ifaces: [net3]}
+    asserts:
+      - failedTemplate: {errorPattern: "compat.ifaces\\[0\\] net3: one of the front's N2 paths net1, net2"}
+  - it: "refuses a SIGTERM path longer than the 30 s grace period"
+    set: {n2front.compat.addrs: ["192.168.30.158/24"], n2front.compat.ifaces: [net1], n2front.compat.adoptionGraceMs: 30000}
+    asserts:
+      - failedTemplate: {errorPattern: "the holder's SIGTERM path needs 32 s"}
+  - it: "refuses an adoptionGraceMs that is not a whole number"
+    set: {n2front.compat.addrs: ["192.168.30.158/24"], n2front.compat.ifaces: [net1], n2front.compat.adoptionGraceMs: "2s"}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.adoptionGraceMs 2s: a whole number"}
