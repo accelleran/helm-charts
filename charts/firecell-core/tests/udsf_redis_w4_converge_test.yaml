@@ -1,5 +1,6 @@
 # The converge pre-upgrade hook (LLD-REDIS-HA §9.7 (2b)): rendered only when the live
-# udsf-redis-w4-state shows layout statefulset (kubernetesProvider mock).
+# udsf-redis-w4-state shows layout statefulset and the release changes durability or appendfsync
+# (lane12 #2008 I1; kubernetesProvider mock).
 suite: udsf redis converge hook (W-4 U3/D4/U6/D1)
 templates:
 - templates/udsf/redis-sts-hooks.yaml
@@ -82,7 +83,264 @@ tests:
       path: spec.template.spec.containers[0].command[2]
       pattern: setv "\$i" min-replicas-max-lag 2 && c=1\n\s*setv "\$i" min-replicas-to-write
     documentIndex: 0
-- it: 'idempotent (test f): a value already in place is not set again, and CONFIG REWRITE runs only after a change'
+- it: 'converge Job: the StatefulSet pull secrets for the Valkey image, no API token (lane12 #2008 L2, n1)'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b-redis
+    global.imagePullSecrets: [{name: chart-registry}]
+    udsf.redis.statefulset.imagePullSecrets: [{name: valkey-mirror}]
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: a
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+  asserts:
+  - equal:
+      path: metadata.name
+      value: udsf-redis-converge
+    documentIndex: 0
+  - equal:
+      path: spec.template.spec.imagePullSecrets
+      value: [{name: valkey-mirror}]
+    documentIndex: 0
+  - equal:
+      path: spec.template.spec.automountServiceAccountToken
+      value: false
+    documentIndex: 0
+- it: 'agent cleanup: a failed pods or ConfigMaps list stops it before any delete (lane12 #2008 L1)'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b-redis
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: a
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+  asserts:
+  - isKind:
+      of: Job
+    documentIndex: 4
+  - equal:
+      path: metadata.name
+      value: udsf-redis-agent-cleanup
+    documentIndex: 4
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: 'pods="\$\(k "\$API/api/v1/namespaces/\$NS/pods\?labelSelector=app%3Dudsf-redis"\)" \|\| \{ echo "\[cleanup\] FATAL: listing the udsf-redis pods failed; nothing deleted" >&2; exit 1; \}'
+    documentIndex: 4
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: 'cmlist="\$\(k [^\n]*\)" \|\| \{ echo "\[cleanup\] FATAL: listing the agent ConfigMaps failed'
+    documentIndex: 4
+- it: 'idempotent (test f, a -> b-redis): a value already in place is not set again, and CONFIG REWRITE runs only after a change'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b-redis
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: a
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: \[ "\$cur" = "\$3" \] && return 1
+    documentIndex: 0
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: if \[ "\$c" = 1 \]; then\n\s*out="\$\(r "\$i" CONFIG REWRITE\)"
+    documentIndex: 0
+- it: 'U2 (instances 1 -> 3): no durability or appendfsync change, so no converge Job (lane12 #2008 I1); only the cleanup hook'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '1'
+        durability: a
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+  asserts:
+  - hasDocuments:
+      count: 4
+  - equal:
+      path: metadata.name
+      value: udsf-redis-agent-cleanup
+    documentIndex: 0
+  - isKind:
+      of: ServiceAccount
+    documentIndex: 0
+- it: 'unrelated release (values equal the live state, durability b-redis): no converge Job, so a copy that is down cannot fail it (lane12 #2008 I1)'
   set:
     udsf.redis.layout: statefulset
     udsf.redis.instances: 3
@@ -135,69 +393,14 @@ tests:
         appendfsync: always
         templateRevision: '1'
   asserts:
-  - matchRegex:
-      path: spec.template.spec.containers[0].command[2]
-      pattern: \[ "\$cur" = "\$3" \] && return 1
+  - hasDocuments:
+      count: 4
+  - equal:
+      path: metadata.name
+      value: udsf-redis-agent-cleanup
     documentIndex: 0
-  - matchRegex:
-      path: spec.template.spec.containers[0].command[2]
-      pattern: if \[ "\$c" = 1 \]; then\n\s*out="\$\(r "\$i" CONFIG REWRITE\)"
-    documentIndex: 0
-- it: 'U2 (instances 1 -> 3): converge only on the copy that is live before the upgrade'
-  set:
-    udsf.redis.layout: statefulset
-    udsf.redis.instances: 3
-  kubernetesProvider:
-    scheme:
-      v1/ConfigMap:
-        gvr:
-          version: v1
-          resource: configmaps
-        namespaced: true
-      v1/Pod:
-        gvr:
-          version: v1
-          resource: pods
-        namespaced: true
-      apps/v1/Deployment:
-        gvr:
-          group: apps
-          version: v1
-          resource: deployments
-        namespaced: true
-    objects:
-    - apiVersion: v1
-      kind: Pod
-      metadata:
-        name: unrelated-0
-        namespace: firecell-core
-    - apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: unrelated
-        namespace: firecell-core
-    - apiVersion: v1
-      kind: ConfigMap
-      metadata:
-        name: unrelated
-        namespace: firecell-core
-      data: {}
-    - apiVersion: v1
-      kind: ConfigMap
-      metadata:
-        name: udsf-redis-w4-state
-        namespace: firecell-core
-      data:
-        layout: statefulset
-        instances: '1'
-        durability: a
-        failover: 'false'
-        appendfsync: always
-        templateRevision: '1'
-  asserts:
-  - matchRegex:
-      path: spec.template.spec.containers[0].command[2]
-      pattern: N=1\n\s*TO=0
+  - isKind:
+      of: ServiceAccount
     documentIndex: 0
 - it: 'D4 (durability b-redis -> a): min-replicas-to-write 0'
   set:
