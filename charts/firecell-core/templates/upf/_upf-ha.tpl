@@ -1469,6 +1469,19 @@ ha_agent:
     role_report_wait_ms: {{ $s.roleReportWaitMs | default 1000 | int }}
     {{- $w := splitList ":" $witness }}
     witness: {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
+    {{- $api := include "firecell-5gc.upfWitnessApi" $ | fromJson }}
+    {{- if $api.enabled }}
+    # W-3: witness SMF API (LLD-UPF-SEAMLESS-FAILOVER §15.16), upf.ha.witnessApi. The
+    # directories are whole-directory mounts of smf/deployment.yaml.
+    witness_api:
+      address: {{ index $w 0 | quote }}
+      port: {{ $api.port }}
+      server_name: {{ $api.serverName | quote }}
+      request_timeout_ms: {{ $api.requestTimeoutMs }}
+      mtls: {ca: /run/smf-witness-tls/ca.crt, cert: /run/smf-witness-tls/tls.crt, key: /run/smf-witness-tls/tls.key}
+      key_dir: /run/smf-witness-key
+      public_keys_dir: /run/smf-witness-public-keys
+    {{- end }}
 {{- end }}
 {{- end -}}
 
