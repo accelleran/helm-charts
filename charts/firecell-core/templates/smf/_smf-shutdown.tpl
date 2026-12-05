@@ -12,7 +12,10 @@ two cannot drift, and refuses at render time what the SMF would refuse at start.
 Seats (smf.activeActive): the kubelet sends SIGTERM only after preStop, which waits
 at most drainTimeoutS + 5 s, and the grace period covers both. So a seat needs
 grace >= drainTimeoutS + 5 + ceil(budget / 1000) + 5 (5 s margin), which also meets
-the SMF's own check; that is the seats' default.
+the SMF's own check; that is the seats' default. The SMF assumes SIGTERM comes at the
+start of the grace period and cannot see the preStop wait before it, so its check passes
+here easily: this render check is the only guard for the preStop part (lane6, 5 Dec).
+Keep it when the seat drain or the SMF check changes.
 
 firecell-5gc.smfShutdown returns JSON {grace, budget, budgetSet}. The seat checks
 also run inside the seat validation (firecell-5gc.smfShutdownCalc with aaOn true), so a
