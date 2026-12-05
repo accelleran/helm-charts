@@ -2221,12 +2221,9 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- if or (not $d) (lt (int64 $d) 1) (gt (int64 $d) 3600) -}}
 {{- fail (printf "smf.activeActive.drainTimeoutS %v: 1-3600 seconds (SMF_AA_DRAIN_TIMEOUT_S, S-D6; AD-214)" $aa.drainTimeoutS) -}}
 {{- end -}}
-{{- with $aa.terminationGracePeriodSeconds -}}
-{{- $g := include "firecell-5gc.wholeNumber" . -}}
-{{- if or (not $g) (lt (int64 $g) (add (int64 $d) 10)) -}}
-{{- fail (printf "smf.activeActive.terminationGracePeriodSeconds %v: at least drainTimeoutS + 10 (%d), so the kubelet does not kill a seat during its drain (LLD-SMF-SEATS-DELTA §3.3; AD-214)" . (add (int64 $d) 10)) -}}
-{{- end -}}
-{{- end -}}
+{{- /* The seats' terminationGracePeriodSeconds against the preStop wait and the SMF
+       shutdown budget (templates/smf/_smf-shutdown.tpl, accelleran/cn5g-smf#198). */ -}}
+{{- $_ := include "firecell-5gc.smfShutdownCalc" (dict "root" $ "aaOn" true) -}}
 {{- $set := toString ($aa.setId | default "1") -}}
 {{- /* TS 23.003 V18.8.0 §28.12: the Set ID "shall consist of alphabetic characters (A-Z and
        a-z), digits (0-9) and/or the hyphen (-) and that shall end with either an alphabetic
