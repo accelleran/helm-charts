@@ -166,6 +166,18 @@ spec:
             - name: N2F_UDSF_RPC_TIMEOUT_MS
               value: {{ include "firecell-5gc.wholeNumber" . | quote }}
             {{- end }}
+            {{- if $chk.compat.on }}
+            # N2-6c (accelleran/cn5g-n2-front#30): the compatibility address for single-TNLA
+            # gNBs, held under the role lease n2front.<site>.role-addr-0 by one front at a
+            # time; the holder adds it to the listed interface itself (no IPAM).
+            - name: N2F_COMPAT_ADDRS
+              value: {{ $chk.compat.addrs | quote }}
+            - name: N2F_COMPAT_IFACES
+              value: {{ $chk.compat.ifaces | quote }}
+            # The UDSF's UDSF_ADOPTION_GRACE_MS (the holder does not read it from the UDSF).
+            - name: N2F_UDSF_ADOPTION_GRACE_MS
+              value: {{ $chk.compat.graceMs | int64 | quote }}
+            {{- end }}
             {{- end }}
             # The front's UDSF leases are n2front.{site}.seat-{id} (the UDSF seat grammar
             # K-1, LLD-N2-FRONT §5.2), role-ngc-* and role-addr-0. FIXME(owner: lane3): the
@@ -174,7 +186,6 @@ spec:
             # UDSF_CAS_ALLOWED when the front is on; until it also runs the mode switch
             # (FIXME(AD-201)), the holder refuses to serve (reason config) until an operator
             # runs it.
-            # FIXME(owner: lane8) [P]: N2F_COMPAT_ADDR.
           securityContext:
             {{- if eq $c.name "sctp-holder" }}
             # AD-203 (lane12 #1988 I1): the holder runs as UID 0 so that NET_ADMIN is
@@ -184,8 +195,10 @@ spec:
             # escalation, a read-only root filesystem and the runtime seccomp profile.
             # Its group is the n2f group, so the socket it creates in /run/n2f is group
             # n2f (no CAP_CHOWN needed); its peer check accepts N2F_HOLDER_PEER_UID.
-            # N2-6a: NET_ADMIN adds and removes the N2 addresses under the endpoint lease.
-            # NET_RAW (gARP/NA) comes with N2-6c (AD-187 R2-I1).
+            # N2-6a: NET_ADMIN adds and removes the N2 addresses under the endpoint lease
+            # (the link bounce too: netlink and sysctl). N2-6c: NET_RAW only with
+            # n2front.compat, for the ARP announcement (AF_PACKET) and the unsolicited NA
+            # (raw ICMPv6) of the compatibility address (AD-187 R2-I1, AD-203).
             # FIXME(owner: lane8) [P]: the holder's peer check and socket mode for a root
             # holder (N2F_HOLDER_PEER_UID, group-writable socket), and the .18 check of
             # both cases (UID 10001: CapEff 0; UID 0 + NET_ADMIN only: ip addr add works).
@@ -201,6 +214,9 @@ spec:
                 - ALL
               add:
                 - NET_ADMIN
+                {{- if $chk.compat.on }}
+                - NET_RAW
+                {{- end }}
             {{- else }}
             runAsUser: {{ $n.runAsUser }}
             runAsGroup: {{ $n.runAsUser }}
