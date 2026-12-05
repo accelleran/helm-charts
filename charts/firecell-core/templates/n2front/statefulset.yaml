@@ -117,6 +117,13 @@ spec:
               value: /run/n2f/holder.sock
             - name: N2F_HOLDER_MAX_ASSOCS
               value: {{ include "firecell-5gc.wholeNumber" $n.holderMaxAssocs | quote }}
+            {{- if and (eq $c.name "sctp-holder") (eq (toString ($n.extLinkBounce | default false)) "true") }}
+            # n2front.extLinkBounce: at serving start the holder bounces each N2F_EXT_IFACES
+            # link once (gARP / unsolicited NA to the gNB after a pod replacement). Its
+            # sysctls come from the tuning plugin in the n2-front NADs.
+            - name: N2F_EXT_LINK_BOUNCE
+              value: "1"
+            {{- end }}
             {{- range $k := list (list "relativeAmfCapacity" "N2F_RELATIVE_AMF_CAPACITY") (list "setupWaitMs" "N2F_SETUP_WAIT_MS") (list "fanoutWaitMs" "N2F_FANOUT_WAIT_MS") (list "holdUnreachableMs" "N2F_HOLD_UNREACHABLE_MS") (list "holdNoSeatMs" "N2F_HOLD_NO_SEAT_MS") }}
             {{- $v := index $n (index $k 0) }}
             {{- if not (kindIs "invalid" $v) }}
