@@ -1,0 +1,78 @@
+{{- /*
+Services of the udsf-redis StatefulSet (layout statefulset, LLD-REDIS-HA §9
+Addresses row and §9.1): the governing headless Service, and one ClusterIP
+Service per copy, udsf-redis-<n>, with publishNotReadyAddresses so a loading
+or syncing copy stays reachable (Sentinel sees -LOADING, not a refusal).
+Ports: 6379 Redis, 26379 Sentinel, 6390 the agent's scratch store (on-mode,
+W-4b). Separate objects: scaling never touches the pod template.
+*/ -}}
+{{- if and .Values.udsf.enabled (eq (.Values.udsf.redis.layout | default "standalone") "statefulset") }}
+{{- include "firecell-5gc.udsfRedisValidate" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: udsf-redis-headless
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: udsf-redis
+    tier: udsf
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: udsf-redis
+    firecell.io/redis-layout: statefulset
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+      protocol: TCP
+{{- range $i := until (int $.Values.udsf.redis.instances) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: udsf-redis-{{ $i }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app: udsf-redis
+    tier: udsf
+spec:
+  type: ClusterIP
+  publishNotReadyAddresses: true
+  selector:
+    statefulset.kubernetes.io/pod-name: udsf-redis-{{ $i }}
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+      protocol: TCP
+    - name: sentinel
+      port: 26379
+      targetPort: 26379
+      protocol: TCP
+    - name: agent
+      port: 6390
+      targetPort: 6390
+      protocol: TCP
+{{- end }}
+{{- if eq (int .Values.udsf.redis.instances) 3 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: udsf-redis
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: udsf-redis
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: udsf-redis
+      firecell.io/redis-layout: statefulset
+{{- end }}
+{{- end }}
