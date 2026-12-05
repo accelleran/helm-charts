@@ -2131,7 +2131,91 @@ only through the front: Service oai-amf carries no NGAP port (AD-152).
 {{- end -}}
 {{- $_ := include "firecell-5gc.amfSetIdDecimal" . -}}
 {{- $_ := include "firecell-5gc.n2frontPlmn" . -}}
+{{- /* N2-6c (accelleran/cn5g-n2-front#30, cd3b8bb): the compatibility address for
+       single-TNLA gNBs, held by one front at a time under the role lease
+       n2front.<site>.role-addr-0 (same owner and TTL as the endpoint lease). The holder
+       adds it itself (netlink, no IPAM), so it must be addable on both pods' net1/net2.
+       Rules from lane8 (5 Dec): 1-2 addr/prefix entries, one interface each; no wildcard
+       and no address in both n2front.extAddrs and compat.addrs (the holder refuses both
+       at start); v4-mapped IPv6 is refused here (the holder does not refuse it yet,
+       N2F-30-V4MAPPED). N2F_UDSF_URI is always set for the holder, so the "needs the
+       UDSF" rule cannot fail in this chart. */ -}}
+{{- $compat := $n.compat | default dict -}}
+{{- $caddrs := $compat.addrs | default list -}}
+{{- $cout := dict "on" false -}}
+{{- if not (kindIs "slice" $caddrs) -}}
+{{- fail "n2front.compat.addrs must be a list of 1-2 addr/prefix entries, or empty (N2-6c)" -}}
+{{- end -}}
+{{- if gt (len $caddrs) 0 -}}
+{{- $cifs := $compat.ifaces | default list -}}
+{{- if or (gt (len $caddrs) 2) (not (kindIs "slice" $cifs)) (ne (len $cifs) (len $caddrs)) -}}
+{{- fail (printf "n2front.compat: 1-2 addrs and exactly one interface per address in compat.ifaces (got %d addrs, ifaces %v) (N2F_COMPAT_ADDRS, N2F_COMPAT_IFACES; N2-6c)" (len $caddrs) $compat.ifaces) -}}
+{{- end -}}
+{{- $paths := slice (list "net1" "net2") 0 (len $ifs) -}}
+{{- range $i, $f := $cifs -}}
+{{- if not (has (toString $f) $paths) -}}
+{{- fail (printf "n2front.compat.ifaces[%d] %v: one of the front's N2 paths %s (n2front.network.masterInterfaces) (N2-6c)" $i $f (join ", " $paths)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $e := $out -}}
+{{- range $a := splitList "," $e -}}
+{{- $ip := regexReplaceAll "/[0-9]{1,3}$" $a "" -}}
+{{- if or (regexMatch "^0+\\.0+\\.0+\\.0+$" $ip) (regexMatch "^[0:]+$" $ip) -}}
+{{- fail (printf "n2front.extAddrs: %s is a wildcard address; with n2front.compat the holder refuses wildcards (N2-6c)" $a) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $cseen := dict -}}
+{{- range $i, $a := $caddrs -}}
+{{- $as := toString $a -}}
+{{- $ip := regexReplaceAll "/[0-9]{1,3}$" $as "" -}}
+{{- $pfx := trimPrefix "/" (regexFind "/[0-9]{1,3}$" $as) -}}
+{{- $v4 := regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$" $ip -}}
+{{- $v6 := regexMatch "^([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}$" $ip -}}
+{{- if or (not (kindIs "string" $a)) (not $pfx) (not (or $v4 $v6)) (lt (atoi $pfx) 1) (gt (atoi $pfx) (ternary 32 128 $v4)) -}}
+{{- fail (printf "n2front.compat.addrs[%d]: %v must be address/prefix, a numeric IPv4 (prefix 1-32) or IPv6 (prefix 1-128) address, for example 192.168.30.158/24; v4-mapped IPv6 (::ffff:a.b.c.d) is refused (N2-6c)" $i $a) -}}
+{{- end -}}
+{{- if or (regexMatch "^0+\\.0+\\.0+\\.0+$" $ip) (regexMatch "^[0:]+$" $ip) -}}
+{{- fail (printf "n2front.compat.addrs[%d]: %s is a wildcard address (N2-6c)" $i $as) -}}
+{{- end -}}
+{{- if hasKey $seen (lower $ip) -}}
+{{- fail (printf "n2front.compat.addrs[%d]: %s is also in n2front.extAddrs (endpoint %v); the compatibility address must be its own (N2-6c)" $i $ip (get $seen (lower $ip))) -}}
+{{- end -}}
+{{- if hasKey $cseen (lower $ip) -}}
+{{- fail (printf "n2front.compat.addrs[%d]: %s is listed twice (N2-6c)" $i $ip) -}}
+{{- end -}}
+{{- $_ := set $cseen (lower $ip) $i -}}
+{{- end -}}
+{{- /* G: the UDSF's UDSF_ADOPTION_GRACE_MS (the chart sets it on a Sentinel site), else
+       the contract default 2000; the holder does not read G from the UDSF. */ -}}
+{{- $ur := (.Values.udsf | default dict).redis | default dict -}}
+{{- $g := 2000 -}}
+{{- if or (eq (toString $ur.mode) "sentinel-sidecar") (eq (toString $ur.layout) "statefulset") -}}
+{{- $g = int64 (dig "sentinel" "adoptionGraceMs" 2000 $ur) -}}
+{{- end -}}
+{{- if not (or (kindIs "invalid" $compat.adoptionGraceMs) (eq (toString $compat.adoptionGraceMs) "")) -}}
+{{- $gv := include "firecell-5gc.wholeNumber" $compat.adoptionGraceMs -}}
+{{- if or (not $gv) (lt (int64 $gv) 1) -}}
+{{- fail (printf "n2front.compat.adoptionGraceMs %v: a whole number of milliseconds, the UDSF's UDSF_ADOPTION_GRACE_MS (N2F_UDSF_ADOPTION_GRACE_MS; N2-6c)" $compat.adoptionGraceMs) -}}
+{{- end -}}
+{{- $g = int64 $gv -}}
+{{- end -}}
+{{- /* SIGTERM: role-lease DELETE (one RPC), the compat address served until G - margin
+       (margin >= 850 ms), then the endpoint shutdown (one more RPC). rpc =
+       min(N2F_UDSF_RPC_TIMEOUT_MS, max(500, TTL / 6)) with the holder defaults 500 ms and
+       3 s. Needed: ceil((G - 850 + 2 rpc) / 1000) + 1 s within the pod's grace period,
+       the Kubernetes default 30 s (lane8, 5 Dec). */ -}}
+{{- $ttlMs := mul (int64 (include "firecell-5gc.wholeNumber" ($n.endpointLeaseTtlS | default 3) | default "3")) 1000 -}}
+{{- $rpcSet := int64 (include "firecell-5gc.wholeNumber" ($n.udsfRpcTimeoutMs | default 500) | default "500") -}}
+{{- $rpc := min $rpcSet (max 500 (div $ttlMs 6)) -}}
+{{- $need := add (div (add (sub (add $g (mul 2 $rpc)) 850) 999) 1000) 1 -}}
+{{- if gt $need 30 -}}
+{{- fail (printf "n2front.compat: the holder's SIGTERM path needs %d s (adoption grace %d ms - 850 + 2 x UDSF RPC %d ms, + 1 s) and the n2-front pods keep the Kubernetes default grace period of 30 s: lower n2front.compat.adoptionGraceMs or n2front.udsfRpcTimeoutMs (N2-6c)" $need $g $rpc) -}}
+{{- end -}}
+{{- $cout = dict "on" true "addrs" (join "," $caddrs) "ifaces" (join "," $cifs) "graceMs" $g -}}
+{{- end }}
 extAddrs: {{ toJson $out }}
+compat: {{ toJson $cout }}
 {{- end -}}
 
 {{/*

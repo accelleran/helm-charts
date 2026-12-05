@@ -1,0 +1,104 @@
+# N2-6c (accelleran/cn5g-n2-front#30, cd3b8bb): the compatibility address env on sctp-holder,
+# NET_RAW only with n2front.compat, and N2F_UDSF_ADOPTION_GRACE_MS from the UDSF's value.
+suite: n2 front compatibility address
+templates:
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+  n2front.preview: true
+  n2front.enabled: true
+  n2front.image.repository: oai-n2-front
+  n2front.image.tag: dev
+  n2front.site: fcha
+  n2front.amfName: FC-AMF-SET-1
+  n2front.extAddrs:
+    - ["10.31.1.10/24", "10.31.2.10/24"]
+    - ["10.31.1.11/24", "10.31.2.11/24"]
+  n2front.network.masterInterfaces: [enp1s0f0, enp1s0f1]
+tests:
+  - it: "off (default): no compat env, NET_ADMIN only"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_COMPAT_ADDRS}
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.capabilities.add
+          value: [NET_ADMIN]
+
+  - it: "on: the env on sctp-holder, NET_RAW added, G 2000 without a Sentinel site"
+    set:
+      n2front.compat.addrs: ["192.168.30.158/24"]
+      n2front.compat.ifaces: [net1]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: sctp-holder
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_COMPAT_ADDRS, value: "192.168.30.158/24"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_COMPAT_IFACES, value: net1}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_UDSF_ADOPTION_GRACE_MS, value: "2000"}
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.capabilities.add
+          value: [NET_ADMIN, NET_RAW]
+
+  - it: "on: the n2f container gets neither the env nor a capability"
+    set:
+      n2front.compat.addrs: ["192.168.30.158/24"]
+      n2front.compat.ifaces: [net1]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: n2f
+      - notContains:
+          path: spec.template.spec.containers[1].env
+          any: true
+          content: {name: N2F_COMPAT_ADDRS}
+      - notExists:
+          path: spec.template.spec.containers[1].securityContext.capabilities.add
+
+  - it: "on, two paths: comma-joined addrs and ifaces"
+    set:
+      n2front.compat.addrs: ["192.168.30.158/24", "192.168.31.158/24"]
+      n2front.compat.ifaces: [net1, net2]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_COMPAT_ADDRS, value: "192.168.30.158/24,192.168.31.158/24"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_COMPAT_IFACES, value: "net1,net2"}
+
+  - it: "on a Sentinel site: G is the UDSF's adoptionGraceMs"
+    set:
+      n2front.compat.addrs: ["192.168.30.158/24"]
+      n2front.compat.ifaces: [net1]
+      udsf.redis.mode: sentinel-sidecar
+      udsf.redis.sentinel.instances: ["10.0.0.1:6379", "10.0.0.2:6379"]
+      udsf.redis.sentinel.writeFenceAcknowledged: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_UDSF_ADOPTION_GRACE_MS, value: "4500"}
+
+  - it: "on: an explicit adoptionGraceMs wins"
+    set:
+      n2front.compat.addrs: ["192.168.30.158/24"]
+      n2front.compat.ifaces: [net1]
+      n2front.compat.adoptionGraceMs: 3000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_UDSF_ADOPTION_GRACE_MS, value: "3000"}
