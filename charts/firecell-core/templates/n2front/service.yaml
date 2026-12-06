@@ -1,4 +1,5 @@
 {{- if (.Values.n2front).enabled }}
+{{- $mnsOn := ne (toString (dig "mns" "enabled" true (.Values.n2front | default dict))) "false" }}
 {{- /* N2-10 (LLD-N2-FRONT §12, DELTA N2-10 Q-3): the headless governing Service of StatefulSet
        n2-front. It carries only the MnS port of the n2f container (each pod's own FCAPS
        element), never N2 (N2D-1: the gNBs reach the Multus addresses). publishNotReadyAddresses:
@@ -17,9 +18,13 @@ spec:
   publishNotReadyAddresses: true
   selector:
     app: n2-front
+  {{- if $mnsOn }}
   ports:
     - name: mns
       port: 9091
       targetPort: 9091
       protocol: TCP
+  {{- end }}
+  {{- /* n2front.mns.enabled false: no ports (lane12 #2013 n1). A headless Service may have
+         none; it stays as the StatefulSet's governing Service (the pods' DNS names). */}}
 {{- end }}
