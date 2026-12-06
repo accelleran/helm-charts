@@ -133,3 +133,24 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: N2F_UDSF_ADOPTION_GRACE_MS, value: "3000"}
+
+  - it: "L1(b): valid 8-colon spellings render (:: at the start or the end with 7 groups)"
+    set:
+      n2front.compat.addrs: ["::a:b:c:d:e:f:158/64", "fd00:1:2:3:4:5:6::/64"]
+      n2front.compat.ifaces: [net1, net2]
+      n2front.extAddrs:
+        - ["::a:b:c:d:e:f:10/64", "10.31.2.10/24"]
+        - ["10.31.1.11/24", "10.31.2.11/24"]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_COMPAT_ADDRS, value: "::a:b:c:d:e:f:158/64,fd00:1:2:3:4:5:6::/64"}
+
+  - it: "L1(b): a full 8-group address renders"
+    set:
+      n2front.compat.addrs: ["fd00:0:0:0:0:0:0:158/64"]
+      n2front.compat.ifaces: [net1]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_COMPAT_ADDRS, value: "fd00:0:0:0:0:0:0:158/64"}
