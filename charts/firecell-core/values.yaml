@@ -1078,7 +1078,7 @@ amf:
     enabled: false
     # -- AD-152: render the per-seat AMF with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes). Until the AMF seat-lease PR (cs C4) the seats compete for the one NF-wide UDSF writer lease, so active-active is not functional; without preview the render fails.
     preview: false
-    # -- AD-152: the site of the A-A seat leases, NF_SITE on the AMF seats (amf.<site>.seat-<n>) and on the SMF seats (smf.<site>.seat-<n>), and N2F_SITE on the N2 front: one value for the whole site, 1-32 characters a-z, 0-9 and -. Empty: n2front.site, else site0 (the NFs' default). Changing it renames the seat leases; the seats take the new ones as they restart one at a time, and a seat's UEs are then adopted after the old lease's expiry + G, not handed over. Upgrade (AD-337): a site that sets n2front.site to something other than site0 but no amf.activeActive.site moves its AMF seats from site0 to that site once, with that one-time adoption; such a config never worked (the front looked for seat leases the AMF never took, n2f-seat-leases-missing).
+    # -- AD-337b: the site of the AMF and SMF seat leases (amf.<site>.seat-<n>, smf.<site>.seat-<n>), NF_SITE on the seats, 1-32 characters a-z, 0-9 and -. Empty: site0, the NFs' default. With the N2 front on, n2front.site must equal it. Changing it renames the seat leases, and a renamed seat restores none of its old lease's records (nothing adopts them yet): drain the AMF and SMF seats first. Upgrade: a release with the front on and n2front.site other than site0 but no amf.activeActive.site now fails to render (that config never worked: the front looked for seat leases the AMF never took, n2f-seat-leases-missing); drain the seats, then set both keys to the same value.
     site: ""
     # -- AD-152: AMF_AA_SEAT0_INSTANCE_ID for every seat, written only when set. FIXME(L3-A1): read by the AMF identity PR (not yet).
     seat0InstanceId: ""
@@ -1236,7 +1236,7 @@ n2front:
     # -- N2-10a: N2F_MNS. The FCAPS MnS of the front (ManagedElement=1, VsFirecellN2FrontEndpoint; read-only ProvMnS, alarms, PM) on 9091/TCP of the n2f container, in Kubernetes only on POD_IP (AD-286), behind the headless Service n2-front and, with network policies on, NetworkPolicy n2-front-mns. false: N2F_MNS=0, no port. n2-front has no writable CM in this release; FCAPS_CM_DATASTORE points into the pod's emptyDir and holds nothing.
     enabled: true
   replicas: 2
-  # -- AD-152: N2F_SITE, part of the front's UDSF lease IDs, 1-32 characters a-z, 0-9 and -. Empty: amf.activeActive.site (the one site key; both set and different is refused). One of the two is required with the front on.
+  # -- AD-152: N2F_SITE, part of the front's UDSF lease IDs, 1-32 characters a-z, 0-9 and -. Required with the front on, and must equal amf.activeActive.site (site0 when that is empty), the site of the AMF seat leases the front looks for (AD-337b).
   site: ""
   # -- AD-152: N2F_AMF_NAME, the AMF Name in NG Setup Response, the same on every front. Required; a PrintableString of at most 150 characters (TS 38.413).
   amfName: ""
