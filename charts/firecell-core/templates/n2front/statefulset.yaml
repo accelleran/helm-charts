@@ -10,7 +10,8 @@
 # AD-152 (LLD-N2-FRONT §10.2, §3.3): the N2 front, one pod per front endpoint.
 # Endpoint ID = ordinal. Containers sctp-holder (owns every SCTP socket) and n2f
 # (NGAP logic) share the Unix socket /run/n2f/holder.sock (mode 0600, same UID).
-# No Service for N2 (N2D-1): the gNBs reach the Multus addresses directly.
+# No Service for N2 (N2D-1): the gNBs reach the Multus addresses directly. The headless
+# Service n2-front (service.yaml) carries only the MnS port of n2f (N2-10, AD-286).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -22,8 +23,7 @@ metadata:
     tier: core-network
 spec:
   replicas: {{ include "firecell-5gc.wholeNumber" $n.replicas }}
-  # No Service of this name is rendered (no Service for N2); the field only sets
-  # the pods' DNS subdomain.
+  # The headless Service n2-front (MnS only, N2-10): the pods' DNS subdomain.
   serviceName: n2-front
   # The endpoints are peers: no start order.
   podManagementPolicy: Parallel
@@ -131,6 +131,24 @@ spec:
               value: {{ include "firecell-5gc.wholeNumber" $v | quote }}
             {{- end }}
             {{- end }}
+            {{- if and (eq $c.name "sctp-holder") (not (kindIs "invalid" $n.holderStatsMs)) }}
+            # N2-10a (accelleran/cn5g-n2-front#34): the period of holder-stats.json in /run/n2f.
+            - name: N2F_HOLDER_STATS_MS
+              value: {{ include "firecell-5gc.wholeNumber" $n.holderStatsMs | quote }}
+            {{- end }}
+            {{- if eq $c.name "n2f" }}
+            # N2-10a (accelleran/cn5g-n2-front#34): the FCAPS MnS of the front, in n2f only.
+            # AD-286: in Kubernetes it starts only when its listen host equals POD_IP (the pod
+            # CNI address, compared as inet_pton results); without POD_IP it stays off (one
+            # error line, N2 still served). FCAPS_MNS_LISTEN_HOST, FCAPS_MNS_ROOT and
+            # FCAPS_MNS_ADVERTISE_HOST are not set here: operator overrides only.
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: N2F_MNS
+              value: {{ ternary "1" "0" $chk.mnsOn | quote }}
+            {{- end }}
             {{- if eq $c.name "sctp-holder" }}
             # N2-6a (accelleran/cn5g-n2-front#19): the holder holds its endpoint lease in
             # the UDSF and adds N2F_EXT_ADDRS (addr/prefix) to N2F_EXT_IFACES under it.
@@ -232,7 +250,13 @@ spec:
                  (accelleran/cn5g-n2-front#8), never tied to the lease or the address;
                  readiness would be informational only (no Service uses it) and must never
                  feed liveness. */}}
-          {{- /* FIXME(owner: lane8) [P] LLD-N2-FRONT §12: MnS :9091 (N2-10), no port yet. */}}
+          {{- if and (eq $c.name "n2f") $chk.mnsOn }}
+          # N2-10a: the MnS listens on POD_IP:9091 (the fixed fcaps port; no port env).
+          ports:
+            - name: mns
+              containerPort: 9091
+              protocol: TCP
+          {{- end }}
           volumeMounts:
             - name: run-n2f
               mountPath: /run/n2f
@@ -248,8 +272,14 @@ spec:
             {{- toYaml ($n.resources | default dict) | nindent 12 }}
         {{- end }}
       volumes:
+        # holder.sock, holder-stats.json (written by sctp-holder, read by n2f; N2-10a) and the
+        # empty FCAPS_CM_DATASTORE default cm.json: a few KiB, so tmpfs (Q-3b). The holder
+        # (UID 0, group n2front.runAsUser) writes the stats file 0640, readable by n2f through
+        # that group. sizeLimit: a guard; it counts against the pod memory.
         - name: run-n2f
-          emptyDir: {}
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
         - name: ext-addrs
           configMap:
             name: n2-front-ext-addrs

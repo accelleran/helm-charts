@@ -1,0 +1,65 @@
+{{- if include "firecell-5gc.n2frontMnsPolicyOn" . }}
+{{- /* n2front.mns.enabled is read here without the checks helper: its refusals stay with the
+       StatefulSet (n2frontChecks), which fails the same render on a bad value. */}}
+{{- $mnsOn := ne (toString (dig "mns" "enabled" true (.Values.n2front | default dict))) "false" }}
+{{- /* AD-286 (DELTA N2-10 §9 chart row): the N2 front's only policy (cp-isolation leaves app
+       n2-front out). The MnS of n2f (9091/TCP, read-only ProvMnS in N2-10a, no MnS
+       authentication in v1) is open only to the NMS backends that call NF MnS
+       (networkPolicies.n2frontMnsClientApps in nms.namespace). SCTP on any port from the AMF
+       seat pods: the seats' packets on the internal associations the front opens to them
+       (NetworkPolicy matches destination ports only, and those packets reach the front's
+       ephemeral source port; galaxy's Cilium has sctp.enabled true). Nothing else on the pod
+       network reaches the front: gNB N2 arrives on the Multus macvlan paths, outside any
+       NetworkPolicy, and the front's own client connections (UDSF, AMF seats) are answered
+       through connection tracking. FIXME(limitation): NetworkPolicy matches pod traffic only,
+       so the bind rule (MnS on POD_IP only, AD-286) is what keeps the MnS off the N2 paths. */}}
+{{- $np := .Values.networkPolicies | default dict }}
+{{- $apps := list "nms-api" "nms-worker" "nms-control-plane" }}
+{{- if hasKey $np "n2frontMnsClientApps" }}
+{{- $apps = $np.n2frontMnsClientApps | default list }}
+{{- end }}
+{{- $allowNms := .Values.fcAcsAgent.enabled }}
+{{- if hasKey $np "allowNmsNamespace" }}
+{{- $allowNms = $np.allowNmsNamespace }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: n2-front-mns
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: n2-front
+  policyTypes:
+    - Ingress
+  ingress:
+    # The AMF seats' SCTP on the front-opened internal associations, any port
+    - from:
+        - podSelector:
+            matchLabels:
+              app: oai-amf
+      ports:
+        - protocol: SCTP
+    {{- if and $mnsOn $allowNms $apps }}
+    # The MnS port: the NMS backends only. Closed with n2front.mns.enabled false,
+    # allowNmsNamespace false or an empty n2frontMnsClientApps.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "firecell-5gc.nmsNamespace" . }}
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  {{- range $apps }}
+                  - {{ . | quote }}
+                  {{- end }}
+      ports:
+        - protocol: TCP
+          port: 9091
+    {{- end }}
+{{- end }}
