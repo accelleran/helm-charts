@@ -157,6 +157,17 @@ tests:
               targetPort: 9091
               protocol: TCP
 
+  - it: "headless Service n2-front: no ports with mns off (lane12 #2013 n1)"
+    template: templates/n2front/service.yaml
+    set:
+      n2front.mns.enabled: false
+    asserts:
+      - equal:
+          path: spec.clusterIP
+          value: None
+      - notExists:
+          path: spec.ports
+
   - it: "n2-front-mns: SCTP any port from the AMF seats, 9091/TCP from the NMS backends only"
     template: templates/network-policies/n2front-mns.yaml
     asserts:
