@@ -1,5 +1,5 @@
 # AD-321: amf.terminationGracePeriodSeconds against the AMF's SIGTERM stop up to its UDSF
-# lease release (HTTP/2 stop 4500 + UDSF flush 5000 + NRF deregistration 1000 + one lease
+# lease release (the W3H holder label 1500 with amf.warmStandby, HTTP/2 stop 4500 + UDSF flush 5000 + NRF deregistration 1000 + one lease
 # call: A-A off coreConfig.httpRequestTimeoutMs, A-A on min(that, 2500); the flush and the
 # lease call only with the UDSF). Bounds read at amf 7a84ab22 / cs f3259619.
 suite: amf shutdown grace
@@ -100,6 +100,27 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "needs up to 5500 ms .* UDSF flush 0 .* UDSF lease release 0"
+
+  - it: "warm standby (W3H holder label): 30 s covers 1500 + 4500 + 5000 + 1000 + 18000 ms"
+    set:
+      udsf.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.enabled: true
+      coreConfig.httpRequestTimeoutMs: 18000
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 30
+
+  - it: "warm standby: refuses the default 30 with httpRequestTimeoutMs 18001 (lane12 M1)"
+    set:
+      udsf.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.enabled: true
+      coreConfig.httpRequestTimeoutMs: 18001
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs up to 30001 ms .*\\(holder label 1500 \\+ HTTP/2 stop 4500 .* so use at least 31 \\(AD-321\\)"
 
   - it: "refuses 0"
     set:
