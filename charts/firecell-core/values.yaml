@@ -988,7 +988,7 @@ nssf:
 amf:
   enabled: true
   image: cn5g-amf
-  # -- AD-321: terminationGracePeriodSeconds of the AMF pods (Deployment or A-A seats), the Kubernetes default 30. The render refuses a value below the AMF's SIGTERM stop up to its UDSF lease release: HTTP/2 stop 4.5 s + UDSF flush 5 s + NRF deregistration 1 s + one lease call (A-A off: coreConfig.httpRequestTimeoutMs; A-A on: at most 2.5 s), the flush and the lease call only with the UDSF. Below that the kubelet kills the AMF before the release, and the lease then frees only at its expiry.
+  # -- AD-321: terminationGracePeriodSeconds of the AMF pods (Deployment or A-A seats), the Kubernetes default 30. The render refuses a value below the AMF's SIGTERM stop up to its UDSF lease release: the holder label removal 1.5 s (amf.warmStandby only) + HTTP/2 stop 4.5 s + UDSF flush 5 s + NRF deregistration 1 s + one lease call (A-A off: coreConfig.httpRequestTimeoutMs; A-A on: at most 2.5 s), the flush and the lease call only with the UDSF. Below that the kubelet kills the AMF before the release, and the lease then frees only at its expiry. Upgrade: an install with A-A off, the UDSF and coreConfig.httpRequestTimeoutMs above 19500 (18000 with amf.warmStandby) fails to render until this value is raised.
   terminationGracePeriodSeconds: 30
   # Fast-recovery Q2 "ready means serving": the AMF publishes a marker file
   # (NF_READY_FILE, in an in-memory emptyDir) only while it serves: UDSF restore
