@@ -1,0 +1,116 @@
+# AD-321: amf.terminationGracePeriodSeconds against the AMF's SIGTERM stop up to its UDSF
+# lease release (HTTP/2 stop 4500 + UDSF flush 5000 + NRF deregistration 1000 + one lease
+# call: A-A off coreConfig.httpRequestTimeoutMs, A-A on min(that, 2500); the flush and the
+# lease call only with the UDSF). Bounds read at amf 7a84ab22 / cs f3259619.
+suite: amf shutdown grace
+templates:
+  - templates/amf/deployment.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default: the Kubernetes default 30, rendered explicitly"
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 30
+
+  - it: "A-A off with the UDSF: 21 s covers 4500 + 5000 + 1000 + 10000 ms"
+    set:
+      udsf.enabled: true
+      coreConfig.httpRequestTimeoutMs: 10000
+      amf.terminationGracePeriodSeconds: 21
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 21
+
+  - it: "A-A off with the UDSF: 30 s covers httpRequestTimeoutMs 19500 exactly"
+    set:
+      udsf.enabled: true
+      coreConfig.httpRequestTimeoutMs: 19500
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 30
+
+  - it: "A-A seats: the lease call is capped at 2500 ms, so 13 s is enough"
+    set:
+      udsf.enabled: true
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      coreConfig.httpRequestTimeoutMs: 25000
+      amf.terminationGracePeriodSeconds: 13
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 13
+
+  - it: "no UDSF: no flush and no lease call, so 6 s is enough"
+    set:
+      udsf.enabled: false
+      coreConfig.amf.enableUdsf: "no"
+      amf.terminationGracePeriodSeconds: 6
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 6
+
+  - it: "refuses the default 30 with A-A off and httpRequestTimeoutMs 20000"
+    set:
+      udsf.enabled: true
+      coreConfig.httpRequestTimeoutMs: 20000
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.terminationGracePeriodSeconds 30: the AMF's SIGTERM stop needs up to 30500 ms .* so use at least 31 \\(AD-321\\)"
+
+  - it: "refuses 20 with A-A off, the UDSF and the default httpRequestTimeoutMs 10000"
+    set:
+      udsf.enabled: true
+      amf.terminationGracePeriodSeconds: 20
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs up to 20500 ms .* lease release 10000, from coreConfig.httpRequestTimeoutMs 10000; .* use at least 21"
+
+  - it: "refuses 12 on the A-A seats"
+    set:
+      udsf.enabled: true
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.terminationGracePeriodSeconds: 12
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs up to 13000 ms .* lease release 2500, from coreConfig.httpRequestTimeoutMs 10000 capped by the A-A TTL/6"
+
+  - it: "refuses 5 without the UDSF"
+    set:
+      udsf.enabled: false
+      coreConfig.amf.enableUdsf: "no"
+      amf.terminationGracePeriodSeconds: 5
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs up to 5500 ms .* UDSF flush 0 .* UDSF lease release 0"
+
+  - it: "refuses 0"
+    set:
+      amf.terminationGracePeriodSeconds: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.terminationGracePeriodSeconds 0: a whole number of seconds, 1 or more \\(AD-321\\)"
+
+  - it: "refuses a non-number"
+    set:
+      amf.terminationGracePeriodSeconds: "30s"
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.terminationGracePeriodSeconds 30s: a whole number of seconds"
