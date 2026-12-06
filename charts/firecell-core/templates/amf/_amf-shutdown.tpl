@@ -2,6 +2,12 @@
 AD-321 (R-2: a seat's pod stop drains it with no NMS): the AMF's SIGTERM stop against the
 pod's grace period. Read at amf 7a84ab22 and its cs pin f3259619, the stop runs in this
 order until the UDSF lease is released (src/oai-amf/main.cpp amf_signal_handler):
+  0. with amf.warmStandby (W3H holder label on): leave_lease_holder_role (main.cpp :105,
+     amf_app.cpp :673-682) joins the label thread and PATCHes the label away, at most
+     kCallTimeoutMs 500 + kRemoveBudgetMs 1000 ms (src/common/amf_k8s_lease_label.hpp
+     :81, :83); without the label it only removes the ready marker (lane12 #2015 M1);
+  -  the HTTP/1 server shutdown (main.cpp :147-148) has no bound of its own and is not
+     counted (lane12 #2015 n1);
   1. HTTP/2 stop: kGrace 3000 ms, then kForceWait 1500 ms (cs http/http2_server_stop.hpp);
   2. the UDSF write flush: kShutdownFlush 5000 ms (amf_udsf_async_writer.hpp :83), only
      with the UDSF; under A-A it is cut to the serve deadline, never longer
@@ -14,8 +20,8 @@ order until the UDSF lease is released (src/oai-amf/main.cpp amf_signal_handler)
 The MnS stop comes after the release; if it is cut by SIGKILL the lease is already gone.
 A grace period below this sum lets the kubelet kill the AMF before the release, so the
 front adopts only after lease expiry + G instead (slower, still no NMS dependency).
-The bounds are AMF and cs code constants, not chart values: re-check them on each AMF pin
-bump.
+The bounds are AMF and cs code constants, not chart values. FIXME(owner: lane5): re-check
+them on each AMF pin bump.
 
 firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 */ -}}
@@ -41,9 +47,10 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 {{- end -}}
 {{- end -}}
 {{- $flush := ternary 5000 0 $udsf -}}
-{{- $need := add 4500 $flush 1000 $rpc -}}
+{{- $label := ternary 1500 0 (eq (toString (dig "warmStandby" "enabled" false $a)) "true") -}}
+{{- $need := add $label 4500 $flush 1000 $rpc -}}
 {{- if lt (mul $grace 1000) $need -}}
-{{- fail (printf "amf.terminationGracePeriodSeconds %d: the AMF's SIGTERM stop needs up to %d ms before the kubelet may kill it (HTTP/2 stop 4500 + UDSF flush %d + NRF deregistration 1000 + UDSF lease release %d, from coreConfig.httpRequestTimeoutMs %d%s; the flush and the release only with the UDSF), so use at least %d (AD-321)" $grace $need $flush $rpc $http (ternary " capped by the A-A TTL/6" "" (and $udsf (eq $aaOn "true"))) (div (add $need 999) 1000)) -}}
+{{- fail (printf "amf.terminationGracePeriodSeconds %d: the AMF's SIGTERM stop needs up to %d ms before the kubelet may kill it (holder label %d + HTTP/2 stop 4500 + UDSF flush %d + NRF deregistration 1000 + UDSF lease release %d, from coreConfig.httpRequestTimeoutMs %d%s; the label with amf.warmStandby only, the flush and the release with the UDSF only), so use at least %d (AD-321)" $grace $need $label $flush $rpc $http (ternary " capped by the A-A TTL/6" "" (and $udsf (eq $aaOn "true"))) (div (add $need 999) 1000)) -}}
 {{- end -}}
 {{- dict "grace" $grace "needMs" $need | toJson -}}
 {{- end }}
