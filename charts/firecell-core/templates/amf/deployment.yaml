@@ -8,6 +8,7 @@
 */}}
 {{- $aaOn := include "firecell-5gc.amfAaWorkload" . }}
 {{- $aa := .Values.amf.activeActive | default dict }}
+{{- $amfShutdown := include "firecell-5gc.amfShutdown" . | fromJson }}
 {{- $seatPods := false }}
 {{- if not $aaOn }}
 {{- range (lookup "v1" "Pod" .Values.global.namespace "").items | default list }}
@@ -124,6 +125,9 @@ spec:
         {{- end }}
     spec:
       priorityClassName: {{ .Values.amf.priorityClassName }}
+      # AD-321: amf.terminationGracePeriodSeconds, refused at render time when it is below the
+      # AMF's SIGTERM stop up to its UDSF lease release (templates/amf/_amf-shutdown.tpl).
+      terminationGracePeriodSeconds: {{ $amfShutdown.grace | int64 }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
       {{- if $amfWarm }}
       # W3H: the AMF patches the holder label on its pods (lease-rbac.yaml).
