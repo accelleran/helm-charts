@@ -93,8 +93,29 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: N2F_UDSF_ADOPTION_GRACE_MS, value: "4500"}
 
-  - it: "on: an explicit adoptionGraceMs wins"
+  - it: "on: an explicit adoptionGraceMs equal to this chart's UDSF G renders"
     set:
+      n2front.compat.addrs: ["192.168.30.158/24"]
+      n2front.compat.ifaces: [net1]
+      n2front.compat.adoptionGraceMs: 2000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_UDSF_ADOPTION_GRACE_MS, value: "2000"}
+
+  - it: "on: udsf.host in the namespace form is still this chart's UDSF"
+    set:
+      udsf.host: oai-udsf.firecell-core.svc.cluster.local
+      n2front.compat.addrs: ["192.168.30.158/24"]
+      n2front.compat.ifaces: [net1]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_UDSF_ADOPTION_GRACE_MS, value: "2000"}
+
+  - it: "on: another UDSF (udsf.host elsewhere): the explicit adoptionGraceMs wins (AD-283)"
+    set:
+      udsf.host: udsf.site-b.example
       n2front.compat.addrs: ["192.168.30.158/24"]
       n2front.compat.ifaces: [net1]
       n2front.compat.adoptionGraceMs: 3000
