@@ -105,11 +105,38 @@ tests:
         - ["10.31.1.11/24", "10.31.2.11/24"]
     asserts:
       - failedTemplate: {errorPattern: "n2front.extAddrs: ::ffff:a1f:10a/120 is a v4-mapped IPv6 address; with n2front.compat the holder refuses it"}
-  - it: "#2010 n1 (lane12 L1): refuses the v4-mapped form with four zero groups after ::, through the syntax check (8 colons)"
+  - it: "#2010 n1 (lane12 L1): refuses the v4-mapped form with four zero groups after :: (8 colons) as v4-mapped"
     set: {n2front.compat.addrs: ["::0:0:0:0:ffff:c0a8:1e9e/120"], n2front.compat.ifaces: [net1]}
     asserts:
-      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: ::0:0:0:0:ffff:c0a8:1e9e/120 must be address/prefix"}
+      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: ::0:0:0:0:ffff:c0a8:1e9e/120 is a v4-mapped IPv6 address"}
   - it: "#2010 n1 (lane12 L1): refuses 0::0:0:0:ffff:… as v4-mapped"
     set: {n2front.compat.addrs: ["0::0:0:0:ffff:c0a8:1e9e/120"], n2front.compat.ifaces: [net1]}
     asserts:
       - failedTemplate: {errorPattern: "0::0:0:0:ffff:c0a8:1e9e/120 is a v4-mapped IPv6 address"}
+  - it: "L1(b): refuses 1::2::3/64 (not an RFC 4291 2.2 address)"
+    set: {n2front.compat.addrs: ["1::2::3/64"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: .* must be address/prefix"}
+  - it: "L1(b): refuses :::1/64 (not an RFC 4291 2.2 address)"
+    set: {n2front.compat.addrs: [":::1/64"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: .* must be address/prefix"}
+  - it: "L1(b): refuses 12345::1/64 (not an RFC 4291 2.2 address)"
+    set: {n2front.compat.addrs: ["12345::1/64"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: .* must be address/prefix"}
+  - it: "L1(b): refuses 1:2:3:4:5:6:7/64 (not an RFC 4291 2.2 address)"
+    set: {n2front.compat.addrs: ["1:2:3:4:5:6:7/64"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: .* must be address/prefix"}
+  - it: "L1(b): refuses 1:2:3:4:5:6:7:8:9/64 (not an RFC 4291 2.2 address)"
+    set: {n2front.compat.addrs: ["1:2:3:4:5:6:7:8:9/64"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: .* must be address/prefix"}
+  - it: "L1(b): refuses an extAddrs entry with two ::"
+    set:
+      n2front.extAddrs:
+        - ["fd00::1::10/64", "10.31.2.10/24"]
+        - ["10.31.1.11/24", "10.31.2.11/24"]
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.extAddrs\\[0\\]: fd00::1::10/64 must be address/prefix"}

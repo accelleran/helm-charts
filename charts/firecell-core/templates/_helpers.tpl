@@ -2039,6 +2039,33 @@ N2 front on. cp-isolation then leaves app n2-front out, so that policy is the fr
 {{- define "firecell-5gc.n2frontMnsPolicyOn" -}}
 {{- if and .Values.networkPolicies.enabled (include "firecell-5gc.n2frontOn" .) -}}true{{- end -}}
 {{- end -}}
+{{/*
+"true" when the argument is a numeric IPv6 address in RFC 4291 §2.2 text form without an
+embedded dotted IPv4 part: 1-4 hex digits per group, either 8 groups, or at most 7 groups
+with one "::". This replaces the colon-count pattern ([0-9A-Fa-f]{0,4}:){2,7}, which refused
+valid 8-colon spellings such as ::1:2:3:4:5:6:7 (lane12 #2016 L1(b)) and let ":::" or two
+"::" through. Dotted forms (::ffff:a.b.c.d, 64:ff9b::a.b.c.d) are still refused.
+*/}}
+{{- define "firecell-5gc.ipv6Literal" -}}
+{{- $ip := lower (toString .) -}}
+{{- $ok := and (regexMatch "^[0-9a-f:]+$" $ip) (not (contains ":::" $ip)) (le (len (splitList "::" $ip)) 2) -}}
+{{- if $ok -}}
+{{- $halves := splitList "::" $ip -}}
+{{- $groups := list -}}
+{{- range $h := $halves -}}
+{{- if $h -}}{{- $groups = concat $groups (splitList ":" $h) -}}{{- end -}}
+{{- end -}}
+{{- range $g := $groups -}}
+{{- if not (regexMatch "^[0-9a-f]{1,4}$" $g) -}}{{- $ok = false -}}{{- end -}}
+{{- end -}}
+{{- if eq (len $halves) 1 -}}
+{{- $ok = and $ok (eq (len $groups) 8) -}}
+{{- else -}}
+{{- $ok = and $ok (le (len $groups) 7) -}}
+{{- end -}}
+{{- end -}}
+{{- if $ok -}}true{{- end -}}
+{{- end -}}
 {{- define "firecell-5gc.n2frontChecks" -}}
 {{- $n := .Values.n2front -}}
 {{- if not .Values.amf.enabled -}}
@@ -2132,7 +2159,7 @@ N2 front on. cp-isolation then leaves app n2-front out, so that policy is the fr
 {{- $ip := regexReplaceAll "/[0-9]{1,3}$" $as "" -}}
 {{- $pfx := trimPrefix "/" (regexFind "/[0-9]{1,3}$" $as) -}}
 {{- $v4 := regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$" $ip -}}
-{{- $v6 := and (regexMatch "^([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}$" $ip) (ne $ip "::") -}}
+{{- $v6 := and (eq (include "firecell-5gc.ipv6Literal" $ip) "true") (ne $ip "::") -}}
 {{- if or (not (kindIs "string" $a)) (not $pfx) (not (or $v4 $v6)) (lt (atoi $pfx) 1) (gt (atoi $pfx) (ternary 32 128 $v4)) -}}
 {{- fail (printf "n2front.extAddrs[%d]: %v must be address/prefix, a numeric IPv4 (prefix 1-32) or IPv6 (prefix 1-128) address, for example 10.0.2.10/24 (N2-6a; AD-152)" $i $a) -}}
 {{- end -}}
@@ -2219,7 +2246,7 @@ N2 front on. cp-isolation then leaves app n2-front out, so that policy is the fr
 {{- $ip := regexReplaceAll "/[0-9]{1,3}$" $as "" -}}
 {{- $pfx := trimPrefix "/" (regexFind "/[0-9]{1,3}$" $as) -}}
 {{- $v4 := regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$" $ip -}}
-{{- $v6 := regexMatch "^([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}$" $ip -}}
+{{- $v6 := eq (include "firecell-5gc.ipv6Literal" $ip) "true" -}}
 {{- if or (not (kindIs "string" $a)) (not $pfx) (not (or $v4 $v6)) (lt (atoi $pfx) 1) (gt (atoi $pfx) (ternary 32 128 $v4)) -}}
 {{- fail (printf "n2front.compat.addrs[%d]: %v must be address/prefix, a numeric IPv4 (prefix 1-32) or IPv6 (prefix 1-128) address, for example 192.168.30.158/24; v4-mapped IPv6 (::ffff:a.b.c.d) is refused (N2-6c)" $i $a) -}}
 {{- end -}}
