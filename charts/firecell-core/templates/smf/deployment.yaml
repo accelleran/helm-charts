@@ -1,4 +1,5 @@
 {{- if .Values.smf.enabled }}
+{{- $witnessApi := include "firecell-5gc.upfWitnessApi" . | fromJson }}
 {{- $smfHostNet := .Values.smf.hostNetwork | default false }}
 {{- $smfPfcpMac := .Values.smf.hostPfcpMacvlan | default "smf-n4-mac" }}
 {{- $smfPfcpIP := coalesce .Values.smf.hostPfcpIP .Values.smf.n4IP "" }}
@@ -13,6 +14,7 @@
 {{- $aaOn := include "firecell-5gc.smfAaWorkload" . }}
 {{- $aa := .Values.smf.activeActive | default dict }}
 {{- $aaDrain := int ($aa.drainTimeoutS | default 120) }}
+{{- $smfShutdown := include "firecell-5gc.smfShutdown" . | fromJson }}
 {{- if and (not $aaOn) (not $aa.allowDirectSwitch) }}
 {{- $seatPods := false }}
 {{- range (lookup "v1" "Pod" .Values.global.namespace "").items | default list }}
@@ -115,11 +117,9 @@ spec:
         {{- end }}
     spec:
       priorityClassName: {{ .Values.smf.priorityClassName }}
-      {{- if $aaOn }}
-      # At least SMF_AA_DRAIN_TIMEOUT_S + 10 s, so the kubelet never kills a draining seat
-      # (LLD-SMF-SEATS-DELTA §3.3).
-      terminationGracePeriodSeconds: {{ $aa.terminationGracePeriodSeconds | default (add $aaDrain 10) | int }}
-      {{- end }}
+      # accelleran/cn5g-smf#198: the same value as SMF_TERMINATION_GRACE_SECONDS. Seats: at least the preStop
+      # wait (drainTimeoutS + 5 s) + the SMF shutdown budget + 5 s (LLD-SMF-SEATS-DELTA §3.3).
+      terminationGracePeriodSeconds: {{ $smfShutdown.grace | int }}
       {{- if $smfWarm }}
       # W3H: the SMF patches the holder label on its pods (lease-rbac.yaml).
       serviceAccountName: oai-smf-lease
@@ -230,6 +230,14 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            # accelleran/cn5g-smf#198: the SMF refuses to start unless its shutdown
+            # budget + 5 s fits in the pod's grace period; both come from the chart.
+            - name: SMF_TERMINATION_GRACE_SECONDS
+              value: {{ $smfShutdown.grace | int | quote }}
+            {{- if $smfShutdown.budgetSet }}
+            - name: SMF_SHUTDOWN_DRAIN_BUDGET_MS
+              value: {{ $smfShutdown.budget | int | quote }}
+            {{- end }}
             # Pod UID for the SMF's UDSF writer-lease owner (accelleran/cn5g-smf#178):
             # a process restarted in the same pod keeps its lease instead of
             # waiting for the lease TTL. Older SMF images ignore it.
@@ -266,8 +274,10 @@ spec:
             {{- end }}
             {{- end }}
             {{- if $aaOn }}
-            # AD-214, SMF seats. FIXME(owner: lane1) [P]: accelleran/cn5g-smf S-5 reads these
-            # (lane1, 4 Dec); the SMF on rc-03 reads none of them yet.
+            # AD-214, SMF seats. P1 seat identity/lease merged in cn5g-smf 2470c135/db007880:
+            # the SMF reads SMF_ACTIVE_ACTIVE, STATEFULSET_NAME, SMF_AA_NODE_ID_DOMAIN,
+            # SMF_SET_ID, SMF_ADVERTISE_NF_SET and SMF_AA_MPAS. P2-P7 pending; not for
+            # production (smf.activeActive.preview, AD-287).
             - name: SMF_ACTIVE_ACTIVE
               value: "true"
             # The seat number comes from <STATEFULSET_NAME>-<n> in the hostname (as the AMF,
@@ -279,6 +289,7 @@ spec:
             - name: SMF_AA_NODE_ID_DOMAIN
               value: {{ include "firecell-5gc.smfAaDomain" . | quote }}
             # Service oai-smf (Ready seats only), also smf.location_api_root (GS-11).
+            # FIXME(owner: lane1, S-5): not read before S-5 (the seat drain).
             - name: SMF_AA_SBI_SET_URI
               value: {{ include "firecell-5gc.smfAaSetUri" . | quote }}
             - name: SMF_SET_ID
@@ -290,6 +301,13 @@ spec:
               value: {{ printf "set%s.smfset.5gc.mnc%s.mcc%s" (toString ($aa.setId | default "1")) $mnc (include "firecell-5gc.mcc" .) | quote }}
             - name: SMF_ADVERTISE_NF_SET
               value: {{ ternary "true" "false" (eq (toString $aa.advertiseNfSet) "true") | quote }}
+            {{- if eq (toString $aa.mpas) "true" }}
+            # AD-220: off by default; not supported before cn5g-smf P3.
+            - name: SMF_AA_MPAS
+              value: "true"
+            {{- end }}
+            # FIXME(owner: lane1, S-5): not read before S-5; the preStop wait below runs to
+            # this bound until then.
             - name: SMF_AA_DRAIN_TIMEOUT_S
               value: {{ $aaDrain | quote }}
             # File markers (lane1): the SMF writes NF_READY_FILE when it serves and removes it
@@ -327,6 +345,19 @@ spec:
             {{- if $readyMarker }}
             - name: nf-ready
               mountPath: /run/nf-ready
+            {{- end }}
+            {{- if $witnessApi.enabled }}
+            # W-3 (LLD-UPF-SEAMLESS-FAILOVER §15.16): whole directories, never subPath, so
+            # the SMF sees each certificate renewal and key change.
+            - name: smf-witness-tls
+              mountPath: /run/smf-witness-tls
+              readOnly: true
+            - name: smf-witness-key
+              mountPath: /run/smf-witness-key
+              readOnly: true
+            - name: smf-witness-public-keys
+              mountPath: /run/smf-witness-public-keys
+              readOnly: true
             {{- end }}
             - name: cm-state
               mountPath: {{ .Values.smf.fcaps.datastore.mountPath }}
@@ -391,6 +422,18 @@ spec:
         - name: common-config
           configMap:
             name: firecell-common-config
+        {{- if $witnessApi.enabled }}
+        - name: smf-witness-tls
+          secret:
+            secretName: smf-witness-client-tls
+        - name: smf-witness-key
+          secret:
+            secretName: {{ $witnessApi.keySecret }}
+            defaultMode: 0400
+        - name: smf-witness-public-keys
+          configMap:
+            name: {{ $witnessApi.publicKeysConfigMap }}
+        {{- end }}
         - name: cm-state
           {{- if not .Values.smf.fcaps.enabled }}
           # fcaps off: the image may still serve MnS. Keep its CM datastore across a

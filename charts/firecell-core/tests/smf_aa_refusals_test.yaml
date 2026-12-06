@@ -20,7 +20,7 @@ tests:
     template: templates/smf/pdb-seats.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "needs smf.activeActive.preview"
+          errorPattern: "needs smf.activeActive.preview: P1 seat identity/lease is merged in cn5g-smf \\(2470c135, db007880\\); P2-P7 are pending"
 
   - it: "refuses the seats without the UDSF"
     set:
@@ -50,6 +50,7 @@ tests:
       smf.activeActive.enabled: true
       smf.activeActive.preview: true
       smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 2
       smf.multus.enabled: true
       smf.n4IP: 192.168.26.50
     template: templates/smf/pdb-seats.yaml
@@ -62,12 +63,24 @@ tests:
       smf.activeActive.enabled: true
       smf.activeActive.preview: true
       smf.activeActive.n4NoMasquerade: false
+      smf.activeActive.replicas: 2
     template: templates/smf/pdb-seats.yaml
     asserts:
       - failedTemplate:
           errorPattern: "needs smf.activeActive.n4NoMasquerade true"
 
-  - it: "refuses a grace period below drainTimeoutS + 10"
+  - it: "AD-287: refuses more than one seat before cn5g-smf P2 (every seat would adopt every session)"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 2
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.activeActive.replicas 2: more than one SMF seat needs per-SUPI ownership \\(cn5g-smf P2, owner lane6\\)"
+
+  - it: "refuses a grace period below drainTimeoutS + 5 + the shutdown budget + 5"
     set:
       smf.activeActive.enabled: true
       smf.activeActive.preview: true
@@ -76,7 +89,7 @@ tests:
     template: templates/smf/pdb-seats.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "at least drainTimeoutS \\+ 10"
+          errorPattern: "at least drainTimeoutS \\+ 5 \\(the preStop wait\\) \\+ the SMF shutdown budget \\(20000 ms"
 
   - it: "refuses a bad setId"
     set:

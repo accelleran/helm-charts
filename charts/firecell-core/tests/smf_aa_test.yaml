@@ -46,7 +46,7 @@ tests:
           value: oai-smf-aa
       - equal:
           path: spec.replicas
-          value: 2
+          value: 1
       - equal:
           path: spec.serviceName
           value: oai-smf-aa
@@ -58,7 +58,7 @@ tests:
           value: RollingUpdate
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 130
+          value: 150
       - notExists:
           path: spec.strategy
       - contains:
@@ -120,7 +120,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 40
+          value: 60
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: SMF_SET_ID, value: set7.smfset.5gc.mnc010.mcc208}
@@ -563,3 +563,25 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: SMF_SET_ID, value: set1.smfset.5gc.mnc093.mcc010}
+
+  - it: "AD-220: SMF_AA_MPAS only with smf.activeActive.mpas true"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.mpas: true
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_AA_MPAS, value: "true"}
+
+  - it: "AD-220: no SMF_AA_MPAS by default"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: SMF_AA_MPAS}
