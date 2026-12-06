@@ -2032,6 +2032,13 @@ only through the front: Service oai-amf carries no NGAP port (AD-152).
 {{- define "firecell-5gc.n2frontOn" -}}
 {{- if and .Values.amf.enabled (dig "enabled" false (.Values.n2front | default dict)) (include "firecell-5gc.amfAaWorkload" .) -}}true{{- end -}}
 {{- end -}}
+{{/*
+AD-286 (N2-10): "true" when NetworkPolicy n2-front-mns renders: network policies on and the
+N2 front on. cp-isolation then leaves app n2-front out, so that policy is the front's only one.
+*/}}
+{{- define "firecell-5gc.n2frontMnsPolicyOn" -}}
+{{- if and .Values.networkPolicies.enabled (include "firecell-5gc.n2frontOn" .) -}}true{{- end -}}
+{{- end -}}
 {{- define "firecell-5gc.n2frontChecks" -}}
 {{- $n := .Values.n2front -}}
 {{- if not .Values.amf.enabled -}}
@@ -2064,7 +2071,7 @@ only through the front: Service oai-amf carries no NGAP port (AD-152).
 {{- if not .Values.udsf.enabled -}}
 {{- fail "n2front.enabled needs udsf.enabled: the holder holds its endpoint lease in the UDSF (N2F_UDSF_URI, N2-6a) (AD-152)" -}}
 {{- end -}}
-{{- range $k := list (list "endpointLeaseTtlS" 3 15) (list "udsfRpcTimeoutMs" 50 10000) -}}
+{{- range $k := list (list "endpointLeaseTtlS" 3 15) (list "udsfRpcTimeoutMs" 50 10000) (list "holderStatsMs" 1000 60000) -}}
 {{- $raw := index $n (index $k 0) -}}
 {{- if not (kindIs "invalid" $raw) -}}
 {{- $v := include "firecell-5gc.wholeNumber" $raw -}}
@@ -2245,8 +2252,19 @@ only through the front: Service oai-amf carries no NGAP port (AD-152).
 {{- end -}}
 {{- $cout = dict "on" true "addrs" (join "," $caddrs) "ifaces" (join "," $cifs) "graceMs" $g -}}
 {{- end }}
+{{- /* N2-10a (accelleran/cn5g-n2-front#34): n2front.mns.enabled is N2F_MNS (1 or 0). Unset: on,
+       the image default. */ -}}
+{{- $mns := $n.mns | default dict -}}
+{{- $mnsOn := true -}}
+{{- if hasKey $mns "enabled" -}}
+{{- if not (has (toString $mns.enabled) (list "true" "false")) -}}
+{{- fail (printf "n2front.mns.enabled %v: true or false (N2F_MNS, N2-10)" $mns.enabled) -}}
+{{- end -}}
+{{- $mnsOn = eq (toString $mns.enabled) "true" -}}
+{{- end -}}
 extAddrs: {{ toJson $out }}
 compat: {{ toJson $cout }}
+mnsOn: {{ $mnsOn }}
 {{- end -}}
 
 {{/*

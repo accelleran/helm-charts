@@ -1,0 +1,25 @@
+{{- if (.Values.n2front).enabled }}
+{{- /* N2-10 (LLD-N2-FRONT §12, DELTA N2-10 Q-3): the headless governing Service of StatefulSet
+       n2-front. It carries only the MnS port of the n2f container (each pod's own FCAPS
+       element), never N2 (N2D-1: the gNBs reach the Multus addresses). publishNotReadyAddresses:
+       the front has no readiness probe tied to N2, and the NMS must reach a front's MnS while
+       it does not serve. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: n2-front
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: n2-front
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: n2-front
+  ports:
+    - name: mns
+      port: 9091
+      targetPort: 9091
+      protocol: TCP
+{{- end }}

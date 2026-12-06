@@ -1,0 +1,249 @@
+# N2-10 (accelleran/cn5g-n2-front#34, AD-286): the front's MnS env and port on n2f, the
+# holder stats period, the tmpfs /run/n2f, the headless Service n2-front, NetworkPolicy
+# n2-front-mns, cp-isolation leaving n2-front out, and no host network on the front pods.
+suite: n2 front mns
+templates:
+  - templates/n2front/statefulset.yaml
+  - templates/n2front/service.yaml
+  - templates/network-policies/n2front-mns.yaml
+  - templates/network-policies/cp-isolation.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+  n2front.preview: true
+  n2front.enabled: true
+  n2front.image.repository: oai-n2-front
+  n2front.image.tag: dev
+  n2front.site: fcha
+  n2front.amfName: FC-AMF-SET-1
+  n2front.extAddrs:
+    - ["10.31.1.10/24", "10.31.2.10/24"]
+    - ["10.31.1.11/24", "10.31.2.11/24"]
+  n2front.network.masterInterfaces: [enp1s0f0, enp1s0f1]
+tests:
+  - it: "default: POD_IP and N2F_MNS=1 on n2f, port mns 9091"
+    template: templates/n2front/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: n2f
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content:
+            name: POD_IP
+            valueFrom:
+              fieldRef:
+                fieldPath: status.podIP
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_MNS, value: "1"}
+      - equal:
+          path: spec.template.spec.containers[1].ports
+          value:
+            - name: mns
+              containerPort: 9091
+              protocol: TCP
+      - notContains:
+          path: spec.template.spec.containers[1].env
+          any: true
+          content: {name: FCAPS_MNS_LISTEN_HOST}
+      - notContains:
+          path: spec.template.spec.containers[1].env
+          any: true
+          content: {name: FCAPS_MNS_ROOT}
+      - notContains:
+          path: spec.template.spec.containers[1].env
+          any: true
+          content: {name: FCAPS_MNS_ADVERTISE_HOST}
+
+  - it: "default: sctp-holder gets neither POD_IP, N2F_MNS, a port nor N2F_HOLDER_STATS_MS"
+    template: templates/n2front/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: sctp-holder
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: POD_IP}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_MNS}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_HOLDER_STATS_MS}
+      - notExists:
+          path: spec.template.spec.containers[0].ports
+
+  - it: "mns.enabled false: N2F_MNS=0, no port"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.mns.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_MNS, value: "0"}
+      - notExists:
+          path: spec.template.spec.containers[1].ports
+
+  - it: "holderStatsMs: N2F_HOLDER_STATS_MS on sctp-holder only"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.holderStatsMs: 2000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_HOLDER_STATS_MS, value: "2000"}
+      - notContains:
+          path: spec.template.spec.containers[1].env
+          any: true
+          content: {name: N2F_HOLDER_STATS_MS}
+
+  - it: "/run/n2f is a tmpfs emptyDir with a size guard (Q-3b)"
+    template: templates/n2front/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: run-n2f
+            emptyDir:
+              medium: Memory
+              sizeLimit: 16Mi
+
+  - it: "AD-286: the front pods never use the host network (default)"
+    template: templates/n2front/statefulset.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.hostNetwork
+
+  - it: "AD-286: no value turns the host network on (unknown keys, the UPF and SMF switches)"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.hostNetwork: true
+      upf.hostNetwork: true
+      smf.hostNetwork: true
+      n2front.compat.addrs: ["192.168.30.158/24"]
+      n2front.compat.ifaces: [net1]
+      n2front.mns.enabled: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.hostNetwork
+
+  - it: "headless Service n2-front: MnS port only, not-ready addresses published"
+    template: templates/n2front/service.yaml
+    asserts:
+      - equal:
+          path: spec.clusterIP
+          value: None
+      - equal:
+          path: spec.publishNotReadyAddresses
+          value: true
+      - equal:
+          path: spec.selector
+          value: {app: n2-front}
+      - equal:
+          path: spec.ports
+          value:
+            - name: mns
+              port: 9091
+              targetPort: 9091
+              protocol: TCP
+
+  - it: "n2-front-mns: SCTP any port from the AMF seats, 9091/TCP from the NMS backends only"
+    template: templates/network-policies/n2front-mns.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: n2-front-mns
+      - equal:
+          path: spec.podSelector
+          value: {matchLabels: {app: n2-front}}
+      - lengthEqual:
+          path: spec.ingress
+          count: 2
+      - equal:
+          path: spec.ingress[0]
+          value:
+            from:
+              - podSelector:
+                  matchLabels: {app: oai-amf}
+            ports:
+              - protocol: SCTP
+      - equal:
+          path: spec.ingress[1].ports
+          value:
+            - protocol: TCP
+              port: 9091
+      - equal:
+          path: spec.ingress[1].from[0].podSelector.matchExpressions[0].values
+          value: [nms-api, nms-worker, nms-control-plane]
+      - equal:
+          path: spec.ingress[1].from[0].namespaceSelector.matchLabels
+          value: {kubernetes.io/metadata.name: firecell-nms}
+
+  - it: "n2-front-mns: 9091 closed with mns off"
+    template: templates/network-policies/n2front-mns.yaml
+    set:
+      n2front.mns.enabled: false
+    asserts:
+      - lengthEqual:
+          path: spec.ingress
+          count: 1
+
+  - it: "n2-front-mns: 9091 closed with an empty client list"
+    template: templates/network-policies/n2front-mns.yaml
+    set:
+      networkPolicies.n2frontMnsClientApps: []
+    asserts:
+      - lengthEqual:
+          path: spec.ingress
+          count: 1
+
+  - it: "n2-front-mns: 9091 closed with allowNmsNamespace false"
+    template: templates/network-policies/n2front-mns.yaml
+    set:
+      networkPolicies.allowNmsNamespace: false
+    asserts:
+      - lengthEqual:
+          path: spec.ingress
+          count: 1
+
+  - it: "n2-front-mns: not rendered with network policies off"
+    template: templates/network-policies/n2front-mns.yaml
+    set:
+      networkPolicies.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "n2-front-mns: not rendered with the front off"
+    template: templates/network-policies/n2front-mns.yaml
+    set:
+      n2front.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "cp-isolation leaves n2-front out when the front is on"
+    template: templates/network-policies/cp-isolation.yaml
+    asserts:
+      - contains:
+          path: spec.podSelector.matchExpressions[0].values
+          content: n2-front
+
+  - it: "cp-isolation keeps n2-front in scope when the front is off"
+    template: templates/network-policies/cp-isolation.yaml
+    set:
+      n2front.enabled: false
+    asserts:
+      - notContains:
+          path: spec.podSelector.matchExpressions[0].values
+          content: n2-front
