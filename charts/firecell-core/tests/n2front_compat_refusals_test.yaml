@@ -69,10 +69,39 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "compat.ifaces\\[0\\] net3: one of the front's N2 paths net1, net2"}
   - it: "refuses a SIGTERM path longer than the 30 s grace period"
-    set: {n2front.compat.addrs: ["192.168.30.158/24"], n2front.compat.ifaces: [net1], n2front.compat.adoptionGraceMs: 30000}
+    set: {udsf.host: udsf.site-b.example, n2front.compat.addrs: ["192.168.30.158/24"], n2front.compat.ifaces: [net1], n2front.compat.adoptionGraceMs: 30000}
     asserts:
       - failedTemplate: {errorPattern: "the holder's SIGTERM path needs 32 s"}
   - it: "refuses an adoptionGraceMs that is not a whole number"
     set: {n2front.compat.addrs: ["192.168.30.158/24"], n2front.compat.ifaces: [net1], n2front.compat.adoptionGraceMs: "2s"}
     asserts:
       - failedTemplate: {errorPattern: "n2front.compat.adoptionGraceMs 2s: a whole number"}
+  - it: "AD-283: refuses an explicit adoptionGraceMs above this chart's UDSF G (two holders)"
+    set: {n2front.compat.addrs: ["192.168.30.158/24"], n2front.compat.ifaces: [net1], n2front.compat.adoptionGraceMs: 3000}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.adoptionGraceMs 3000: this chart's UDSF uses an adoption grace of 2000 ms, and the holder's value must be the same.*\\(AD-283\\)"}
+  - it: "AD-283: refuses an explicit adoptionGraceMs below this chart's UDSF G (an address gap)"
+    set: {n2front.compat.addrs: ["192.168.30.158/24"], n2front.compat.ifaces: [net1], n2front.compat.adoptionGraceMs: 1500}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.adoptionGraceMs 1500: this chart's UDSF uses an adoption grace of 2000 ms"}
+  - it: "AD-283: refuses an empty adoptionGraceMs with another UDSF"
+    set: {udsf.host: udsf.site-b.example, n2front.compat.addrs: ["192.168.30.158/24"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat with udsf.host \"udsf.site-b.example\" \\(not this chart's UDSF Service oai-udsf\\): set n2front.compat.adoptionGraceMs"}
+  - it: "#2010 n1: refuses a v4-mapped compat address in hex form"
+    set: {n2front.compat.addrs: ["::ffff:c0a8:1e9e/120"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: ::ffff:c0a8:1e9e/120 is a v4-mapped IPv6 address"}
+  - it: "#2010 n1: refuses a v4-mapped compat address with the zeros written out, upper case"
+    set: {n2front.compat.addrs: ["0:0:0:0:0:FFFF:c0a8:1e9e/120"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "is a v4-mapped IPv6 address; the holder refuses it"}
+  - it: "#2010 n1: refuses a v4-mapped extAddrs entry when compat is on"
+    set:
+      n2front.compat.addrs: ["192.168.30.158/24"]
+      n2front.compat.ifaces: [net1]
+      n2front.extAddrs:
+        - ["::ffff:a1f:10a/120", "10.31.2.10/24"]
+        - ["10.31.1.11/24", "10.31.2.11/24"]
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.extAddrs: ::ffff:a1f:10a/120 is a v4-mapped IPv6 address; with n2front.compat the holder refuses it"}
