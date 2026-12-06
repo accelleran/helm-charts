@@ -1205,6 +1205,17 @@ n2front:
   enabled: false
   # -- AD-152: the N2 front cannot serve N2 on a cluster until it adds its own N2 addresses under its endpoint lease (N2-6; LLD-N2-FRONT §10.2/§10.3, §14), since its NADs have IPAM none. `n2front.enabled` without `preview: true` fails the render.
   preview: false
+  # -- n2front.extLinkBounce: the holder bounces each N2 path link (net1, net2) once at serving start (env N2F_EXT_LINK_BOUNCE=1), so a gNB re-learns the new pod's MAC at once after a pod replacement. The n2-front NADs then chain the CNI `tuning` plugin, which sets net.ipv4.conf.<if>.arp_notify, net.ipv6.conf.<if>.keep_addr_on_down and net.ipv6.conf.<if>.ndisc_notify to 1 on each path (not safe-listed sysctls; /proc/sys is read-only in the container). Needs the `tuning` binary next to `macvlan` in the nodes' CNI bin directory (the containernetworking/plugins release). false: the NADs are plain macvlan and the holder does not bounce. Limit: a link down drops the routes on that interface and the holder re-adds none (cn5g-n2-front has no N2F_EXT_ROUTES); with IPAM none the NADs add no route today, so keep it that way while the bounce is on.
+  extLinkBounce: true
+  # -- n2front.extLinkBounce hard precondition: IPv6 must be enabled in the node kernel. On a node booted with ipv6.disable=1, /proc/sys/net/ipv6/conf/<if>/ does not exist, the tuning plugin fails CNI ADD and the n2-front pod does not start (net.ipv6.conf.*.disable_ipv6=1 as a sysctl is fine: the directory stays). The chart cannot see the kernel command line; set extLinkBounce false on such nodes.
+  # -- N2-6c (accelleran/cn5g-n2-front#30): the compatibility address for single-TNLA gNBs (for the migration, today's single-AMF N2 address, AD-206 MG-D3). One front holds it at a time under the role lease n2front.<site>.role-addr-0 and adds it itself (netlink, no IPAM), so it must be addable on the listed path of both front pods. Empty addrs: off (no compatibility address, no NET_RAW).
+  compat:
+    # -- N2F_COMPAT_ADDRS: 1-2 addr/prefix entries, for example ["192.168.30.158/24"]; no wildcard, none also in extAddrs, no v4-mapped IPv6.
+    addrs: []
+    # -- N2F_COMPAT_IFACES: one N2 path per address (net1, net2).
+    ifaces: []
+    # -- N2F_UDSF_ADOPTION_GRACE_MS. Empty: the UDSF's UDSF_ADOPTION_GRACE_MS as this chart sets it (udsf.redis.sentinel.adoptionGraceMs on a Sentinel site), else 2000. On SIGTERM the holder needs ceil((G - 850 + 2 x UDSF RPC) / 1000) + 1 s of the pods' 30 s grace period; the render checks it.
+    adoptionGraceMs: ""
   image:
     # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required: there is no published image yet (FIXME(owner: lane8): GHCR cn5g-n2-front).
     repository: ""
