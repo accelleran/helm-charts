@@ -2067,28 +2067,20 @@ valid 8-colon spellings such as ::1:2:3:4:5:6:7 (lane12 #2016 L1(b)) and let "::
 {{- if $ok -}}true{{- end -}}
 {{- end -}}
 {{/*
-The site of the A-A seat leases (amf.<site>.seat-<n>, smf.<site>.seat-<n>,
-n2front.<site>.*): NF_SITE on the AMF and SMF seats (cs udsf/nf_seat.cpp :229, :241;
-default site0, 1-32 of a-z, 0-9, -) and N2F_SITE on the N2 front. One value
-(lane1 + lane8, 4 Dec): amf.activeActive.site, else n2front.site, else "site0", the code
-default, so a chart without either key renders what the NFs already use. Both keys set and
-different is refused: the front would look for seat leases the AMF never takes
-(n2f-seat-leases-missing at run time).
+AD-337b: the site of the AMF and SMF seat leases, NF_SITE (amf.<site>.seat-<n>,
+smf.<site>.seat-<n>; cs udsf/nf_seat.cpp :229/:241 at 4938e72, default site0, 1-32 of
+a-z, 0-9, -): amf.activeActive.site when set, else "site0", the NFs' default. Never taken
+from n2front.site. A renamed seat restores none of its old lease's records and nothing
+adopts them (AMF: owner-filtered recovery, amf_seat_lease.hpp :178-189 at 7a84ab22; SMF:
+with restore by owner, accelleran/cn5g-smf#258), so the only rename is an explicit change of
+this key, after a drain. The N2 front keeps N2F_SITE = n2front.site and must equal this
+value (n2frontChecks). FIXME(limitation, owner: lane6 / lane1): no adoption of an orphaned
+seat's records before P2c / A-7b.
 */}}
 {{- define "firecell-5gc.nfSite" -}}
-{{- $a := toString (dig "activeActive" "site" "" (.Values.amf | default dict)) -}}
-{{- $f := toString ((.Values.n2front | default dict).site | default "") -}}
-{{- if and $a (not (regexMatch "^[a-z0-9-]{1,32}$" $a)) -}}
-{{- fail (printf "amf.activeActive.site %q: 1-32 characters a-z, 0-9 and - (NF_SITE, the UDSF seat-lease ID grammar, cs udsf/nf_seat.cpp :229/:241 at 4938e72) (AD-337)" $a) -}}
-{{- end -}}
-{{- if and $a $f (ne $a $f) -}}
-{{- fail (printf "amf.activeActive.site %q and n2front.site %q differ: the front looks for the AMF seat leases under its own site, so set one site (amf.activeActive.site) and leave n2front.site empty (AD-337)" $a $f) -}}
-{{- end -}}
-{{- $site := $a | default $f | default "site0" -}}
-{{- /* The NFs' own rule (cs udsf/nf_seat.cpp :229, :241 at 4938e72): 1-32 of a-z, 0-9, -;
-       checked on the value actually rendered, whichever key it came from. */ -}}
+{{- $site := toString (dig "activeActive" "site" "" (.Values.amf | default dict)) | default "site0" -}}
 {{- if not (regexMatch "^[a-z0-9-]{1,32}$" $site) -}}
-{{- fail (printf "the A-A site %q (amf.activeActive.site, else n2front.site): 1-32 characters a-z, 0-9 and - (NF_SITE, cs udsf/nf_seat.cpp :229/:241) (AD-337)" $site) -}}
+{{- fail (printf "amf.activeActive.site %q: 1-32 characters a-z, 0-9 and - (NF_SITE, the UDSF seat-lease ID grammar, cs udsf/nf_seat.cpp :229/:241 at 4938e72) (AD-337b)" $site) -}}
 {{- end -}}
 {{- $site -}}
 {{- end -}}
@@ -2114,18 +2106,16 @@ different is refused: the front would look for seat leases the AMF never takes
 {{- if or (not $replicas) (lt (int64 $replicas) 1) (gt (int64 $replicas) 255) -}}
 {{- fail (printf "n2front.replicas %v: 1-255 (the endpoint ID N2F_ENDPOINT_ID is the ordinal, 0-255) (AD-152)" $n.replicas) -}}
 {{- end -}}
-{{- $siteOwn := toString ($n.site | default "") -}}
-{{- if $siteOwn -}}
-{{- if not (regexMatch "^[a-z0-9-]{1,32}$" $siteOwn) -}}
-{{- fail (printf "n2front.site %q: 1-32 characters a-z, 0-9 and - (the UDSF seat-lease ID grammar, contract K-1; the holder refuses anything else) (AD-152)" $siteOwn) -}}
-{{- end -}}
-{{- end -}}
-{{- $site := include "firecell-5gc.nfSite" . -}}
-{{- if not (or $siteOwn (dig "activeActive" "site" "" (.Values.amf | default dict))) -}}
-{{- fail "n2front.site and amf.activeActive.site are empty: the front's UDSF lease IDs carry the site (N2F_SITE), and the AMF seats' lease IDs the same site (NF_SITE); set amf.activeActive.site (AD-152)" -}}
+{{- $site := toString ($n.site | default "") -}}
+{{- if not $site -}}
+{{- fail "n2front.site is empty: the front's UDSF lease IDs carry it (N2F_SITE) (AD-152)" -}}
 {{- end -}}
 {{- if not (regexMatch "^[a-z0-9-]{1,32}$" $site) -}}
 {{- fail (printf "n2front.site %q: 1-32 characters a-z, 0-9 and - (the UDSF seat-lease ID grammar, contract K-1; the holder refuses anything else) (AD-152)" $site) -}}
+{{- end -}}
+{{- $seatSite := include "firecell-5gc.nfSite" . -}}
+{{- if ne $site $seatSite -}}
+{{- fail (printf "n2front.site (%s) must equal amf.activeActive.site (%s): the front looks for the AMF seat leases under its own site. Setting amf.activeActive.site renames the AMF and SMF seat leases: drain the AMF and SMF seats first (their records are not adopted) (AD-337b)" $site $seatSite) -}}
 {{- end -}}
 {{- if not .Values.udsf.enabled -}}
 {{- fail "n2front.enabled needs udsf.enabled: the holder holds its endpoint lease in the UDSF (N2F_UDSF_URI, N2-6a) (AD-152)" -}}
