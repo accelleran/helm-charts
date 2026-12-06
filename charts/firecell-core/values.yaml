@@ -1212,11 +1212,11 @@ n2front:
   # -- n2front.extLinkBounce hard precondition: IPv6 must be enabled in the node kernel. On a node booted with ipv6.disable=1, /proc/sys/net/ipv6/conf/<if>/ does not exist, the tuning plugin fails CNI ADD and the n2-front pod does not start (net.ipv6.conf.*.disable_ipv6=1 as a sysctl is fine: the directory stays). The chart cannot see the kernel command line; set extLinkBounce false on such nodes.
   # -- N2-6c (accelleran/cn5g-n2-front#30): the compatibility address for single-TNLA gNBs (for the migration, today's single-AMF N2 address, AD-206 MG-D3). One front holds it at a time under the role lease n2front.<site>.role-addr-0 and adds it itself (netlink, no IPAM), so it must be addable on the listed path of both front pods. Empty addrs: off (no compatibility address, no NET_RAW).
   compat:
-    # -- N2F_COMPAT_ADDRS: 1-2 addr/prefix entries, for example ["192.168.30.158/24"]; no wildcard, none also in extAddrs, no v4-mapped IPv6.
+    # -- N2F_COMPAT_ADDRS: 1-2 addr/prefix entries, for example ["192.168.30.158/24"]; no wildcard, none also in extAddrs, no v4-mapped IPv6 (with compat on also not in extAddrs, any spelling: accelleran/cn5g-n2-front#33). Duplicates are compared as text, so two spellings of one IPv6 address are not caught.
     addrs: []
     # -- N2F_COMPAT_IFACES: one N2 path per address (net1, net2).
     ifaces: []
-    # -- N2F_UDSF_ADOPTION_GRACE_MS. Empty: the UDSF's UDSF_ADOPTION_GRACE_MS as this chart sets it (udsf.redis.sentinel.adoptionGraceMs on a Sentinel site), else 2000. On SIGTERM the holder needs ceil((G - 850 + 2 x UDSF RPC) / 1000) + 1 s of the pods' 30 s grace period; the render checks it.
+    # -- N2F_UDSF_ADOPTION_GRACE_MS. Empty: the UDSF's UDSF_ADOPTION_GRACE_MS as this chart sets it (udsf.redis.sentinel.adoptionGraceMs on a Sentinel site), else 2000. AD-283: with this chart's UDSF an explicit value must equal that G (above it two fronts hold the compatibility address at once, below it none does for a while). Only when udsf.host names another UDSF (not this chart's UDSF Service) may it differ, and it is then required: set it equal to that UDSF's UDSF_ADOPTION_GRACE_MS. On SIGTERM the holder needs ceil((G - 850 + 2 x UDSF RPC) / 1000) + 1 s of the pods' 30 s grace period; the render checks it.
     adoptionGraceMs: ""
   image:
     # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required: there is no published image yet (FIXME(owner: lane8): GHCR cn5g-n2-front).
