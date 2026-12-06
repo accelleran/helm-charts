@@ -1,0 +1,121 @@
+# AD-215 / AD-215-upd: the cas-on Job checks the udsf migrate lock first and never
+# renders --force, for every values state.
+suite: udsf mode cas-on Job (W-4 U7/D6, AD-215)
+templates:
+- templates/udsf/cas-on-job.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: off by default
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'standalone: checks the migration lock on udsf-redis, then cas-on, never --force'
+  set:
+    udsf.casOnJob.enabled: true
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].command
+      content: --force
+  - notMatchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: --force
+  - equal:
+      path: spec.template.spec.containers[0].command
+      value:
+      - udsf
+      - mode
+      - cas-on
+      - --replicas
+      - '1'
+  - matchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: for h in udsf-redis; do
+  - matchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: EXISTS udsf-meta:migration-lock
+  - matchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: a udsf migrate run is in progress, retry after it ends
+- it: 'statefulset, 3 copies, durability b, every UDSF and Redis key set: lock check on each copy, primary udsf-redis-0, never --force'
+  set:
+    udsf.casOnJob.enabled: true
+    udsf.redis.layout: statefulset
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.casOnJob.replicas: 2
+    udsf.casAllowed: true
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.templateRevision: 3
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].command
+      content: --force
+  - notMatchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: --force
+  - equal:
+      path: spec.template.spec.containers[0].command
+      value:
+      - udsf
+      - mode
+      - cas-on
+      - --replicas
+      - '2'
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: DB_HOST
+        value: udsf-redis-0.firecell-core.svc.cluster.local
+  - matchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: udsf-redis-2\.firecell-core\.svc\.cluster\.local; do
+- it: 'external: lock check and cas-on on the external host, never --force'
+  set:
+    udsf.casOnJob.enabled: true
+    udsf.redis.mode: external
+    udsf.redis.external.host: redis.example
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].command
+      content: --force
+  - notMatchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: --force
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: DB_HOST
+        value: redis.example
+- it: 'statefulset: the pod pulls the UDSF image and the Valkey lock-check image, so it carries both pull-secret lists (lane12 #2008 L2)'
+  set:
+    udsf.casOnJob.enabled: true
+    udsf.redis.layout: statefulset
+    udsf.casAllowed: true
+    global.imagePullSecrets: [{name: chart-registry}]
+    udsf.redis.statefulset.imagePullSecrets: [{name: valkey-mirror}]
+  asserts:
+  - equal:
+      path: spec.template.spec.imagePullSecrets
+      value: [{name: chart-registry}, {name: valkey-mirror}]
+- it: 'standalone: only the chart pull secrets (no Valkey image in the pod)'
+  set:
+    udsf.casOnJob.enabled: true
+    udsf.casAllowed: true
+    global.imagePullSecrets: [{name: chart-registry}]
+    udsf.redis.statefulset.imagePullSecrets: [{name: valkey-mirror}]
+  asserts:
+  - equal:
+      path: spec.template.spec.imagePullSecrets
+      value: [{name: chart-registry}]
+- it: refuses mode sentinel-sidecar
+  set:
+    udsf.casOnJob.enabled: true
+    udsf.redis.mode: sentinel-sidecar
+    udsf.redis.sentinel.instances:
+    - 10.0.0.1:6379
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+  asserts:
+  - failedTemplate:
+      errorPattern: casOnJob with udsf.redis.mode sentinel-sidecar is not supported
