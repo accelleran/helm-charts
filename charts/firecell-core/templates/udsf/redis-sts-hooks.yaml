@@ -1,0 +1,247 @@
+{{- /*
+W-4 hooks of the udsf-redis StatefulSet (layout statefulset; LLD-REDIS-HA
+§9.7 (2b), W-4 design rev 5 §3):
+
+udsf-redis-converge (pre-upgrade): sets min-replicas-max-lag 2,
+  min-replicas-to-write (0 with durability a, 1 with b-redis and b) and
+  appendfsync on every live copy with CONFIG SET, then CONFIG REWRITE (U3,
+  D4, U6, D1 without a pod restart). Idempotent: a value already in place
+  counts as done, so a re-run with the same values is a no-op. Before the
+  first min-replicas-to-write 1 (U3) it checks that the primary has both
+  replicas online. Rendered only when the live udsf-redis-w4-state shows
+  layout statefulset (on the first release the seed redis.conf applies) and
+  this release changes durability or appendfsync against it (lane12 #2008
+  I1): any other release (another NF, instances, templateRevision) skips the
+  hook, so one copy down does not fail it. A W-4 step during an outage still
+  fails closed. redis-cli exits 0 on an error reply, so every reply is
+  compared with OK.
+
+udsf-redis-agent-cleanup (post-upgrade): deletes udsf-redis-agent-r<N-2> and
+  older when no udsf-redis pod mounts them (r<N> and r<N-1> stay; a roll can
+  still have pods on r<N-1>). The agent ConfigMaps carry
+  helm.sh/resource-policy keep, so Helm does not delete r<N-1> itself.
+
+U5/D2 (SENTINEL MONITOR / REMOVE) come with the on-mode (W-4b).
+No `helm rollback` across a W-4 step: a failed hook leaves a failed release;
+re-run the same values or take the opposite step forward.
+*/ -}}
+{{- if and .Values.udsf.enabled (eq (.Values.udsf.redis.layout | default "standalone") "statefulset") }}
+{{- include "firecell-5gc.udsfRedisValidate" . }}
+{{- $r := .Values.udsf.redis }}
+{{- $st := $r.statefulset | default dict }}
+{{- $dom := printf "%s.svc.%s" .Values.global.namespace ($st.clusterDomain | default "cluster.local") }}
+{{- $live := lookup "v1" "ConfigMap" .Values.global.namespace "udsf-redis-w4-state" }}
+{{- $w := include "firecell-5gc.udsfRedisW4" . | fromYaml }}
+{{- if and $live $live.data (eq (index $live.data "layout" | default "") "statefulset") (or (ne (index $live.data "durability" | default "a" | toString) $w.durability) (ne (index $live.data "appendfsync" | default "always" | toString) $w.appendfsync)) }}
+{{- $prevN := int (index $live.data "instances" | default "1") }}
+{{- $n := min $prevN (int $r.instances) }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: udsf-redis-converge
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: udsf-redis-converge
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 60
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: udsf-redis-converge
+    spec:
+      restartPolicy: Never
+      # No API access needed (lane12 #2008 n1).
+      automountServiceAccountToken: false
+      {{- /* The Valkey image: the StatefulSet's pull secrets (lane12 #2008 L2). */}}
+      {{- with $st.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: converge
+          image: {{ $st.image }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              N={{ $n }}
+              TO={{ ternary 0 1 (eq $r.durability "a") }}
+              FSYNC={{ $r.appendfsync }}
+              fail() { echo "[converge] FATAL: $*" >&2; exit 1; }
+              r() { h="$1"; shift; timeout 5 valkey-cli -h "udsf-redis-$h.{{ $dom }}" -p 6379 "$@" 2>&1; }
+              get() { r "$1" CONFIG GET "$2" | sed -n 2p; }
+              # setv <ordinal> <key> <value>: 0 = changed, 1 = already set.
+              setv() {
+                cur="$(get "$1" "$2")"
+                [ "$cur" = "$3" ] && return 1
+                out="$(r "$1" CONFIG SET "$2" "$3")"
+                [ "$out" = OK ] || fail "udsf-redis-$1: CONFIG SET $2 $3: $out"
+                echo "[converge] udsf-redis-$1: $2 $cur -> $3"
+                return 0
+              }
+              P=""
+              i=0
+              while [ "$i" -lt "$N" ]; do
+                role="$(r "$i" ROLE | head -n 1)"
+                [ "$role" = master ] && P="$P $i"
+                i=$((i + 1))
+              done
+              set -- $P
+              [ "$#" -eq 1 ] || fail "need exactly one primary among the $N live copies, found: '${P# }'"
+              P="$1"
+              if [ "$TO" = 1 ] && [ "$(get "$P" min-replicas-to-write)" != 1 ]; then
+                # U3 guard (W-4 §3): both replicas online, so no NOREPLICAS.
+                info="$(r "$P" INFO replication | tr -d '\r')"
+                echo "$info" | grep -q '^connected_slaves:2$' || fail "udsf-redis-$P: min-replicas-to-write 1 needs connected_slaves:2 ($(echo "$info" | grep '^connected_slaves:' || echo none))"
+                [ "$(echo "$info" | grep -c '^slave[01]:.*state=online')" -eq 2 ] || fail "udsf-redis-$P: both replicas must be state=online before min-replicas-to-write 1"
+              fi
+              i=0
+              while [ "$i" -lt "$N" ]; do
+                c=0
+                setv "$i" min-replicas-max-lag 2 && c=1
+                setv "$i" min-replicas-to-write "$TO" && c=1
+                setv "$i" appendfsync "$FSYNC" && c=1
+                if [ "$c" = 1 ]; then
+                  out="$(r "$i" CONFIG REWRITE)"
+                  [ "$out" = OK ] || fail "udsf-redis-$i: CONFIG REWRITE: $out"
+                fi
+                i=$((i + 1))
+              done
+              echo "[converge] done: $N copies at min-replicas-to-write $TO, appendfsync $FSYNC (primary udsf-redis-$P)"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: udsf-redis-agent-cleanup
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: udsf-redis-agent-cleanup
+  annotations:
+    "helm.sh/hook": post-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: udsf-redis-agent-cleanup
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: udsf-redis-agent-cleanup
+  annotations:
+    "helm.sh/hook": post-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: udsf-redis-agent-cleanup
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: udsf-redis-agent-cleanup
+  annotations:
+    "helm.sh/hook": post-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+subjects:
+  - kind: ServiceAccount
+    name: udsf-redis-agent-cleanup
+    namespace: {{ .Values.global.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: udsf-redis-agent-cleanup
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: udsf-redis-agent-cleanup
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: udsf-redis-agent-cleanup
+  annotations:
+    "helm.sh/hook": post-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: udsf-redis-agent-cleanup
+    spec:
+      restartPolicy: Never
+      serviceAccountName: udsf-redis-agent-cleanup
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: cleanup
+          {{- /* curl with TLS to the API server: the chart's MySQL image, as the post-flight k8s-api-verify. */}}
+          image: {{ .Values.mysql.imageOverride | default (printf "%s/%s" .Values.global.imageRegistry .Values.mysql.image) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              NS="{{ .Values.global.namespace }}"
+              N={{ $r.templateRevision | int }}
+              SA=/var/run/secrets/kubernetes.io/serviceaccount
+              API="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT:-443}"
+              k() { curl -sS --fail --max-time 10 --cacert "$SA/ca.crt" -H "Authorization: Bearer $(cat "$SA/token")" "$@"; }
+              # Each list call on its own (no pipefail in sh): a failed pods list must
+              # stop the cleanup, or every old ConfigMap would look unused (lane12 #2008 L1).
+              pods="$(k "$API/api/v1/namespaces/$NS/pods?labelSelector=app%3Dudsf-redis")" || { echo "[cleanup] FATAL: listing the udsf-redis pods failed; nothing deleted" >&2; exit 1; }
+              cmlist="$(k "$API/api/v1/namespaces/$NS/configmaps?labelSelector=app.kubernetes.io%2Fcomponent%3Dudsf-redis-agent")" || { echo "[cleanup] FATAL: listing the agent ConfigMaps failed; nothing deleted" >&2; exit 1; }
+              used="$(printf '%s\n' "$pods" | grep -o 'udsf-redis-agent-r[0-9]*' | sort -u)"
+              cms="$(printf '%s\n' "$cmlist" | grep -o '"name": *"udsf-redis-agent-r[0-9]*"' | grep -o 'udsf-redis-agent-r[0-9]*' | sort -u)"
+              for cm in $cms; do
+                rev="${cm##*-r}"
+                [ "$rev" -le $((N - 2)) ] || continue
+                if echo "$used" | grep -qx "$cm"; then
+                  echo "[cleanup] $cm is still mounted by a udsf-redis pod; kept, the next release retries"
+                else
+                  k -X DELETE "$API/api/v1/namespaces/$NS/configmaps/$cm" > /dev/null
+                  echo "[cleanup] deleted $cm"
+                fi
+              done
+              echo "[cleanup] done (revision $N)"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+{{- end }}

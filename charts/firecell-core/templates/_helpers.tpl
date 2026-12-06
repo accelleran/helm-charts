@@ -387,13 +387,36 @@ listens on it). Runs firecell-5gc.udsfRedisValidate first.
 {{- include "firecell-5gc.udsfRedisValidate" . -}}
 {{- $r := .Values.udsf.redis -}}
 {{- $mode := $r.mode | default "standalone" -}}
+{{- $w4 := eq ($r.layout | default "standalone") "statefulset" -}}
+{{- /* W-4a: layout statefulset uses the sentinel-sidecar client path to the
+       chart's own copies; waitMs, nfWideDurable and the good_slaves check
+       follow udsf.redis.durability (W-4 §3), not their own keys. */ -}}
+{{- if $w4 }}
+mode: sentinel-sidecar
+layout: statefulset
+host: "127.0.0.1"
+instances:
+{{- include "firecell-5gc.udsfRedisW4Instances" . | nindent 0 }}
+waitMs: {{ ternary 200 0 (eq ($r.durability | default "a") "b") }}
+nfWideDurable: {{ eq ($r.durability | default "a") "b" }}
+goodSlaves: {{ eq ($r.durability | default "a") "b" }}
+{{- else }}
 mode: {{ $mode }}
+layout: standalone
 {{- if eq $mode "external" }}
 host: {{ $r.external.host | toString | quote }}
 {{- else if eq $mode "sentinel-sidecar" }}
 host: "127.0.0.1"
+instances:
+{{- range (($r.sentinel | default dict).instances | default list) }}
+- {{ . | toString | quote }}
+{{- end }}
+waitMs: {{ ($r.sentinel | default dict).waitMs | default 0 | int64 }}
+nfWideDurable: {{ eq (($r.sentinel | default dict).nfWideDurable | toString) "true" }}
+goodSlaves: true
 {{- else }}
 host: udsf-redis
+{{- end }}
 {{- end }}
 port: {{ $r.port | default 6379 | toString | quote }}
 {{- end }}
@@ -420,8 +443,12 @@ instances, auth that cannot work).
 {{- if not (regexMatch "^[A-Za-z0-9._-]+$" $host) -}}
 {{- fail (printf "udsf.redis.external.host %q: only letters, digits and . _ - are allowed (a host name or an IPv4 address)" $host) -}}
 {{- end -}}
-{{- else if eq $mode "sentinel-sidecar" -}}
+{{- end -}}
+{{- include "firecell-5gc.udsfRedisW4Validate" . -}}
+{{- $w4 := eq ($r.layout | default "standalone") "statefulset" -}}
+{{- if or (eq $mode "sentinel-sidecar") $w4 -}}
 {{- $s := $r.sentinel | default dict -}}
+{{- if not $w4 -}}
 {{- $instances := $s.instances | default list -}}
 {{- if not $instances -}}
 {{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.instances (host:port of each Redis instance, the sidecar backends)" -}}
@@ -434,6 +461,7 @@ instances, auth that cannot work).
 {{- /* The sidecar re-resolves names with its own DNS client, which does not use the resolv.conf search list: a short name resolves at start (libc) and goes to MAINT about 30 s later. */ -}}
 {{- if not (contains "." (regexReplaceAll ":[0-9]+$" (toString .) "")) -}}
 {{- fail (printf "udsf.redis.sentinel.instances entry %q: the host must be a fully qualified name (e.g. redis-0.<namespace>.svc.cluster.local) or an IPv4 address; HAProxy's run-time resolver does not use the resolv.conf search list" (toString .)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $sc := $s.sidecar | default dict -}}
@@ -464,6 +492,7 @@ instances, auth that cannot work).
 {{- if lt (int64 $grace) (int64 $minGrace) -}}
 {{- fail (printf "udsf.redis.sentinel.adoptionGraceMs %v is below %d: LLD-REDIS-HA RH-21 needs 4500 ms, or 3000 ms only when every lease-holding NF runs the send-based renew schedule (udsf.redis.sentinel.sendBasedRenewSchedule: true, RH-22)" $grace $minGrace) -}}
 {{- end -}}
+{{- if not $w4 -}}
 {{- $waitMs := $s.waitMs -}}
 {{- if or (kindIs "string" $waitMs) (kindIs "invalid" $waitMs) (kindIs "bool" $waitMs) (lt (int64 $waitMs) 0) (ge (int64 $waitMs) 1000) -}}
 {{- fail (printf "udsf.redis.sentinel.waitMs %v: must be 0-999 ms, below the 1 s Redis read timeout (LLD-REDIS-HA C-3, RH-29: 200)" $waitMs) -}}
@@ -475,7 +504,9 @@ instances, auth that cannot work).
 {{- if ne ($s.writeFenceAcknowledged | toString) "true" -}}
 {{- fail "udsf.redis.mode sentinel-sidecar needs udsf.redis.sentinel.writeFenceAcknowledged: true. Set it only when (1) every Redis instance runs min-replicas-to-write >= 1 with min-replicas-max-lag (LLD-REDIS-HA RH-2), so an isolated old primary refuses writes, and (2) the UDSF build runs WAIT after the lease scripts (LLD-REDIS-HA RH-7). Without both, a sidecar can route to an isolated old primary and accept lease writes that are lost after the failover. Note: the sidecar check needs min_slaves_good_slaves >= 1 (RH-23), and Redis prints that field only when min-replicas-to-write is set, so without RH-2 no instance passes and the sidecar is never ready (fail-closed)" -}}
 {{- end -}}
-{{- else if ne $mode "standalone" -}}
+{{- end -}}
+{{- end -}}
+{{- if not (has $mode (list "standalone" "external" "sentinel-sidecar")) -}}
 {{- fail (printf "udsf.redis.mode %q is unknown: use standalone, external or sentinel-sidecar (sentinel-client is not supported yet)" $mode) -}}
 {{- end -}}
 {{- if and (ne $mode "standalone") $persist.enabled -}}
@@ -2131,7 +2162,91 @@ only through the front: Service oai-amf carries no NGAP port (AD-152).
 {{- end -}}
 {{- $_ := include "firecell-5gc.amfSetIdDecimal" . -}}
 {{- $_ := include "firecell-5gc.n2frontPlmn" . -}}
+{{- /* N2-6c (accelleran/cn5g-n2-front#30, cd3b8bb): the compatibility address for
+       single-TNLA gNBs, held by one front at a time under the role lease
+       n2front.<site>.role-addr-0 (same owner and TTL as the endpoint lease). The holder
+       adds it itself (netlink, no IPAM), so it must be addable on both pods' net1/net2.
+       Rules from lane8 (5 Dec): 1-2 addr/prefix entries, one interface each; no wildcard
+       and no address in both n2front.extAddrs and compat.addrs (the holder refuses both
+       at start); v4-mapped IPv6 is refused here (the holder does not refuse it yet,
+       N2F-30-V4MAPPED). N2F_UDSF_URI is always set for the holder, so the "needs the
+       UDSF" rule cannot fail in this chart. */ -}}
+{{- $compat := $n.compat | default dict -}}
+{{- $caddrs := $compat.addrs | default list -}}
+{{- $cout := dict "on" false -}}
+{{- if not (kindIs "slice" $caddrs) -}}
+{{- fail "n2front.compat.addrs must be a list of 1-2 addr/prefix entries, or empty (N2-6c)" -}}
+{{- end -}}
+{{- if gt (len $caddrs) 0 -}}
+{{- $cifs := $compat.ifaces | default list -}}
+{{- if or (gt (len $caddrs) 2) (not (kindIs "slice" $cifs)) (ne (len $cifs) (len $caddrs)) -}}
+{{- fail (printf "n2front.compat: 1-2 addrs and exactly one interface per address in compat.ifaces (got %d addrs, ifaces %v) (N2F_COMPAT_ADDRS, N2F_COMPAT_IFACES; N2-6c)" (len $caddrs) $compat.ifaces) -}}
+{{- end -}}
+{{- $paths := slice (list "net1" "net2") 0 (len $ifs) -}}
+{{- range $i, $f := $cifs -}}
+{{- if not (has (toString $f) $paths) -}}
+{{- fail (printf "n2front.compat.ifaces[%d] %v: one of the front's N2 paths %s (n2front.network.masterInterfaces) (N2-6c)" $i $f (join ", " $paths)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $e := $out -}}
+{{- range $a := splitList "," $e -}}
+{{- $ip := regexReplaceAll "/[0-9]{1,3}$" $a "" -}}
+{{- if or (regexMatch "^0+\\.0+\\.0+\\.0+$" $ip) (regexMatch "^[0:]+$" $ip) -}}
+{{- fail (printf "n2front.extAddrs: %s is a wildcard address; with n2front.compat the holder refuses wildcards (N2-6c)" $a) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $cseen := dict -}}
+{{- range $i, $a := $caddrs -}}
+{{- $as := toString $a -}}
+{{- $ip := regexReplaceAll "/[0-9]{1,3}$" $as "" -}}
+{{- $pfx := trimPrefix "/" (regexFind "/[0-9]{1,3}$" $as) -}}
+{{- $v4 := regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$" $ip -}}
+{{- $v6 := regexMatch "^([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}$" $ip -}}
+{{- if or (not (kindIs "string" $a)) (not $pfx) (not (or $v4 $v6)) (lt (atoi $pfx) 1) (gt (atoi $pfx) (ternary 32 128 $v4)) -}}
+{{- fail (printf "n2front.compat.addrs[%d]: %v must be address/prefix, a numeric IPv4 (prefix 1-32) or IPv6 (prefix 1-128) address, for example 192.168.30.158/24; v4-mapped IPv6 (::ffff:a.b.c.d) is refused (N2-6c)" $i $a) -}}
+{{- end -}}
+{{- if or (regexMatch "^0+\\.0+\\.0+\\.0+$" $ip) (regexMatch "^[0:]+$" $ip) -}}
+{{- fail (printf "n2front.compat.addrs[%d]: %s is a wildcard address (N2-6c)" $i $as) -}}
+{{- end -}}
+{{- if hasKey $seen (lower $ip) -}}
+{{- fail (printf "n2front.compat.addrs[%d]: %s is also in n2front.extAddrs (endpoint %v); the compatibility address must be its own (N2-6c)" $i $ip (get $seen (lower $ip))) -}}
+{{- end -}}
+{{- if hasKey $cseen (lower $ip) -}}
+{{- fail (printf "n2front.compat.addrs[%d]: %s is listed twice (N2-6c)" $i $ip) -}}
+{{- end -}}
+{{- $_ := set $cseen (lower $ip) $i -}}
+{{- end -}}
+{{- /* G: the UDSF's UDSF_ADOPTION_GRACE_MS (the chart sets it on a Sentinel site), else
+       the contract default 2000; the holder does not read G from the UDSF. */ -}}
+{{- $ur := (.Values.udsf | default dict).redis | default dict -}}
+{{- $g := 2000 -}}
+{{- if or (eq (toString $ur.mode) "sentinel-sidecar") (eq (toString $ur.layout) "statefulset") -}}
+{{- $g = int64 (dig "sentinel" "adoptionGraceMs" 2000 $ur) -}}
+{{- end -}}
+{{- if not (or (kindIs "invalid" $compat.adoptionGraceMs) (eq (toString $compat.adoptionGraceMs) "")) -}}
+{{- $gv := include "firecell-5gc.wholeNumber" $compat.adoptionGraceMs -}}
+{{- if or (not $gv) (lt (int64 $gv) 1) -}}
+{{- fail (printf "n2front.compat.adoptionGraceMs %v: a whole number of milliseconds, the UDSF's UDSF_ADOPTION_GRACE_MS (N2F_UDSF_ADOPTION_GRACE_MS; N2-6c)" $compat.adoptionGraceMs) -}}
+{{- end -}}
+{{- $g = int64 $gv -}}
+{{- end -}}
+{{- /* SIGTERM: role-lease DELETE (one RPC), the compat address served until G - margin
+       (margin >= 850 ms), then the endpoint shutdown (one more RPC). rpc =
+       min(N2F_UDSF_RPC_TIMEOUT_MS, max(500, TTL / 6)) with the holder defaults 500 ms and
+       3 s. Needed: ceil((G - 850 + 2 rpc) / 1000) + 1 s within the pod's grace period,
+       the Kubernetes default 30 s (lane8, 5 Dec). */ -}}
+{{- $ttlMs := mul (int64 (include "firecell-5gc.wholeNumber" ($n.endpointLeaseTtlS | default 3) | default "3")) 1000 -}}
+{{- $rpcSet := int64 (include "firecell-5gc.wholeNumber" ($n.udsfRpcTimeoutMs | default 500) | default "500") -}}
+{{- $rpc := min $rpcSet (max 500 (div $ttlMs 6)) -}}
+{{- $need := add (div (add (sub (add $g (mul 2 $rpc)) 850) 999) 1000) 1 -}}
+{{- if gt $need 30 -}}
+{{- fail (printf "n2front.compat: the holder's SIGTERM path needs %d s (adoption grace %d ms - 850 + 2 x UDSF RPC %d ms, + 1 s) and the n2-front pods keep the Kubernetes default grace period of 30 s: lower n2front.compat.adoptionGraceMs or n2front.udsfRpcTimeoutMs (N2-6c)" $need $g $rpc) -}}
+{{- end -}}
+{{- $cout = dict "on" true "addrs" (join "," $caddrs) "ifaces" (join "," $cifs) "graceMs" $g -}}
+{{- end }}
 extAddrs: {{ toJson $out }}
+compat: {{ toJson $cout }}
 {{- end -}}
 
 {{/*

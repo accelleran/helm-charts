@@ -1,0 +1,117 @@
+# W-3: the SMF side of the witness SMF API (LLD-UPF-SEAMLESS-FAILOVER §15.16, "Chart and galaxy (W-3)").
+suite: upf witness smf api refusals (W-3)
+templates:
+- templates/upf/witness-api-certificates.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: refuses an empty serverName
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: ''
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+  asserts:
+  - failedTemplate:
+      errorPattern: 'serverName "": a lowercase DNS name'
+- it: refuses a wildcard clientIdentity
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: '*.site1.firecell.local'
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+  asserts:
+  - failedTemplate:
+      errorPattern: no '\*'
+- it: refuses an upper-case name
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: Witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+  asserts:
+  - failedTemplate:
+      errorPattern: a lowercase DNS name
+- it: refuses requestTimeoutMs above 1000
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+    upf.ha.witnessApi.requestTimeoutMs: 1500
+  asserts:
+  - failedTemplate:
+      errorPattern: must be 1-1000 ms
+- it: refuses identityScope seat (C-3 not decided)
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+    upf.ha.witnessApi.identityScope: seat
+  asserts:
+  - failedTemplate:
+      errorPattern: only set is supported
+- it: refuses a missing keySecret
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: ''
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+  asserts:
+  - failedTemplate:
+      errorPattern: keySecret is required
+- it: refuses a missing witness public-key ConfigMap
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: ''
+  asserts:
+  - failedTemplate:
+      errorPattern: witnessPublicKeysConfigMap is required
+- it: refuses the same name for both sides
+  values:
+  - values/upf-ha-pair.yaml
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: witness.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+  asserts:
+  - failedTemplate:
+      errorPattern: must differ
+- it: refuses witnessApi without a UPF HA pair
+  values: []
+  set:
+    upf.ha.witnessApi.enabled: true
+    upf.ha.witnessApi.serverName: witness.site1.firecell.local
+    upf.ha.witnessApi.clientIdentity: smf.site1.firecell.local
+    upf.ha.witnessApi.keySecret: smf-witness-key
+    upf.ha.witnessApi.witnessPublicKeysConfigMap: upf-witness-public-keys
+  asserts:
+  - failedTemplate:
+      errorPattern: needs a UPF HA pair

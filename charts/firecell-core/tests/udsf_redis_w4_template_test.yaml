@@ -1,0 +1,91 @@
+# W-4a test (a), LLD-REDIS-HA §9.7 items 2-3: no W-4 step, NF image tag, chart version or
+# chart-wide value changes spec.template of udsf-redis (it would roll every copy). The
+# StatefulSet carries the sha256 of its pod template; every case pins the same value.
+# A deliberate pod template change updates the pinned value and bumps templateRevision.
+suite: udsf redis statefulset pod template invariance (W-4a, test a)
+templates:
+- templates/udsf/redis-statefulset.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'pod template unchanged: 1 copy, durability a'
+  set:
+    udsf.redis.layout: statefulset
+  asserts:
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: b6b60e1617fffc5ab368958627d1a1a58bac5a302b38a1253e8602237220e483
+- it: 'pod template unchanged: 3 copies (U2 changes only spec.replicas)'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+  asserts:
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: b6b60e1617fffc5ab368958627d1a1a58bac5a302b38a1253e8602237220e483
+- it: 'pod template unchanged: durability b-redis (U3)'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b-redis
+  asserts:
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: b6b60e1617fffc5ab368958627d1a1a58bac5a302b38a1253e8602237220e483
+- it: 'pod template unchanged: durability b (U4)'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+  asserts:
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: b6b60e1617fffc5ab368958627d1a1a58bac5a302b38a1253e8602237220e483
+- it: 'pod template unchanged: other NF image tags and pkgVersion'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.imageTag: 9.9.9
+    amf.imageTag: 9.9.9
+    global.pkgVersion: 9.9.9
+  asserts:
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: b6b60e1617fffc5ab368958627d1a1a58bac5a302b38a1253e8602237220e483
+- it: 'pod template unchanged: global placement, pull secrets and pull policy'
+  set:
+    udsf.redis.layout: statefulset
+    global.nodeSelector:
+      zone: a
+    global.tolerations:
+    - key: k
+      operator: Exists
+    global.imagePullSecrets:
+    - name: s
+    global.imagePullPolicy: Always
+  asserts:
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: b6b60e1617fffc5ab368958627d1a1a58bac5a302b38a1253e8602237220e483
+- it: 'pod template unchanged: another chart version'
+  set:
+    udsf.redis.layout: statefulset
+  chart:
+    version: 9.9.9
+    appVersion: 9.9.9
+  asserts:
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: b6b60e1617fffc5ab368958627d1a1a58bac5a302b38a1253e8602237220e483
+- it: a templateRevision bump changes the pod template (a planned Redis roll)
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+  asserts:
+  - notEqual:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: b6b60e1617fffc5ab368958627d1a1a58bac5a302b38a1253e8602237220e483
+  - equal:
+      path: spec.template.spec.volumes[1].configMap.name
+      value: udsf-redis-agent-r2

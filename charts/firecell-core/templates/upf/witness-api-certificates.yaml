@@ -1,0 +1,142 @@
+{{- /*
+W-3 (LLD-UPF-SEAMLESS-FAILOVER §15.16 "Certificate and key lifecycle"): the two TLS
+certificates of the witness SMF API, from one cert-manager issuer
+(upf.ha.witnessApi.certificates.issuerRef).
+- smf-witness-client: the SMF's client certificate, dnsNames = clientIdentity, client
+  auth. Secret smf-witness-client-tls, mounted into the SMF pods as a directory.
+- upf-witness-server: the witness's server certificate, dnsNames = serverName, server
+  auth. Secret upf-witness-server-tls in this namespace.
+  The witness runs on its host (galaxy upf_witness), not in a pod: a galaxy timer copies
+  this Secret to /run/witness-tls every 15 min (LLD §15.16 "Chart and galaxy (W-3)"),
+  with the ServiceAccount upf-witness-tls-reader below (get on this Secret only).
+With certificates.issuerRef.name "" the chart makes the witness CA: Issuer
+upf-witness-selfsigned, CA Certificate upf-witness-ca, CA Issuer upf-witness-ca (not the
+SBI CA: a CA change closes every witness connection).
+Short-lived (duration 24h, renewBefore 12h; LLD §15.16, lane12 L1), no CRL or OCSP (R-16). cert-manager sets
+notBefore to the signing time (no backdating): NTP on the SMF nodes and the witness host.
+*/ -}}
+{{- $api := include "firecell-5gc.upfWitnessApi" . | fromJson }}
+{{- if $api.enabled }}
+{{- if not (contains "witness_api:" (include "firecell-5gc.upfHaSmfConfig" .)) }}
+{{- fail "upf.ha.witnessApi.enabled needs a UPF HA pair (an upf.instances[] item with ha mode pair): the witness SMF API serves the pairs' relocated and give-back state" }}
+{{- end }}
+{{- $ns := .Values.global.namespace }}
+{{- if $api.ownCa }}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: upf-witness-selfsigned
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upf-witness-api
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: upf-witness-ca
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upf-witness-api
+spec:
+  isCA: true
+  commonName: firecell-core-upf-witness-ca
+  secretName: upf-witness-ca
+  duration: {{ $api.caDuration }}
+  renewBefore: {{ $api.caRenewBefore }}
+  issuerRef:
+    name: upf-witness-selfsigned
+    kind: Issuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: upf-witness-ca
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upf-witness-api
+spec:
+  ca:
+    secretName: upf-witness-ca
+{{- end }}
+{{- if $api.tlsReader }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: upf-witness-tls-reader
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upf-witness-api
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: upf-witness-tls-reader
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upf-witness-api
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["upf-witness-server-tls"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: upf-witness-tls-reader
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upf-witness-api
+subjects:
+  - kind: ServiceAccount
+    name: upf-witness-tls-reader
+    namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: upf-witness-tls-reader
+{{- end }}
+{{- range $c := list (dict "name" "smf-witness-client" "dns" $api.clientIdentity "usage" "client auth") (dict "name" "upf-witness-server" "dns" $api.serverName "usage" "server auth") }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: upf-witness-api
+spec:
+  secretName: {{ $c.name }}-tls
+  commonName: {{ $c.dns | quote }}
+  dnsNames:
+    - {{ $c.dns | quote }}
+  usages:
+    - digital signature
+    - {{ $c.usage }}
+  duration: {{ $api.duration }}
+  renewBefore: {{ $api.renewBefore }}
+  # ECDSA P-256 as the SBI certificates; the witness loads any PEM key OpenSSL reads
+  # (cn5g-upf#167 witness_smf_tls.hpp: TLS 1.3 only, groups X25519:P-256). A new key at
+  # every renewal (cert-manager rotationPolicy Always).
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ $api.issuerName }}
+    kind: {{ $api.issuerKind }}
+    group: cert-manager.io
+{{- end }}
+{{- end }}

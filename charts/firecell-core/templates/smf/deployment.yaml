@@ -1,4 +1,5 @@
 {{- if .Values.smf.enabled }}
+{{- $witnessApi := include "firecell-5gc.upfWitnessApi" . | fromJson }}
 {{- $smfHostNet := .Values.smf.hostNetwork | default false }}
 {{- $smfPfcpMac := .Values.smf.hostPfcpMacvlan | default "smf-n4-mac" }}
 {{- $smfPfcpIP := coalesce .Values.smf.hostPfcpIP .Values.smf.n4IP "" }}
@@ -345,6 +346,19 @@ spec:
             - name: nf-ready
               mountPath: /run/nf-ready
             {{- end }}
+            {{- if $witnessApi.enabled }}
+            # W-3 (LLD-UPF-SEAMLESS-FAILOVER §15.16): whole directories, never subPath, so
+            # the SMF sees each certificate renewal and key change.
+            - name: smf-witness-tls
+              mountPath: /run/smf-witness-tls
+              readOnly: true
+            - name: smf-witness-key
+              mountPath: /run/smf-witness-key
+              readOnly: true
+            - name: smf-witness-public-keys
+              mountPath: /run/smf-witness-public-keys
+              readOnly: true
+            {{- end }}
             - name: cm-state
               mountPath: {{ .Values.smf.fcaps.datastore.mountPath }}
               {{- if and .Values.smf.fcaps.enabled (eq .Values.smf.fcaps.intentMode "configmap") }}
@@ -408,6 +422,18 @@ spec:
         - name: common-config
           configMap:
             name: firecell-common-config
+        {{- if $witnessApi.enabled }}
+        - name: smf-witness-tls
+          secret:
+            secretName: smf-witness-client-tls
+        - name: smf-witness-key
+          secret:
+            secretName: {{ $witnessApi.keySecret }}
+            defaultMode: 0400
+        - name: smf-witness-public-keys
+          configMap:
+            name: {{ $witnessApi.publicKeysConfigMap }}
+        {{- end }}
         - name: cm-state
           {{- if not .Values.smf.fcaps.enabled }}
           # fcaps off: the image may still serve MnS. Keep its CM datastore across a
