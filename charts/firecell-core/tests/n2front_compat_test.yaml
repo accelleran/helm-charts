@@ -113,6 +113,16 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: N2F_UDSF_ADOPTION_GRACE_MS, value: "2000"}
 
+  - it: "on: udsf.host in upper case is still this chart's UDSF (lane12 n1)"
+    set:
+      udsf.host: OAI-UDSF.firecell-core
+      n2front.compat.addrs: ["192.168.30.158/24"]
+      n2front.compat.ifaces: [net1]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_UDSF_ADOPTION_GRACE_MS, value: "2000"}
+
   - it: "on: another UDSF (udsf.host elsewhere): the explicit adoptionGraceMs wins (AD-283)"
     set:
       udsf.host: udsf.site-b.example

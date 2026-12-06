@@ -105,3 +105,11 @@ tests:
         - ["10.31.1.11/24", "10.31.2.11/24"]
     asserts:
       - failedTemplate: {errorPattern: "n2front.extAddrs: ::ffff:a1f:10a/120 is a v4-mapped IPv6 address; with n2front.compat the holder refuses it"}
+  - it: "#2010 n1 (lane12 L1): refuses the v4-mapped form with four zero groups after ::, through the syntax check (8 colons)"
+    set: {n2front.compat.addrs: ["::0:0:0:0:ffff:c0a8:1e9e/120"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.compat.addrs\\[0\\]: ::0:0:0:0:ffff:c0a8:1e9e/120 must be address/prefix"}
+  - it: "#2010 n1 (lane12 L1): refuses 0::0:0:0:ffff:… as v4-mapped"
+    set: {n2front.compat.addrs: ["0::0:0:0:ffff:c0a8:1e9e/120"], n2front.compat.ifaces: [net1]}
+    asserts:
+      - failedTemplate: {errorPattern: "0::0:0:0:ffff:c0a8:1e9e/120 is a v4-mapped IPv6 address"}

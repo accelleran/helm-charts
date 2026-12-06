@@ -2201,7 +2201,7 @@ N2 front on. cp-isolation then leaves app n2-front out, so that policy is the fr
 {{- end -}}
 {{- /* v4-mapped IPv6 (the first 80 bits zero, then ffff, then 32 bits), the hex forms;
        the dotted form already fails the address syntax check. */ -}}
-{{- $v4mapped := "^((0{1,4}:){5}|(0{1,4}(:0{1,4}){0,3})?::((0{1,4}:){0,3}))ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$" -}}
+{{- $v4mapped := "^((0{1,4}:){5}|(0{1,4}(:0{1,4}){0,3})?::((0{1,4}:){0,4}))ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$" -}}
 {{- range $e := $out -}}
 {{- range $a := splitList "," $e -}}
 {{- $ip := regexReplaceAll "/[0-9]{1,3}$" $a "" -}}
@@ -2253,7 +2253,7 @@ N2 front on. cp-isolation then leaves app n2-front out, so that policy is the fr
 {{- $us := .Values.udsf | default dict -}}
 {{- $svc := $us.serviceName | default "oai-udsf" -}}
 {{- $uhost := toString ($us.host | default $svc) -}}
-{{- $ownUdsf := regexMatch (printf "^%s(\\.%s(\\.svc(\\..+)?)?)?$" (regexQuoteMeta $svc) (regexQuoteMeta .Values.global.namespace)) $uhost -}}
+{{- $ownUdsf := regexMatch (printf "^%s(\\.%s(\\.svc(\\..+)?)?)?$" (regexQuoteMeta (lower $svc)) (regexQuoteMeta (lower .Values.global.namespace))) (lower $uhost) -}}
 {{- $gSet := not (or (kindIs "invalid" $compat.adoptionGraceMs) (eq (toString $compat.adoptionGraceMs) "")) -}}
 {{- if $gSet -}}
 {{- $gv := include "firecell-5gc.wholeNumber" $compat.adoptionGraceMs -}}
