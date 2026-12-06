@@ -1,0 +1,51 @@
+# AD-337: refusals of the A-A site, on the AMF seats (the suite lists only the AMF templates,
+# so each refusal is attributed to them). The front's own case (both keys empty) is in
+# n2front_compat_refusals_test.yaml.
+suite: a-a site refusals
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.enabled: true
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+tests:
+  - it: "refuses amf.activeActive.site and n2front.site that differ"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.site: fcha
+      n2front.site: other
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.site \"fcha\" and n2front.site \"other\" differ: .*\\(AD-337\\)"
+
+  - it: "refuses an amf.activeActive.site outside the NF grammar"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.site: Fc_Ha
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.site \"Fc_Ha\": 1-32 characters a-z, 0-9 and - .*nf_seat.cpp :229/:241"
+
+  - it: "refuses an effective site from n2front.site outside the NF grammar (front off)"
+    template: templates/amf/deployment.yaml
+    set:
+      n2front.site: "site.one"
+    asserts:
+      - failedTemplate:
+          errorPattern: "the A-A site \"site.one\" \\(amf.activeActive.site, else n2front.site\\): 1-32 characters"
+
+  - it: "refuses a site longer than 32 characters"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.site: abcdefghijklmnopqrstuvwxyz0123456
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.site \"abcdefghijklmnopqrstuvwxyz0123456\": 1-32 characters"
