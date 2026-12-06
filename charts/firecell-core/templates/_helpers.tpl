@@ -2336,13 +2336,16 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
        start (smf_app.cpp:2335, FIXME S-9/P2: no search_owned), so two seats would each adopt
        every session. Since accelleran/cn5g-smf#250 (rc-03 5eed8f1d, same AD) a seat >= 1
        waits and is not Ready. Checked after the N4 rules above, which stay valid once P2 lands.
-       FIXME(owner: lane6, AD-287): drop only when all of these are merged, the same list as
-       the SMF guard:
+       FIXME(owner: lane6, AD-287): drop together with the SMF's own guard, whose removal
+       preconditions are the one list (the FIXME above seat_may_start_before_p2 in
+       smf_aa_seat.hpp; accelleran/cn5g-smf#258, open). On 6 Dec they were:
          - P2a: restore by owner (GS-4) and the serve gate (GS-3, AD-306);
          - P2b: SCID partitions (GS-8);
          - P2c: lookup on a miss, forward or adopt (GS-12, L3-D26);
-         - AD-305 positive owner marker: cn5g-udsf answers "none" for an unowned record and
-           cs parses the tri-state. Deploy that UDSF before any SMF that maps the marker. */ -}}
+         - AD-305 positive owner marker (AD-317: an opt-in GET header plus the ownerMarker
+           capability, so either side may deploy first);
+         - multi-seat only while the SMF's probe sees ownerMarker, at every seat-mode entry;
+         - AD-322 (owner lane6, P2c). */ -}}
 {{- if gt (int64 $n) 1 -}}
 {{- fail (printf "smf.activeActive.replicas %v: more than one SMF seat needs per-SUPI ownership (cn5g-smf P2, owner lane6); until then each seat would adopt every session. Use replicas 1 (AD-287)" $aa.replicas) -}}
 {{- end -}}
