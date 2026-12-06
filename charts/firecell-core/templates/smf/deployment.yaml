@@ -380,9 +380,11 @@ spec:
           # preStop runs the seat drain (§3.2): it creates NF_DRAIN_FILE and waits for
           # NF_DRAINED_FILE. The kubelet sends SIGTERM (the normal shutdown, which releases the
           # seat lease) only after it returns. The wait is bounded by the drain timeout + 5 s:
-          # until S-5 the SMF never writes NF_DRAINED_FILE (AD-214 S4). With the grace period
-          # at drain + 10 s, at least 5 s are left for the SIGTERM path (HTTP stop, the NRF
-          # deregistration, the seat lease release).
+          # until S-5 the SMF never writes NF_DRAINED_FILE (AD-214 S4). The seat grace period
+          # is at least drainTimeoutS + 5 + ceil(SMF shutdown budget / 1000) + 5 s, so the
+          # SIGTERM path (HTTP stop, the NRF deregistration, the seat lease release) keeps its
+          # whole budget after the longest preStop wait; the render check in
+          # templates/smf/_smf-shutdown.tpl is the only guard for that (accelleran/cn5g-smf#198).
           lifecycle:
             preStop:
               exec:
