@@ -1226,6 +1226,11 @@ n2front:
   endpointLeaseTtlS: null
   # -- AD-152 N2-6a: N2F_UDSF_RPC_TIMEOUT_MS of the holder's UDSF calls. Empty: the holder default (500).
   udsfRpcTimeoutMs: null
+  # -- N2-10a (accelleran/cn5g-n2-front#34): N2F_HOLDER_STATS_MS, the period at which sctp-holder writes holder-stats.json into the shared /run/n2f (read by n2f for its PM and holder alarms), 1000-60000. Empty: the holder default (5000).
+  holderStatsMs: null
+  mns:
+    # -- N2-10a: N2F_MNS. The FCAPS MnS of the front (ManagedElement=1, VsFirecellN2FrontEndpoint; read-only ProvMnS, alarms, PM) on 9091/TCP of the n2f container, in Kubernetes only on POD_IP (AD-286), behind the headless Service n2-front and, with network policies on, NetworkPolicy n2-front-mns. false: N2F_MNS=0, no port. n2-front has no writable CM in this release; FCAPS_CM_DATASTORE points into the pod's emptyDir and holds nothing.
+    enabled: true
   replicas: 2
   # -- AD-152: N2F_SITE, part of the front's UDSF lease IDs. Required; no : * ? [ ] \ . or space.
   site: ""
@@ -2966,6 +2971,8 @@ networkPolicies:
   # port keeps the cp-isolation sources. An empty list closes 9091. A host-network SMF gets
   # no policy (NOTES warns).
   smfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
+  # -- AD-286 (N2-10): callers of the N2 front's MnS port 9091. With network policies and n2front on, the front has its own policy (n2-front-mns): 9091 only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace and n2front.mns.enabled; SCTP on any port only from the AMF seat pods (app oai-amf); nothing else. An empty list closes 9091.
+  n2frontMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
   allowedNamespaces: []
   # CIDRs allowed to reach core NFs from outside the cluster (RAN, gNB, test hosts)
   # Example: ["10.218.184.0/24"] to allow the Multipass lab subnet
