@@ -1,15 +1,21 @@
 # AD-321: amf.terminationGracePeriodSeconds against the AMF's SIGTERM stop up to its UDSF
-# lease release (the W3H holder label 1500 with amf.warmStandby, HTTP/2 stop 4500 + UDSF flush 5000 + NRF deregistration 1000 + one lease
-# call: A-A off coreConfig.httpRequestTimeoutMs, A-A on min(that, 2500); the flush and the
-# lease call only with the UDSF). Bounds read at amf 7a84ab22 / cs f3259619.
+# lease release: the W3H holder label 1500 (amf.warmStandby only) + HTTP/2 stop 4500 + UDSF
+# flush 5000 + NRF deregistration 1000 + one lease call (A-A off coreConfig.
+# httpRequestTimeoutMs, A-A on min(that, 2500)); the flush and the lease call only with the
+# UDSF. Bounds read at amf 7a84ab22 / cs f3259619.
 suite: amf shutdown grace
+# The AMF pod template includes configmap.yaml and healthz-configmap.yaml (config
+# checksums), so the suite lists them; every case selects the AMF template.
 templates:
   - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
 capabilities:
   majorVersion: "1"
   minorVersion: "35"
 tests:
   - it: "default: the Kubernetes default 30, rendered explicitly"
+    template: templates/amf/deployment.yaml
     asserts:
       - isKind:
           of: Deployment
@@ -18,6 +24,7 @@ tests:
           value: 30
 
   - it: "A-A off with the UDSF: 21 s covers 4500 + 5000 + 1000 + 10000 ms"
+    template: templates/amf/deployment.yaml
     set:
       udsf.enabled: true
       coreConfig.httpRequestTimeoutMs: 10000
@@ -28,6 +35,7 @@ tests:
           value: 21
 
   - it: "A-A off with the UDSF: 30 s covers httpRequestTimeoutMs 19500 exactly"
+    template: templates/amf/deployment.yaml
     set:
       udsf.enabled: true
       coreConfig.httpRequestTimeoutMs: 19500
@@ -37,6 +45,7 @@ tests:
           value: 30
 
   - it: "A-A seats: the lease call is capped at 2500 ms, so 13 s is enough"
+    template: templates/amf/deployment.yaml
     set:
       udsf.enabled: true
       amf.activeActive.enabled: true
@@ -54,6 +63,7 @@ tests:
           value: 13
 
   - it: "no UDSF: no flush and no lease call, so 6 s is enough"
+    template: templates/amf/deployment.yaml
     set:
       udsf.enabled: false
       coreConfig.amf.enableUdsf: "no"
@@ -64,6 +74,7 @@ tests:
           value: 6
 
   - it: "refuses the default 30 with A-A off and httpRequestTimeoutMs 20000"
+    template: templates/amf/deployment.yaml
     set:
       udsf.enabled: true
       coreConfig.httpRequestTimeoutMs: 20000
@@ -72,6 +83,7 @@ tests:
           errorPattern: "amf.terminationGracePeriodSeconds 30: the AMF's SIGTERM stop needs up to 30500 ms .* so use at least 31 \\(AD-321\\)"
 
   - it: "refuses 20 with A-A off, the UDSF and the default httpRequestTimeoutMs 10000"
+    template: templates/amf/deployment.yaml
     set:
       udsf.enabled: true
       amf.terminationGracePeriodSeconds: 20
@@ -80,6 +92,7 @@ tests:
           errorPattern: "needs up to 20500 ms .* lease release 10000, from coreConfig.httpRequestTimeoutMs 10000; .* use at least 21"
 
   - it: "refuses 12 on the A-A seats"
+    template: templates/amf/deployment.yaml
     set:
       udsf.enabled: true
       amf.activeActive.enabled: true
@@ -93,6 +106,7 @@ tests:
           errorPattern: "needs up to 13000 ms .* lease release 2500, from coreConfig.httpRequestTimeoutMs 10000 capped by the A-A TTL/6"
 
   - it: "refuses 5 without the UDSF"
+    template: templates/amf/deployment.yaml
     set:
       udsf.enabled: false
       coreConfig.amf.enableUdsf: "no"
@@ -102,6 +116,7 @@ tests:
           errorPattern: "needs up to 5500 ms .* UDSF flush 0 .* UDSF lease release 0"
 
   - it: "warm standby (W3H holder label): 30 s covers 1500 + 4500 + 5000 + 1000 + 18000 ms"
+    template: templates/amf/deployment.yaml
     set:
       udsf.enabled: true
       amf.readyMarker.enabled: true
@@ -113,6 +128,7 @@ tests:
           value: 30
 
   - it: "warm standby: refuses the default 30 with httpRequestTimeoutMs 18001 (lane12 M1)"
+    template: templates/amf/deployment.yaml
     set:
       udsf.enabled: true
       amf.readyMarker.enabled: true
@@ -123,6 +139,7 @@ tests:
           errorPattern: "needs up to 30001 ms .*\\(holder label 1500 \\+ HTTP/2 stop 4500 .* so use at least 31 \\(AD-321\\)"
 
   - it: "refuses 0"
+    template: templates/amf/deployment.yaml
     set:
       amf.terminationGracePeriodSeconds: 0
     asserts:
@@ -130,6 +147,7 @@ tests:
           errorPattern: "amf.terminationGracePeriodSeconds 0: a whole number of seconds, 1 or more \\(AD-321\\)"
 
   - it: "refuses a non-number"
+    template: templates/amf/deployment.yaml
     set:
       amf.terminationGracePeriodSeconds: "30s"
     asserts:
