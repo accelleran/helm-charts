@@ -131,6 +131,17 @@ spec:
               value: {{ include "firecell-5gc.wholeNumber" $v | quote }}
             {{- end }}
             {{- end }}
+            {{- if eq $c.name "n2f" }}
+            {{- /* AD-375: logic-only values (n2f load_config, cn5g-n2-front src/config/n2f_config.cpp
+                   :247/:248/:251 at 51f9ead), rendered only when set; checked in n2frontChecks. */}}
+            {{- range $k := list (list "rcuProbe" "N2F_RCU_PROBE") (list "probeVerify" "N2F_PROBE_VERIFY") (list "imageHoldMaxMs" "N2F_IMAGE_HOLD_MAX_MS") }}
+            {{- $v := index $n (index $k 0) }}
+            {{- if not (kindIs "invalid" $v) }}
+            - name: {{ index $k 1 }}
+              value: {{ include "firecell-5gc.wholeNumber" $v | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- if and (eq $c.name "sctp-holder") (not (kindIs "invalid" $n.holderStatsMs)) }}
             # N2-10a (accelleran/cn5g-n2-front#34): the period of holder-stats.json in /run/n2f.
             - name: N2F_HOLDER_STATS_MS
