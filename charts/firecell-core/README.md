@@ -1,6 +1,6 @@
 # firecell-core
 
-![Version: 0.2.0](https://img.shields.io/badge/Version-0.2.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 1.0.0](https://img.shields.io/badge/AppVersion-1.0.0-informational?style=flat-square)
+![Version: 0.3.0](https://img.shields.io/badge/Version-0.3.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 1.0.0](https://img.shields.io/badge/AppVersion-1.0.0-informational?style=flat-square)
 
 Firecell 5G Core Network (AMF, SMF, UPF, NRF, UDR, UDM, AUSF, PCF, MySQL, IMS Kamailio+Cx (Asterisk optional))
 
@@ -176,7 +176,6 @@ Both are off by default; with them off the render is the same as without these k
 - **N2 front, compatibility address (N2-6c, AD-283):** `n2front.compat.adoptionGraceMs` (`N2F_UDSF_ADOPTION_GRACE_MS`) defaults to the adoption grace this chart gives its UDSF (2000, or `udsf.redis.sentinel.adoptionGraceMs` on a Sentinel site). An explicit value must equal it: after the role-lease release the holder keeps the address for G_holder − 850 ms while a successor may take it after G_udsf, so a larger value lets two fronts hold the address and a smaller one leaves a gap. Only when `udsf.host` names another UDSF may it differ, and it is then required (that UDSF's `UDSF_ADOPTION_GRACE_MS`). With compat on, v4-mapped IPv6 addresses are refused in `compat.addrs` and `extAddrs`, in any zero spelling, as the holder refuses them since accelleran/cn5g-n2-front#33. IPv6 entries in `extAddrs` and `compat.addrs` must be in an RFC 4291 §2.2 text form: 8 groups of 1-4 hex digits, or at most 7 with one `::`. A dotted IPv4 tail (`::ffff:a.b.c.d`, `64:ff9b::a.b.c.d`) is refused. Limitation: the duplicate checks compare the address text, so two spellings of one IPv6 address pass the render.
 - **N2 front, probe and image hold (AD-375):** `n2front.rcuProbe` (`N2F_RCU_PROBE`, 0 or 1), `n2front.probeVerify` (`N2F_PROBE_VERIFY`, 0 or 1) and `n2front.imageHoldMaxMs` (`N2F_IMAGE_HOLD_MAX_MS`, 100-5000) go to the `n2f` container only, and only when set; empty keeps the n2f defaults (1, 0, 2000), so the default render is unchanged. Set `rcuProbe: 0` for AMF images without accelleran/cn5g-amf#274 (no RAN CONFIGURATION UPDATE probe), and `probeVerify: 1` once the AMF images send an AMF CONFIGURATION UPDATE on every RCU bind (A-6b). A value out of range fails the render, because n2f would not start with it. A set `imageHoldMaxMs` must also be below `holdUnreachableMs` and `holdNoSeatMs` (an empty hold counts as the n2f default 6000). That rule is checked only when `imageHoldMaxMs` is set, so a release with a short hold and no image hold renders as before; the default 2000 is not checked against the holds (neither n2f nor the chart does), so with a hold of 2000 or less set `imageHoldMaxMs` below it. The three values are numbers: a quoted value is refused. `probeVerify` has no effect with `rcuProbe: 0`, where no seat joins by the probe.
 
-
 ### 3.8 SMF seats (AD-214, draft)
 - `smf.activeActive.enabled` (default off; needs `preview` and the UDSF) runs the SMF as StatefulSet `oai-smf-aa` (`replicas` seats, default 2; `podManagementPolicy: Parallel`; RollingUpdate, one seat at a time) instead of Deployment `oai-smf`. Off, the Deployment is rendered exactly as before. The non-HA 1-seat profile is a separate change (PLAN-HA-SWITCH §8).
 - **Services:** the headless governing Service `oai-smf-aa` (`publishNotReadyAddresses: true`; ports http 8080, n4 8805/UDP, mns 9091) gives each seat its FQDN `oai-smf-aa-<n>.oai-smf-aa.<namespace>.svc.<clusterDomain>`: the PFCP Node ID of seats 1 and up (seat 0 keeps today's), the host of its seat-channel URI and its MnS address for the NMS. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. `smf.location_api_root` and `SMF_AA_SBI_SET_URI` are `<scheme>://oai-smf.<namespace>.svc.<clusterDomain>:8080`; a different `coreConfig.smf.locationApiRoot` is refused.
@@ -216,11 +215,12 @@ The following table lists the configurable parameters of the Firecell Core chart
 | amf.activeActive.allowDirectSwitch | bool | `false` | AD-152 L1, AD-202: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-amf, or the seat StatefulSet) still exists: in one apply the old AMF pod runs its grace period next to the starting seats, all matching the AMF Services. The make-before-break migration (R-1) is not built yet; until then use a maintenance window (`amf.enabled: false` first, which stops the AMF service and does not meet R-1) or this switch. `helm rollback` skips the check. |
 | amf.activeActive.clusterDomain | string | `"cluster.local"` | AD-130: the cluster DNS domain of the default seat addresses. |
 | amf.activeActive.enabled | bool | `false` | AD-152: run the AMF as StatefulSet `statefulSetName`, one pod per seat (replicas = number of seats, podManagementPolicy Parallel), with headless Service `headlessServiceName`, instead of Deployment `oai-amf`; Service `oai-amf` stays over all seats. Needs `seats`. Refused with `amf.warmStandby.enabled`, `amf.n2Address.enabled`, `amf.fcaps.intentMode` pvc, and with the UDSF on unless `preview`. Every seat gets AMF_ACTIVE_ACTIVE, AMF_AA_SEAT_POINTERS (ConfigMap oai-amf-aa-seats), STATEFULSET_NAME and AMF_INSTANCE_NAME (the pod name). The shared AMF config keeps one served GUAMI with `coreConfig.amf.amfPointer` (= seat 0). |
-| amf.activeActive.headlessServiceName | string | `"oai-amf-aa"` | AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses. AD-152: rendered with `enabled` (clusterIP None, publishNotReadyAddresses false, SCTP 38412 and the SBI ports); must differ from `oai-amf` and from `amf.headlessN2.serviceName`. |
+| amf.activeActive.headlessServiceName | string | `"oai-amf-aa"` | AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses. AD-152: rendered with `enabled` (clusterIP None, publishNotReadyAddresses false, SCTP 38412 and the SBI ports); must differ from `oai-amf` and from `amf.headlessN2.serviceName`. publishNotReadyAddresses true (AD-199-upd): the N2 front re-resolves a seat at every reconnect, and a draining, not-Ready seat must stay reachable until its drain ends. It cannot be changed later for the same `statefulSetName` (a StatefulSet's serviceName is immutable, so `helm upgrade` fails). |
 | amf.activeActive.preview | bool | `false` | AD-152: render the per-seat AMF with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes). Until the AMF seat-lease PR (cs C4) the seats compete for the one NF-wide UDSF writer lease, so active-active is not functional; without preview the render fails. |
 | amf.activeActive.seat0InstanceId | string | `""` | AD-152: AMF_AA_SEAT0_INSTANCE_ID for every seat, written only when set. FIXME(L3-A1): read by the AMF identity PR (not yet). |
 | amf.activeActive.seat0InstanceName | string | `""` | AD-152: AMF_AA_SEAT0_INSTANCE_NAME for every seat, written only when set. FIXME(L3-A1): read by the AMF identity PR (not yet). |
-| amf.activeActive.seats | list | `[]` | AD-130 seats, in seat order (index = position, 0-31). Each entry: `pointer`, the seat's AMF Pointer, exactly 2 hex digits 00-3F as a quoted string, unique; seat 0 must be `coreConfig.amf.amfPointer`. Optional `address`: the seat's N2 address(es) for the front, host[:port] or [IPv6]:port, or a list on one port, unique across seats (default `<statefulSetName>-<index>.<headlessServiceName>.<namespace>.svc.<clusterDomain>:38412`). At most 32 seats until the AMF raises kMaxUsableSeat 31 (accelleran/cn5g-amf#273; codec fix accelleran/cn5g-common-src#141). With --set, use --set-string for pointers like 10. |
+| amf.activeActive.seats | list | `[]` | AD-130 seats, in seat order (index = position, 0-31). Each entry: `pointer`, the seat's AMF Pointer, exactly 2 hex digits 00-3F as a quoted string, unique; seat 0 must be `coreConfig.amf.amfPointer`. Optional `address`: the seat's N2 address(es) for the front, host[:port] or [IPv6]:port, or a list on one port, unique across seats (default `<statefulSetName>-<index>.<headlessServiceName>.<namespace>.svc.<clusterDomain>:38412`). At most 32 seats until the AMF raises kMaxUsableSeat 31 (accelleran/cn5g-amf#273; codec fix accelleran/cn5g-common-src#141). With `--set`, use `--set-string` for pointers like 10. |
+| amf.activeActive.site | string | `""` | AD-337b: the site of the AMF and SMF seat leases (amf.<site>.seat-<n>, smf.<site>.seat-<n>), NF_SITE on the seats, 1-32 characters a-z, 0-9 and -. Empty: site0, the NFs' default. With the N2 front on, n2front.site must equal it. Changing it renames the seat leases, and nothing adopts the old lease's records yet: a renamed AMF seat restores none of them; a renamed SMF seat keeps its sessions in memory but cannot write their records until the old lease's expiry plus the adoption grace, after which only a write carrying the record's generation (If-Match) takes a record over (any other write gets 428), and an SMF that restores only its own records skips them. Drain the AMF and SMF seats first. Upgrade: a release with the front on and n2front.site other than site0 but no amf.activeActive.site now fails to render (that config never worked: the front looked for seat leases the AMF never took, n2f-seat-leases-missing); drain the seats, then set both keys to the same value. |
 | amf.activeActive.statefulSetName | string | `"oai-amf-aa"` | AD-130: the per-seat AMF StatefulSet name, used for the default seat addresses (the AMF reads its seat from the hostname <statefulSetName>-<n>). AD-152: also the StatefulSet's name and its STATEFULSET_NAME env; a DNS label of at most 52 characters. |
 | amf.command[0] | string | `"/openair-amf/bin/oai_amf"` |  |
 | amf.command[1] | string | `"-c"` |  |
@@ -239,7 +239,6 @@ The following table lists the configurable parameters of the Firecell Core chart
 | amf.fcaps.mnsPort | int | `9091` |  |
 | amf.fcaps.seedConfigPath | string | `"/openair-amf/etc/config.yaml"` |  |
 | amf.headlessN2.enabled | bool | `false` |  |
-| amf.headlessN2.publishNotReadyAddresses | bool | `true` |  |
 | amf.headlessN2.serviceName | string | `"oai-amf-n2"` |  |
 | amf.image | string | `"cn5g-amf"` |  |
 | amf.imageOverride | string | `""` |  |
@@ -265,12 +264,16 @@ The following table lists the configurable parameters of the Firecell Core chart
 | amf.ports[2].name | string | `"ngap"` |  |
 | amf.ports[2].protocol | string | `"SCTP"` |  |
 | amf.priorityClassName | string | `"firecell-prio-crit"` |  |
+| amf.readyMarker.enabled | bool | `false` |  |
 | amf.resources.limits.cpu | string | `"4000m"` |  |
 | amf.resources.limits.memory | string | `"4Gi"` |  |
 | amf.resources.requests.cpu | string | `"1000m"` |  |
 | amf.resources.requests.memory | string | `"1Gi"` |  |
 | amf.serviceType | string | `""` |  |
 | amf.terminationGracePeriodSeconds | int | `30` | AD-321: terminationGracePeriodSeconds of the AMF pods (Deployment or A-A seats), the Kubernetes default 30. The render refuses a value below the AMF's SIGTERM stop up to its UDSF lease release: the holder label removal 1.5 s (amf.warmStandby only) + HTTP/2 stop 4.5 s + UDSF flush 5 s + NRF deregistration 1 s + one lease call (A-A off: coreConfig.httpRequestTimeoutMs; A-A on: at most 2.5 s), the flush and the lease call only with the UDSF. Below that the kubelet kills the AMF before the release, and the lease then frees only at its expiry. Upgrade: an install with A-A off, the UDSF and coreConfig.httpRequestTimeoutMs above 19500 (18000 with amf.warmStandby) fails to render until this value is raised. |
+| amf.warmStandby.enabled | bool | `false` |  |
+| amf.warmStandby.minReadySeconds | int | `40` |  |
+| amf.warmStandby.readinessFailureThreshold | int | `2` |  |
 | ausf.command[0] | string | `"/openair-ausf/bin/oai_ausf"` |  |
 | ausf.command[1] | string | `"-c"` |  |
 | ausf.command[2] | string | `"/openair-ausf/etc/config.yaml"` |  |
@@ -474,10 +477,12 @@ The following table lists the configurable parameters of the Firecell Core chart
 | fcAcsAgent.resources.requests.memory | string | `"256Mi"` |  |
 | fcAcsAgent.serviceType | string | `"LoadBalancer"` |  |
 | global.busyboxImage | string | `"docker.io/library/busybox:1.38.0-glibc"` |  |
+| global.dnsConfig | object | `{}` |  |
 | global.imagePullPolicy | string | `"IfNotPresent"` |  |
 | global.imagePullSecrets[0].name | string | `"dockerhub-regcred"` |  |
 | global.imageRegistry | string | `"docker.io/accelleran"` |  |
 | global.namespace | string | `"firecell-core"` |  |
+| global.nodeSelector | object | `{}` |  |
 | global.pkgVersion | string | `"6.0.1"` |  |
 | global.sbi.oauth2.enabled | bool | `true` |  |
 | global.sbi.oauth2.keySource | string | `"helm"` |  |
@@ -495,7 +500,9 @@ The following table lists the configurable parameters of the Firecell Core chart
 | global.sbi.tls.source | string | `"helm"` |  |
 | global.sbi.tls.verifyPeer | bool | `true` |  |
 | global.timezone | string | `"Europe/Paris"` |  |
+| global.tolerations | list | `[]` |  |
 | hooks.dbUpgrade.enabled | bool | `true` |  |
+| hooks.dbUpgrade.pcfPrimaryKeys | bool | `true` |  |
 | hooks.dbUpgrade.timeoutSeconds | int | `180` |  |
 | hooks.enabled | bool | `true` |  |
 | hooks.postDelete.enabled | bool | `true` |  |
@@ -616,6 +623,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | mysql.imageOverride | string | `"docker.io/library/mysql:8.4"` |  |
 | mysql.keepSecretOnUninstall | bool | `false` |  |
 | mysql.password | string | `""` |  |
+| mysql.priorityClassName | string | `""` |  |
 | mysql.resources.limits.cpu | string | `"1000m"` |  |
 | mysql.resources.limits.memory | string | `"2Gi"` |  |
 | mysql.resources.requests.cpu | string | `"600m"` |  |
@@ -625,10 +633,14 @@ The following table lists the configurable parameters of the Firecell Core chart
 | mysql.storage.storageClass | string | `""` |  |
 | mysql.user | string | `""` |  |
 | n2front.amfName | string | `""` | AD-152: N2F_AMF_NAME, the AMF Name in NG Setup Response, the same on every front. Required; a PrintableString of at most 150 characters (TS 38.413). |
+| n2front.compat | object | `{"addrs":[],"adoptionGraceMs":"","ifaces":[]}` | N2-6c (accelleran/cn5g-n2-front#30): the compatibility address for single-TNLA gNBs (for the migration, today's single-AMF N2 address, AD-206 MG-D3). One front holds it at a time under the role lease n2front.<site>.role-addr-0 and adds it itself (netlink, no IPAM), so it must be addable on the listed path of both front pods. Empty addrs: off (no compatibility address, no NET_RAW). |
+| n2front.compat.addrs | list | `[]` | N2F_COMPAT_ADDRS: 1-2 addr/prefix entries, for example ["192.168.30.158/24"]; no wildcard, none also in extAddrs, no v4-mapped IPv6 (with compat on also not in extAddrs, any spelling: accelleran/cn5g-n2-front#33). Duplicates are compared as text, so two spellings of one IPv6 address are not caught. |
+| n2front.compat.adoptionGraceMs | string | `""` | N2F_UDSF_ADOPTION_GRACE_MS. Empty: the UDSF's UDSF_ADOPTION_GRACE_MS as this chart sets it (udsf.redis.sentinel.adoptionGraceMs on a Sentinel site), else 2000. AD-283: with this chart's UDSF an explicit value must equal that G (above it two fronts hold the compatibility address at once, below it none does for a while). Only when udsf.host names another UDSF (not this chart's UDSF Service) may it differ, and it is then required: set it equal to that UDSF's UDSF_ADOPTION_GRACE_MS. On SIGTERM the holder needs ceil((G - 850 + 2 x UDSF RPC) / 1000) + 1 s of the pods' 30 s grace period; the render checks it. |
+| n2front.compat.ifaces | list | `[]` | N2F_COMPAT_IFACES: one N2 path per address (net1, net2). |
 | n2front.enabled | bool | `false` | AD-152: render StatefulSet n2-front (containers sctp-holder and n2f), its PodDisruptionBudget, ConfigMap n2-front-ext-addrs and one NetworkAttachmentDefinition per path. Needs `amf.activeActive.enabled` with seats and Kubernetes 1.28 or later (N2F_ENDPOINT_ID comes from the pod label apps.kubernetes.io/pod-index). |
 | n2front.endpointLeaseTtlS | string | `nil` | AD-152 N2-6a: N2F_ENDPOINT_LEASE_TTL_S of the holder's UDSF endpoint lease, 3-15 s. Empty: the holder default (3). |
-| n2front.preview | bool | `false` | AD-152: the N2 front cannot serve N2 on a cluster until it adds its own N2 addresses under its endpoint lease (N2-6; LLD-N2-FRONT §10.2/§10.3, §14), since its NADs have IPAM none. `n2front.enabled` without `preview: true` fails the render. |
 | n2front.extAddrs | list | `[]` | AD-152: N2F_EXT_ADDRS per front endpoint, index = ordinal: one list of 1-2 numeric addresses per endpoint (one per path), unique, for example `[["10.0.1.10","10.0.2.10"],["10.0.1.11","10.0.2.11"]]`. Rendered into ConfigMap n2-front-ext-addrs (key = ordinal). [P] (owner: lane8) until N2-6/N2-8 nothing puts them on the pod's N2 interfaces (IPAM none, no NET_ADMIN), so the holder cannot bind them yet. |
+| n2front.extLinkBounce | bool | `true` | n2front.extLinkBounce: the holder bounces each N2 path link (net1, net2) once at serving start (env N2F_EXT_LINK_BOUNCE=1), so a gNB re-learns the new pod's MAC at once after a pod replacement. The n2-front NADs then chain the CNI `tuning` plugin, which sets net.ipv4.conf.<if>.arp_notify, net.ipv6.conf.<if>.keep_addr_on_down and net.ipv6.conf.<if>.ndisc_notify to 1 on each path (not safe-listed sysctls; /proc/sys is read-only in the container). Needs the `tuning` binary next to `macvlan` in the nodes' CNI bin directory (the containernetworking/plugins release). false: the NADs are plain macvlan and the holder does not bounce. Limit: a link down drops the routes on that interface and the holder re-adds none (cn5g-n2-front has no N2F_EXT_ROUTES); with IPAM none the NADs add no route today, so keep it that way while the bounce is on. |
 | n2front.extPort | int | `38412` | AD-152: N2F_EXT_PORT, the SCTP port towards the gNBs (1-65535). |
 | n2front.fanoutWaitMs | int | `3000` | AD-152: N2F_FANOUT_WAIT_MS (100-60000). |
 | n2front.holdNoSeatMs | int | `6000` | AD-152: N2F_HOLD_NO_SEAT_MS (0-60000). |
@@ -637,20 +649,21 @@ The following table lists the configurable parameters of the Firecell Core chart
 | n2front.holderStatsMs | string | `nil` | N2-10a (accelleran/cn5g-n2-front#34): N2F_HOLDER_STATS_MS, the period at which sctp-holder writes holder-stats.json into the shared /run/n2f (read by n2f for its PM and holder alarms), 1000-60000. Empty: the holder default (5000). |
 | n2front.image.repository | string | `""` | AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required: there is no published image yet (FIXME(owner: lane8): GHCR cn5g-n2-front). |
 | n2front.image.tag | string | `""` | AD-152: N2 front image tag. Required. |
-| n2front.imageHoldMaxMs | string | `nil` | AD-375: N2F_IMAGE_HOLD_MAX_MS on n2f, a number 100-5000 (a quoted value is refused): the longest a restarted front holds a restored gNB's seats for its image read. When set it must be below holdUnreachableMs and holdNoSeatMs (empty: their n2f default 6000). Empty: not rendered, the n2f default (2000); that default is not checked against the holds (neither n2f nor the chart does), so with a hold of 2000 or less set imageHoldMaxMs below it. |
+| n2front.imageHoldMaxMs | int | `nil` | AD-375: N2F_IMAGE_HOLD_MAX_MS on n2f, a number 100-5000 (a quoted value is refused): the longest a restarted front holds a restored gNB's seats for its image read. When set it must be below holdUnreachableMs and holdNoSeatMs (empty: their n2f default 6000). Empty: not rendered, the n2f default (2000); that default is not checked against the holds (neither n2f nor the chart does), so with a hold of 2000 or less set imageHoldMaxMs below it. |
 | n2front.mns.enabled | bool | `true` | N2-10a: N2F_MNS. The FCAPS MnS of the front (ManagedElement=1, VsFirecellN2FrontEndpoint; read-only ProvMnS, alarms, PM) on 9091/TCP of the n2f container, in Kubernetes only on POD_IP (AD-286), behind the headless Service n2-front and, with network policies on, NetworkPolicy n2-front-mns. false: N2F_MNS=0, no port. n2-front has no writable CM in this release; FCAPS_CM_DATASTORE points into the pod's emptyDir and holds nothing. |
 | n2front.network.masterInterfaces | list | `[]` | AD-152: host interfaces for the N2 Multus macvlan networks, one per SCTP path (1 or 2); path i is NetworkAttachmentDefinition `<nadNamePrefix>-<i+1>`, attached as net<i+1>, IPAM none. |
 | n2front.network.mode | string | `"bridge"` | AD-152: macvlan mode of the N2 networks. |
 | n2front.network.nadNamePrefix | string | `"n2-front-path"` | AD-152: name prefix of the N2 NetworkAttachmentDefinitions. |
 | n2front.nodeSelector | object | `{}` | AD-152: nodeSelector of the front pods. Keep them off the RAN witness node (LLD-N2-FRONT §10.2); the chart has no witness label convention yet (FIXME(owner: lane8)). |
-| n2front.probeVerify | string | `nil` | AD-375: N2F_PROBE_VERIFY on n2f, the number 0 or 1 (a quoted value is refused). 1: a seat that joins by the RCU probe is admitted only once its AMF CONFIGURATION UPDATE names its GUAMI; set it once the AMF images send that update on every RCU bind (A-6b). It has no effect with rcuProbe 0, where no seat joins by the probe. Empty: not rendered, the n2f default (0). |
-| n2front.rcuProbe | string | `nil` | AD-375: N2F_RCU_PROBE on n2f, the number 0 or 1 (a quoted value is refused). 1: a joining AMF seat gets the RAN CONFIGURATION UPDATE probe first, which needs an AMF with accelleran/cn5g-amf#274; 0: the NG SETUP REQUEST replay first, for an AMF without it. Empty: not rendered, the n2f default (1). |
+| n2front.preview | bool | `false` | AD-152: the N2 front cannot serve N2 on a cluster until it adds its own N2 addresses under its endpoint lease (N2-6; LLD-N2-FRONT §10.2/§10.3, §14), since its NADs have IPAM none. `n2front.enabled` without `preview: true` fails the render. |
+| n2front.probeVerify | int | `nil` | AD-375: N2F_PROBE_VERIFY on n2f, the number 0 or 1 (a quoted value is refused). 1: a seat that joins by the RCU probe is admitted only once its AMF CONFIGURATION UPDATE names its GUAMI; set it once the AMF images send that update on every RCU bind (A-6b). It has no effect with rcuProbe 0, where no seat joins by the probe. Empty: not rendered, the n2f default (0). |
+| n2front.rcuProbe | int | `nil` | AD-375: N2F_RCU_PROBE on n2f, the number 0 or 1 (a quoted value is refused). 1: a joining AMF seat gets the RAN CONFIGURATION UPDATE probe first, which needs an AMF with accelleran/cn5g-amf#274; 0: the NG SETUP REQUEST replay first, for an AMF without it. Empty: not rendered, the n2f default (1). |
 | n2front.relativeAmfCapacity | int | `255` | AD-152: N2F_RELATIVE_AMF_CAPACITY (0-255). |
 | n2front.replicas | int | `2` | AD-152: front endpoints (StatefulSet replicas), 1-255; N2F_ENDPOINT_ID = ordinal. Hard pod anti-affinity puts each on its own node. |
 | n2front.resources | object | `{}` | AD-152: resources of each front container (sctp-holder and n2f). Empty: none set (no sizing measured yet). |
 | n2front.runAsUser | int | `10001` | AD-152, AD-203: UID and GID of the n2f container (non-root) and GID of sctp-holder. sctp-holder runs as UID 0 with only NET_ADMIN (drop ALL, no privilege escalation, read-only root filesystem), so that it can add its N2 addresses; it accepts only this UID on its socket (`N2F_HOLDER_PEER_UID`). |
 | n2front.setupWaitMs | int | `3000` | AD-152: N2F_SETUP_WAIT_MS (100-60000). |
-| n2front.site | string | `""` | AD-152: N2F_SITE, part of the front's UDSF lease IDs. Required; no : * ? [ ] \ . or space. |
+| n2front.site | string | `""` | AD-152: N2F_SITE, part of the front's UDSF lease IDs, 1-32 characters a-z, 0-9 and -. Required with the front on, and must equal amf.activeActive.site (site0 when that is empty), the site of the AMF seat leases the front looks for (AD-337b). |
 | n2front.udsfRpcTimeoutMs | string | `nil` | AD-152 N2-6a: N2F_UDSF_RPC_TIMEOUT_MS of the holder's UDSF calls. Empty: the holder default (500). |
 | namespace.create | bool | `false` |  |
 | namespace.keepOnUninstall | bool | `true` |  |
@@ -692,7 +705,9 @@ The following table lists the configurable parameters of the Firecell Core chart
 | nef.resources.requests.memory | string | `"256Mi"` |  |
 | network.acsExternalIP | string | `"192.0.2.102"` |  |
 | network.amfExternalIP | string | `"192.0.2.101"` |  |
+| network.amfExternalTrafficPolicy | string | `""` |  |
 | network.amfServiceType | string | `"LoadBalancer"` |  |
+| network.loadBalancer.provider | string | `"metallb"` |  |
 | network.metallb.cp.l2Interface | string | `"eth0"` |  |
 | network.metallb.cp.poolRange | string | `"192.0.2.101-192.0.2.110"` |  |
 | network.metallb.enabled | bool | `true` |  |
@@ -706,6 +721,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | networkPolicies.allowedExternalCIDRs | list | `[]` |  |
 | networkPolicies.allowedNamespaces | list | `[]` |  |
 | networkPolicies.amfMnsClientApps | list | `["nms-api","nms-worker","nms-control-plane"]` | AD-199-upd2: callers of the AMF seats' MnS port 9091. With network policies and the per-seat AMF (amf.activeActive.enabled) on, the seats have their own policy (amf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other AMF port keeps the cp-isolation sources. An empty list closes 9091. |
+| networkPolicies.ciliumPolicies | bool | `false` | Render the Cilium policies (CiliumNetworkPolicy, cilium.io/v2) even when the render cannot see the cluster's API list (helm template, a GitOps render). Unset: they render only when the cluster serves cilium.io/v2/CiliumNetworkPolicy. |
 | networkPolicies.enabled | bool | `true` |  |
 | networkPolicies.n2frontMnsClientApps | list | `["nms-api","nms-worker","nms-control-plane"]` | AD-286 (N2-10): callers of the N2 front's MnS port 9091. With network policies and n2front on, the front has its own policy (n2-front-mns): 9091 only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace and n2front.mns.enabled; SCTP on any port only from the AMF seat pods (app oai-amf); nothing else. An empty list closes 9091. |
 | networkPolicies.smfMnsClientApps | list | `["nms-api","nms-worker","nms-control-plane"]` | Callers of the SMF MnS port 9091 (AD-138). With network policies on, the SMF has its own policy (smf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other SMF port keeps the cp-isolation sources. An empty list closes 9091. A host-network SMF gets no policy (NOTES warns). |
@@ -790,17 +806,21 @@ The following table lists the configurable parameters of the Firecell Core chart
 | pcf.resources.requests.cpu | string | `"500m"` |  |
 | pcf.resources.requests.memory | string | `"512Mi"` |  |
 | pcf.waitForMysql | bool | `true` |  |
+| priorityClasses.corePreemptionPolicy | string | `"Never"` |  |
+| priorityClasses.create | bool | `true` |  |
 | smf.activeActive.advertiseNfSet | bool | `false` | AD-214: SMF_ADVERTISE_NF_SET, the nfSetIdList in the seats' NRF profiles. Keep false until the NRF slice lands (LLD-SBI §9). |
 | smf.activeActive.allowDirectSwitch | bool | `false` | AD-214: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-smf or its pods, or the seat StatefulSet or its pods) still exists. The make-before-break migration to seat 0 (§3.8) is not built yet; until then use a maintenance window (`smf.enabled: false` first, which stops the SMF service and does not meet R-1) or this switch. `helm rollback` skips the check. |
 | smf.activeActive.clusterDomain | string | `"cluster.local"` | AD-214: the cluster DNS domain of the per-seat FQDNs and of the set-level URI. |
 | smf.activeActive.drainTimeoutS | int | `120` | AD-214: SMF_AA_DRAIN_TIMEOUT_S, the bound of a seat's drain (S-D6), 1-3600 s. The preStop hook waits at most this + 5 s. |
 | smf.activeActive.enabled | bool | `false` | AD-214 (LLD-SMF-SEATS-DELTA §4 lane5 row, S-D1): run the SMF as StatefulSet `statefulSetName`, one pod per seat (`replicas`, podManagementPolicy Parallel, RollingUpdate one seat at a time), with the headless governing Service `headlessServiceName` (publishNotReadyAddresses true: each seat's FQDN `<pod>.<headlessServiceName>.<namespace>.svc.<clusterDomain>` keeps resolving while it starts or drains; PFCP Node ID of seats 1 and up, the seat channel, MnS 9091) instead of Deployment `oai-smf`. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. Needs the UDSF and `preview`; refused with `smf.hostNetwork`, `smf.fcaps.intentMode` pvc, and with more than one seat on the Multus static N4 address. Default off: the default render keeps the Deployment (the non-HA 1-seat profile is a separate change, PLAN-HA-SWITCH §8). |
 | smf.activeActive.headlessServiceName | string | `"oai-smf-aa"` | AD-214: the headless governing Service (DNS-1035 label, not `oai-smf`). It cannot be changed later for the same `statefulSetName` (a StatefulSet's serviceName is immutable). |
-| smf.activeActive.preview | bool | `false` | AD-214: render the seats although the SMF does not read the seat settings yet (accelleran/cn5g-smf S-5, owner lane1; the seat lease needs cs C4). Without it the render fails. |
-| smf.activeActive.replicas | int | `2` | AD-214: the number of SMF seats (1-32). More than 1 on the pod network needs `n4NoMasquerade`; more than 1 with the Multus static N4 address is refused until S-D13 is decided. |
+| smf.activeActive.mpas | bool | `false` | AD-220: SMF_AA_MPAS, "Multiple PFCP Associations to the same SMF Set" (the CP Function Features MPAS bit and the SMF Set ID IE in PFCP Association Setup, TS 29.244 5.22.3); acts only with the seats and SMF_SET_ID. Not supported before cn5g-smf P3 (TS 29.244 V18.10.0 5.22.3 items 1, 5, 6 and 8); keep false. |
+| smf.activeActive.n4NoMasquerade | bool | `false` | AD-214: the site asserts that SMF → UPF N4 traffic from the pod network is not masqueraded (the UPF N4 subnet is excluded from SNAT; galaxy change, AD-204). Needed for more than one seat without Multus: each seat's CP F-SEID must be the source address of its own PFCP association (AD-190-upd), or the UPF deletes the sessions moved to it at the drain. |
+| smf.activeActive.preview | bool | `false` | AD-214, AD-287: render the seats although cn5g-smf has only P1 (seat identity and lease, 2470c135 / db007880) of P1-P7: P2 (per-SUPI owner), P3 (associations and N4 per seat), P4 (UE IP), P5 (drain), P6 and P7 are pending, so seat mode is not active-active complete and not for production. Without it the render fails. |
+| smf.activeActive.replicas | int | `1` | AD-214, AD-287: the number of SMF seats. 1 until cn5g-smf P2 (per-SUPI owner): before it every seat restores every record, so more than 1 is refused (FIXME(owner: lane6, P2)). After P2: 1-32; more than 1 on the pod network needs `n4NoMasquerade`, more than 1 with the Multus static N4 address is refused. |
 | smf.activeActive.setId | string | `"1"` | AD-214: the <Set ID> of SMF_SET_ID `set<setId>.smfset.5gc.mnc<MNC, 3 digits>.mcc<MCC>` (the NfSetId form, LLD-SBI §6); the same string goes into the PFCP SMF Set ID IE. 1-16 lower-case letters or digits. |
 | smf.activeActive.statefulSetName | string | `"oai-smf-aa"` | AD-214: the StatefulSet name (a DNS label of at most 52 characters) and its STATEFULSET_NAME env; the SMF takes its seat from the hostname <statefulSetName>-<n>. |
-| smf.activeActive.terminationGracePeriodSeconds | string | `""` | AD-214: terminationGracePeriodSeconds of the seats; empty = drainTimeoutS + 10, and a smaller value is refused (§3.3). |
+| smf.activeActive.terminationGracePeriodSeconds | string | `""` | AD-214; accelleran/cn5g-smf#198: terminationGracePeriodSeconds of the seats (also SMF_TERMINATION_GRACE_SECONDS); empty = drainTimeoutS + 5 (preStop wait) + ceil(smf.shutdownDrainBudgetMs / 1000) + 5, 150 s at the defaults, and a smaller value is refused (§3.3). |
 | smf.command[0] | string | `"/openair-smf/bin/oai_smf"` |  |
 | smf.command[1] | string | `"-c"` |  |
 | smf.command[2] | string | `"/openair-smf/etc/config.yaml"` |  |
@@ -844,12 +864,18 @@ The following table lists the configurable parameters of the Firecell Core chart
 | smf.ports[2].protocol | string | `"UDP"` |  |
 | smf.priorityClassName | string | `"firecell-prio-high"` |  |
 | smf.progressDeadlineSeconds | int | `1200` |  |
+| smf.readyMarker.enabled | bool | `false` |  |
 | smf.resources.limits.cpu | string | `"4000m"` |  |
 | smf.resources.limits.memory | string | `"4Gi"` |  |
 | smf.resources.requests.cpu | string | `"1000m"` |  |
 | smf.resources.requests.memory | string | `"1Gi"` |  |
 | smf.sbiClusterIP | string | `"10.42.0.1"` |  |
 | smf.sbiInterface | string | `"cni0"` |  |
+| smf.shutdownDrainBudgetMs | string | `""` | accelleran/cn5g-smf#198: SMF_SHUTDOWN_DRAIN_BUDGET_MS, the bound of the SMF's whole SIGTERM shutdown, 1-3600000 ms; empty = not set, the SMF default 20000. The SMF refuses to start unless budget + 5000 <= terminationGracePeriodSeconds x 1000, and so does the render: a grace below 25 s also needs a lower budget. |
+| smf.terminationGracePeriodSeconds | int | `30` | accelleran/cn5g-smf#198: terminationGracePeriodSeconds of Deployment oai-smf, also SMF_TERMINATION_GRACE_SECONDS (1-1000000000). The seats use smf.activeActive.terminationGracePeriodSeconds instead. |
+| smf.warmStandby.enabled | bool | `false` |  |
+| smf.warmStandby.minReadySeconds | int | `40` |  |
+| smf.warmStandby.readinessFailureThreshold | int | `2` |  |
 | udm.command[0] | string | `"/openair-udm/bin/oai_udm"` |  |
 | udm.command[1] | string | `"-c"` |  |
 | udm.command[2] | string | `"/openair-udm/etc/config.yaml"` |  |
@@ -910,7 +936,8 @@ The following table lists the configurable parameters of the Firecell Core chart
 | udr.resources.requests.cpu | string | `"500m"` |  |
 | udr.resources.requests.memory | string | `"512Mi"` |  |
 | udr.waitForMysql | bool | `true` |  |
-| udsf.casAllowed | bool | `false` | AD-201: UDSF_CAS_ALLOWED on every UDSF replica, so the replica takes part in the UDSF cas-on mode (the A-A seat leases, fences and owner rules need it). Forced on with amf.activeActive.enabled or n2front.enabled. It does not switch the mode on: that is the one-time `udsf mode cas-on --replicas N` (README §3.7). |
+| udsf.casAllowed | bool | `false` | AD-201: UDSF_CAS_ALLOWED on every UDSF replica, so the replica takes part in the UDSF cas-on mode (the A-A seat leases, fences and owner rules need it). Forced on with amf.activeActive.enabled or n2front.enabled. It does not switch the mode on: that is the one-time command `udsf mode cas-on` with `--replicas N` (README §3.7). |
+| udsf.casOnJob | object | `{"enabled":false,"replicas":1}` | force. Off by default: the mode stays the one-time manual command (README §3.7). The Job re-runs on every upgrade while enabled; that is safe (cas-on on cas-on re-runs the checks, no flip) but not during a `udsf migrate` run. |
 | udsf.enabled | bool | `true` |  |
 | udsf.fcaps.datastore.file | string | `"cm.json"` |  |
 | udsf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
@@ -926,13 +953,60 @@ The following table lists the configurable parameters of the Firecell Core chart
 | udsf.image | string | `"cn5g-udsf"` |  |
 | udsf.imageOverride | string | `""` |  |
 | udsf.imageTag | string | `""` |  |
+| udsf.priorityClassName | string | `""` |  |
+| udsf.redis.appendfsync | string | `"always"` |  |
+| udsf.redis.auth.existingSecret | string | `""` |  |
+| udsf.redis.auth.passwordKey | string | `"password"` |  |
+| udsf.redis.durability | string | `"a"` |  |
+| udsf.redis.external.host | string | `""` |  |
+| udsf.redis.failover | bool | `false` |  |
 | udsf.redis.image | string | `"redis:7-alpine"` |  |
 | udsf.redis.imageOverride | string | `""` |  |
+| udsf.redis.instances | int | `1` |  |
+| udsf.redis.layout | string | `"standalone"` |  |
+| udsf.redis.mode | string | `"standalone"` |  |
+| udsf.redis.persistence.appendfsync | string | `"always"` |  |
+| udsf.redis.persistence.enabled | bool | `false` |  |
+| udsf.redis.persistence.size | string | `"1Gi"` |  |
+| udsf.redis.persistence.storageClassName | string | `""` |  |
 | udsf.redis.port | int | `6379` |  |
+| udsf.redis.priorityClassName | string | `""` |  |
 | udsf.redis.resources.limits.cpu | string | `"500m"` |  |
 | udsf.redis.resources.limits.memory | string | `"256Mi"` |  |
 | udsf.redis.resources.requests.cpu | string | `"50m"` |  |
 | udsf.redis.resources.requests.memory | string | `"64Mi"` |  |
+| udsf.redis.sentinel.adoptionGraceMs | int | `4500` |  |
+| udsf.redis.sentinel.instances | list | `[]` |  |
+| udsf.redis.sentinel.masterName | string | `"udsf"` |  |
+| udsf.redis.sentinel.nfWideDurable | bool | `true` |  |
+| udsf.redis.sentinel.sendBasedRenewSchedule | bool | `false` |  |
+| udsf.redis.sentinel.sentinels | list | `[]` |  |
+| udsf.redis.sentinel.sidecar.checkInterval | string | `"500ms"` |  |
+| udsf.redis.sentinel.sidecar.image | string | `"haproxy:3.2.28-alpine"` |  |
+| udsf.redis.sentinel.sidecar.maxconn | int | `1024` |  |
+| udsf.redis.sentinel.sidecar.monitorPort | int | `8405` |  |
+| udsf.redis.sentinel.sidecar.readinessProbe.failureThreshold | int | `5` |  |
+| udsf.redis.sentinel.sidecar.readinessProbe.periodSeconds | int | `2` |  |
+| udsf.redis.sentinel.sidecar.readinessProbe.timeoutSeconds | int | `1` |  |
+| udsf.redis.sentinel.sidecar.resources.limits.cpu | string | `"200m"` |  |
+| udsf.redis.sentinel.sidecar.resources.limits.memory | string | `"128Mi"` |  |
+| udsf.redis.sentinel.sidecar.resources.requests.cpu | string | `"10m"` |  |
+| udsf.redis.sentinel.sidecar.resources.requests.memory | string | `"32Mi"` |  |
+| udsf.redis.sentinel.sidecar.timeouts.check | string | `"300ms"` |  |
+| udsf.redis.sentinel.sidecar.timeouts.connect | string | `"1s"` |  |
+| udsf.redis.sentinel.sidecar.timeouts.idle | string | `"10m"` |  |
+| udsf.redis.sentinel.waitMs | int | `200` |  |
+| udsf.redis.sentinel.writeFenceAcknowledged | bool | `false` |  |
+| udsf.redis.statefulset.clusterDomain | string | `"cluster.local"` |  |
+| udsf.redis.statefulset.image | string | `"valkey/valkey:9.1.4-alpine@sha256:56729e68bdda139cbd3f6a2538683dc3523325fc5711ea1a379938f1b37893f0"` |  |
+| udsf.redis.statefulset.imagePullSecrets | list | `[]` |  |
+| udsf.redis.statefulset.resources.haAgent.cpu | string | `"500m"` |  |
+| udsf.redis.statefulset.resources.haAgent.memory | string | `"320Mi"` |  |
+| udsf.redis.statefulset.resources.redis.cpu | string | `"1500m"` |  |
+| udsf.redis.statefulset.resources.redis.memory | string | `"768Mi"` |  |
+| udsf.redis.statefulset.resources.sentinel.cpu | string | `"200m"` |  |
+| udsf.redis.statefulset.resources.sentinel.memory | string | `"64Mi"` |  |
+| udsf.redis.templateRevision | int | `1` |  |
 | udsf.resources.limits.cpu | string | `"1000m"` |  |
 | udsf.resources.limits.memory | string | `"512Mi"` |  |
 | udsf.resources.requests.cpu | string | `"100m"` |  |
@@ -968,6 +1042,57 @@ The following table lists the configurable parameters of the Firecell Core chart
 | upf.fcaps.notifyIntervalSec | int | `5` |  |
 | upf.fcaps.seedConfigPath | string | `"/openair-upf/etc/config.yaml"` |  |
 | upf.gtpuErrorIndicationRestartHoldoffS | string | `""` |  |
+| upf.ha.agent.args | list | `[]` |  |
+| upf.ha.agent.command | list | `[]` |  |
+| upf.ha.agent.config.garpMs[0] | int | `0` |  |
+| upf.ha.agent.config.garpMs[1] | int | `50` |  |
+| upf.ha.agent.config.garpMs[2] | int | `200` |  |
+| upf.ha.agent.config.n4SwitchHoldMs | int | `10000` |  |
+| upf.ha.agent.config.probePeriodMs | int | `50` |  |
+| upf.ha.agent.config.tLeaseMs | int | `150` |  |
+| upf.ha.agent.config.tPeerOnlyMaxMs | int | `5000` |  |
+| upf.ha.agent.config.tReqMs | int | `150` |  |
+| upf.ha.agent.config.upfDeadFenceMs | int | `2000` |  |
+| upf.ha.agent.image | string | `""` |  |
+| upf.ha.agent.imagePullPolicy | string | `""` |  |
+| upf.ha.agent.liveness.enabled | bool | `true` |  |
+| upf.ha.agent.liveness.failureThreshold | int | `3` |  |
+| upf.ha.agent.liveness.maxAgeSeconds | int | `10` |  |
+| upf.ha.agent.liveness.periodSeconds | int | `2` |  |
+| upf.ha.agent.probeTimeoutSeconds | int | `3` |  |
+| upf.ha.agent.resources.limits.memory | string | `"256Mi"` |  |
+| upf.ha.agent.resources.requests.cpu | string | `"100m"` |  |
+| upf.ha.agent.resources.requests.memory | string | `"64Mi"` |  |
+| upf.ha.agent.startupWaitSeconds | int | `120` |  |
+| upf.ha.agent.stateHostPath | string | `"/var/lib/firecell/upf-ha"` |  |
+| upf.ha.allowPairRestart | bool | `false` |  |
+| upf.ha.clusterDomain | string | `"cluster.local"` |  |
+| upf.ha.liveFingerprints | object | `{}` |  |
+| upf.ha.podCidr | string | `"10.42.0.0/16"` |  |
+| upf.ha.serviceCidr | string | `"10.43.0.0/16"` |  |
+| upf.ha.smf.mirrorHbIntervalMs | int | `250` |  |
+| upf.ha.smf.roleReportWaitMs | int | `1000` |  |
+| upf.ha.smf.standbyWriteTimeoutMs | int | `300` |  |
+| upf.ha.upf.mirrorLeaseMs | int | `1000` |  |
+| upf.ha.upf.n4Hb.intervalMs | int | `1000` |  |
+| upf.ha.upf.n4Hb.misses | int | `3` |  |
+| upf.ha.upf.n4Hb.timeoutMs | int | `500` |  |
+| upf.ha.upf.smfSilenceHoldS | int | `300` |  |
+| upf.ha.witnessApi.certificates.caDuration | string | `"87600h"` |  |
+| upf.ha.witnessApi.certificates.caRenewBefore | string | `"720h"` |  |
+| upf.ha.witnessApi.certificates.duration | string | `"24h"` |  |
+| upf.ha.witnessApi.certificates.issuerRef.kind | string | `"Issuer"` |  |
+| upf.ha.witnessApi.certificates.issuerRef.name | string | `""` |  |
+| upf.ha.witnessApi.certificates.renewBefore | string | `"12h"` |  |
+| upf.ha.witnessApi.clientIdentity | string | `""` |  |
+| upf.ha.witnessApi.enabled | bool | `false` |  |
+| upf.ha.witnessApi.identityScope | string | `"set"` |  |
+| upf.ha.witnessApi.keySecret | string | `""` |  |
+| upf.ha.witnessApi.port | int | `7791` |  |
+| upf.ha.witnessApi.requestTimeoutMs | int | `1000` |  |
+| upf.ha.witnessApi.serverName | string | `""` |  |
+| upf.ha.witnessApi.tlsReader.enabled | bool | `true` |  |
+| upf.ha.witnessApi.witnessPublicKeysConfigMap | string | `""` |  |
 | upf.hostNetwork | bool | `true` |  |
 | upf.hostPfcpIP | string | `""` |  |
 | upf.hostPfcpMacvlan | string | `""` |  |
@@ -1004,6 +1129,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | upf.oaiImageTag | string | `""` |  |
 | upf.pfcpHost | string | `""` |  |
 | upf.pfcpNodeIdFqdn | string | `""` |  |
+| upf.priorityClassName | string | `""` |  |
 | upf.privileged | bool | `true` |  |
 | upf.remoteN6Gw | string | `""` |  |
 | upf.remoteN6GwIpv6 | string | `""` |  |
