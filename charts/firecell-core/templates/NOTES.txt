@@ -36,10 +36,14 @@ the NMS), then run helm upgrade again. Without it the NMS-NG cannot reach the co
 {{- $post := $hooks.postFlight | default dict }}
 {{- $dbUpgradeJob := and ($hooks.enabled | default false) (eq (include "firecell-5gc.flag" (list $dbu.enabled true)) "true") }}
 {{- $postFlightJob := and ($hooks.enabled | default false) (eq (include "firecell-5gc.flag" (list $post.enabled true)) "true") }}
-{{- if or (not .Values.mysql.enabled) (and .Release.IsUpgrade (not $dbUpgradeJob) (not $postFlightJob)) }}
+{{- /* An install over a kept MySQL volume skips the init scripts, and the pre-upgrade Job runs
+       on upgrades only: on an install, only the post-flight Job reaches such a database. */}}
+{{- if or (not .Values.mysql.enabled) (and .Release.IsUpgrade (not $dbUpgradeJob) (not $postFlightJob)) (and (not .Release.IsUpgrade) (not $postFlightJob)) }}
 
-WARNING: this release does not create the SIM lock table OperatorSpecificData
-({{ if not .Values.mysql.enabled }}mysql.enabled is false{{ else }}hooks.enabled is false, or hooks.dbUpgrade.enabled and hooks.postFlight.enabled are, so neither database Job runs{{ end }}).
+WARNING: this release {{ if and .Values.mysql.enabled (not .Release.IsUpgrade) }}creates the SIM lock table OperatorSpecificData only on an empty
+MySQL data directory (the init scripts), not on a volume kept from an earlier release
+(hooks.enabled or hooks.postFlight.enabled is false, so the post-flight Job does not run){{ else }}does not create the SIM lock table OperatorSpecificData
+({{ if not .Values.mysql.enabled }}mysql.enabled is false{{ else }}hooks.enabled is false, or hooks.dbUpgrade.enabled and hooks.postFlight.enabled are, so neither database Job runs{{ end }}){{ end }}.
 Without it the UDR answers 500 to the UDM's SIM lock read and no UE can register.
 Create it before the UDM starts; it keeps existing data and changes nothing if the table exists:
   sql/oai_db-sim-lock.sql in this chart (CREATE TABLE IF NOT EXISTS OperatorSpecificData).
