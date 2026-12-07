@@ -5,6 +5,9 @@ versions add. Before the NFs of the new release start, this Job:
 - widens the callback URI columns of older schemas to varchar(255) (only columns still narrower;
   the post-flight hook keeps the same step as a fallback when this Job is off);
 - creates MbsSubscriptionData (sql/oai_db-5mbs.sql, CREATE TABLE IF NOT EXISTS);
+- creates OperatorSpecificData, the SIM lock table (sql/oai_db-sim-lock.sql, CREATE TABLE IF
+  NOT EXISTS): without it the UDR answers 500 to the UDM's SIM lock read and the UDM refuses
+  every authentication;
 - creates the SliceDnnPolicyDecision tables (chart 0.3.0) with their keys when they are missing,
   and adds PRIMARY KEY (object id columns, `index`) to the 12 PCF ODB container tables that older
   schemas created without one (sql/pcf-provisioning, cn5g-pcf database/*.sql since
@@ -85,6 +88,10 @@ spec:
               echo "[db-upgrade] Creating MbsSubscriptionData if missing"
               mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
 {{ .Files.Get "sql/oai_db-5mbs.sql" | replace "USE oai_db;" "-- (database: mysql.database, selected on the command line)" | indent 14 }}
+              FIRECELL_DB_UPGRADE_SQL
+              echo "[db-upgrade] Creating OperatorSpecificData (SIM lock) if missing"
+              mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
+{{ .Files.Get "sql/oai_db-sim-lock.sql" | replace "USE oai_db;" "-- (database: mysql.database, selected on the command line)" | indent 14 }}
               FIRECELL_DB_UPGRADE_SQL
               # Chart 0.1.0/0.2.0 databases have no SliceDnnPolicyDecision tables, and a PCF image
               # older than accelleran/cn5g-pcf#69 creates them at run time without a key. Create them
