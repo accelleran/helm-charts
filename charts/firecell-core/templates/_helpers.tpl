@@ -2070,10 +2070,13 @@ valid 8-colon spellings such as ::1:2:3:4:5:6:7 (lane12 #2016 L1(b)) and let "::
 AD-337b: the site of the AMF and SMF seat leases, NF_SITE (amf.<site>.seat-<n>,
 smf.<site>.seat-<n>; cs udsf/nf_seat.cpp :229/:241 at 4938e72, default site0, 1-32 of
 a-z, 0-9, -): amf.activeActive.site when set, else "site0", the NFs' default. Never taken
-from n2front.site. A renamed seat restores none of its old lease's records and nothing
-adopts them (AMF: owner-filtered recovery, amf_seat_lease.hpp :178-189 at 7a84ab22; SMF:
-with restore by owner, accelleran/cn5g-smf#258), so the only rename is an explicit change of
-this key, after a drain. The N2 front keeps N2F_SITE = n2front.site and must equal this
+from n2front.site. Nothing adopts a renamed seat's old records. AMF: owner-filtered
+recovery restores none of them (amf_seat_lease.hpp :178-189 at 7a84ab22). SMF on rc-03:
+the seat restores every record (smf_app.cpp:2384 at 5bf75fdb), but its writes on them get
+409 OWNER_LEASE_LIVE until the old lease's expiry + G (cn5g-udsf 84244001
+storage/cas.go:434); with restore by owner (accelleran/cn5g-smf#258) it skips them
+(smf_app.cpp:5986 at 4435e21d). So the only rename is an explicit change of this key, after
+a drain. The N2 front keeps N2F_SITE = n2front.site and must equal this
 value (n2frontChecks). FIXME(limitation, owner: lane6 / lane1): no adoption of an orphaned
 seat's records before P2c / A-7b.
 */}}
