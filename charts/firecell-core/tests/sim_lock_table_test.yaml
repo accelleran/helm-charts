@@ -126,7 +126,7 @@ tests:
           value: mysql-schema-verify
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: "Creating OperatorSpecificData \\(SIM lock\\) if missing\"\\n *sed -e '/\\^USE oai_db;\\$/d' /docker-entrypoint-initdb.d/02e-sim-lock.sql \\| mysql -h mysql -uroot -p\"\\$\\{MYSQL_ROOT_PASSWORD\\}\" \"\\$\\{MYSQL_DB\\}\""
+          pattern: "Creating OperatorSpecificData \\(SIM lock\\) if missing\"\\n[\\s\\S]*?\\n *sed -e '/\\^USE oai_db;\\$/d' /docker-entrypoint-initdb.d/02e-sim-lock.sql \\| mysql -h mysql -uroot -p\"\\$\\{MYSQL_ROOT_PASSWORD\\}\" \"\\$\\{MYSQL_DB\\}\""
 
   - it: "NOTES: no warning on an install with the database Job off (the init scripts create it)"
     template: templates/NOTES.txt
@@ -135,3 +135,27 @@ tests:
     asserts:
       - notMatchRegexRaw:
           pattern: "SIM lock table"
+
+  - it: "NOTES: kept-volume warning on an install with the post-flight Job off"
+    template: templates/NOTES.txt
+    set:
+      hooks.postFlight.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "WARNING: this release creates the SIM lock table OperatorSpecificData only on an empty\\nMySQL data directory \\(the init scripts\\), not on a volume kept from an earlier release"
+
+  - it: "NOTES: kept-volume warning on an install with hooks.enabled false"
+    template: templates/NOTES.txt
+    set:
+      hooks.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "\\(hooks.enabled or hooks.postFlight.enabled is false, so the post-flight Job does not run\\)"
+
+  - it: "post-flight Job: the SIM lock step fails when its init script is missing"
+    template: templates/hooks/post-flight-verify.yaml
+    documentIndex: 3
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "\\[ -s /docker-entrypoint-initdb.d/02e-sim-lock.sql \\] \\|\\| \\{ echo \"\\[post-flight:mysql\\] FATAL: 02e-sim-lock.sql missing from the init scripts\" >&2; exit 1; \\}\\n *sed -e"
