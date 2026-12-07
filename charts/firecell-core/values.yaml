@@ -455,7 +455,7 @@ udsf:
       # answer" loop. So G = 3000 is enough only with the send-based
       # schedule, 4500 otherwise. The render fails below 4500 unless
       # sendBasedRenewSchedule is true, and below 3000 in any case.
-      # The UDSF must read this env (C-9, lane3); until it does, the value
+      # The UDSF must read this env (C-9); until it does, the value
       # has no effect (contract default 2000).
       adoptionGraceMs: 4500
       # true only when every lease-holding NF on the site (AMF, SMF) runs
@@ -468,10 +468,10 @@ udsf:
       # Redis read timeout (1 s, C-3). 0 turns WAIT off and is refused
       # while nfWideDurable is true.
       waitMs: 200
-      # UDSF_NFWIDE_DURABLE (LLD-REDIS-HA RH-28, lane3 request LR-1): the
+      # UDSF_NFWIDE_DURABLE (LLD-REDIS-HA RH-28, request LR-1): the
       # NF-wide leases (amf-control-plane, smf-control-plane) also run WAIT,
       # set PEXPIRE = TTL + adoptionGraceMs and refuse other owners until
-      # then. FIXME(limitation): cn5g-udsf does not read it yet (LR-1, lane3).
+      # then. FIXME(limitation): cn5g-udsf does not read it yet (LR-1).
       nfWideDurable: true
       sidecar:
         # Official HAProxy image, 3.2 LTS branch (docs.haproxy.org, 2 Dec
@@ -540,7 +540,7 @@ udsf:
     limits:
       memory: 512Mi
       cpu: 1000m
-  # FIXME(limitation) (applies to every <nf>.fcaps block; Lane 5, F18-N3): with fcaps.enabled false (the default)
+  # FIXME(limitation) (applies to every <nf>.fcaps block; F18-N3): with fcaps.enabled false (the default)
   # an FCAPS-built NF image still serves its MnS on :9091, but only on the pod IP: no container or Service port is
   # declared. Its CM datastore is an emptyDir at fcaps.datastore.mountPath (FCAPS_CM_DATASTORE is set), so a CM
   # PATCH survives a container restart in the same pod (helm-charts #1914; before, it was in the container's
@@ -905,8 +905,8 @@ nef:
     # The NEF's own HTTP/1.1 and HTTP/2 ports (image defaults 80 and 8080). sbiPort is the T8 API
     # for AFs (HTTP/1.1). sbiHttp2Port also carries the AMF's (SMF's, UDM's) event notifications
     # when the NEF gives an HTTP/2 callback URI: with global.sbi.tls (h2 only on that port) or
-    # USE_HTTP2 (cn5g-nef c2176392, Lane 1). The Service exposes both. FIXME(limitation): an HTTP
-    # request over TLS to sbiPort crashes the NEF (cn5g-nef, pre-existing; Lane 1): the probes run
+    # USE_HTTP2 (cn5g-nef c2176392). The Service exposes both. FIXME(limitation): an HTTP
+    # request over TLS to sbiPort crashes the NEF (cn5g-nef, pre-existing): the probes run
     # the image's healthcheck.sh (a process check), never HTTP to sbiPort.
     sbiPort: 80
     sbiHttp2Port: 8080
@@ -1043,7 +1043,7 @@ amf:
   warmStandby:
     enabled: false
     minReadySeconds: 40
-    # Readiness failureThreshold with warm standby (lane12 L8): 2 tolerates one
+    # Readiness failureThreshold with warm standby (review L8): 2 tolerates one
     # failed check.sh run of the sidecar; a holder that loses its lease (marker
     # cleared, no SIGTERM) leaves the endpoints in about 2-3 s typically, 3.5 s
     # worst case. 1 is faster but drops a healthy holder on a single slow check;
@@ -1221,7 +1221,7 @@ n2front:
     # -- N2F_UDSF_ADOPTION_GRACE_MS. Empty: the UDSF's UDSF_ADOPTION_GRACE_MS as this chart sets it (udsf.redis.sentinel.adoptionGraceMs on a Sentinel site), else 2000. AD-283: with this chart's UDSF an explicit value must equal that G (above it two fronts hold the compatibility address at once, below it none does for a while). Only when udsf.host names another UDSF (not this chart's UDSF Service) may it differ, and it is then required: set it equal to that UDSF's UDSF_ADOPTION_GRACE_MS. On SIGTERM the holder needs ceil((G - 850 + 2 x UDSF RPC) / 1000) + 1 s of the pods' 30 s grace period; the render checks it.
     adoptionGraceMs: ""
   image:
-    # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required: there is no published image yet (FIXME(owner: lane8): GHCR cn5g-n2-front).
+    # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required: there is no published image yet (FIXME: GHCR cn5g-n2-front).
     repository: ""
     # -- AD-152: N2 front image tag. Required.
     tag: ""
@@ -1240,7 +1240,7 @@ n2front:
   site: ""
   # -- AD-152: N2F_AMF_NAME, the AMF Name in NG Setup Response, the same on every front. Required; a PrintableString of at most 150 characters (TS 38.413).
   amfName: ""
-  # -- AD-152: N2F_EXT_ADDRS per front endpoint, index = ordinal: one list of 1-2 numeric addresses per endpoint (one per path), unique, for example `[["10.0.1.10","10.0.2.10"],["10.0.1.11","10.0.2.11"]]`. Rendered into ConfigMap n2-front-ext-addrs (key = ordinal). [P] (owner: lane8) until N2-6/N2-8 nothing puts them on the pod's N2 interfaces (IPAM none, no NET_ADMIN), so the holder cannot bind them yet.
+  # -- AD-152: N2F_EXT_ADDRS per front endpoint, index = ordinal: one list of 1-2 numeric addresses per endpoint (one per path), unique, for example `[["10.0.1.10","10.0.2.10"],["10.0.1.11","10.0.2.11"]]`. Rendered into ConfigMap n2-front-ext-addrs (key = ordinal). [P] until N2-6/N2-8 nothing puts them on the pod's N2 interfaces (IPAM none, no NET_ADMIN), so the holder cannot bind them yet.
   extAddrs: []
   # -- AD-152: N2F_EXT_PORT, the SCTP port towards the gNBs (1-65535).
   extPort: 38412
@@ -1269,7 +1269,7 @@ n2front:
     mode: bridge
     # -- AD-152: name prefix of the N2 NetworkAttachmentDefinitions.
     nadNamePrefix: n2-front-path
-  # -- AD-152: nodeSelector of the front pods. Keep them off the RAN witness node (LLD-N2-FRONT §10.2); the chart has no witness label convention yet (FIXME(owner: lane8)).
+  # -- AD-152: nodeSelector of the front pods. Keep them off the RAN witness node (LLD-N2-FRONT §10.2); the chart has no witness label convention yet (FIXME).
   nodeSelector: {}
   # -- AD-152: resources of each front container (sctp-holder and n2f). Empty: none set (no sizing measured yet).
   resources: {}
@@ -1334,7 +1334,7 @@ smf:
   warmStandby:
     enabled: false
     minReadySeconds: 40
-    # Readiness failureThreshold with warm standby (lane12 L8): 2 tolerates one
+    # Readiness failureThreshold with warm standby (review L8): 2 tolerates one
     # failed check.sh run of the sidecar; a holder that loses its lease (marker
     # cleared, no SIGTERM) leaves the endpoints in about 2-3 s typically, 3.5 s
     # worst case. 1 is faster but drops a healthy holder on a single slow check;
@@ -1411,11 +1411,11 @@ smf:
   hostPfcpIP: ""
   pfcpParentInterface: ""
   activeActive:
-    # -- AD-214 (LLD-SMF-SEATS-DELTA §4 lane5 row, S-D1): run the SMF as StatefulSet `statefulSetName`, one pod per seat (`replicas`, podManagementPolicy Parallel, RollingUpdate one seat at a time), with the headless governing Service `headlessServiceName` (publishNotReadyAddresses true: each seat's FQDN `<pod>.<headlessServiceName>.<namespace>.svc.<clusterDomain>` keeps resolving while it starts or drains; PFCP Node ID of seats 1 and up, the seat channel, MnS 9091) instead of Deployment `oai-smf`. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. Needs the UDSF and `preview`; refused with `smf.hostNetwork`, `smf.fcaps.intentMode` pvc, and with more than one seat on the Multus static N4 address. Default off: the default render keeps the Deployment (the non-HA 1-seat profile is a separate change, PLAN-HA-SWITCH §8).
+    # -- AD-214 (LLD-SMF-SEATS-DELTA §4, S-D1): run the SMF as StatefulSet `statefulSetName`, one pod per seat (`replicas`, podManagementPolicy Parallel, RollingUpdate one seat at a time), with the headless governing Service `headlessServiceName` (publishNotReadyAddresses true: each seat's FQDN `<pod>.<headlessServiceName>.<namespace>.svc.<clusterDomain>` keeps resolving while it starts or drains; PFCP Node ID of seats 1 and up, the seat channel, MnS 9091) instead of Deployment `oai-smf`. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. Needs the UDSF and `preview`; refused with `smf.hostNetwork`, `smf.fcaps.intentMode` pvc, and with more than one seat on the Multus static N4 address. Default off: the default render keeps the Deployment (the non-HA 1-seat profile is a separate change, PLAN-HA-SWITCH §8).
     enabled: false
     # -- AD-214, AD-287: render the seats although cn5g-smf has only P1 (seat identity and lease, 2470c135 / db007880) of P1-P7: P2 (per-SUPI owner), P3 (associations and N4 per seat), P4 (UE IP), P5 (drain), P6 and P7 are pending, so seat mode is not active-active complete and not for production. Without it the render fails.
     preview: false
-    # -- AD-214, AD-287: the number of SMF seats. 1 until cn5g-smf P2 (per-SUPI owner): before it every seat restores every record, so more than 1 is refused (FIXME(owner: lane6, P2)). After P2: 1-32; more than 1 on the pod network needs `n4NoMasquerade`, more than 1 with the Multus static N4 address is refused.
+    # -- AD-214, AD-287: the number of SMF seats. 1 until cn5g-smf P2 (per-SUPI owner): before it every seat restores every record, so more than 1 is refused (FIXME(P2)). After P2: 1-32; more than 1 on the pod network needs `n4NoMasquerade`, more than 1 with the Multus static N4 address is refused.
     replicas: 1
     # -- AD-214: the StatefulSet name (a DNS label of at most 52 characters) and its STATEFULSET_NAME env; the SMF takes its seat from the hostname <statefulSetName>-<n>.
     statefulSetName: oai-smf-aa
@@ -1735,7 +1735,7 @@ upf:
   # on the members' nodes (galaxy upf_ip_nonlocal_bind: true in their host_vars,
   # accelleran/galaxy#57, GX-1; UP-11): without it the UPF exits at start. Needed only
   # until the UPF image has UP-11 with IP_FREEBIND on the pair standby's N3/N9/paging
-  # sockets (lane4, in progress); N4 uses a plain bind() on its own address. A
+  # sockets (in progress); N4 uses a plain bind() on its own address. A
   # hostNetwork pod cannot set net.* sysctls, and the render cannot check it.
   ha:
     # The HA agent (LLD §4.1; cn5g-upf UP-7): a native sidecar of each UPF pod
