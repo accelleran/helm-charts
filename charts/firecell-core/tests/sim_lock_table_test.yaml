@@ -1,0 +1,103 @@
+# AD-378: the SIM lock table OperatorSpecificData (sql/oai_db-sim-lock.sql) for the UDR
+# operator-specific-data that a SIM lock UDM (accelleran/cn5g-udm#53) reads before every
+# authentication: in the MySQL init scripts (install), in the pre-upgrade database Job
+# (upgrade), and a NOTES warning when the chart creates neither. Table definition follows
+# helm-charts#1965 and cn5g-udr build/scripts/oai_db_v2.sql.
+suite: sim lock table
+templates:
+  - templates/mysql/init-configmap.yaml
+  - templates/hooks/pre-upgrade-db.yaml
+  - templates/NOTES.txt
+tests:
+  - it: "init scripts: 02e-sim-lock.sql creates OperatorSpecificData if missing"
+    template: templates/mysql/init-configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["02e-sim-lock.sql"]
+          pattern: "CREATE TABLE IF NOT EXISTS `OperatorSpecificData` \\(\\n  `ueid` varchar\\(15\\) NOT NULL,\\n  `data` json NOT NULL,\\n  PRIMARY KEY \\(ueid\\)\\n\\) ENGINE=InnoDB"
+      - matchRegex:
+          path: data["02e-sim-lock.sql"]
+          pattern: "USE oai_db;"
+
+  - it: "init scripts: the SIM lock table runs after the 5MBS table and before the PCF scripts"
+    template: templates/mysql/init-configmap.yaml
+    asserts:
+      - exists:
+          path: data["02d-5mbs.sql"]
+      - exists:
+          path: data["02e-sim-lock.sql"]
+
+  - it: "init scripts: no ConfigMap without the chart's MySQL"
+    template: templates/mysql/init-configmap.yaml
+    set:
+      mysql.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "pre-upgrade Job: creates OperatorSpecificData after MbsSubscriptionData"
+    template: templates/hooks/pre-upgrade-db.yaml
+    release:
+      upgrade: true
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-upgrade
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "Creating MbsSubscriptionData if missing[\\s\\S]*Creating OperatorSpecificData \\(SIM lock\\) if missing\"\\n *mysql -h mysql -uroot -p\"\\$\\{MYSQL_ROOT_PASSWORD\\}\" \"\\$\\{MYSQL_DB\\}\" <<'FIRECELL_DB_UPGRADE_SQL'[\\s\\S]*CREATE TABLE IF NOT EXISTS `OperatorSpecificData` \\([\\s\\S]*?\\n *\\) ENGINE=InnoDB DEFAULT CHARSET=utf8;\\n[ \\n]*FIRECELL_DB_UPGRADE_SQL\\n[\\s\\S]*Creating SliceDnnPolicyDecision"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "USE oai_db;"
+
+  - it: "pre-upgrade Job: not rendered with hooks.dbUpgrade.enabled false"
+    template: templates/hooks/pre-upgrade-db.yaml
+    release:
+      upgrade: true
+    set:
+      hooks.dbUpgrade.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "NOTES: no SIM lock warning on a default install"
+    template: templates/NOTES.txt
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "SIM lock table"
+
+  - it: "NOTES: no SIM lock warning on a default upgrade (the Job creates it)"
+    template: templates/NOTES.txt
+    release:
+      upgrade: true
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "SIM lock table"
+
+  - it: "NOTES: warning with mysql.enabled false"
+    template: templates/NOTES.txt
+    set:
+      mysql.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "WARNING: this release does not create the SIM lock table OperatorSpecificData\\n\\(mysql.enabled is false\\)"
+
+  - it: "NOTES: warning on an upgrade with the database Job off"
+    template: templates/NOTES.txt
+    release:
+      upgrade: true
+    set:
+      hooks.dbUpgrade.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "\\(hooks.enabled or hooks.dbUpgrade.enabled is false, so the pre-upgrade database Job does not run\\)"
+
+  - it: "NOTES: no warning on an install with the database Job off (the init scripts create it)"
+    template: templates/NOTES.txt
+    set:
+      hooks.dbUpgrade.enabled: false
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "SIM lock table"
