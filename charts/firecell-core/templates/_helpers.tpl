@@ -2206,6 +2206,32 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* AD-375: the n2f ranges (cn5g-n2-front src/config/n2f_config.cpp :247/:248/:251 at 51f9ead);
+       out of range, n2f exits with status 2, so the render refuses it first. */ -}}
+{{- range $k := list (list "rcuProbe" 0 1 "N2F_RCU_PROBE") (list "probeVerify" 0 1 "N2F_PROBE_VERIFY") (list "imageHoldMaxMs" 100 5000 "N2F_IMAGE_HOLD_MAX_MS") -}}
+{{- $raw := index $n (index $k 0) -}}
+{{- if not (kindIs "invalid" $raw) -}}
+{{- $v := include "firecell-5gc.wholeNumber" $raw -}}
+{{- if or (not $v) (lt (int64 $v) (int64 (index $k 1))) (gt (int64 $v) (int64 (index $k 2))) -}}
+{{- fail (printf "n2front.%s %v: a whole number %v-%v (%s; n2f does not start with a value out of range) (AD-375)" (index $k 0) $raw (index $k 1) (index $k 2) (index $k 3)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* AD-375: the image hold must stay below both uplink holds (cn5g-n2-front README,
+       N2F_IMAGE_HOLD_MAX_MS; n2f_config.hpp image_hold_max_ms). n2f does not check it. Only
+       with imageHoldMaxMs set, so a release that sets a short hold and no image hold renders
+       as before. An empty hold is the n2f default 6000. */ -}}
+{{- if not (kindIs "invalid" $n.imageHoldMaxMs) -}}
+{{- $img := int64 (include "firecell-5gc.wholeNumber" $n.imageHoldMaxMs) -}}
+{{- range $k := list "holdUnreachableMs" "holdNoSeatMs" -}}
+{{- $raw := index $n $k -}}
+{{- $h := 6000 -}}
+{{- if not (kindIs "invalid" $raw) -}}{{- $h = int64 (include "firecell-5gc.wholeNumber" $raw) -}}{{- end -}}
+{{- if ge $img $h -}}
+{{- fail (printf "n2front.imageHoldMaxMs %d must be below n2front.%s (%d): a restarted front holds a restored gNB's seats for at most the image hold, and the uplink hold must outlast it (N2F_IMAGE_HOLD_MAX_MS) (AD-375)" $img $k $h) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $uid := include "firecell-5gc.wholeNumber" $n.runAsUser -}}
 {{- if or (not $uid) (lt (int64 $uid) 1) -}}
 {{- fail (printf "n2front.runAsUser %v: an integer of 1 or more, the UID and GID of the n2f container and the GID of sctp-holder, which runs as UID 0 and accepts only this UID on its socket (AD-152, AD-203)" $n.runAsUser) -}}
