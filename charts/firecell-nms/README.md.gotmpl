@@ -182,6 +182,7 @@ File names, sizes and checks: nms-frontend `docs/LOGO_CUSTOMIZATION.md`.
 
   A downgrade can drop data that the newer schema added. Back up `nms-db-data` first.
 - **Keep Flux upgrade remediation off** (`spec.upgrade.remediation`, off by default). An automatic rollback after a failed upgrade that migrated would hit exactly this case. This holds until the backend adopts expand/contract migrations and a compatibility check, instead of exact-head equality.
+- **Taking over a release that Flux installed needs `--force-conflicts` with Helm 4.** Helm 4 applies server-side, and Flux's `helm-controller` owns the fields of the objects it installed (labels, the release-info ConfigMap, NetworkPolicy rules). A `helm upgrade --install` from the CLI then fails with `conflict occurred while applying object ... conflicts with "helm-controller"`. Suspend the HelmRelease (and the Kustomization that applies it) first, then run the upgrade with `--force-conflicts`. Objects created by hand in the release's namespace need the Helm ownership annotations (`meta.helm.sh/release-name`, `meta.helm.sh/release-namespace`) and the label `app.kubernetes.io/managed-by: Helm` before Helm can adopt them.
 
 ## 5. Gateway Identity
 
