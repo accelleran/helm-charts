@@ -152,6 +152,12 @@ spec:
                 echo "[post-flight:mysql] Widening ${t}.${c} to varchar(255)"
                 mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "ALTER TABLE \`${t}\` MODIFY \`${c}\` varchar(255)${NN};"
               done
+              # AD-378: the SIM lock table (02e-sim-lock.sql, CREATE TABLE IF NOT EXISTS) for a
+              # database that neither the init scripts nor the pre-upgrade Job reached: an
+              # install over a kept MySQL volume, or an upgrade with hooks.dbUpgrade off. A
+              # no-op where it exists. Its USE line is dropped: the database is MYSQL_DB.
+              echo "[post-flight:mysql] Creating OperatorSpecificData (SIM lock) if missing"
+              sed -e '/^USE oai_db;$/d' /docker-entrypoint-initdb.d/02e-sim-lock.sql | mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}"
               echo "[post-flight:mysql] Ensuring Version table is seeded (${DB_VERSION_SEED})..."
               mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "
                 CREATE TABLE IF NOT EXISTS Version (version VARCHAR(64) PRIMARY KEY);
