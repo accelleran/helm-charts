@@ -157,6 +157,8 @@ spec:
               # install over a kept MySQL volume, or an upgrade with hooks.dbUpgrade off. A
               # no-op where it exists. Its USE line is dropped: the database is MYSQL_DB.
               echo "[post-flight:mysql] Creating OperatorSpecificData (SIM lock) if missing"
+              # The pipe has no pipefail: check the file first, so a missing script fails the step.
+              [ -s /docker-entrypoint-initdb.d/02e-sim-lock.sql ] || { echo "[post-flight:mysql] FATAL: 02e-sim-lock.sql missing from the init scripts" >&2; exit 1; }
               sed -e '/^USE oai_db;$/d' /docker-entrypoint-initdb.d/02e-sim-lock.sql | mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}"
               echo "[post-flight:mysql] Ensuring Version table is seeded (${DB_VERSION_SEED})..."
               mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "
