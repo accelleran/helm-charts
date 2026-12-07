@@ -231,3 +231,88 @@ northbound token, mounted from the generated Secret fc-acs. Only with acs.enable
     defaultMode: 0440
 {{- end }}
 {{- end }}
+
+{{/*
+JWT-mode environment of the API container (backend.auth). Empty when off.
+*/}}
+{{- define "firecell-nms.backend.authEnv" -}}
+{{- $auth := .Values.backend.auth }}
+{{- if $auth.enabled }}
+{{- if .Values.backend.config.trustGatewayHeaders }}
+{{- fail "backend.auth.enabled and backend.config.trustGatewayHeaders cannot both be on: the API validates the Zitadel token instead of believing the gateway headers" }}
+{{- end }}
+- name: FIRECELL_NMS_NG_OIDC_ISSUER_URL
+  value: {{ required "backend.auth.issuer is required when backend.auth.enabled" $auth.issuer | quote }}
+- name: FIRECELL_NMS_NG_OIDC_IDS_DIR
+  value: /etc/firecell-nms/oidc/ids
+- name: FIRECELL_NMS_NG_OIDC_INTROSPECTION_KEY_FILE
+  value: /etc/firecell-nms/oidc/introspection/key.json
+- name: FIRECELL_NMS_NG_OIDC_INTROSPECTION_CACHE_SECONDS
+  value: {{ $auth.introspection.cacheSeconds | quote }}
+{{- if $auth.caBundle.existingSecret }}
+- name: FIRECELL_NMS_NG_OIDC_CA_FILE
+  value: /etc/firecell-nms/oidc/ca/{{ $auth.caBundle.key }}
+{{- end }}
+- name: FIRECELL_NMS_NG_OP_REVEAL_MAX_AUTH_AGE_SECONDS
+  value: {{ $auth.opRevealMaxAuthAgeSeconds | quote }}
+{{- $um := $auth.userManagement }}
+{{- if $um.enabled }}
+- name: FIRECELL_NMS_NG_ZITADEL_API_URL
+  value: {{ $um.apiUrl | default $auth.issuer | quote }}
+- name: FIRECELL_NMS_NG_ZITADEL_SERVICE_ACCOUNT_KEY_FILE
+  value: /etc/firecell-nms/oidc/user-manager/key.json
+{{- end }}
+{{- else if $auth.userManagement.enabled }}
+{{- fail "backend.auth.userManagement.enabled needs backend.auth.enabled" }}
+{{- end }}
+{{- end }}
+
+{{/*
+Mounts and volumes for backend.auth, API container only.
+*/}}
+{{- define "firecell-nms.backend.authMounts" -}}
+{{- $auth := .Values.backend.auth }}
+{{- if $auth.enabled }}
+- {name: oidc-ids, mountPath: /etc/firecell-nms/oidc/ids, readOnly: true}
+- {name: oidc-introspection, mountPath: /etc/firecell-nms/oidc/introspection, readOnly: true}
+{{- if $auth.caBundle.existingSecret }}
+- {name: oidc-ca, mountPath: /etc/firecell-nms/oidc/ca, readOnly: true}
+{{- end }}
+{{- if $auth.userManagement.enabled }}
+- {name: oidc-user-manager, mountPath: /etc/firecell-nms/oidc/user-manager, readOnly: true}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "firecell-nms.backend.authVolumes" -}}
+{{- $auth := .Values.backend.auth }}
+{{- if $auth.enabled }}
+- name: oidc-ids
+  configMap:
+    name: {{ required "backend.auth.configMap.name is required when backend.auth.enabled" $auth.configMap.name }}
+    defaultMode: 0444
+    optional: true
+- name: oidc-introspection
+  secret:
+    secretName: {{ required "backend.auth.introspection.existingSecret is required when backend.auth.enabled" $auth.introspection.existingSecret }}
+    defaultMode: 0440
+    items:
+      - {key: key.json, path: key.json}
+{{- if $auth.caBundle.existingSecret }}
+- name: oidc-ca
+  secret:
+    secretName: {{ $auth.caBundle.existingSecret }}
+    defaultMode: 0444
+    items:
+      - {key: {{ $auth.caBundle.key }}, path: {{ $auth.caBundle.key }}}
+{{- end }}
+{{- if $auth.userManagement.enabled }}
+- name: oidc-user-manager
+  secret:
+    secretName: {{ required "backend.auth.userManagement.existingSecret is required when backend.auth.userManagement.enabled" $auth.userManagement.existingSecret }}
+    defaultMode: 0440
+    items:
+      - {key: key.json, path: key.json}
+{{- end }}
+{{- end }}
+{{- end }}
