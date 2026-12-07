@@ -8,6 +8,7 @@ templates:
   - templates/mysql/init-configmap.yaml
   - templates/hooks/pre-upgrade-db.yaml
   - templates/NOTES.txt
+  - templates/hooks/post-flight-verify.yaml
 tests:
   - it: "init scripts: 02e-sim-lock.sql creates OperatorSpecificData if missing"
     template: templates/mysql/init-configmap.yaml
@@ -84,15 +85,48 @@ tests:
       - matchRegexRaw:
           pattern: "WARNING: this release does not create the SIM lock table OperatorSpecificData\\n\\(mysql.enabled is false\\)"
 
-  - it: "NOTES: warning on an upgrade with the database Job off"
+  - it: "NOTES: no warning on an upgrade with only the pre-upgrade Job off (post-flight creates it)"
     template: templates/NOTES.txt
     release:
       upgrade: true
     set:
       hooks.dbUpgrade.enabled: false
     asserts:
+      - notMatchRegexRaw:
+          pattern: "SIM lock table"
+
+  - it: "NOTES: warning on an upgrade with both database Jobs off"
+    template: templates/NOTES.txt
+    release:
+      upgrade: true
+    set:
+      hooks.dbUpgrade.enabled: false
+      hooks.postFlight.enabled: false
+    asserts:
       - matchRegexRaw:
-          pattern: "\\(hooks.enabled or hooks.dbUpgrade.enabled is false, so the pre-upgrade database Job does not run\\)"
+          pattern: "\\(hooks.enabled is false, or hooks.dbUpgrade.enabled and hooks.postFlight.enabled are, so neither database Job runs\\)"
+
+  - it: "NOTES: warning on an upgrade with hooks.enabled false"
+    template: templates/NOTES.txt
+    release:
+      upgrade: true
+    set:
+      hooks.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "WARNING: this release does not create the SIM lock table OperatorSpecificData"
+
+  - it: "post-flight Job: creates OperatorSpecificData from the init script, without its USE line"
+    template: templates/hooks/post-flight-verify.yaml
+    # documents: ServiceAccount, Role, RoleBinding, Job postflight-verify (3), Job postflight-datapath
+    documentIndex: 3
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: mysql-schema-verify
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "Creating OperatorSpecificData \\(SIM lock\\) if missing\"\\n *sed -e '/\\^USE oai_db;\\$/d' /docker-entrypoint-initdb.d/02e-sim-lock.sql \\| mysql -h mysql -uroot -p\"\\$\\{MYSQL_ROOT_PASSWORD\\}\" \"\\$\\{MYSQL_DB\\}\""
 
   - it: "NOTES: no warning on an install with the database Job off (the init scripts create it)"
     template: templates/NOTES.txt
