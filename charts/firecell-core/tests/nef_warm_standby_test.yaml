@@ -66,7 +66,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: NEF_UDSF_ENDPOINT
-            value: "http://oai-udsf:8080"
+            value: "https://oai-udsf:8080"
         template: templates/nef/deployment.yaml
       - contains:
           path: spec.template.spec.containers[0].env
@@ -134,6 +134,26 @@ tests:
           content:
             name: NEF_UDSF_LEASE_TTL_SECONDS
             value: "9"
+        template: templates/nef/deployment.yaml
+
+  - it: warmStandby with global.sbi.tls.enabled false uses http UDSF endpoint and still sets NEF_HOSTNAME
+    set:
+      udsf.enabled: true
+      global.sbi.tls.enabled: false
+      nef.warmStandby.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NEF_UDSF_ENDPOINT
+            value: "http://oai-udsf:8080"
+        template: templates/nef/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NEF_HOSTNAME
+            value: oai-nef
+          count: 1
         template: templates/nef/deployment.yaml
 
   - it: warmStandby with global.sbi.tls.enabled uses https UDSF endpoint and sets NEF_HOSTNAME once
