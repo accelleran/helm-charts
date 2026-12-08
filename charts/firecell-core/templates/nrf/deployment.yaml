@@ -1,4 +1,5 @@
 {{- if .Values.nrf.enabled }}
+{{- $nrfAa := include "firecell-5gc.nrfAa" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,7 +10,7 @@ metadata:
     app: oai-nrf
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ if $nrfAa }}{{ include "firecell-5gc.wholeNumber" .Values.nrf.activeActive.replicas }}{{ else }}1{{ end }}
   selector:
     matchLabels:
       app: oai-nrf
@@ -28,6 +29,19 @@ spec:
       priorityClassName: {{ .Values.nrf.priorityClassName }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.nrf "indent" 6) }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nrf "indent" 6) }}
+      {{- if and $nrfAa (not (include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nrf "indent" 0) | fromYaml).affinity) }}
+      # NRF-7: spread the NRF replicas over the nodes when possible (no nrf.affinity or
+      # global.affinity given).
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: oai-nrf
+      {{- end }}
       containers:
         - name: nrf
           image: {{ .Values.nrf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.nrf.image "imageTag" .Values.nrf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -43,6 +57,31 @@ spec:
             {{- with .Values.nrf.fcaps.seedConfigPath }}
             - name: FCAPS_SEED_CONFIG
               value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if $nrfAa }}
+            # NRF-7 (LLD-NRF-AA §9): the registry, heartbeat markers and subscriptions in
+            # the UDSF, shared by every replica; one NRF instance ID for all of them.
+            - name: NRF_SHARED_STORE
+              value: udsf
+            - name: NRF_INSTANCE_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: oai-nrf-instance
+                  key: NRF_INSTANCE_ID
+            - name: NRF_UDSF_ENDPOINT
+              value: {{ include "firecell-5gc.nrfUdsfEndpoint" . | quote }}
+            # NRF-5 (NOTE-NRF5-ROLE-LEASE): the site of the role lease nrf.<site>.role-leader
+            # and its owner (the pod UID). Older NRF images ignore both.
+            - name: NF_SITE
+              value: {{ include "firecell-5gc.nfSite" . | quote }}
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            {{- range $k, $v := (.Values.nrf.activeActive.env | default dict) }}
+            - name: {{ $k }}
+              value: {{ $v | toString | quote }}
             {{- end }}
             {{- end }}
           ports:
