@@ -2907,3 +2907,74 @@ the address (contract CH-7).
   resources:
     {{- toYaml ($g.resources | default dict) | nindent 4 }}
 {{- end -}}
+
+{{/*
+NRF-7 (LLD-NRF-AA §9): "true" when the NRF runs on the shared store (nrf.activeActive.enabled),
+else "". It checks the nrf.activeActive values and fails the render on a bad combination, so
+every template that asks gets the same checks. Gate AD-112: the NRF image refuses nothing
+here, but before NRF-5 (the expiry owner) and the client in CAS enforced mode two replicas
+are last-writer-wins on one record, so the switch needs `preview`.
+Usage: {{- if include "firecell-5gc.nrfAa" . }}
+*/}}
+{{- define "firecell-5gc.nrfAa" -}}
+{{- $aa := (.Values.nrf.activeActive | default dict) -}}
+{{- if and .Values.nrf.enabled ($aa.enabled | default false) -}}
+{{- if not ($aa.preview | default false) -}}
+{{- fail "nrf.activeActive.enabled needs nrf.activeActive.preview: until the NRF expiry owner (NRF-5) and the UDSF client in CAS enforced mode are in the image, two NRF replicas are last-writer-wins on every write of one record (AD-112)" -}}
+{{- end -}}
+{{- if not .Values.udsf.enabled -}}
+{{- fail "nrf.activeActive.enabled needs udsf.enabled: the NRF replicas keep the registry in the UDSF (NRF_SHARED_STORE=udsf)" -}}
+{{- end -}}
+{{- $replicas := include "firecell-5gc.wholeNumber" $aa.replicas -}}
+{{- if or (not $replicas) (lt (int64 $replicas) 1) (gt (int64 $replicas) 8) -}}
+{{- fail (printf "nrf.activeActive.replicas %v: a whole number 1-8" $aa.replicas) -}}
+{{- end -}}
+{{- if and (gt (int64 $replicas) 1) .Values.nrf.fcaps.enabled (eq .Values.nrf.fcaps.intentMode "pvc") -}}
+{{- fail "nrf.activeActive.replicas above 1 with nrf.fcaps.intentMode pvc: the claim oai-nrf-cm-state is ReadWriteOnce and holds one replica's CM; use intentMode configmap" -}}
+{{- end -}}
+{{- range $k, $v := ($aa.env | default dict) -}}
+{{- if not (regexMatch "^NRF_[A-Z0-9_]+$" $k) -}}
+{{- fail (printf "nrf.activeActive.env key %q: only NRF_* variables of the NRF shared store" $k) -}}
+{{- end -}}
+{{- if has $k (list "NRF_SHARED_STORE" "NRF_INSTANCE_ID" "NRF_UDSF_ENDPOINT") -}}
+{{- fail (printf "nrf.activeActive.env key %s: the chart sets it (instanceId, udsf.host, udsf.sbiPort)" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- with $aa.instanceId -}}
+{{- if not (regexMatch "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" (toString .)) -}}
+{{- fail (printf "nrf.activeActive.instanceId %q: a UUID version 4 (8-4-4-4-12 hex), as the NRF checks NRF_INSTANCE_ID" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+NRF-7: NRF_UDSF_ENDPOINT, this chart's UDSF Service (udsf.host, udsf.sbiPort) with the
+nudsf-data-mgmt v1 root; https when global.sbi.tls is on (the UDSF then serves TLS only and
+the NRF's HTTP client uses the NRF's TLS files).
+*/}}
+{{- define "firecell-5gc.nrfUdsfEndpoint" -}}
+{{- $scheme := ternary "https" "http" (.Values.global.sbi.tls.enabled | default false) -}}
+{{- printf "%s://%s:%v/nudsf-data-mgmt/v1" $scheme (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080) -}}
+{{- end }}
+
+{{/*
+NRF-7: the one NRF instance ID of all replicas (NRF_INSTANCE_ID, LLD-NRF-AA §3 reading 2):
+nrf.activeActive.instanceId when set, else the ID in the live ConfigMap oai-nrf-instance
+(lookup), else a new UUID v4. Without a fixed ID two replicas that start together can each
+write their own (cn5g-nrf nrf_shared_store_mode.cpp FIXME(limitation)).
+*/}}
+{{- define "firecell-5gc.nrfInstanceId" -}}
+{{- $aa := (.Values.nrf.activeActive | default dict) -}}
+{{- if $aa.instanceId -}}
+{{- lower (toString $aa.instanceId) -}}
+{{- else -}}
+{{- $old := lookup "v1" "ConfigMap" .Values.global.namespace "oai-nrf-instance" -}}
+{{- if and $old $old.data (index $old.data "NRF_INSTANCE_ID") -}}
+{{- index $old.data "NRF_INSTANCE_ID" -}}
+{{- else -}}
+{{- uuidv4 -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
