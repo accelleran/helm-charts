@@ -1,0 +1,102 @@
+# The W-4 step files examples/values-redis-w4-u{1..4}.yaml: each renders against the
+# live udsf-redis-w4-state the step before it left (lookup, mocked), and changes one
+# step key only. Only the UDSF Deployment is listed (it includes the validating helper).
+suite: udsf redis W-4 example step files
+templates:
+  - templates/udsf/deployment.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U1 on a standalone release (no state ConfigMap, no udsf-redis Deployment) renders"
+    values:
+      - ../examples/values-redis-w4-u1.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+
+  - it: "U2 after U1 renders"
+    values:
+      - ../examples/values-redis-w4-u2.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr: {version: v1, resource: configmaps}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+          data: {layout: statefulset, instances: "1", durability: a, failover: "false", appendfsync: always, templateRevision: "1"}
+    asserts:
+      - isKind:
+          of: Deployment
+
+  - it: "U3 after U2 renders"
+    values:
+      - ../examples/values-redis-w4-u3.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr: {version: v1, resource: configmaps}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+          data: {layout: statefulset, instances: "3", durability: a, failover: "false", appendfsync: always, templateRevision: "1"}
+    asserts:
+      - isKind:
+          of: Deployment
+
+  - it: "U4 after U3 renders, with WAIT and the NF-wide durable leases on the UDSF"
+    values:
+      - ../examples/values-redis-w4-u4.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr: {version: v1, resource: configmaps}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+          data: {layout: statefulset, instances: "3", durability: b-redis, failover: "false", appendfsync: always, templateRevision: "1"}
+    asserts:
+      - isKind:
+          of: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_WAIT_MS, value: "200"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_NFWIDE_DURABLE, value: "true"}
+
+  - it: "U3 straight after U1 is refused (two keys change)"
+    values:
+      - ../examples/values-redis-w4-u3.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr: {version: v1, resource: configmaps}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+          data: {layout: statefulset, instances: "1", durability: a, failover: "false", appendfsync: always, templateRevision: "1"}
+    asserts:
+      - failedTemplate:
+          errorPattern: "this release changes instances, durability"
