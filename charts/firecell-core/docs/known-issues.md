@@ -94,8 +94,14 @@ pod IP:
 
 Then re-attach the UE (power off/on) and ping the N6 gateway.
 
-> **Reminder:** the pod IP is ephemeral. This workaround must be re-applied
-> after any UPF pod recreate until the upstream SMF fix lands.
+> **Reminder:** the pod IP is ephemeral. This manual workaround must be re-applied
+> after any UPF pod recreate if running an older chart without the wrapper below.
+>
+> **Chart mitigation (`firecell-core` 0.2.0+):** when `upf.hostNetwork=false` and
+> `upf.multus.enabled=true`, the SMF Deployment wraps startup with `smf-init` and
+> a background `smf-watchdog` that resolves `oai-upf-pod`, injects `n3_local_ipv4`,
+> and restarts SMF automatically if the UPF pod IP changes. Running with
+> `upf.hostNetwork=true` (recommended for production/HA UPF) avoids this path altogether.
 
 ---
 
@@ -105,6 +111,10 @@ Then re-attach the UE (power off/on) and ping the N6 gateway.
 (`192.168.30.11`), against `upf.hostNetwork=false` + `upf.multus.enabled=true`
 (macvlan N3 on `enp1s0f0np0`, N6 on `enp1s0f1np1`), eBPF datapath
 (`enable_bpf_datapath: yes`, `enable_snat: yes`).
+
+> **Note:** this is a historical lab investigation captured on an October 2026
+> build. For the current supported colocated vs separated UPF datapath setups,
+> see [cu-upf-deployment-options.md](./cu-upf-deployment-options.md).
 
 ### Symptom
 

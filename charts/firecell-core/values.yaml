@@ -1202,12 +1202,12 @@ amf:
 # --- N2 front (AD-152, LLD-N2-FRONT §10.2) ---
 # The NGAP front of the per-seat AMF: the gNBs' SCTP peer (TNLAs on Multus
 # macvlan), forwarding to the AMF seats over the pod network. Needs
-# amf.activeActive.enabled with seats. Draft: no published image, no lease env,
-# no probes, no MnS yet (see README §3.7).
+# amf.activeActive.enabled with seats. Draft: no published default image and
+# no startup/liveness probes yet (see README §3.7).
 n2front:
   # -- AD-152: render StatefulSet n2-front (containers sctp-holder and n2f), its PodDisruptionBudget, ConfigMap n2-front-ext-addrs and one NetworkAttachmentDefinition per path. Needs `amf.activeActive.enabled` with seats and Kubernetes 1.28 or later (N2F_ENDPOINT_ID comes from the pod label apps.kubernetes.io/pod-index).
   enabled: false
-  # -- AD-152: the N2 front cannot serve N2 on a cluster until it adds its own N2 addresses under its endpoint lease (N2-6; LLD-N2-FRONT §10.2/§10.3, §14), since its NADs have IPAM none. `n2front.enabled` without `preview: true` fails the render.
+  # -- AD-152: preview gate for the N2 front (draft: no published default image and no startup/liveness probes yet). `n2front.enabled` without `preview: true` fails the render.
   preview: false
   # -- n2front.extLinkBounce: the holder bounces each N2 path link (net1, net2) once at serving start (env N2F_EXT_LINK_BOUNCE=1), so a gNB re-learns the new pod's MAC at once after a pod replacement. The n2-front NADs then chain the CNI `tuning` plugin, which sets net.ipv4.conf.<if>.arp_notify, net.ipv6.conf.<if>.keep_addr_on_down and net.ipv6.conf.<if>.ndisc_notify to 1 on each path (not safe-listed sysctls; /proc/sys is read-only in the container). Needs the `tuning` binary next to `macvlan` in the nodes' CNI bin directory (the containernetworking/plugins release). false: the NADs are plain macvlan and the holder does not bounce. Limit: a link down drops the routes on that interface and the holder re-adds none (cn5g-n2-front has no N2F_EXT_ROUTES); with IPAM none the NADs add no route today, so keep it that way while the bounce is on.
   extLinkBounce: true
@@ -1240,7 +1240,7 @@ n2front:
   site: ""
   # -- AD-152: N2F_AMF_NAME, the AMF Name in NG Setup Response, the same on every front. Required; a PrintableString of at most 150 characters (TS 38.413).
   amfName: ""
-  # -- AD-152: N2F_EXT_ADDRS per front endpoint, index = ordinal: one list of 1-2 numeric addresses per endpoint (one per path), unique, for example `[["10.0.1.10","10.0.2.10"],["10.0.1.11","10.0.2.11"]]`. Rendered into ConfigMap n2-front-ext-addrs (key = ordinal). [P] until N2-6/N2-8 nothing puts them on the pod's N2 interfaces (IPAM none, no NET_ADMIN), so the holder cannot bind them yet.
+  # -- AD-152: N2F_EXT_ADDRS per front endpoint, index = ordinal: one list of 1-2 numeric `address/prefix` entries per endpoint (one per path), unique, for example `[["10.0.1.10/24","10.0.2.10/24"],["10.0.1.11/24","10.0.2.11/24"]]`. Rendered into ConfigMap n2-front-ext-addrs (key = ordinal); the `sctp-holder` container adds them on `net1`/`net2` under its UDSF endpoint lease (N2-6a, `NET_ADMIN`), while the NADs use IPAM none.
   extAddrs: []
   # -- AD-152: N2F_EXT_PORT, the SCTP port towards the gNBs (1-65535).
   extPort: 38412
