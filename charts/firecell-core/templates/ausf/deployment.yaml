@@ -74,8 +74,7 @@ spec:
                   fieldPath: metadata.uid
             - name: AUSF_INSTANCE_NAME
               value: {{ printf "%s/oai-ausf" .Values.global.namespace | quote }}
-            {{- $udsfScheme := ternary "https" "http" (((.Values.global.sbi | default dict).tls | default dict).enabled | default false) }}
-            {{- $defaultUdsfEp := printf "%s://%s:%d" $udsfScheme (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080 | int) }}
+            {{- $defaultUdsfEp := printf "http://%s:%d" (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080 | int) }}
             - name: AUSF_UDSF_ENDPOINT
               value: {{ $ausfUdsfEp | default $defaultUdsfEp | quote }}
             {{- with (.Values.ausf.warmStandby | default dict).leaseTtlSeconds }}
