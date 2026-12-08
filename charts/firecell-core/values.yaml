@@ -279,6 +279,13 @@ mysql:
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
   enabled: true
+  # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it.
+  replicas: 1
+  pdb:
+    # -- LLD-REDIS-HA §9.5: minAvailable of the UDSF PodDisruptionBudget, rendered only with udsf.replicas 2 or more.
+    minAvailable: 1
+  # -- LLD-REDIS-HA C-10 / RH-31: UDSF_CM_IN_REDIS. The UDSF keeps its ProvMnS CM overlay in the Redis key udsf-meta:cm instead of the FCAPS_CM_DATASTORE file, so every replica serves the same CM; dbHost/dbPort then come from DB_HOST/DB_PORT only. Switching it on does not carry over the file overlay: CM values set through the MnS fall back to the seed unless set again (LLD §8.9 cut-over note). Needs a UDSF image that reads UDSF_CM_IN_REDIS (an older image ignores it).
+  cmInRedis: false
   # -- AD-201: UDSF_CAS_ALLOWED on every UDSF replica, so the replica takes part in the UDSF cas-on mode (the A-A seat leases, fences and owner rules need it). Forced on with amf.activeActive.enabled, smf.activeActive.enabled, n2front.enabled or nrf.activeActive.enabled. It does not switch the mode on: that is the one-time command `udsf mode cas-on` with `--replicas N` (README §3.7).
   casAllowed: false
   # One-shot Job `udsf mode cas-on --replicas <replicas>` (W-4 U7 / D6,
