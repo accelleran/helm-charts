@@ -2936,9 +2936,16 @@ Usage: {{- if include "firecell-5gc.nrfAa" . }}
 {{- if not (regexMatch "^NRF_[A-Z0-9_]+$" $k) -}}
 {{- fail (printf "nrf.activeActive.env key %q: only NRF_* variables of the NRF shared store" $k) -}}
 {{- end -}}
-{{- if has $k (list "NRF_SHARED_STORE" "NRF_INSTANCE_ID" "NRF_UDSF_ENDPOINT") -}}
-{{- fail (printf "nrf.activeActive.env key %s: the chart sets it (instanceId, udsf.host, udsf.sbiPort)" $k) -}}
+{{- if has $k (list "NRF_SHARED_STORE" "NRF_INSTANCE_ID" "NRF_UDSF_ENDPOINT" "NRF_STORE_CAS") -}}
+{{- fail (printf "nrf.activeActive.env key %s: the chart sets it (instanceId, udsf.host, udsf.sbiPort, storeCas)" $k) -}}
 {{- end -}}
+{{- end -}}
+{{- $cas := toString ($aa.storeCas | default "enforced") -}}
+{{- if not (has $cas (list "enforced" "off")) -}}
+{{- fail (printf "nrf.activeActive.storeCas %q: enforced or off (NRF_STORE_CAS)" $cas) -}}
+{{- end -}}
+{{- if and (eq $cas "off") (gt (int64 $replicas) 1) -}}
+{{- fail (printf "nrf.activeActive.storeCas off with %v replicas: without conditional writes two NRF replicas are last-writer-wins on every write of one record; more than one replica needs enforced (AD-112 gate item 3)" $aa.replicas) -}}
 {{- end -}}
 {{- with $aa.instanceId -}}
 {{- if not (regexMatch "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" (toString .)) -}}
