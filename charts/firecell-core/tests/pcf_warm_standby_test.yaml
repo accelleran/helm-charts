@@ -51,7 +51,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: PCF_UDSF_ENDPOINT
-            value: "http://oai-udsf:8080/nudsf-data-mgmt/v1"
+            value: "https://oai-udsf:8080/nudsf-data-mgmt/v1"
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -101,17 +101,17 @@ tests:
             name: PCF_UDSF_ENDPOINT
             value: "http://custom-udsf:8080/nudsf-data-mgmt/v1"
 
-  - it: uses https for PCF_UDSF_ENDPOINT when global.sbi.tls.enabled is true
+  - it: uses http for PCF_UDSF_ENDPOINT when global.sbi.tls.enabled is false
     template: templates/pcf/deployment.yaml
     set:
       pcf.warmStandby.enabled: true
-      global.sbi.tls.enabled: true
+      global.sbi.tls.enabled: false
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: PCF_UDSF_ENDPOINT
-            value: "https://oai-udsf:8080/nudsf-data-mgmt/v1"
+            value: "http://oai-udsf:8080/nudsf-data-mgmt/v1"
 
   - it: keeps Service selector on app=oai-pcf with no holder label selector (readiness steering)
     template: templates/pcf/service.yaml
