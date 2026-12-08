@@ -82,3 +82,25 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "the chart sets it"
+
+  - it: "refuses storeCas off with two replicas"
+    set:
+      nrf.activeActive.storeCas: "off"
+    asserts:
+      - failedTemplate:
+          errorPattern: "more than one replica needs enforced"
+
+  - it: "refuses an unknown storeCas"
+    set:
+      nrf.activeActive.storeCas: strict
+    asserts:
+      - failedTemplate:
+          errorPattern: "enforced or off"
+
+  - it: "refuses NRF_STORE_CAS in env"
+    set:
+      nrf.activeActive.env:
+        NRF_STORE_CAS: "off"
+    asserts:
+      - failedTemplate:
+          errorPattern: "the chart sets it"
