@@ -54,7 +54,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: AUSF_UDSF_ENDPOINT
-            value: http://oai-udsf:8080
+            value: https://oai-udsf:8080
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -92,18 +92,18 @@ tests:
           path: spec.template.spec.containers[0].startupProbe.httpGet.path
           value: /alive
 
-  - it: uses https for AUSF_UDSF_ENDPOINT when global.sbi.tls.enabled is true
+  - it: uses http for AUSF_UDSF_ENDPOINT when global.sbi.tls.enabled is false
     template: templates/ausf/deployment.yaml
     set:
       udsf.enabled: true
       ausf.warmStandby.enabled: true
-      global.sbi.tls.enabled: true
+      global.sbi.tls.enabled: false
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: AUSF_UDSF_ENDPOINT
-            value: https://oai-udsf:8080
+            value: http://oai-udsf:8080
 
   - it: honours custom udsfEndpoint and leaseTtlSeconds
     template: templates/ausf/deployment.yaml
