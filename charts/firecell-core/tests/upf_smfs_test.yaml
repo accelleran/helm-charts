@@ -1,0 +1,99 @@
+# upf.smfs / upf.instances[].smfs: the SMFs a UPF opens its PFCP associations to (cn5g-upf
+# upf.smfs, a list of {host}; src/upf_app/app/upf_config_yaml.cpp reads the key, upf_n4.cpp
+# starts one association per entry only with register_nf.general no).
+suite: upf smfs list
+templates:
+  - templates/upf/configmap-oai-hostnet.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: writes no smfs key by default
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  smfs:'
+  - it: writes upf.smfs as a list of hosts under upf when the UPF does not register
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10", "10.0.4.11"]
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^upf:\n(?:  .*\n|\n)*?  smfs:\n    - host: "10\.0\.4\.10"\n    - host: "10\.0\.4\.11"\n'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^register_nf:\n  general: no$'
+  - it: an instance's smfs replaces upf.smfs for that instance only
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+      upf.instances:
+        - suffix: -central
+          hostPfcpIP: 10.0.4.20
+        - suffix: -edge
+          hostPfcpIP: 10.0.4.21
+          smfs: ["10.0.4.99"]
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  smfs:\n    - host: "10\.0\.4\.10"\n  [a-z]'
+        documentSelector:
+          path: metadata.name
+          value: firecell-oai-upf-central-hostnet
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  smfs:\n    - host: "10\.0\.4\.99"\n  [a-z]'
+        documentSelector:
+          path: metadata.name
+          value: firecell-oai-upf-edge-hostnet
+  - it: an instance with registerNf no may carry smfs while the release registers
+    set:
+      upf.instances:
+        - suffix: -edge
+          hostPfcpIP: 10.0.4.21
+          registerNf: "no"
+          smfs: ["10.0.4.10"]
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  smfs:\n    - host: "10\.0\.4\.10"\n'
+  - it: an instance's empty smfs turns the list off for that instance
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+      upf.instances:
+        - suffix: -edge
+          hostPfcpIP: 10.0.4.21
+          smfs: []
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  smfs:'
+  - it: refuses smfs on a UPF that registers at the NRF
+    set:
+      upf.smfs: ["10.0.4.10"]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'oai-upf: smfs needs registerNf "no"'
+  - it: refuses a name
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["smf.example"]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smfs entries must be quoted IPv4 addresses'
+  - it: refuses an entry twice
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10", "10.0.4.10"]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smfs lists 10\.0\.4\.10 twice'
+  - it: refuses a value that is not a list
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: "10.0.4.10"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smfs must be a list of IPv4 addresses'

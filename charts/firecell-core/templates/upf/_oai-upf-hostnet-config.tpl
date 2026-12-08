@@ -82,6 +82,51 @@
 {{- if $inst.dnns }}
 {{- $nwi = $inst.dnns | first -}}
 {{- end }}
+{{- /* upf.smfs / instance smfs: the SMFs this UPF opens its PFCP associations to (cn5g-upf
+       upf.smfs, a list of {host}). The UPF opens them only with register_nf.general no
+       (upf_n4.cpp: start_association per entry under !register_nrf), so the list with a
+       registering UPF is refused here instead of being ignored there. IPv4 literals: the
+       list must not need DNS. Unset or empty: no smfs key, as before. */ -}}
+{{- $regNf := eq ($v.coreConfig.registerNf | toString | lower) "yes" -}}
+{{- if hasKey ($inst | default dict) "registerNf" -}}
+{{- $regNf = eq (include "firecell-5gc.flag" (list $inst.registerNf true)) "true" -}}
+{{- end -}}
+{{- $smfsRaw := ternary (get ($inst | default dict) "smfs") $v.upf.smfs (hasKey ($inst | default dict) "smfs") -}}
+{{- $smfs := list -}}
+{{- if not (kindIs "invalid" $smfsRaw) -}}
+{{- if not (kindIs "slice" $smfsRaw) -}}
+{{- fail (printf "%s: smfs must be a list of IPv4 addresses (got %v)" $appName $smfsRaw) -}}
+{{- end -}}
+{{- range $smfsRaw -}}
+{{- $a := . | toString | trim -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch "^[0-9]{1,3}([.][0-9]{1,3}){3}$" $a)) -}}
+{{- fail (printf "%s: smfs entries must be quoted IPv4 addresses (the SMFs' N4 addresses), got %v" $appName .) -}}
+{{- end -}}
+{{- if has $a $smfs -}}
+{{- fail (printf "%s: smfs lists %s twice" $appName $a) -}}
+{{- end -}}
+{{- $smfs = append $smfs $a -}}
+{{- end -}}
+{{- end -}}
+{{- if and $smfs $regNf -}}
+{{- fail (printf "%s: smfs needs registerNf \"no\": a UPF that registers at the NRF opens no PFCP association by itself, so the list would have no effect" $appName) -}}
+{{- end -}}
+{{- /* upf.smfUnreachableHoldS / instance key: cn5g-upf
+       support_features.smf_unreachable_hold_s, how long the UPF keeps the sessions of an
+       SMF that stopped answering its heartbeats (0..86400 s; outside it the UPF does not
+       load its configuration, so the render fails first). Written only when set. Above 0
+       it needs smfs: the UPF sends heartbeats only on the associations it opened. */ -}}
+{{- $holdRaw := ternary (get ($inst | default dict) "smfUnreachableHoldS") $v.upf.smfUnreachableHoldS (hasKey ($inst | default dict) "smfUnreachableHoldS") -}}
+{{- $hold := "" -}}
+{{- if not (or (kindIs "invalid" $holdRaw) (eq (toString $holdRaw) "")) -}}
+{{- $hold = include "firecell-5gc.wholeNumber" $holdRaw -}}
+{{- if or (not $hold) (lt (int64 $hold) 0) (gt (int64 $hold) 86400) -}}
+{{- fail (printf "%s: smfUnreachableHoldS must be a whole number 0 to 86400 (got %#v, a %s)" $appName $holdRaw (kindOf $holdRaw)) -}}
+{{- end -}}
+{{- if and (gt (int64 $hold) 0) (not $smfs) -}}
+{{- fail (printf "%s: smfUnreachableHoldS %s needs smfs (and registerNf \"no\"): the UPF holds sessions only for an SMF it sends heartbeats to, and it sends them only on the associations it opened" $appName $hold) -}}
+{{- end -}}
+{{- end -}}
 {{- $bpfRaw := dig "enableBpfDatapath" true $v.upf -}}
 {{- $schema := $v.upf.configSchema | default "mr97" | toString | lower -}}
 log_level:
@@ -224,6 +269,9 @@ upf:
     enable_cp_relay: {{ if include "firecell-5gc.upfCpRelay" (dict "ctx" $root "inst" $inst) }}yes{{ else }}no{{ end }}
 {{- end }}
     {{- include "firecell-5gc.upfDeleteSessionsOnSmfRestart" $v.upf }}
+    {{- if $hold }}
+    smf_unreachable_hold_s: {{ $hold }}
+    {{- end }}
     # cn5g-upf v5.1.0.x sizes m_arp_table from support_features (not datapath_configuration).
     max_arp_entries: 256
 {{- if and $n9On (ne $schema "legacy") }}
@@ -243,6 +291,13 @@ upf:
     max_sdf_filters_per_pdu_session: 8
 {{- end }}
   remote_n6_gw: {{ $n6gw | quote }}
+  {{- if $smfs }}
+  # The UPF opens a PFCP association to each of these SMFs and sends them heartbeats.
+  smfs:
+  {{- range $smfs }}
+    - host: {{ . | quote }}
+  {{- end }}
+  {{- end }}
   {{- include "firecell-5gc.upfGtpuEiRestartHoldoff" $v.upf }}
   {{- with include "firecell-5gc.upfPfcpNodeIdFqdn" $v }}
   pfcp_node_id_fqdn: {{ . | quote }}
