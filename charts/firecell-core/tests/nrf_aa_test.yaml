@@ -52,6 +52,9 @@ tests:
               configMapKeyRef: {name: oai-nrf-instance, key: NRF_INSTANCE_ID}
       - contains:
           path: spec.template.spec.containers[0].env
+          content: {name: NRF_STORE_CAS, value: enforced}
+      - contains:
+          path: spec.template.spec.containers[0].env
           content: {name: NF_SITE, value: site0}
       - contains:
           path: spec.template.spec.containers[0].env
@@ -203,3 +206,15 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: UDSF_CAS_ALLOWED, value: "true"}
+
+  - it: "on, one replica: storeCas off renders NRF_STORE_CAS off"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.activeActive.replicas: 1
+      nrf.activeActive.storeCas: "off"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_STORE_CAS, value: "off"}
