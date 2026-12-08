@@ -1,4 +1,5 @@
 {{- if .Values.udm.enabled }}
+{{- $sbi := .Values.global.sbi }}
 {{- $udmWarm := (.Values.udm.warmStandby | default dict).enabled | default false }}
 {{- $udmUdsfEp := (.Values.udm.warmStandby | default dict).udsfEndpoint | default "" }}
 {{- if and $udmWarm (not (or .Values.udsf.enabled $udmUdsfEp)) }}
@@ -24,6 +25,11 @@ spec:
   strategy:
     type: RollingUpdate
     {{- if $udmWarm }}
+    # Replace one pod at a time, never a third pod (the anti-affinity leaves no node for
+    # it on a two-node core). FIXME(limitation): the standby is never Ready, so after the
+    # old standby is replaced the rollout stalls on the old holder (no new pod becomes
+    # available while it holds the lease) until that pod is deleted or the external holder
+    # labeler (AD-511) lands; a helm --wait upgrade times out on it.
     rollingUpdate:
       maxSurge: 0
       maxUnavailable: 1
@@ -69,7 +75,7 @@ spec:
             {{- end }}
             {{- if $udmWarm }}
             - name: UDM_UDSF_ENDPOINT
-              value: {{ $udmUdsfEp | default (printf "http://%s:80" (.Values.udsf.serviceName | default "oai-udsf")) | quote }}
+              value: {{ $udmUdsfEp | default (printf "%s://%s:%v" (ternary "https" "http" $sbi.tls.enabled) (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080)) | quote }}
             {{- with (.Values.udm.warmStandby | default dict).leaseTtlSeconds }}
             - name: UDM_UDSF_LEASE_TTL_SECONDS
               value: {{ . | quote }}

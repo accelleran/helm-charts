@@ -48,7 +48,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: UDM_UDSF_ENDPOINT
-            value: "http://oai-udsf:80"
+            value: "http://oai-udsf:8080"
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -89,6 +89,20 @@ tests:
           content:
             name: nf-ready
             emptyDir: {}
+
+  - it: "warmStandby uses https://udsf.host:udsf.sbiPort when global.sbi.tls.enabled"
+    template: templates/udm/deployment.yaml
+    documentIndex: 0
+    set:
+      udsf.enabled: true
+      udm.warmStandby.enabled: true
+      global.sbi.tls.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDM_UDSF_ENDPOINT
+            value: "https://oai-udsf:8080"
 
   - it: "service selector stays app=oai-udm without holder label (AD-510)"
     template: templates/udm/service.yaml
