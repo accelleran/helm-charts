@@ -65,6 +65,16 @@ tests:
           content:
             name: NF_STANDBY_FILE
             value: /run/nf-ready/standby
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_STANDBY_ANSWERED_FILE
+            value: /run/nf-ready/standby-answered
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content:
+            name: STANDBY_ANSWERED_FILE
+            value: /run/nf-ready/standby-answered
       - isNull:
           path: spec.template.spec.serviceAccountName
       - notContains:
@@ -81,6 +91,19 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].startupProbe.httpGet.path
           value: /alive
+
+  - it: uses https for AUSF_UDSF_ENDPOINT when global.sbi.tls.enabled is true
+    template: templates/ausf/deployment.yaml
+    set:
+      udsf.enabled: true
+      ausf.warmStandby.enabled: true
+      global.sbi.tls.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUSF_UDSF_ENDPOINT
+            value: https://oai-udsf:8080
 
   - it: honours custom udsfEndpoint and leaseTtlSeconds
     template: templates/ausf/deployment.yaml

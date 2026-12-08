@@ -24,6 +24,12 @@ spec:
   strategy:
     type: RollingUpdate
     {{- if $ausfWarm }}
+    # Replace one pod at a time, never a third pod (the anti-affinity leaves no node for
+    # it on a two-node core), as the AMF. FIXME(limitation): the standby is never Ready,
+    # so after the old standby is replaced the rollout waits on the old holder (no new
+    # pod becomes available while it holds the lease) until that pod is deleted; then
+    # the new standby takes the lease and the rollout goes on. A helm --wait upgrade
+    # times out on it. To revisit with the external holder labeler.
     rollingUpdate:
       maxSurge: 0
       maxUnavailable: 1
@@ -74,7 +80,8 @@ spec:
                   fieldPath: metadata.uid
             - name: AUSF_INSTANCE_NAME
               value: {{ printf "%s/oai-ausf" .Values.global.namespace | quote }}
-            {{- $defaultUdsfEp := printf "http://%s:%d" (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080 | int) }}
+            {{- $sbi := .Values.global.sbi }}
+            {{- $defaultUdsfEp := printf "%s://%s:%d" (ternary "https" "http" $sbi.tls.enabled) (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080 | int) }}
             - name: AUSF_UDSF_ENDPOINT
               value: {{ $ausfUdsfEp | default $defaultUdsfEp | quote }}
             {{- with (.Values.ausf.warmStandby | default dict).leaseTtlSeconds }}
@@ -85,6 +92,8 @@ spec:
               value: "/run/nf-ready/ready"
             - name: NF_STANDBY_FILE
               value: "/run/nf-ready/standby"
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: "/run/nf-ready/standby-answered"
             {{- end }}
           ports:
             {{- toYaml .Values.ausf.ports | nindent 12 }}
@@ -129,7 +138,7 @@ spec:
             failureThreshold: {{ $rft }}
             timeoutSeconds: 1
           {{- include "firecell-5gc.nfLivenessProbe" (dict "path" "/alive" "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "ausf" "healthPath" "/nausf-auth/v1/health" "readyFile" "/run/nf-ready/ready" "standbyFile" "/run/nf-ready/standby") | nindent 8 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "ausf" "healthPath" "/nausf-auth/v1/health" "readyFile" "/run/nf-ready/ready" "standbyFile" "/run/nf-ready/standby" "standbyAnsweredFile" "/run/nf-ready/standby-answered") | nindent 8 }}
           {{- else }}
           {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
