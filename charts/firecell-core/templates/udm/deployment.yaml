@@ -1,4 +1,12 @@
 {{- if .Values.udm.enabled }}
+{{- $udmWarm := (.Values.udm.warmStandby | default dict).enabled | default false }}
+{{- $udmUdsfEp := (.Values.udm.warmStandby | default dict).udsfEndpoint | default "" }}
+{{- if and $udmWarm (not (or .Values.udsf.enabled $udmUdsfEp)) }}
+{{- fail "udm.warmStandby.enabled needs udsf.enabled or udm.warmStandby.udsfEndpoint" }}
+{{- end }}
+{{- if and $udmWarm (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "udm.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +17,17 @@ metadata:
     app: oai-udm
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ ternary 2 1 $udmWarm }}
   selector:
     matchLabels:
       app: oai-udm
   strategy:
     type: RollingUpdate
+    {{- if $udmWarm }}
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- end }}
   template:
     metadata:
       labels:
@@ -29,7 +42,14 @@ spec:
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.udm "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.udm "indent" 6) }}
+        {{- if and $udmWarm .Values.udsf.enabled }}
+        {{- include "firecell-5gc.waitForUdsf" . | nindent 8 }}
+        {{- end }}
+      {{- $udmPlacementNf := $.Values.udm }}
+      {{- if $udmWarm }}
+      {{- $udmPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.udm "app" "oai-udm") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $udmPlacementNf "indent" 6) }}
       containers:
         - name: udm
           image: {{ .Values.udm.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.udm.image "imageTag" .Values.udm.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -46,6 +66,26 @@ spec:
             - name: FCAPS_SEED_CONFIG
               value: {{ . | quote }}
             {{- end }}
+            {{- end }}
+            {{- if $udmWarm }}
+            - name: UDM_UDSF_ENDPOINT
+              value: {{ $udmUdsfEp | default (printf "http://%s:80" (.Values.udsf.serviceName | default "oai-udsf")) | quote }}
+            {{- with (.Values.udm.warmStandby | default dict).leaseTtlSeconds }}
+            - name: UDM_UDSF_LEASE_TTL_SECONDS
+              value: {{ . | quote }}
+            {{- end }}
+            - name: UDM_INSTANCE_NAME
+              value: {{ printf "%s/oai-udm" .Values.global.namespace | quote }}
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: NF_READY_FILE
+              value: /run/nf-ready/ready
+            - name: NF_STANDBY_FILE
+              value: /run/nf-ready/standby
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: /run/nf-ready/standby-answered
             {{- end }}
           ports:
             {{- toYaml .Values.udm.ports | nindent 12 }}
@@ -74,8 +114,32 @@ spec:
               {{- if and .Values.udm.fcaps.enabled (eq .Values.udm.fcaps.intentMode "configmap") }}
               readOnly: true
               {{- end }}
+            {{- if $udmWarm }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
           resources:
             {{- toYaml .Values.udm.resources | nindent 12 }}
+          {{- if $udmWarm }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "path" "/alive") | nindent 10 }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 9090
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            {{- $rft := 2 }}
+            {{- if hasKey (.Values.udm.warmStandby | default dict) "readinessFailureThreshold" }}
+            {{- $rft = (.Values.udm.warmStandby.readinessFailureThreshold | int) }}
+            {{- if lt $rft 1 }}
+            {{- fail "udm.warmStandby.readinessFailureThreshold must be 1 or more" }}
+            {{- end }}
+            {{- end }}
+            failureThreshold: {{ $rft }}
+            timeoutSeconds: 1
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "path" "/alive" "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "udm" "healthPath" "/nudm-uecm/v1/health" "readyFile" "/run/nf-ready/ready" "standbyFile" "/run/nf-ready/standby") | nindent 8 }}
+          {{- else }}
           {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
             httpGet:
@@ -87,6 +151,7 @@ spec:
             timeoutSeconds: 2
           {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "udm" "healthPath" "/nudm-uecm/v1/health") | nindent 8 }}
+          {{- end }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "udm")) }}
 {{ . | indent 8 }}
@@ -114,6 +179,10 @@ spec:
             claimName: oai-udm-cm-state
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- if $udmWarm }}
+        - name: nf-ready
+          emptyDir: {}
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

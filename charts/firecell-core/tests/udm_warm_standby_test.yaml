@@ -1,0 +1,119 @@
+suite: udm warm standby
+templates:
+  - templates/udm/deployment.yaml
+  - templates/udm/service.yaml
+tests:
+  - it: "default (warmStandby disabled) keeps 1 replica and /health probes with no UDSF env"
+    template: templates/udm/deployment.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /health
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDM_UDSF_ENDPOINT
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_UID
+
+  - it: "warmStandby enabled sets 2 replicas, RollingUpdate 0/1, UDSF/POD_UID env, /ready + /alive probes, and no K8s RBAC or holder label env"
+    template: templates/udm/deployment.yaml
+    documentIndex: 0
+    set:
+      udsf.enabled: true
+      udm.warmStandby.enabled: true
+      udm.warmStandby.leaseTtlSeconds: "12"
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.strategy.type
+          value: RollingUpdate
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 0
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDM_UDSF_ENDPOINT
+            value: "http://oai-udsf:80"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDM_UDSF_LEASE_TTL_SECONDS
+            value: "12"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_UID
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.uid
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_READY_FILE
+            value: /run/nf-ready/ready
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_STANDBY_FILE
+            value: /run/nf-ready/standby
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_LEASE_LABEL
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /ready
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /alive
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: nf-ready
+            emptyDir: {}
+
+  - it: "service selector stays app=oai-udm without holder label (AD-510)"
+    template: templates/udm/service.yaml
+    set:
+      udsf.enabled: true
+      udm.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            app: oai-udm
+
+  - it: "refuses warmStandby when neither udsf.enabled nor udsfEndpoint is set"
+    template: templates/udm/deployment.yaml
+    set:
+      udsf.enabled: false
+      udm.warmStandby.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "udm.warmStandby.enabled needs udsf.enabled or udm.warmStandby.udsfEndpoint"
+
+  - it: "refuses warmStandby when httpRequestTimeoutMs >= 30000"
+    template: templates/udm/deployment.yaml
+    set:
+      udsf.enabled: true
+      udm.warmStandby.enabled: true
+      coreConfig.httpRequestTimeoutMs: 30000
+    asserts:
+      - failedTemplate:
+          errorPattern: "udm.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000"
