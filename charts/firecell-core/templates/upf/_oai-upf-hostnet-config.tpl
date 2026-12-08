@@ -34,8 +34,8 @@
 {{- fail (printf "%s: n9 must be a map {enabled, peers, failover} (got %v)" $appName $n9cfg) -}}
 {{- end -}}
 {{- range $k, $_ := $n9cfg -}}
-{{- if not (has $k (list "enabled" "peers" "failover")) -}}
-{{- fail (printf "%s: unknown key n9.%s (allowed: enabled, peers, failover)" $appName $k) -}}
+{{- if not (has $k (list "enabled" "peers" "failover" "n6DownlinkNeedsN9Down")) -}}
+{{- fail (printf "%s: unknown key n9.%s (allowed: enabled, peers, failover, n6DownlinkNeedsN9Down)" $appName $k) -}}
 {{- end -}}
 {{- end -}}
 {{- range $k, $_ := ($n9cfg.failover | default dict) -}}
@@ -44,6 +44,17 @@
 {{- end -}}
 {{- end -}}
 {{- $n9On := eq (include "firecell-5gc.flag" (list (get $n9cfg "enabled") false)) "true" -}}
+{{- /* ISL-S1-U4 (U4-2): n9.n6DownlinkNeedsN9Down -> n6_downlink_needs_n9_down (cn5g-upf,
+       load-time). true lets an N6 packet match the downlink PDR of an N9 tunnel only while
+       the N9 peer is down and the fast path is on; without both that PDR never matches an
+       N6 packet, so true needs n9.enabled and n9.failover.enableFastPath. */ -}}
+{{- $n6NeedsN9Down := "" -}}
+{{- if hasKey $n9cfg "n6DownlinkNeedsN9Down" -}}
+{{- $n6NeedsN9Down = include "firecell-5gc.flag" (list (get $n9cfg "n6DownlinkNeedsN9Down") false) -}}
+{{- if and (eq $n6NeedsN9Down "true") (not (and $n9On (eq (include "firecell-5gc.flag" (list (get ($n9cfg.failover | default dict) "enableFastPath") false)) "true"))) -}}
+{{- fail (printf "%s: n9.n6DownlinkNeedsN9Down true needs n9.enabled true and n9.failover.enableFastPath true: without them the N9 tunnel's downlink PDR never matches a packet from N6 (cn5g-upf n6_downlink_needs_n9_down)" $appName) -}}
+{{- end -}}
+{{- end -}}
 {{- $n9Peers := list -}}
 {{- range ($n9cfg.peers | default list) -}}
 {{- $peer := . -}}
@@ -193,6 +204,11 @@ nfs:
       {{- range $n9Peers }}
         - addr4: {{ . | quote }}
       {{- end }}
+      {{- end }}
+      {{- with $n6NeedsN9Down }}
+      # N6 downlink takes the N9 tunnel's PDR only while the N9 peer is down
+      # (load-time: a change needs a UPF restart).
+      n6_downlink_needs_n9_down: {{ . }}
       {{- end }}
       {{- with ($n9cfg.failover | default dict) }}
       {{- $fo := . }}
