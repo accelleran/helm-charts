@@ -1,0 +1,112 @@
+suite: PCF writer-lease warm standby
+templates:
+  - templates/pcf/deployment.yaml
+  - templates/pcf/service.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+tests:
+  - it: defaults to single replica with no writer-lease env vars
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PCF_UDSF_ENDPOINT
+          any: true
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /health
+
+  - it: enables 2 replicas, RollingUpdate, waitForUdsf, lease env, and readiness probes when warmStandby is enabled
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.warmStandby.enabled: true
+      pcf.warmStandby.leaseTtlSeconds: 12
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 0
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 1
+      - contains:
+          path: spec.template.spec.initContainers
+          content:
+            name: wait-for-udsf
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_UID
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.uid
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PCF_UDSF_ENDPOINT
+            value: "http://oai-udsf:8080/nudsf-data-mgmt/v1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PCF_UDSF_LEASE_TTL_SECONDS
+            value: "12"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PCF_INSTANCE_NAME
+            value: "oai-pcf"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_READY_FILE
+            value: "/run/nf-ready/ready"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_STANDBY_FILE
+            value: "/run/nf-ready/standby"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_STANDBY_ANSWERED_FILE
+            value: "/run/nf-ready/standby-answered"
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /ready
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /alive
+      - isNull:
+          path: spec.template.spec.serviceAccountName
+
+  - it: allows overriding PCF_UDSF_ENDPOINT
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.warmStandby.enabled: true
+      pcf.warmStandby.udsfEndpoint: "http://custom-udsf:8080/nudsf-data-mgmt/v1"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PCF_UDSF_ENDPOINT
+            value: "http://custom-udsf:8080/nudsf-data-mgmt/v1"
+
+  - it: keeps Service selector on app=oai-pcf with no holder label selector (readiness steering)
+    template: templates/pcf/service.yaml
+    set:
+      pcf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            app: oai-pcf

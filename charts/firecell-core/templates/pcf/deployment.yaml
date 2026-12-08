@@ -1,4 +1,5 @@
 {{- if .Values.pcf.enabled }}
+{{- $pcfWarm := and .Values.pcf.warmStandby .Values.pcf.warmStandby.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +10,17 @@ metadata:
     app: oai-pcf
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ ternary 2 1 $pcfWarm }}
   selector:
     matchLabels:
       app: oai-pcf
   strategy:
     type: RollingUpdate
+    {{- if $pcfWarm }}
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- end }}
   template:
     metadata:
       labels:
@@ -32,7 +38,14 @@ spec:
         {{- if .Values.pcf.waitForMysql }}
         {{- include "firecell-5gc.waitForMysql" . | nindent 8 }}
         {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.pcf "indent" 6) }}
+        {{- if $pcfWarm }}
+        {{- include "firecell-5gc.waitForUdsf" . | nindent 8 }}
+        {{- end }}
+      {{- $pcfPlacementNf := $.Values.pcf }}
+      {{- if $pcfWarm }}
+      {{- $pcfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.pcf "app" "oai-pcf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $pcfPlacementNf "indent" 6) }}
       containers:
         - name: pcf
           image: {{ .Values.pcf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.pcf.image "imageTag" .Values.pcf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -49,6 +62,20 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.uid
+            {{- if $pcfWarm }}
+            - name: PCF_UDSF_ENDPOINT
+              value: {{ .Values.pcf.warmStandby.udsfEndpoint | default (printf "http://%s:%v/nudsf-data-mgmt/v1" (.Values.udsf.host | default "oai-udsf") (.Values.udsf.sbiPort | default 8080)) | quote }}
+            - name: PCF_UDSF_LEASE_TTL_SECONDS
+              value: {{ .Values.pcf.warmStandby.leaseTtlSeconds | default 15 | quote }}
+            - name: PCF_INSTANCE_NAME
+              value: "oai-pcf"
+            - name: NF_READY_FILE
+              value: "/run/nf-ready/ready"
+            - name: NF_STANDBY_FILE
+              value: "/run/nf-ready/standby"
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: "/run/nf-ready/standby-answered"
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.pcf.fcaps.datastore.mountPath .Values.pcf.fcaps.datastore.file | quote }}
             {{- if .Values.pcf.fcaps.enabled }}
@@ -82,8 +109,24 @@ spec:
             - name: trace
               mountPath: {{ include "firecell-5gc.pcfTraceDir" . }}
             {{- end }}
+            {{- if $pcfWarm }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
           resources:
             {{- toYaml .Values.pcf.resources | nindent 12 }}
+          {{- if $pcfWarm }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "path" "/alive") | nindent 10 }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 9090
+            initialDelaySeconds: 0
+            periodSeconds: 2
+            failureThreshold: {{ .Values.pcf.warmStandby.readinessFailureThreshold | default 3 }}
+            timeoutSeconds: 2
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "path" "/alive" "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+          {{- else }}
           {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
             httpGet:
@@ -94,7 +137,12 @@ spec:
             failureThreshold: 3
             timeoutSeconds: 2
           {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+          {{- end }}
+        {{- if $pcfWarm }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "pcf" "healthPath" "/npcf-smpolicycontrol/v1/health" "readyFile" "/run/nf-ready/ready" "standbyFile" "/run/nf-ready/standby" "standbyAnsweredFile" "/run/nf-ready/standby-answered") | nindent 8 }}
+        {{- else }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "pcf" "healthPath" "/npcf-smpolicycontrol/v1/health") | nindent 8 }}
+        {{- end }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "pcf")) }}
 {{ . | indent 8 }}
@@ -121,6 +169,10 @@ spec:
         {{- if .Values.coreConfig.pcf.trace }}
         # Lost when the pod restarts, like the Trace Sessions themselves (they are in memory).
         - name: trace
+          emptyDir: {}
+        {{- end }}
+        {{- if $pcfWarm }}
+        - name: nf-ready
           emptyDir: {}
         {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
