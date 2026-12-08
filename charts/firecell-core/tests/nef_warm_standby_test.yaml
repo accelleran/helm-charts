@@ -1,0 +1,170 @@
+suite: NEF writer-lease warm standby (WL-NEF-4, AD-504, AD-510)
+templates:
+  - templates/nef/deployment.yaml
+  - templates/nef/service.yaml
+
+tests:
+  - it: default (warmStandby disabled) keeps single replica, no writer-lease env, no nf-ready volume
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+        template: templates/nef/deployment.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NEF_UDSF_ENDPOINT
+          any: true
+        template: templates/nef/deployment.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_UID
+          any: true
+        template: templates/nef/deployment.yaml
+      - isNull:
+          path: spec.template.spec.serviceAccountName
+        template: templates/nef/deployment.yaml
+      - equal:
+          path: spec.selector
+          value:
+            app: oai-nef
+        template: templates/nef/service.yaml
+
+  - it: warmStandby enabled sets 2 replicas, RollingUpdate maxSurge 0, POD_UID, UDSF env, NEF_HOSTNAME, readiness marker probe, and no K8s RBAC/SA
+    set:
+      udsf.enabled: true
+      nef.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+        template: templates/nef/deployment.yaml
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 0
+        template: templates/nef/deployment.yaml
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 1
+        template: templates/nef/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_UID
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.uid
+        template: templates/nef/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NEF_INSTANCE_NAME
+            value: "firecell-5gc/oai-nef"
+        template: templates/nef/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NEF_UDSF_ENDPOINT
+            value: "http://oai-udsf:8080"
+        template: templates/nef/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NEF_HOSTNAME
+            value: oai-nef
+        template: templates/nef/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_READY_FILE
+            value: "/run/nf-ready/ready"
+        template: templates/nef/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_STANDBY_FILE
+            value: "/run/nf-ready/standby"
+        template: templates/nef/deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command
+          value:
+            - "/bin/sh"
+            - "-c"
+            - "/openair-nef/bin/healthcheck.sh && test -f /run/nf-ready/ready"
+        template: templates/nef/deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: nf-ready
+            emptyDir:
+              medium: Memory
+        template: templates/nef/deployment.yaml
+      - isNull:
+          path: spec.template.spec.serviceAccountName
+        template: templates/nef/deployment.yaml
+      - equal:
+          path: spec.selector
+          value:
+            app: oai-nef
+        template: templates/nef/service.yaml
+
+  - it: warmStandby supports custom udsfEndpoint and leaseTtlSeconds without udsf.enabled
+    set:
+      udsf.enabled: false
+      nef.warmStandby.enabled: true
+      nef.warmStandby.udsfEndpoint: "http://udsf-ext:8080"
+      nef.warmStandby.leaseTtlSeconds: "9"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NEF_UDSF_ENDPOINT
+            value: "http://udsf-ext:8080"
+        template: templates/nef/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NEF_UDSF_LEASE_TTL_SECONDS
+            value: "9"
+        template: templates/nef/deployment.yaml
+
+  - it: warmStandby with global.sbi.tls.enabled still uses http UDSF endpoint and sets NEF_HOSTNAME once
+    set:
+      udsf.enabled: true
+      global.sbi.tls.enabled: true
+      nef.warmStandby.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NEF_UDSF_ENDPOINT
+            value: "http://oai-udsf:8080"
+        template: templates/nef/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NEF_HOSTNAME
+            value: oai-nef
+          count: 1
+        template: templates/nef/deployment.yaml
+
+  - it: warmStandby fails if neither udsf.enabled nor nef.warmStandby.udsfEndpoint is set
+    set:
+      udsf.enabled: false
+      nef.warmStandby.enabled: true
+      nef.warmStandby.udsfEndpoint: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "nef.warmStandby.enabled needs udsf.enabled or nef.warmStandby.udsfEndpoint"
+        template: templates/nef/deployment.yaml
+
+  - it: warmStandby fails if readinessFailureThreshold is below 1
+    set:
+      udsf.enabled: true
+      nef.warmStandby.enabled: true
+      nef.warmStandby.readinessFailureThreshold: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "nef.warmStandby.readinessFailureThreshold must be 1 or more"
+        template: templates/nef/deployment.yaml

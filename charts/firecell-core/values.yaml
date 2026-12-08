@@ -931,6 +931,17 @@ nef:
       port: 8080
       register: true
       discoverAmf: false
+  # Writer-lease warm standby (AD-504, AD-510): off by default (single replica,
+  # default render byte-equal to rc-03). When enabled: 2 replicas share a
+  # nef-control-plane UDSF writer lease; the standby fails readiness (C-3) so
+  # the Service routes only to the holder. No in-NF K8s RBAC/labeler (C-5).
+  warmStandby:
+    enabled: false
+    # Optional override for NEF_UDSF_ENDPOINT; empty derives from udsf.host:udsf.sbiPort.
+    udsfEndpoint: ""
+    # Optional NEF_UDSF_LEASE_TTL_SECONDS (3..15); empty uses the NEF default (15 s).
+    leaseTtlSeconds: ""
+    readinessFailureThreshold: 2
 
 # --- NSSF (Network Slice Selection Function, cn5g-nssf) ---
 # Off by default: the cn5g-nssf image is not published yet. Nnssf_NSSelection (TS 29.531) for

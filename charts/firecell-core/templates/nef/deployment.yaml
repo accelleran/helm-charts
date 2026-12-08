@@ -6,6 +6,14 @@
 {{- $cfg := $nef.config }}
 {{- $nrfOn := or $cfg.nrf.register $cfg.nrf.discoverAmf }}
 {{- $sbi := .Values.global.sbi }}
+{{- $nefWarm := ($nef.warmStandby | default dict).enabled | default false }}
+{{- $nefUdsfEp := ($nef.warmStandby | default dict).udsfEndpoint | default "" }}
+{{- if and $nefWarm (not (or .Values.udsf.enabled (ne $nefUdsfEp ""))) }}
+{{- fail "nef.warmStandby.enabled needs udsf.enabled or nef.warmStandby.udsfEndpoint: the writer lease decides which replica serves" }}
+{{- end }}
+{{- if and $nefWarm (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "nef.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered UDSF lease attempt of the standby blocks for up to this timeout, and its standby file goes stale after 30 s" }}
+{{- end }}
 {{- if and $sbi.oauth2.enabled (not $cfg.nrf.register) }}
 {{- fail "global.sbi.oauth2.enabled needs nef.config.nrf.register true: the NEF gets its access tokens from the NRF only when it is registered there, else its requests to the AMF, SMF and UDM carry no token and are refused" }}
 {{- end }}
@@ -19,12 +27,17 @@ metadata:
     app: oai-nef
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ ternary 2 1 $nefWarm }}
   selector:
     matchLabels:
       app: oai-nef
   strategy:
     type: RollingUpdate
+    {{- if $nefWarm }}
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- end }}
   template:
     metadata:
       labels:
@@ -35,11 +48,20 @@ spec:
     spec:
       priorityClassName: {{ $nef.priorityClassName }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.nef "indent" 6) }}
-      {{- if $nrfOn }}
+      {{- if or $nrfOn (and $nefWarm .Values.udsf.enabled) }}
       initContainers:
+        {{- if $nrfOn }}
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
+        {{- end }}
+        {{- if and $nefWarm .Values.udsf.enabled }}
+        {{- include "firecell-5gc.waitForUdsf" . | nindent 8 }}
+        {{- end }}
       {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nef "indent" 6) }}
+      {{- $nefPlacementNf := $.Values.nef }}
+      {{- if $nefWarm }}
+      {{- $nefPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.nef "app" "oai-nef") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $nefPlacementNf "indent" 6) }}
       containers:
         - name: nef
           image: {{ $nef.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" $nef.image "imageTag" $nef.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -112,6 +134,30 @@ spec:
             - name: ENABLE_OAUTH2
               value: "yes"
             {{- end }}
+            {{- if $nefWarm }}
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: NEF_INSTANCE_NAME
+              value: {{ printf "%s/oai-nef" .Values.global.namespace | quote }}
+            {{- $defaultUdsfEp := printf "http://%s:%d" (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080 | int) }}
+            - name: NEF_UDSF_ENDPOINT
+              value: {{ $nefUdsfEp | default $defaultUdsfEp | quote }}
+            {{- with ($nef.warmStandby | default dict).leaseTtlSeconds }}
+            - name: NEF_UDSF_LEASE_TTL_SECONDS
+              value: {{ . | toString | quote }}
+            {{- end }}
+            {{- if not $sbi.tls.enabled }}
+            # Warm standby: callback URIs advertise the Service, never the pod address.
+            - name: NEF_HOSTNAME
+              value: oai-nef
+            {{- end }}
+            - name: NF_READY_FILE
+              value: "/run/nf-ready/ready"
+            - name: NF_STANDBY_FILE
+              value: "/run/nf-ready/standby"
+            {{- end }}
           ports:
             - name: sbi
               containerPort: {{ $cfg.sbiPort }}
@@ -133,6 +179,10 @@ spec:
             {{- with (include "firecell-5gc.sbiSecurityMounts" (dict "ctx" . "nf" "nef")) }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- if $nefWarm }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
           resources:
             {{- toYaml $nef.resources | nindent 12 }}
           # The image HEALTHCHECK script.
@@ -144,6 +194,22 @@ spec:
             periodSeconds: 1
             failureThreshold: 60
             timeoutSeconds: 1
+          {{- if $nefWarm }}
+          {{- $rft := 2 }}
+          {{- if hasKey ($nef.warmStandby | default dict) "readinessFailureThreshold" }}
+          {{- $rft = ($nef.warmStandby.readinessFailureThreshold | int) }}
+          {{- if lt $rft 1 }}
+          {{- fail "nef.warmStandby.readinessFailureThreshold must be 1 or more (Kubernetes failureThreshold minimum)" }}
+          {{- end }}
+          {{- end }}
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "/openair-nef/bin/healthcheck.sh && test -f /run/nf-ready/ready"]
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            timeoutSeconds: 2
+            failureThreshold: {{ $rft }}
+          {{- else }}
           readinessProbe:
             exec:
               command: ["/openair-nef/bin/healthcheck.sh"]
@@ -151,6 +217,7 @@ spec:
             periodSeconds: 2
             timeoutSeconds: 5
             failureThreshold: 3
+          {{- end }}
           livenessProbe:
             exec:
               command: ["/openair-nef/bin/healthcheck.sh"]
@@ -175,6 +242,9 @@ spec:
           {{- end }}
         {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "nef")) }}
         {{- . | nindent 8 }}
+        {{- end }}
+        {{- if $nefWarm }}
+        {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
         {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
