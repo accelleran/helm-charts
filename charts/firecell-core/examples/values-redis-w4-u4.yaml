@@ -1,0 +1,16 @@
+# UDSF Redis, W-4 step U4: durability b, as b-redis plus the UDSF side: WAIT 1
+# <waitMs> after every lease and CAS write (UDSF_WAIT_MS, RH-7/RH-29, default 200),
+# UDSF_NFWIDE_DURABLE (RH-28) and the min_slaves_good_slaves check (RH-23). After U3.
+# See values-redis-w4-u1.yaml for the rules of the steps.
+#
+# writeFenceAcknowledged: true states that the UDSF image runs WAIT after the lease
+# scripts (cn5g-udsf reads UDSF_WAIT_MS and UDSF_NFWIDE_DURABLE, config/config.go);
+# the chart cannot check the image. adoptionGraceMs stays 4500 unless every
+# lease-holding NF runs the send-based renew schedule (sendBasedRenewSchedule).
+udsf:
+  redis:
+    layout: statefulset
+    instances: 3
+    durability: b
+    sentinel:
+      writeFenceAcknowledged: true
