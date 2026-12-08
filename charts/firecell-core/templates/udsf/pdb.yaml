@@ -1,0 +1,17 @@
+{{- /* LLD-REDIS-HA §9.5 (RH-24): with two or more UDSF replicas, keep udsf.pdb.minAvailable. */ -}}
+{{- if and .Values.udsf.enabled (gt (int64 (include "firecell-5gc.udsfReplicas" .)) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Values.udsf.serviceName }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: {{ .Values.udsf.serviceName }}
+    tier: udsf
+spec:
+  minAvailable: {{ (.Values.udsf.pdb | default dict).minAvailable | default 1 }}
+  selector:
+    matchLabels:
+      app: {{ .Values.udsf.serviceName }}
+{{- end }}

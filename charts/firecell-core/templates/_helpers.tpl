@@ -2978,3 +2978,26 @@ write their own (cn5g-nrf nrf_shared_store_mode.cpp FIXME(limitation)).
 {{- end -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+LLD-REDIS-HA §9.5 (RH-24): the UDSF replica count (udsf.replicas), validated. Prints the number.
+*/}}
+{{- define "firecell-5gc.udsfReplicas" -}}
+{{- $u := .Values.udsf -}}
+{{- $n := ternary "1" (include "firecell-5gc.wholeNumber" $u.replicas) (kindIs "invalid" $u.replicas) -}}
+{{- if or (not $n) (lt (int64 $n) 1) (gt (int64 $n) 8) -}}
+{{- fail (printf "udsf.replicas %v: a whole number 1-8" $u.replicas) -}}
+{{- end -}}
+{{- if gt (int64 $n) 1 -}}
+{{- if not $u.cmInRedis -}}
+{{- fail (printf "udsf.replicas %v needs udsf.cmInRedis: true: each replica would keep its own ProvMnS CM overlay in its own file, so two replicas could serve different CM (LLD-REDIS-HA C-10, RH-31)" $u.replicas) -}}
+{{- end -}}
+{{- if and $u.fcaps.enabled (eq $u.fcaps.intentMode "pvc") -}}
+{{- fail (printf "udsf.replicas %v with udsf.fcaps.intentMode pvc: the claim oai-udsf-cm-state is ReadWriteOnce and cannot serve two pods; use intentMode configmap (LLD-REDIS-HA §9.5)" $u.replicas) -}}
+{{- end -}}
+{{- end -}}
+{{- if and ($u.casOnJob | default dict).enabled (lt (int64 (($u.casOnJob).replicas | default 1)) (int64 $n)) -}}
+{{- fail (printf "udsf.casOnJob.replicas %v is below udsf.replicas %v: cas-on would pass with fewer CAS-allowed replicas than this chart runs" ($u.casOnJob).replicas $u.replicas) -}}
+{{- end -}}
+{{- $n -}}
+{{- end }}
