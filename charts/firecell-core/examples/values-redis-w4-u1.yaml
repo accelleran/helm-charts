@@ -20,6 +20,20 @@
 # Not in these steps: Sentinel failover (udsf.redis.failover true, U5) and appendfsync
 # everysec (U6). The chart refuses both until the ha-agent on-mode is in it; until then
 # ordinal 0 is the primary and a lost primary is not replaced automatically.
+# Placement: set the three-copy placement already in U1. The pod template must not
+# change across the steps (LLD-REDIS-HA §9.7 item 2), and U2 needs three schedulable
+# nodes (required one copy per node). udsf.redis takes no global.* placement. On a
+# two-core-node site whose third node is the RAN host (LLD §9.6, RH-8; the fc-ha lab
+# with examples/values-fcha-round2.yaml, which pins udsf.redis to site: central), add in
+# the site values from U1 on:
+#
+#   udsf:
+#     redis:
+#       nodeSelector: null    # null deletes round-2's site: central (an empty map would not)
+#       tolerations:
+#         - {key: node-role.firecell/ran, operator: Equal, value: "true", effect: NoSchedule}
+#
+# Without it udsf-redis-1 and -2 stay Pending in U2 on such a site.
 udsf:
   redis:
     layout: statefulset
