@@ -71,6 +71,11 @@ spec:
                   key: NRF_INSTANCE_ID
             - name: NRF_UDSF_ENDPOINT
               value: {{ include "firecell-5gc.nrfUdsfEndpoint" . | quote }}
+            # AD-112 gate item 3: the UDSF client in CAS enforced mode (unfenced, conditional
+            # writes); the NRF start stops after about 11 s without a cas-on UDSF. Older NRF
+            # images ignore it.
+            - name: NRF_STORE_CAS
+              value: {{ .Values.nrf.activeActive.storeCas | default "enforced" | quote }}
             # NRF-5 (NOTE-NRF5-ROLE-LEASE): the site of the role lease nrf.<site>.role-leader
             # and its owner (the pod UID). Older NRF images ignore both.
             - name: NF_SITE
