@@ -279,7 +279,14 @@ mysql:
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
   enabled: true
-  # -- AD-201: UDSF_CAS_ALLOWED on every UDSF replica, so the replica takes part in the UDSF cas-on mode (the A-A seat leases, fences and owner rules need it). Forced on with amf.activeActive.enabled or n2front.enabled. It does not switch the mode on: that is the one-time command `udsf mode cas-on` with `--replicas N` (README §3.7).
+  # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it.
+  replicas: 1
+  pdb:
+    # -- LLD-REDIS-HA §9.5: minAvailable of the UDSF PodDisruptionBudget, rendered only with udsf.replicas 2 or more.
+    minAvailable: 1
+  # -- LLD-REDIS-HA C-10 / RH-31: UDSF_CM_IN_REDIS. The UDSF keeps its ProvMnS CM overlay in the Redis key udsf-meta:cm instead of the FCAPS_CM_DATASTORE file, so every replica serves the same CM; dbHost/dbPort then come from DB_HOST/DB_PORT only. Switching it on does not carry over the file overlay: CM values set through the MnS fall back to the seed unless set again (LLD §8.9 cut-over note). Needs a UDSF image that reads UDSF_CM_IN_REDIS (an older image ignores it).
+  cmInRedis: false
+  # -- AD-201: UDSF_CAS_ALLOWED on every UDSF replica, so the replica takes part in the UDSF cas-on mode (the A-A seat leases, fences and owner rules need it). Forced on with amf.activeActive.enabled, smf.activeActive.enabled, n2front.enabled or nrf.activeActive.enabled. It does not switch the mode on: that is the one-time command `udsf mode cas-on` with `--replicas N` (README §3.7).
   casAllowed: false
   # One-shot Job `udsf mode cas-on --replicas <replicas>` (W-4 U7 / D6,
   # AD-201, AD-215), a post-install/post-upgrade hook. It first runs EXISTS
@@ -613,6 +620,19 @@ nrf:
       name: oai-nrf-cm-intent
       optional: true
     seedConfigPath: /openair-nrf/etc/config.yaml
+  activeActive:
+    # -- NRF-7 (LLD-NRF-AA §9): run `replicas` NRF pods as one NRF instance on the shared store: NRF_SHARED_STORE=udsf (registry, heartbeat markers and subscriptions in the UDSF), one NRF_INSTANCE_ID (ConfigMap oai-nrf-instance, kept on uninstall), NRF_UDSF_ENDPOINT from udsf.host and udsf.sbiPort, NF_SITE (firecell-5gc.nfSite) and POD_UID for the NRF-5 role lease nrf.<site>.role-leader. It also forces UDSF_CAS_ALLOWED on the UDSF. More than one replica adds a preferred pod anti-affinity (unless nrf.affinity or global.affinity is set) and PodDisruptionBudget oai-nrf (maxUnavailable 1). The OAuth2 signing key is already one Secret for every replica (global.sbi.oauth2). Needs udsf.enabled and `preview`; more than one replica is refused with nrf.fcaps.intentMode pvc (one ReadWriteOnce claim). Off: the NRF renders as before (one replica, memory store).
+    enabled: false
+    # -- NRF-7, gate AD-112: required with `enabled`. Until the NRF image has the expiry owner (NRF-5) and its UDSF client in CAS enforced mode, two replicas are last-writer-wins on every write of one record and nobody sends SUSPENDED or NF_DEREGISTERED for a lost NF.
+    preview: false
+    # -- NRF-7: the number of NRF replicas, 1-8. The heartbeat values of LLD-NRF-AA §8 (NRF-D3: heartbeat 2 s, miss factor 2, grace 4 s, the image defaults) need coreConfig.nrf.heartbeat 2; the chart keeps 50 unless it is set.
+    replicas: 2
+    # -- NRF-7, AD-112 gate item 3: NRF_STORE_CAS, the CAS mode of the NRF's UDSF client. enforced (default): conditional writes as an unfenced client; needs the UDSF in mode cas-on (`udsf mode cas-on`, or udsf.casOnJob), else the NRF start stops after about 11 s. off: last-writer-wins, allowed with one replica only.
+    storeCas: enforced
+    # -- NRF-7: NRF_INSTANCE_ID, a UUID v4 shared by every replica. Empty: the ID in the live ConfigMap oai-nrf-instance, else a new one (stored there).
+    instanceId: ""
+    # -- NRF-7: other NRF_* variables of the shared store (for example NRF_HB_MISS_FACTOR, NRF_HB_GRACE_MS, NRF_CACHE_REFRESH_MS; cn5g-nrf src/nrf_app/store/nrf_store_config.hpp), name to value; empty or unset = the image default. NRF_SHARED_STORE, NRF_INSTANCE_ID, NRF_UDSF_ENDPOINT and NRF_STORE_CAS are refused here (the chart sets them).
+    env: {}
 
 # --- UDR (Unified Data Repository) ---
 udr:
@@ -2004,6 +2024,14 @@ upf:
   #         enableFastPath: false        # -> enable_fast_path
   #         requireFallbackFar: true     # -> require_fallback_far
   #         ulclForceLocalOnGap: false   # -> ulcl_force_local_on_gap
+  #       # -> n6_downlink_needs_n9_down (cn5g-upf, load-time; rendered only when
+  #       # set). true: a packet from N6 takes the downlink PDR of an N9 tunnel
+  #       # only while that N9 peer is down (the uplink then leaves on the
+  #       # fallback FAR); while the peer is up it is dropped unless another PDR
+  #       # takes it. For a UL CL / edge UPF that must not deliver downlink from
+  #       # its own N6 while the central PSA is reachable. Needs enabled true and
+  #       # failover.enableFastPath true (the render fails otherwise).
+  #       n6DownlinkNeedsN9Down: false
   #     # Optional UPF HA (upf.ha above; LLD-UPF-SEAMLESS-FAILOVER). Absent or mode "" = off.
   #     ha:
   #       mode: pair              # pair: this item is one member of a hot-standby pair;

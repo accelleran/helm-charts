@@ -1,0 +1,220 @@
+# NRF-7 (LLD-NRF-AA §9): nrf.activeActive renders the NRF replicas on the shared store.
+# Off (default): one replica, no shared-store variable, no ConfigMap, no PDB.
+suite: nrf active-active
+templates:
+  - templates/nrf/deployment.yaml
+  - templates/nrf/instance-configmap.yaml
+  - templates/nrf/pdb.yaml
+  - templates/udsf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+set:
+  udsf.enabled: true
+tests:
+  - it: "off: one replica, memory store, no NF_SITE"
+    template: templates/nrf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_SHARED_STORE, value: udsf}
+      - notExists:
+          path: spec.template.spec.affinity
+
+  - it: "off: no instance ConfigMap and no PDB"
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: templates/nrf/instance-configmap.yaml
+      - hasDocuments:
+          count: 0
+        template: templates/nrf/pdb.yaml
+
+  - it: "on: two replicas with the shared-store variables"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_SHARED_STORE, value: udsf}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NRF_INSTANCE_ID
+            valueFrom:
+              configMapKeyRef: {name: oai-nrf-instance, key: NRF_INSTANCE_ID}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_STORE_CAS, value: enforced}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NF_SITE, value: site0}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_UID
+            valueFrom:
+              fieldRef: {fieldPath: metadata.uid}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm.topologyKey
+          value: kubernetes.io/hostname
+
+  - it: "on with SBI TLS: the UDSF endpoint is https on udsf.host and udsf.sbiPort"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      global.sbi.tls.enabled: true
+      udsf.host: udsf-a
+      udsf.sbiPort: 8443
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_UDSF_ENDPOINT, value: "https://udsf-a:8443/nudsf-data-mgmt/v1"}
+
+  - it: "on without SBI TLS: http"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_UDSF_ENDPOINT, value: "http://oai-udsf:8080/nudsf-data-mgmt/v1"}
+
+  - it: "on: the site follows amf.activeActive.site"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      amf.activeActive.site: fcha
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NF_SITE, value: fcha}
+
+  - it: "on: nrf.activeActive.env passes NRF_* variables as strings"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.activeActive.env:
+        NRF_HB_GRACE_MS: 4000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_HB_GRACE_MS, value: "4000"}
+
+  - it: "on with nrf.affinity: no chart anti-affinity, the given affinity wins"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: core, operator: Exists}
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity.podAntiAffinity
+      - exists:
+          path: spec.template.spec.affinity.nodeAffinity
+
+  - it: "on: instance ConfigMap with the given ID, kept on uninstall"
+    template: templates/nrf/instance-configmap.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.activeActive.instanceId: 3F1C8E2A-9B4D-4C6E-8A1B-2D3E4F5A6B7C
+    asserts:
+      - equal:
+          path: data.NRF_INSTANCE_ID
+          value: 3f1c8e2a-9b4d-4c6e-8a1b-2d3e4f5a6b7c
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: "on, no ID given and no live ConfigMap: a new UUID v4"
+    template: templates/nrf/instance-configmap.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+    asserts:
+      - matchRegex:
+          path: data.NRF_INSTANCE_ID
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+
+  - it: "on, no ID given: the live ConfigMap's ID is kept"
+    template: templates/nrf/instance-configmap.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr: {version: v1, resource: configmaps}
+          namespaced: true
+      objects:
+        - kind: ConfigMap
+          apiVersion: v1
+          metadata: {name: oai-nrf-instance, namespace: firecell-core}
+          data: {NRF_INSTANCE_ID: 0b6e1f3c-2a4d-4e5f-9a7b-8c9d0e1f2a3b}
+    asserts:
+      - equal:
+          path: data.NRF_INSTANCE_ID
+          value: 0b6e1f3c-2a4d-4e5f-9a7b-8c9d0e1f2a3b
+
+  - it: "on, two replicas: PDB maxUnavailable 1"
+    template: templates/nrf/pdb.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+    asserts:
+      - isKind:
+          of: PodDisruptionBudget
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+
+  - it: "on, one replica: no PDB"
+    template: templates/nrf/pdb.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.activeActive.replicas: 1
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "on: the UDSF gets UDSF_CAS_ALLOWED"
+    template: templates/udsf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_CAS_ALLOWED, value: "true"}
+
+  - it: "on, one replica: storeCas off renders NRF_STORE_CAS off"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.activeActive.replicas: 1
+      nrf.activeActive.storeCas: "off"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_STORE_CAS, value: "off"}

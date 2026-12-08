@@ -1,0 +1,106 @@
+# NRF-7: the nrf.activeActive refusals live in firecell-5gc.nrfAa. This suite lists only
+# nrf/pdb.yaml, which includes the helper first, so each refusal is attributed to it.
+suite: nrf active-active refusals
+templates:
+  - templates/nrf/pdb.yaml
+set:
+  udsf.enabled: true
+  nrf.activeActive.enabled: true
+  nrf.activeActive.preview: true
+tests:
+  - it: "refuses the switch without preview (AD-112)"
+    set:
+      nrf.activeActive.preview: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs nrf.activeActive.preview"
+
+  - it: "refuses the switch without the UDSF"
+    set:
+      udsf.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs udsf.enabled"
+
+  - it: "refuses 0 replicas"
+    set:
+      nrf.activeActive.replicas: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "nrf.activeActive.replicas 0: a whole number 1-8"
+
+  - it: "refuses 9 replicas"
+    set:
+      nrf.activeActive.replicas: 9
+    asserts:
+      - failedTemplate:
+          errorPattern: "a whole number 1-8"
+
+  - it: "refuses a replica count that is not a whole number"
+    set:
+      nrf.activeActive.replicas: "2"
+    asserts:
+      - failedTemplate:
+          errorPattern: "a whole number 1-8"
+
+  - it: "refuses more than one replica with the fcaps pvc intent"
+    set:
+      nrf.fcaps.enabled: true
+      nrf.fcaps.intentMode: pvc
+    asserts:
+      - failedTemplate:
+          errorPattern: "ReadWriteOnce"
+
+  - it: "allows one replica with the fcaps pvc intent"
+    set:
+      nrf.fcaps.enabled: true
+      nrf.fcaps.intentMode: pvc
+      nrf.activeActive.replicas: 1
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "refuses an instance ID that is not a UUID v4"
+    set:
+      nrf.activeActive.instanceId: 3f1c8e2a-9b4d-1c6e-8a1b-2d3e4f5a6b7c
+    asserts:
+      - failedTemplate:
+          errorPattern: "a UUID version 4"
+
+  - it: "refuses an env key outside NRF_*"
+    set:
+      nrf.activeActive.env:
+        DB_HOST: x
+    asserts:
+      - failedTemplate:
+          errorPattern: "only NRF_\\* variables"
+
+  - it: "refuses an env key the chart sets"
+    set:
+      nrf.activeActive.env:
+        NRF_UDSF_ENDPOINT: http://x:1
+    asserts:
+      - failedTemplate:
+          errorPattern: "the chart sets it"
+
+  - it: "refuses storeCas off with two replicas"
+    set:
+      nrf.activeActive.storeCas: "off"
+    asserts:
+      - failedTemplate:
+          errorPattern: "more than one replica needs enforced"
+
+  - it: "refuses an unknown storeCas"
+    set:
+      nrf.activeActive.storeCas: strict
+    asserts:
+      - failedTemplate:
+          errorPattern: "enforced or off"
+
+  - it: "refuses NRF_STORE_CAS in env"
+    set:
+      nrf.activeActive.env:
+        NRF_STORE_CAS: "off"
+    asserts:
+      - failedTemplate:
+          errorPattern: "the chart sets it"
