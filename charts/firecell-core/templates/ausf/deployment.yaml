@@ -1,4 +1,12 @@
 {{- if .Values.ausf.enabled }}
+{{- $ausfWarm := (.Values.ausf.warmStandby | default dict).enabled | default false }}
+{{- $ausfUdsfEp := (.Values.ausf.warmStandby | default dict).udsfEndpoint | default "" }}
+{{- if and $ausfWarm (not (or .Values.udsf.enabled (ne $ausfUdsfEp ""))) }}
+{{- fail "ausf.warmStandby.enabled needs udsf.enabled or ausf.warmStandby.udsfEndpoint: the writer lease decides which replica serves" }}
+{{- end }}
+{{- if and $ausfWarm (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "ausf.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered UDSF lease attempt of the standby blocks for up to this timeout, and its standby file goes stale after 30 s" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +17,17 @@ metadata:
     app: oai-ausf
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ ternary 2 1 $ausfWarm }}
   selector:
     matchLabels:
       app: oai-ausf
   strategy:
     type: RollingUpdate
+    {{- if $ausfWarm }}
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- end }}
   template:
     metadata:
       labels:
@@ -29,7 +42,14 @@ spec:
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.ausf "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.ausf "indent" 6) }}
+        {{- if and $ausfWarm .Values.udsf.enabled }}
+        {{- include "firecell-5gc.waitForUdsf" . | nindent 8 }}
+        {{- end }}
+      {{- $ausfPlacementNf := $.Values.ausf }}
+      {{- if $ausfWarm }}
+      {{- $ausfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.ausf "app" "oai-ausf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $ausfPlacementNf "indent" 6) }}
       containers:
         - name: ausf
           image: {{ .Values.ausf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.ausf.image "imageTag" .Values.ausf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -46,6 +66,26 @@ spec:
             - name: FCAPS_SEED_CONFIG
               value: {{ . | quote }}
             {{- end }}
+            {{- end }}
+            {{- if $ausfWarm }}
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: AUSF_INSTANCE_NAME
+              value: {{ printf "%s/oai-ausf" .Values.global.namespace | quote }}
+            {{- $udsfScheme := ternary "https" "http" (((.Values.global.sbi | default dict).tls | default dict).enabled | default false) }}
+            {{- $defaultUdsfEp := printf "%s://%s:%d" $udsfScheme (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080 | int) }}
+            - name: AUSF_UDSF_ENDPOINT
+              value: {{ $ausfUdsfEp | default $defaultUdsfEp | quote }}
+            {{- with (.Values.ausf.warmStandby | default dict).leaseTtlSeconds }}
+            - name: AUSF_UDSF_LEASE_TTL_SECONDS
+              value: {{ . | toString | quote }}
+            {{- end }}
+            - name: NF_READY_FILE
+              value: "/run/nf-ready/ready"
+            - name: NF_STANDBY_FILE
+              value: "/run/nf-ready/standby"
             {{- end }}
           ports:
             {{- toYaml .Values.ausf.ports | nindent 12 }}
@@ -66,8 +106,32 @@ spec:
               {{- if and .Values.ausf.fcaps.enabled (eq .Values.ausf.fcaps.intentMode "configmap") }}
               readOnly: true
               {{- end }}
+            {{- if $ausfWarm }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
           resources:
             {{- toYaml .Values.ausf.resources | nindent 12 }}
+          {{- if $ausfWarm }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "path" "/alive") | nindent 10 }}
+          {{- $rft := 2 }}
+          {{- if hasKey (.Values.ausf.warmStandby | default dict) "readinessFailureThreshold" }}
+          {{- $rft = (.Values.ausf.warmStandby.readinessFailureThreshold | int) }}
+          {{- if lt $rft 1 }}
+          {{- fail "ausf.warmStandby.readinessFailureThreshold must be 1 or more (Kubernetes failureThreshold minimum)" }}
+          {{- end }}
+          {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 9090
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            failureThreshold: {{ $rft }}
+            timeoutSeconds: 1
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "path" "/alive" "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "ausf" "healthPath" "/nausf-auth/v1/health" "readyFile" "/run/nf-ready/ready" "standbyFile" "/run/nf-ready/standby") | nindent 8 }}
+          {{- else }}
           {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
             httpGet:
@@ -79,6 +143,7 @@ spec:
             timeoutSeconds: 2
           {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "ausf" "healthPath" "/nausf-auth/v1/health") | nindent 8 }}
+          {{- end }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "ausf")) }}
 {{ . | indent 8 }}
@@ -103,6 +168,9 @@ spec:
             claimName: oai-ausf-cm-state
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- if $ausfWarm }}
+        {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

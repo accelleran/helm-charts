@@ -774,6 +774,17 @@ ausf:
       name: oai-ausf-cm-intent
       optional: true
     seedConfigPath: /openair-ausf/etc/config.yaml
+  # Writer-lease warm standby (AD-504, AD-510): off by default (single replica,
+  # default render byte-equal to rc-03). When enabled: 2 replicas share an
+  # ausf-control-plane UDSF writer lease; the standby fails readiness (C-3) so
+  # the Service routes only to the holder. No in-NF K8s RBAC/labeler (C-5).
+  warmStandby:
+    enabled: false
+    # Optional override for AUSF_UDSF_ENDPOINT; empty derives from udsf.host:udsf.sbiPort.
+    udsfEndpoint: ""
+    # Optional AUSF_UDSF_LEASE_TTL_SECONDS (3..15); empty uses the AUSF default (15 s).
+    leaseTtlSeconds: ""
+    readinessFailureThreshold: 2
 
 # --- EIR (5G Equipment Identity Register, cn5g-eir) ---
 # On by default (user decision, 17 Nov). The image must be pullable as imageRegistry/cn5g-eir:

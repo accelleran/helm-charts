@@ -1,0 +1,120 @@
+suite: ausf warm-standby writer lease
+templates:
+  - templates/ausf/deployment.yaml
+  - templates/ausf/service.yaml
+tests:
+  - it: defaults to single replica with no writer-lease env or probes changed
+    template: templates/ausf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUSF_UDSF_ENDPOINT
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_UID
+          any: true
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /health
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /health
+
+  - it: enables 2 replicas, POD_UID, UDSF endpoint, ready/standby probes and no in-NF K8s RBAC or label env when warmStandby is enabled
+    template: templates/ausf/deployment.yaml
+    set:
+      udsf.enabled: true
+      ausf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 0
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_UID
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.uid
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUSF_UDSF_ENDPOINT
+            value: http://oai-udsf:8080
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_READY_FILE
+            value: /run/nf-ready/ready
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_STANDBY_FILE
+            value: /run/nf-ready/standby
+      - isNull:
+          path: spec.template.spec.serviceAccountName
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_LEASE_LABEL
+          any: true
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /ready
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /alive
+
+  - it: honours custom udsfEndpoint and leaseTtlSeconds
+    template: templates/ausf/deployment.yaml
+    set:
+      udsf.enabled: false
+      ausf.warmStandby.enabled: true
+      ausf.warmStandby.udsfEndpoint: http://udsf.example:8080
+      ausf.warmStandby.leaseTtlSeconds: 9
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUSF_UDSF_ENDPOINT
+            value: http://udsf.example:8080
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUSF_UDSF_LEASE_TTL_SECONDS
+            value: "9"
+
+  - it: keeps AUSF Service selector unchanged when warmStandby is enabled (readiness steers traffic per AD-510)
+    template: templates/ausf/service.yaml
+    set:
+      udsf.enabled: true
+      ausf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            app: oai-ausf
+
+  - it: refuses warmStandby when neither udsf.enabled nor udsfEndpoint is set
+    template: templates/ausf/deployment.yaml
+    set:
+      udsf.enabled: false
+      ausf.warmStandby.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "ausf.warmStandby.enabled needs udsf.enabled or ausf.warmStandby.udsfEndpoint: the writer lease decides which replica serves"
