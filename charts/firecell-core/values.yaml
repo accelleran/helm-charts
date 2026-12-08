@@ -1003,6 +1003,34 @@ nssf:
     # "configuration" key of that file to replace all of it; the NSSF needs nsiInfoList,
     # taInfoList and amfInfoList in it.
     sliceConfig: {}
+  # Writer-lease warm standby (AD-504; cn5g-nssf nssf_writer_lease): two replicas on
+  # different nodes (required pod anti-affinity); the one that holds the UDSF writer lease
+  # nssf-control-plane serves, the other waits for it (no SBI server, no NRF registration,
+  # no ready marker) and takes over when the holder is lost, deleted or demotes itself.
+  # Steering by readiness (AD-510): only the holder is Ready (healthz sidecar /ready = SBI
+  # listening AND the NSSF's ready marker), so the oai-nssf Service sends the standby
+  # nothing; no Kubernetes API access from the NSSF, no RBAC, no holder label. Startup and
+  # liveness read the sidecar's /alive (a waiting NSSF touches its standby file).
+  # RollingUpdate maxSurge 0 / maxUnavailable 1; FIXME(limitation): a rollout then waits
+  # on the old holder until that pod is deleted (the standby is never Ready), and a
+  # helm --wait upgrade times out. NSSF env: NSSF_UDSF_ENDPOINT (udsf.host, udsf.sbiPort,
+  # https with global.sbi.tls), NSSF_INSTANCE_NAME (<namespace>/oai-nssf: both replicas
+  # register the same NF instance ID), POD_UID (the lease owner), NF_READY_FILE,
+  # NF_STANDBY_FILE, NF_STANDBY_ANSWERED_FILE. Needs udsf.enabled and an NSSF image with
+  # the writer lease (an older image ignores the env and serves on both pods). The NSSF
+  # keeps no state in the UDSF: NSSAI availability updates sent to the old holder are lost
+  # at a takeover.
+  # Not set by default, so the default render (and release.json valuesDigest) stays as
+  # before; to turn it on set nssf.warmStandby.enabled=true. The keys and their defaults:
+  # warmStandby:
+  #   enabled: false
+  #   # Seconds a new pod must stay Ready before it counts as available (covers the 30 s
+  #   # /alive window), as amf.warmStandby.minReadySeconds.
+  #   minReadySeconds: 40
+  #   # failureThreshold of the readiness probe (1 s period), 1 or more.
+  #   readinessFailureThreshold: 2
+  #   # NSSF_UDSF_LEASE_TTL_SECONDS, 3..15; unset or empty: the NSSF default 15.
+  #   leaseTtlSeconds: ""
 
 # --- AMF (Access and Mobility Management Function) ---
 amf:
