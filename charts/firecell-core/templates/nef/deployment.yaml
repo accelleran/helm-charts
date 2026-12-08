@@ -34,6 +34,11 @@ spec:
   strategy:
     type: RollingUpdate
     {{- if $nefWarm }}
+    # FIXME(limitation): with maxSurge 0, maxUnavailable 1 and a standby that is
+    # never Ready (C-3), a rolling update replaces the unready standby first and
+    # then stalls because the new standby stays unready while the old holder keeps
+    # the lease (until WL-LBL separates holder routing from standby readiness,
+    # AD-511). Manual step during rollout: delete the old holder pod.
     rollingUpdate:
       maxSurge: 0
       maxUnavailable: 1
@@ -141,7 +146,8 @@ spec:
                   fieldPath: metadata.uid
             - name: NEF_INSTANCE_NAME
               value: {{ printf "%s/oai-nef" .Values.global.namespace | quote }}
-            {{- $defaultUdsfEp := printf "http://%s:%d" (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080 | int) }}
+            {{- $udsfScheme := ternary "https" "http" $sbi.tls.enabled }}
+            {{- $defaultUdsfEp := printf "%s://%s:%d" $udsfScheme (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080 | int) }}
             - name: NEF_UDSF_ENDPOINT
               value: {{ $nefUdsfEp | default $defaultUdsfEp | quote }}
             {{- with ($nef.warmStandby | default dict).leaseTtlSeconds }}
@@ -157,6 +163,8 @@ spec:
               value: "/run/nf-ready/ready"
             - name: NF_STANDBY_FILE
               value: "/run/nf-ready/standby"
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: "/run/nf-ready/standby-answered"
             {{- end }}
           ports:
             - name: sbi
