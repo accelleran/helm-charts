@@ -17,6 +17,7 @@ spec:
   strategy:
     type: RollingUpdate
     {{- if $pcfWarm }}
+    # FIXME(AD-511): the standby is never Ready, so a rollout stalls until the WL-LBL labeler.
     rollingUpdate:
       maxSurge: 0
       maxUnavailable: 1
@@ -63,8 +64,9 @@ spec:
                 fieldRef:
                   fieldPath: metadata.uid
             {{- if $pcfWarm }}
+            {{- $udsfScheme := ternary "https" "http" (and .Values.global.sbi .Values.global.sbi.tls .Values.global.sbi.tls.enabled) }}
             - name: PCF_UDSF_ENDPOINT
-              value: {{ .Values.pcf.warmStandby.udsfEndpoint | default (printf "http://%s:%v/nudsf-data-mgmt/v1" (.Values.udsf.host | default "oai-udsf") (.Values.udsf.sbiPort | default 8080)) | quote }}
+              value: {{ .Values.pcf.warmStandby.udsfEndpoint | default (printf "%s://%s:%v/nudsf-data-mgmt/v1" $udsfScheme (.Values.udsf.host | default "oai-udsf") (.Values.udsf.sbiPort | default 8080)) | quote }}
             - name: PCF_UDSF_LEASE_TTL_SECONDS
               value: {{ .Values.pcf.warmStandby.leaseTtlSeconds | default 15 | quote }}
             - name: PCF_INSTANCE_NAME
