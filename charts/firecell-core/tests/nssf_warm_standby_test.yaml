@@ -1,0 +1,218 @@
+# Writer-lease warm standby of the NSSF (AD-504; cn5g-nssf nssf_writer_lease): two replicas,
+# the holder of the UDSF lease nssf-control-plane serves; steering by readiness only
+# (AD-510: no Kubernetes code in the NF, no RBAC, no holder label). Off by default: the
+# rc-03 Deployment and Service.
+suite: nssf warm standby
+templates:
+  - templates/nssf/deployment.yaml
+  - templates/nssf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  nssf.enabled: true
+tests:
+  - it: "default: one replica, no lease env, tcpSocket probes, Service selects app only"
+    template: templates/nssf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - notExists:
+          path: spec.minReadySeconds
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate}
+      - notExists:
+          path: spec.template.spec.serviceAccountName
+      - notExists:
+          path: spec.template.spec.affinity
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: NSSF_UDSF_ENDPOINT}
+      - exists:
+          path: spec.template.spec.containers[0].readinessProbe.tcpSocket
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.exec.command
+          value: ["/openair-nssf/bin/healthcheck.sh"]
+  - it: "default: Service selector app=oai-nssf only"
+    template: templates/nssf/service.yaml
+    asserts:
+      - equal:
+          path: spec.selector
+          value: {app: oai-nssf}
+
+  - it: "warm: two replicas, maxSurge 0, minReadySeconds 40, required anti-affinity"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.minReadySeconds
+          value: 40
+      - equal:
+          path: spec.strategy.rollingUpdate
+          value: {maxSurge: 0, maxUnavailable: 1}
+      - notExists:
+          path: spec.template.spec.serviceAccountName
+      - notExists:
+          path: spec.template.spec.automountServiceAccountToken
+      - contains:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          content:
+            topologyKey: kubernetes.io/hostname
+            labelSelector: {matchLabels: {app: oai-nssf}}
+      - contains:
+          path: spec.template.spec.initContainers
+          any: true
+          content: {name: wait-for-udsf}
+  - it: "warm: the lease, instance, owner, ready and standby env (https with global.sbi.tls), no label env"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.warmStandby.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NSSF_UDSF_ENDPOINT, value: "https://oai-udsf:8080"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NSSF_INSTANCE_NAME, value: "firecell-core/oai-nssf"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: POD_UID, valueFrom: {fieldRef: {fieldPath: metadata.uid}}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NF_READY_FILE, value: /run/nf-ready/ready}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NF_STANDBY_FILE, value: /run/nf-ready/standby}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NF_STANDBY_ANSWERED_FILE, value: /run/nf-ready/standby-answered}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: NF_LEASE_LABEL}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: POD_NAME}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: NSSF_UDSF_LEASE_TTL_SECONDS}
+  - it: "warm: http without SBI TLS, the UDSF host and port, the lease TTL when set"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.warmStandby.enabled: true
+      nssf.warmStandby.leaseTtlSeconds: 9
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+      udsf.host: udsf-a
+      udsf.sbiPort: 8090
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NSSF_UDSF_ENDPOINT, value: "http://udsf-a:8090"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NSSF_UDSF_LEASE_TTL_SECONDS, value: "9"}
+  - it: "warm: probes on the healthz sidecar (/alive, /ready), the sidecar with the ready and standby files only"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /ready
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.failureThreshold
+          value: 2
+      - notExists:
+          path: spec.template.spec.containers[0].readinessProbe.tcpSocket
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: healthz
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: NF_NAME, value: nssf}
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: HEALTH_PATH, value: ""}
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: READY_FILE, value: /run/nf-ready/ready}
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: STANDBY_FILE, value: /run/nf-ready/standby}
+      - notContains:
+          path: spec.template.spec.containers[1].env
+          any: true
+          content: {name: LEASE_LABELS_FILE}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: nf-ready, mountPath: /run/nf-ready}
+      - notContains:
+          path: spec.template.spec.volumes
+          any: true
+          content: {name: podinfo}
+      - contains:
+          path: spec.template.spec.volumes
+          any: true
+          content: {name: healthz-scripts}
+      - contains:
+          path: spec.template.spec.volumes
+          any: true
+          content: {name: nf-ready}
+  - it: "warm: readinessFailureThreshold and minReadySeconds from the values"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.warmStandby.enabled: true
+      nssf.warmStandby.readinessFailureThreshold: 3
+      nssf.warmStandby.minReadySeconds: 60
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.failureThreshold
+          value: 3
+      - equal:
+          path: spec.minReadySeconds
+          value: 60
+  - it: "warm: refuses readinessFailureThreshold 0"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.warmStandby.enabled: true
+      nssf.warmStandby.readinessFailureThreshold: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "nssf.warmStandby.readinessFailureThreshold must be 1 or more"
+  - it: "warm: refuses without the UDSF"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.warmStandby.enabled: true
+      udsf.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "nssf.warmStandby.enabled needs the UDSF"
+  - it: "warm: the Service still selects app=oai-nssf only (readiness steers)"
+    template: templates/nssf/service.yaml
+    set:
+      nssf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.selector
+          value: {app: oai-nssf}
+      - notExists:
+          path: spec.publishNotReadyAddresses
