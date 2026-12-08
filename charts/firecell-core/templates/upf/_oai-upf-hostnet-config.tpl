@@ -100,6 +100,22 @@
 {{- if and $smfs $regNf -}}
 {{- fail (printf "%s: smfs needs registerNf \"no\": a UPF that registers at the NRF opens no PFCP association by itself, so the list would have no effect" $appName) -}}
 {{- end -}}
+{{- /* upf.smfUnreachableHoldS / instance key: cn5g-upf
+       support_features.smf_unreachable_hold_s, how long the UPF keeps the sessions of an
+       SMF that stopped answering its heartbeats (0..86400 s; outside it the UPF does not
+       load its configuration, so the render fails first). Written only when set. Above 0
+       it needs smfs: the UPF sends heartbeats only on the associations it opened. */ -}}
+{{- $holdRaw := ternary (get ($inst | default dict) "smfUnreachableHoldS") $v.upf.smfUnreachableHoldS (hasKey ($inst | default dict) "smfUnreachableHoldS") -}}
+{{- $hold := "" -}}
+{{- if not (or (kindIs "invalid" $holdRaw) (eq (toString $holdRaw) "")) -}}
+{{- $hold = include "firecell-5gc.wholeNumber" $holdRaw -}}
+{{- if or (not $hold) (lt (int64 $hold) 0) (gt (int64 $hold) 86400) -}}
+{{- fail (printf "%s: smfUnreachableHoldS must be a whole number 0 to 86400 (got %#v, a %s)" $appName $holdRaw (kindOf $holdRaw)) -}}
+{{- end -}}
+{{- if and (gt (int64 $hold) 0) (not $smfs) -}}
+{{- fail (printf "%s: smfUnreachableHoldS %s needs smfs (and registerNf \"no\"): the UPF holds sessions only for an SMF it sends heartbeats to, and it sends them only on the associations it opened" $appName $hold) -}}
+{{- end -}}
+{{- end -}}
 {{- $bpfRaw := dig "enableBpfDatapath" true $v.upf -}}
 {{- $schema := $v.upf.configSchema | default "mr97" | toString | lower -}}
 log_level:
@@ -237,6 +253,9 @@ upf:
     enable_cp_relay: {{ if include "firecell-5gc.upfCpRelay" (dict "ctx" $root "inst" $inst) }}yes{{ else }}no{{ end }}
 {{- end }}
     {{- include "firecell-5gc.upfDeleteSessionsOnSmfRestart" $v.upf }}
+    {{- if $hold }}
+    smf_unreachable_hold_s: {{ $hold }}
+    {{- end }}
     # cn5g-upf v5.1.0.x sizes m_arp_table from support_features (not datapath_configuration).
     max_arp_entries: 256
 {{- if and $n9On (ne $schema "legacy") }}
