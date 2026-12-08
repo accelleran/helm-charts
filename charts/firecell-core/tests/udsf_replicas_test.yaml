@@ -1,0 +1,101 @@
+# LLD-REDIS-HA §9.5 (RH-24, C-10): udsf.replicas, udsf.cmInRedis and the UDSF PDB.
+# The refusals live in firecell-5gc.udsfReplicas; udsf/pdb.yaml includes it first.
+suite: udsf replicas and cm in redis
+templates:
+  - templates/udsf/deployment.yaml
+  - templates/udsf/pdb.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default: one replica, no UDSF_CM_IN_REDIS, no PDB, no rollingUpdate block"
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+        template: templates/udsf/deployment.yaml
+      - notExists:
+          path: spec.strategy.rollingUpdate
+        template: templates/udsf/deployment.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_CM_IN_REDIS, value: "true"}
+        template: templates/udsf/deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: templates/udsf/pdb.yaml
+
+  - it: "cmInRedis with one replica: UDSF_CM_IN_REDIS, still no PDB"
+    set:
+      udsf.cmInRedis: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_CM_IN_REDIS, value: "true"}
+        template: templates/udsf/deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: templates/udsf/pdb.yaml
+
+  - it: "two replicas with cmInRedis: replicas 2, maxSurge 0 / maxUnavailable 1, PDB minAvailable 1"
+    set:
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+        template: templates/udsf/deployment.yaml
+      - equal:
+          path: spec.strategy.rollingUpdate
+          value: {maxSurge: 0, maxUnavailable: 1}
+        template: templates/udsf/deployment.yaml
+      - isKind:
+          of: PodDisruptionBudget
+        template: templates/udsf/pdb.yaml
+      - equal:
+          path: spec.minAvailable
+          value: 1
+        template: templates/udsf/pdb.yaml
+      - equal:
+          path: spec.selector.matchLabels.app
+          value: oai-udsf
+        template: templates/udsf/pdb.yaml
+
+  - it: "refuses two replicas without cmInRedis"
+    set:
+      udsf.replicas: 2
+    template: templates/udsf/pdb.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.replicas 2 needs udsf.cmInRedis: true"
+
+  - it: "refuses 0 replicas"
+    set:
+      udsf.replicas: 0
+    template: templates/udsf/pdb.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.replicas 0: a whole number 1-8"
+
+  - it: "refuses two replicas with the fcaps pvc intent"
+    set:
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      udsf.fcaps.enabled: true
+      udsf.fcaps.intentMode: pvc
+    template: templates/udsf/pdb.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "ReadWriteOnce"
+
+  - it: "refuses a cas-on Job replica count below udsf.replicas"
+    set:
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      udsf.casOnJob.enabled: true
+      udsf.casOnJob.replicas: 1
+    template: templates/udsf/pdb.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.casOnJob.replicas 1 is below udsf.replicas 2"
