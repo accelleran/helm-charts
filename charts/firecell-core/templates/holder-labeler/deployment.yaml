@@ -62,15 +62,20 @@ spec:
                   fieldPath: metadata.namespace
             - name: DEPLOYMENT
               value: kubernetes
-          # Labeler-only process: no MnS listener on :9091 (HOLDER_LABELER=on).
+          ports:
+            - name: health
+              containerPort: 9091
+              protocol: TCP
           readinessProbe:
-            exec:
-              command: ["true"]
-            initialDelaySeconds: 1
-            periodSeconds: 30
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 2
+            periodSeconds: 10
           livenessProbe:
-            exec:
-              command: ["true"]
+            httpGet:
+              path: /healthz
+              port: health
             initialDelaySeconds: 10
             periodSeconds: 30
           resources:
