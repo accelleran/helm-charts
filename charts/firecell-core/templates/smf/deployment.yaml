@@ -311,6 +311,11 @@ spec:
             - name: SMF_AA_MPAS
               value: "true"
             {{- end }}
+            {{- if and (hasKey $aa "upfHoldS") (ne $aa.upfHoldS nil) (ne (toString $aa.upfHoldS) "") }}
+            # AD-490 (1): UPF hold duration for a lost SMF's sessions (0-86400 s).
+            - name: SMF_AA_UPF_HOLD_S
+              value: {{ $aa.upfHoldS | toString | quote }}
+            {{- end }}
             # FIXME(owner: lane1, S-5): not read before S-5; the preStop wait below runs to
             # this bound until then.
             - name: SMF_AA_DRAIN_TIMEOUT_S

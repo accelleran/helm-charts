@@ -585,3 +585,48 @@ tests:
           path: spec.template.spec.containers[0].env
           any: true
           content: {name: SMF_AA_MPAS}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: SMF_AA_UPF_HOLD_S}
+
+  - it: "seats: renders 2 seats with n4NoMasquerade true"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 2
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.replicas
+          value: 2
+
+  - it: "seats: renders 32 seats with n4NoMasquerade true"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 32
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.replicas
+          value: 32
+
+  - it: "seats: upfHoldS renders SMF_AA_UPF_HOLD_S"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 2
+      smf.activeActive.upfHoldS: 1800
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_AA_UPF_HOLD_S, value: "1800"}

@@ -69,16 +69,27 @@ tests:
       - failedTemplate:
           errorPattern: "needs smf.activeActive.n4NoMasquerade true"
 
-  - it: "AD-287: refuses more than one seat before cn5g-smf P2 (every seat would adopt every session)"
+  - it: "refuses upfHoldS below 0"
     set:
       smf.activeActive.enabled: true
       smf.activeActive.preview: true
       smf.activeActive.n4NoMasquerade: true
-      smf.activeActive.replicas: 2
+      smf.activeActive.upfHoldS: -1
     template: templates/smf/pdb-seats.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "smf.activeActive.replicas 2: more than one SMF seat needs per-SUPI ownership \\(cn5g-smf P2, owner lane6\\)"
+          errorPattern: "0-86400 seconds"
+
+  - it: "refuses upfHoldS above 86400"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.upfHoldS: 86401
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "0-86400 seconds"
 
   - it: "refuses a grace period below drainTimeoutS + 5 + the shutdown budget + 5"
     set:
