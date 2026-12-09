@@ -2936,8 +2936,8 @@ Usage: {{- if include "firecell-5gc.nrfAa" . }}
 {{- if not (regexMatch "^NRF_[A-Z0-9_]+$" $k) -}}
 {{- fail (printf "nrf.activeActive.env key %q: only NRF_* variables of the NRF shared store" $k) -}}
 {{- end -}}
-{{- if has $k (list "NRF_SHARED_STORE" "NRF_INSTANCE_ID" "NRF_UDSF_ENDPOINT" "NRF_STORE_CAS") -}}
-{{- fail (printf "nrf.activeActive.env key %s: the chart sets it (instanceId, udsf.host, udsf.sbiPort, storeCas)" $k) -}}
+{{- if has $k (list "NRF_SHARED_STORE" "NRF_INSTANCE_ID" "NRF_UDSF_ENDPOINT" "NRF_STORE_CAS" "NRF_EXPIRY_LEASE_TTL_S") -}}
+{{- fail (printf "nrf.activeActive.env key %s: the chart sets it (instanceId, udsf.host, udsf.sbiPort, storeCas, expiryLeaseTtlS)" $k) -}}
 {{- end -}}
 {{- end -}}
 {{- $cas := toString ($aa.storeCas | default "enforced") -}}
@@ -2946,6 +2946,12 @@ Usage: {{- if include "firecell-5gc.nrfAa" . }}
 {{- end -}}
 {{- if and (eq $cas "off") (gt (int64 $replicas) 1) -}}
 {{- fail (printf "nrf.activeActive.storeCas off with %v replicas: without conditional writes two NRF replicas are last-writer-wins on every write of one record; more than one replica needs enforced (AD-112 gate item 3)" $aa.replicas) -}}
+{{- end -}}
+{{- if and (hasKey $aa "expiryLeaseTtlS") (ne $aa.expiryLeaseTtlS nil) (ne (toString $aa.expiryLeaseTtlS) "") -}}
+{{- $ttl := include "firecell-5gc.wholeNumber" $aa.expiryLeaseTtlS -}}
+{{- if or (not $ttl) (lt (int64 $ttl) 3) (gt (int64 $ttl) 15) -}}
+{{- fail (printf "nrf.activeActive.expiryLeaseTtlS %v: a whole number 3-15 seconds (NRF_EXPIRY_LEASE_TTL_S)" $aa.expiryLeaseTtlS) -}}
+{{- end -}}
 {{- end -}}
 {{- with $aa.instanceId -}}
 {{- if not (regexMatch "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" (toString .)) -}}

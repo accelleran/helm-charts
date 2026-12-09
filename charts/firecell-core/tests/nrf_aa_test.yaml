@@ -218,3 +218,18 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: NRF_STORE_CAS, value: "off"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_EXPIRY_LEASE_TTL_S}
+          any: true
+
+  - it: "on: expiryLeaseTtlS renders NRF_EXPIRY_LEASE_TTL_S"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.activeActive.expiryLeaseTtlS: 8
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_EXPIRY_LEASE_TTL_S, value: "8"}

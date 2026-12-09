@@ -76,6 +76,11 @@ spec:
             # images ignore it.
             - name: NRF_STORE_CAS
               value: {{ .Values.nrf.activeActive.storeCas | default "enforced" | quote }}
+            {{- if and (hasKey .Values.nrf.activeActive "expiryLeaseTtlS") (ne .Values.nrf.activeActive.expiryLeaseTtlS nil) (ne (toString .Values.nrf.activeActive.expiryLeaseTtlS) "") }}
+            # NRF-5a: TTL of the expiry owner's UDSF role lease nrf.<site>.role-leader (3-15 s).
+            - name: NRF_EXPIRY_LEASE_TTL_S
+              value: {{ .Values.nrf.activeActive.expiryLeaseTtlS | toString | quote }}
+            {{- end }}
             # NRF-5 (NOTE-NRF5-ROLE-LEASE): the site of the role lease nrf.<site>.role-leader
             # and its owner (the pod UID). Older NRF images ignore both.
             - name: NF_SITE

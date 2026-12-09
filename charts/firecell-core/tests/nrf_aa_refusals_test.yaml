@@ -104,3 +104,25 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "the chart sets it"
+
+  - it: "refuses NRF_EXPIRY_LEASE_TTL_S in env"
+    set:
+      nrf.activeActive.env:
+        NRF_EXPIRY_LEASE_TTL_S: "5"
+    asserts:
+      - failedTemplate:
+          errorPattern: "the chart sets it"
+
+  - it: "refuses expiryLeaseTtlS below 3"
+    set:
+      nrf.activeActive.expiryLeaseTtlS: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "3-15 seconds"
+
+  - it: "refuses expiryLeaseTtlS above 15"
+    set:
+      nrf.activeActive.expiryLeaseTtlS: 16
+    asserts:
+      - failedTemplate:
+          errorPattern: "3-15 seconds"

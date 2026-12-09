@@ -629,9 +629,11 @@ nrf:
     replicas: 2
     # -- NRF-7, AD-112 gate item 3: NRF_STORE_CAS, the CAS mode of the NRF's UDSF client. enforced (default): conditional writes as an unfenced client; needs the UDSF in mode cas-on (`udsf mode cas-on`, or udsf.casOnJob), else the NRF start stops after about 11 s. off: last-writer-wins, allowed with one replica only.
     storeCas: enforced
+    # -- NRF-5a: NRF_EXPIRY_LEASE_TTL_S, TTL in seconds (3-15) of the expiry owner's UDSF role lease `nrf.<site>.role-leader`. Unset/null: the NRF image default (5 s).
+    expiryLeaseTtlS: null
     # -- NRF-7: NRF_INSTANCE_ID, a UUID v4 shared by every replica. Empty: the ID in the live ConfigMap oai-nrf-instance, else a new one (stored there).
     instanceId: ""
-    # -- NRF-7: other NRF_* variables of the shared store (for example NRF_HB_MISS_FACTOR, NRF_HB_GRACE_MS, NRF_CACHE_REFRESH_MS; cn5g-nrf src/nrf_app/store/nrf_store_config.hpp), name to value; empty or unset = the image default. NRF_SHARED_STORE, NRF_INSTANCE_ID, NRF_UDSF_ENDPOINT and NRF_STORE_CAS are refused here (the chart sets them).
+    # -- NRF-7: other NRF_* variables of the shared store (for example NRF_HB_MISS_FACTOR, NRF_HB_GRACE_MS, NRF_CACHE_REFRESH_MS; cn5g-nrf src/nrf_app/store/nrf_store_config.hpp), name to value; empty or unset = the image default. NRF_SHARED_STORE, NRF_INSTANCE_ID, NRF_UDSF_ENDPOINT, NRF_STORE_CAS and NRF_EXPIRY_LEASE_TTL_S are refused here (the chart sets them).
     env: {}
 
 # --- UDR (Unified Data Repository) ---
