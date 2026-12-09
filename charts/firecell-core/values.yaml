@@ -2882,8 +2882,9 @@ coreConfig:
     # created SM context, e.g. "http://oai-smf:8080", so the AMF keeps a URI that outlives the SMF pod
     # (TS 29.502 6.1.3.2.3.1, TS 29.500 6.10.4). Empty with the UDSF on (udsf.enabled or
     # coreConfig.smf.enableUdsf yes): the chart writes "<scheme>://oai-smf:8080" (https with
-    # global.sbi.tls) for one SMF and for smf.warmStandby; smf.activeActive writes its set URI.
-    # Empty with the UDSF off: SMF default (its listen address, the pod IP).
+    # global.sbi.tls) for the single SMF pod; smf.activeActive writes its set URI. Empty with
+    # the UDSF off or with smf.warmStandby: SMF default (its listen address, the pod IP); warm
+    # standby can set it here (its Service oai-smf selects the lease holder only).
     # Only with one SMF, or several that share the SM contexts through UDSF. With global.sbi.tls
     # it must be https://, e.g. "https://oai-smf:8080" (the render fails otherwise). An SM
     # context created before the change keeps the apiRoot the AMF stored for it until the UE
