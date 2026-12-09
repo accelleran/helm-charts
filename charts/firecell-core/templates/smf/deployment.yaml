@@ -193,17 +193,44 @@ spec:
           image: {{ .Values.smf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.smf.image "imageTag" .Values.smf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
           {{- if and (not (.Values.upf.hostNetwork | default false)) ((.Values.upf.multus).enabled | default false) .Values.upf.n3IP }}
+          {{- /* The UPF's PFCP Node ID is an FQDN (upf.pfcpNodeIdFqdn, by default the headless Service
+                 name on this path): the SMF matches it with its upfs[] entry, which carries
+                 n3_local_ipv4 already, so no pod-IP entry is injected (KI-1 is the pod-IP Node ID case). */}}
+          {{- $upfNodeIdFqdn := include "firecell-5gc.upfPfcpNodeIdFqdn" .Values }}
           command:
             - /bin/sh
             - -c
             - |
               set -e
+              UPF_NAME="oai-upf-pod.{{ .Values.global.namespace }}.svc.cluster.local"
+              # Every IPv4 address of the UPF's headless Service, sorted, space-separated. The Service
+              # publishes not-ready addresses (publishNotReadyAddresses), so while a replaced UPF pod
+              # terminates (30 s on .30.11, 9 Dec) the name has the old and the new pod IP, in any
+              # order. Only a single address is taken as the UPF's.
+              upf_addrs() { getent ahostsv4 "${UPF_NAME}" 2>/dev/null | awk '{print $1}' | sort -u | paste -sd ' ' -; }
               UPF_POD_IP=""
+              _a=""
               for _i in $(seq 1 30); do
-                UPF_POD_IP=$(getent hosts oai-upf-pod.{{ .Values.global.namespace }}.svc.cluster.local | awk '{print $1; exit}')
-                [ -n "${UPF_POD_IP}" ] && break
+                _a=$(upf_addrs)
+                case "${_a}" in
+                  ""|*" "*) ;;
+                  *) UPF_POD_IP="${_a}"; break ;;
+                esac
                 sleep 1
               done
+              # The watchdog restarts the SMF when the name settles on another single address than this one
+              # ("" when the UPF had none, or still had more than one, after 30 s).
+              WATCH_IP="${UPF_POD_IP}"
+              if [ -z "${UPF_POD_IP}" ] && [ -n "${_a}" ]; then
+                echo "[smf-init] ${UPF_NAME} still has more than one address after 30 s (${_a}): a replaced UPF pod is terminating"
+                {{- if not $upfNodeIdFqdn }}
+                UPF_POD_IP="${_a%% *}"
+                {{- end }}
+              fi
+              {{- if $upfNodeIdFqdn }}
+              echo "[smf-init] UPF PFCP Node ID {{ $upfNodeIdFqdn }}: the SMF resolves it, no n3_local_ipv4 entry injected (KI-1 is the pod-IP Node ID case)"
+              cp {{ .Values.smf.configMountPath }} /tmp/smf-config.yaml
+              {{- else }}
               if [ -n "${UPF_POD_IP}" ]; then
                 echo "[smf-init] resolved oai-upf pod IP ${UPF_POD_IP}; injecting n3_local_ipv4={{ .Values.upf.n3IP }} entry (KI-1)"
                 awk -v ip="${UPF_POD_IP}" -v n3="{{ .Values.upf.n3IP }}" '
@@ -222,15 +249,30 @@ spec:
               else
                 cp {{ .Values.smf.configMountPath }} /tmp/smf-config.yaml
               fi
-              # Watchdog: detect if oai-upf pod restarts and receives a new pod IP.
-              # When UPF pod IP changes, restart SMF so it re-resolves and injects the new IP.
+              {{- end }}
+              # Watchdog: the UPF pod was replaced when the name settles on a single address other than
+              # WATCH_IP. It restarts the SMF once then, not while the terminating pod's address is still
+              # published (that gave two restarts and a CrashLoop back-off on .30.11, 9 Dec).
+              {{- if $upfNodeIdFqdn }}
+              # FQDN Node ID: the sessions survive the restart (the restore matches the same Node ID).
+              # The restart stays as a fallback: the SMF finds the new pod by itself only when its PFCP
+              # Heartbeats fail (10 s period, 5 s timeout, 2 retries: 15 to 25 s after the UPF stops
+              # answering). It then resolves the name once and takes the first address, which can still
+              # be the terminating pod's, and resolves it again only minutes later.
+              {{- else }}
+              # Pod-IP Node ID: the restart re-runs the KI-1 injection with the new pod IP.
+              {{- end }}
               (
-                OLD_IP="${UPF_POD_IP}"
+                OLD_IP="${WATCH_IP}"
                 while true; do
-                  sleep 5
-                  CUR_IP=$(getent hosts oai-upf-pod.{{ .Values.global.namespace }}.svc.cluster.local 2>/dev/null | awk '{print $1; exit}')
-                  if [ -n "${CUR_IP}" ] && [ "${CUR_IP}" != "${OLD_IP}" ]; then
-                    echo "[smf-watchdog] oai-upf pod IP changed (${OLD_IP} -> ${CUR_IP}), restarting SMF to rebind n3_local_ipv4"
+                  sleep 2
+                  CUR_IP=$(upf_addrs)
+                  case "${CUR_IP}" in
+                    ""|*" "*) continue ;;
+                  esac
+                  if [ "${CUR_IP}" != "${OLD_IP}" ]; then
+                    echo "[smf-watchdog] oai-upf pod IP changed (${OLD_IP:-none} -> ${CUR_IP}), restarting SMF"
+                    OLD_IP="${CUR_IP}"
                     kill -TERM 1 2>/dev/null || pkill -TERM oai_smf 2>/dev/null || exit 1
                   fi
                 done
