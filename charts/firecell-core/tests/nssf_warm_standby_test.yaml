@@ -206,6 +206,37 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "nssf.warmStandby.enabled needs the UDSF"
+  - it: "warm: refuses SBI ports the healthz sidecar does not check (TLS: http2Port only)"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.warmStandby.enabled: true
+      global.sbi.tls.enabled: true
+      nssf.config.http2Port: 9443
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs the NSSF to listen on port 8080 or 80 .*it listens on 9443 \\(nssf.config.http2Port\\)"
+  - it: "warm: refuses when neither listener is on 8080 or 80 (no TLS, no OAuth2)"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.warmStandby.enabled: true
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+      nssf.config.http2Port: 9443
+      nssf.config.http1Port: 81
+    asserts:
+      - failedTemplate:
+          errorPattern: "it listens on 9443, 81"
+  - it: "warm: renders with http2Port 9443 while http1Port 80 listens (no TLS, no OAuth2)"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.warmStandby.enabled: true
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+      nssf.config.http2Port: 9443
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
   - it: "warm: the Service still selects app=oai-nssf only (readiness steers)"
     template: templates/nssf/service.yaml
     set:

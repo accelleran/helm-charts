@@ -13,6 +13,19 @@
 {{- if and $nssfWarm (not .Values.udsf.enabled) }}
 {{- fail "nssf.warmStandby.enabled needs the UDSF (udsf.enabled): the writer lease decides which replica serves" }}
 {{- end }}
+{{- /* With warm standby the probes read the healthz sidecar, whose check.sh finds the SBI
+       listener only on port 8080 or 80. The NSSF listens on http2Port, and on http1Port
+       unless SBI TLS or OAuth2 is on: one of them must be 8080 or 80, else the holder is
+       never Ready and oai-nssf has no endpoint. */}}
+{{- if $nssfWarm }}
+{{- $listens := list (toString $cfg.http2Port) }}
+{{- if not $http2Only }}
+{{- $listens = append $listens (toString $cfg.http1Port) }}
+{{- end }}
+{{- if not (or (has "8080" $listens) (has "80" $listens)) }}
+{{- fail (printf "nssf.warmStandby.enabled needs the NSSF to listen on port 8080 or 80 (the healthz sidecar's SBI check); it listens on %s (nssf.config.http2Port%s)" (join ", " $listens) (ternary "" ", http1Port" $http2Only)) }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
