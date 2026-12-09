@@ -19,13 +19,17 @@ true (for a render without cluster access, such as helm template). L1 (lane12 #1
 used to follow network.loadBalancer.provider, which says nothing about the CNI.
 */}}
 {{- $cnp := or (.Capabilities.APIVersions.Has "cilium.io/v2/CiliumNetworkPolicy") (eq (toString (.Values.networkPolicies).ciliumPolicies) "true") }}
-{{- if and .Values.networkPolicies.enabled .Values.upf.enabled .Values.upf.hostNetwork .Values.upf.instances $cnp }}
+{{- $anyDeployed := false }}
 {{- $anyRegisters := false }}
-{{- range .Values.upf.instances }}
+{{- range (.Values.upf.instances | default list) }}
+{{- if include "firecell-5gc.upfInstanceDeployed" . }}
+{{- $anyDeployed = true }}
 {{- if or (not (hasKey . "registerNf")) (eq (include "firecell-5gc.flag" (list .registerNf true)) "true") }}
 {{- $anyRegisters = true }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- if and .Values.networkPolicies.enabled .Values.upf.enabled .Values.upf.hostNetwork $anyDeployed $cnp }}
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

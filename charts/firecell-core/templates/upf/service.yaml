@@ -12,6 +12,7 @@
 ) }}
 {{- end }}
 {{- range $i, $inst := $instances }}
+{{- if include "firecell-5gc.upfInstanceDeployed" $inst }}
 {{- $appName := printf "oai-upf%s" (($inst.suffix | default "" | toString)) }}
 {{- $fcapsOn := include "firecell-5gc.upfFcapsOn" (dict "ctx" $ "inst" $inst) }}
 ---
@@ -87,6 +88,7 @@ spec:
       protocol: UDP
   selector:
     app: {{ $appName }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

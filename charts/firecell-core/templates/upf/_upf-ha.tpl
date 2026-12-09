@@ -74,7 +74,7 @@
 {{- $on := false -}}
 {{- if .Values.upf.enabled -}}
 {{- range (.Values.upf.instances | default list) -}}
-{{- if include "firecell-5gc.upfHaOn" . -}}{{- $on = true -}}{{- end -}}
+{{- if and (include "firecell-5gc.upfInstanceDeployed" .) (include "firecell-5gc.upfHaOn" .) -}}{{- $on = true -}}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if $on -}}true{{- end -}}
@@ -797,6 +797,7 @@
 {{- with dig "nodeSelector" "kubernetes.io/hostname" "" $v.upf -}}{{- $anyNode = toString . -}}{{- end -}}
 {{- $items := list -}}
 {{- range $idx, $inst := $v.upf.instances -}}
+{{- if include "firecell-5gc.upfInstanceDeployed" $inst -}}
 {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson -}}
 {{- $app := printf "oai-upf%s" ($inst.suffix | default "" | toString) -}}
 {{- if $h.mode -}}
@@ -811,6 +812,7 @@
 {{- $pn9on := and (kindIs "map" $pn9cfg) (eq (include "firecell-5gc.flag" (list (get $pn9cfg "enabled") false)) "true") -}}
 {{- $pdevs := uniq (concat (list $pn3 (coalesce $inst.n6Interface $v.upf.n6Interface $pn3 | toString)) (ternary (list (coalesce $inst.n9Interface $v.upf.n9Interface $pn3 | toString)) (list) $pn9on)) -}}
 {{- $items = append $items (dict "what" (printf "upf.instances[%d] (%s)" (int $idx) $app) "ha" false "nodes" (ternary (list $anyNode) (list) (ne $anyNode "")) "tun" "tun0" "pin" (printf "/sys/fs/bpf/%s" $app) "group" "" "devs" $pdevs) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- range $i, $a := $items -}}
@@ -865,6 +867,7 @@
 {{- $v := .Values -}}
 {{- $seen := dict -}}
 {{- range $idx, $inst := $v.upf.instances -}}
+{{- if include "firecell-5gc.upfInstanceDeployed" $inst -}}
 {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson -}}
 {{- $app := printf "oai-upf%s" ($inst.suffix | default "" | toString) -}}
 {{- $item := printf "upf.instances[%d] (%s)" (int $idx) $app -}}
@@ -901,6 +904,7 @@
 {{- end -}}
 {{- else -}}
 {{- $_ := set $seen $a.ip $a -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

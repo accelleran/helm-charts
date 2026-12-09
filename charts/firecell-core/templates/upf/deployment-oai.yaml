@@ -28,6 +28,7 @@
 {{- end }}
 {{- $omitKubePorts := .Values.upf.hostNetwork }}
 {{- range $idx, $inst := $instances }}
+{{- if include "firecell-5gc.upfInstanceDeployed" $inst }}
 {{- $suffix := ($inst.suffix | default "" | toString) }}
 {{- $healthPort := add 9090 $idx }}
 {{- /* Per-instance healthz port: on hostNetwork the default 9090+idx gives the second
@@ -1006,6 +1007,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

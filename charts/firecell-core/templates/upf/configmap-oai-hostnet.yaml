@@ -13,6 +13,7 @@
 ) }}
 {{- end }}
 {{- range $idx, $inst := $instances }}
+{{- if include "firecell-5gc.upfInstanceDeployed" $inst }}
 {{- $suffix := ($inst.suffix | default "" | toString) }}
 {{- /* UPF HA takeover: the takeover Deployment gets its own copy of the config, so
        ha.takeoverPin can hold one pod's config while the other moves. The copies are the
@@ -46,6 +47,7 @@ metadata:
 data:
   basic_nrf_config_ebpf_oai_upf_hostnet.yaml: |
 {{ include "firecell-5gc.upfHostnetData" (dict "ctx" $ "inst" $inst "idx" $idx "role" $role) | nindent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

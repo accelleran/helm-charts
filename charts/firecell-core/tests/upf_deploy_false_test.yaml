@@ -1,0 +1,83 @@
+# AD-503 C-7 (plan/NOTE-EDGE-CHART.md §4.2): upf.instances[].deploy: false keeps the
+# instance in SMF upf_pool and upfs while omitting its Deployment, Service, hostnet
+# ConfigMap and remote-node CiliumNetworkPolicy.
+suite: upf instances deploy false (C-7)
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/service.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/network-policies/upf-hostnet-remote-node.yaml
+tests:
+  - it: "deploy false skips Deployment, Service and hostnet ConfigMap while keeping SMF upf_pool/upfs"
+    set:
+      upf.enabled: true
+      upf.hostNetwork: true
+      upf.instances:
+        - suffix: "-central"
+          n3IP: 10.10.0.10
+          hostPfcpIP: 10.10.1.10
+          pfcpHost: 10.10.1.10
+          dnns: ["oai"]
+        - suffix: "-edge"
+          deploy: false
+          n3IP: 10.20.0.10
+          hostPfcpIP: 10.20.1.10
+          pfcpHost: 10.20.1.10
+          dnns: ["oai"]
+    asserts:
+      - template: templates/upf/deployment-oai.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/upf/deployment-oai.yaml
+        equal:
+          path: metadata.name
+          value: oai-upf-central
+      - template: templates/upf/service.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/upf/service.yaml
+        equal:
+          path: metadata.name
+          value: oai-upf-central
+      - template: templates/upf/configmap-oai-hostnet.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/upf/configmap-oai-hostnet.yaml
+        equal:
+          path: metadata.name
+          value: firecell-oai-upf-central-hostnet
+      - template: templates/configmap.yaml
+        matchRegex:
+          path: data["basic_nrf_config.yaml"]
+          pattern: "10\\.10\\.1\\.10"
+      - template: templates/configmap.yaml
+        matchRegex:
+          path: data["basic_nrf_config.yaml"]
+          pattern: "10\\.20\\.1\\.10"
+
+  - it: "all instances deploy false renders no UPF workload or remote-node policy"
+    set:
+      upf.enabled: true
+      upf.hostNetwork: true
+      networkPolicies.enabled: true
+      networkPolicies.ciliumPolicies: true
+      upf.instances:
+        - suffix: "-edge"
+          deploy: false
+          n3IP: 10.20.0.10
+          hostPfcpIP: 10.20.1.10
+          pfcpHost: 10.20.1.10
+    asserts:
+      - template: templates/upf/deployment-oai.yaml
+        hasDocuments:
+          count: 0
+      - template: templates/upf/service.yaml
+        hasDocuments:
+          count: 0
+      - template: templates/upf/configmap-oai-hostnet.yaml
+        hasDocuments:
+          count: 0
+      - template: templates/network-policies/upf-hostnet-remote-node.yaml
+        hasDocuments:
+          count: 0
