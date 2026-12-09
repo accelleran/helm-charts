@@ -317,6 +317,18 @@ udsf:
   # (later: AA-PLAT-09 at load).
   priorityClassName: ""
   serviceName: oai-udsf
+  # AD-503 C-6: optional LoadBalancer Service (<serviceName>-external, TCP sbiPort) so an edge
+  # N2 front can poll central seat leases without changing the ClusterIP Service. Default off.
+  externalLoadBalancer:
+    enabled: false
+    ip: ""
+    externalTrafficPolicy: ""
+    annotations: {}
+  # AD-503 C-6 (F24): extra DNS names and IP addresses added to the UDSF SBI certificate
+  # (for example its LoadBalancer IP or edge-facing FQDN). Empty by default.
+  tls:
+    extraDnsNames: []
+    extraIpAddresses: []
   # The name the NFs dial (nfs.udsf.host; with hostNetwork NFs <host>.<namespace>.svc.cluster.local).
   # With global.sbi.tls it must be in the UDSF certificate: source certManager adds it when it
   # differs from serviceName; source secrets: gen-sbi-certs.sh -a udsf=<host>.
@@ -1106,6 +1118,13 @@ amf:
     allowDirectSwitch: false
     # -- AD-130: the cluster DNS domain of the default seat addresses.
     clusterDomain: cluster.local
+    # -- AD-503 C-6: render one LoadBalancer Service per AMF seat (<statefulSetName>-<n>-n2,
+    # SCTP 38412) selecting that seat pod, so an edge N2 front can dial each central seat. Default off.
+    seatLoadBalancers:
+      enabled: false
+      ips: []
+      externalTrafficPolicy: ""
+      annotations: {}
   # N2D-1, lease-gated N2 address on the AMF pod
   # (CONTRACT-N2-ADDRESS-LEASE-GATED.md, items CH-1 to CH-11).
   # The gNB reaches the AMF at one address that lives on the AMF pod, on a
@@ -1419,6 +1438,15 @@ smf:
   mnsInterface: ""
   # k3s cni0 bridge IP where hostNetwork SMF listens for SBI (Service Endpoints when hostNetwork).
   sbiClusterIP: "10.42.0.1"
+  # AD-503 C-6: optional LoadBalancer Service(s) for PFCP N4 (UDP 8805), so an edge UPF can
+  # open PFCP associations to stable central SMF N4 addresses. Default off. With
+  # smf.activeActive.enabled renders one Service per seat (<statefulSetName>-<n>-n4); without
+  # activeActive renders one Service (oai-smf-n4).
+  n4LoadBalancer:
+    enabled: false
+    ips: []
+    externalTrafficPolicy: ""
+    annotations: {}
   hostPfcpMacvlan: smf-n4-mac
   hostPfcpIP: ""
   pfcpParentInterface: ""
@@ -3032,6 +3060,9 @@ networkPolicies:
   # CIDRs allowed to reach core NFs from outside the cluster (RAN, gNB, test hosts)
   # Example: ["10.218.184.0/24"] to allow the Multipass lab subnet
   allowedExternalCIDRs: []
+  # AD-503 C-6: CIDRs of remote edge sites allowed to reach central UDSF (TCP sbiPort),
+  # SMF PFCP (UDP 8805) and AMF seats (SCTP 38412). Empty by default.
+  edgeClientCidrs: []
 
 # --- NMS access ---
 nms:

@@ -30,4 +30,34 @@ spec:
       targetPort: {{ .Values.udsf.fcaps.mnsPort }}
       protocol: TCP
     {{- end }}
+{{- $extLb := .Values.udsf.externalLoadBalancer | default dict }}
+{{- if $extLb.enabled }}
+---
+# AD-503 C-6: external LoadBalancer Service for the UDSF (for example edge N2 front seat-lease poll).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.udsf.serviceName }}-external
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: {{ .Values.udsf.serviceName }}
+    tier: udsf
+    firecell.io/purpose: udsf-external
+  {{- with include "firecell-5gc.lbAnnotations" (dict "ctx" . "ip" ($extLb.ip | default "") "extra" ($extLb.annotations | default dict)) }}
+  {{- . | nindent 2 }}
+  {{- end }}
+spec:
+  type: LoadBalancer
+  {{- with $extLb.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
+  selector:
+    app: {{ .Values.udsf.serviceName }}
+  ports:
+    - name: http
+      port: {{ .Values.udsf.sbiPort }}
+      targetPort: http
+      protocol: TCP
+{{- end }}
 {{- end }}

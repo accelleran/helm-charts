@@ -1,0 +1,212 @@
+# AD-503 C-6 (plan/NOTE-EDGE-CHART.md §4.2): central-side LoadBalancer Services per AMF
+# seat, for the UDSF, and per SMF N4, UDSF extra SANs/IPs, and edge ingress NetworkPolicies.
+# All default off.
+suite: central edge LoadBalancer Services and policies (C-6)
+templates:
+  - templates/amf/service.yaml
+  - templates/udsf/service.yaml
+  - templates/smf/service.yaml
+  - templates/sbi-security/cert-manager.yaml
+  - templates/network-policies/central-edge-ingress.yaml
+tests:
+  - it: "default off: no UDSF external LB, no SMF N4 LB, no edge NetworkPolicies"
+    asserts:
+      - template: templates/udsf/service.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/smf/service.yaml
+        hasDocuments:
+          count: 2
+      - template: templates/network-policies/central-edge-ingress.yaml
+        hasDocuments:
+          count: 0
+
+  - it: "UDSF externalLoadBalancer renders LoadBalancer Service with Cilium LB-IPAM ip"
+    template: templates/udsf/service.yaml
+    set:
+      network.loadBalancer.provider: cilium
+      udsf.externalLoadBalancer.enabled: true
+      udsf.externalLoadBalancer.ip: "10.50.0.10"
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 1
+        equal:
+          path: metadata.name
+          value: oai-udsf-external
+      - documentIndex: 1
+        equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: "10.50.0.10"
+      - documentIndex: 1
+        equal:
+          path: spec.type
+          value: LoadBalancer
+      - documentIndex: 1
+        equal:
+          path: spec.ports[0].port
+          value: 8080
+
+  - it: "AMF seatLoadBalancers renders one SCTP LoadBalancer Service per seat"
+    template: templates/amf/service.yaml
+    set:
+      network.loadBalancer.provider: cilium
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "00"
+        - pointer: "01"
+      amf.activeActive.seatLoadBalancers.enabled: true
+      amf.activeActive.seatLoadBalancers.ips:
+        - "10.50.0.20"
+        - "10.50.0.21"
+      amf.headlessN2.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 4
+      - documentIndex: 2
+        equal:
+          path: metadata.name
+          value: oai-amf-aa-0-n2
+      - documentIndex: 2
+        equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: "10.50.0.20"
+      - documentIndex: 2
+        equal:
+          path: spec.selector["statefulset.kubernetes.io/pod-name"]
+          value: oai-amf-aa-0
+      - documentIndex: 2
+        equal:
+          path: spec.ports[0].protocol
+          value: SCTP
+      - documentIndex: 3
+        equal:
+          path: metadata.name
+          value: oai-amf-aa-1-n2
+      - documentIndex: 3
+        equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: "10.50.0.21"
+      - documentIndex: 3
+        equal:
+          path: spec.selector["statefulset.kubernetes.io/pod-name"]
+          value: oai-amf-aa-1
+
+  - it: "SMF n4LoadBalancer renders UDP 8805 LoadBalancer Service (single SMF and seat SMF)"
+    template: templates/smf/service.yaml
+    set:
+      network.loadBalancer.provider: cilium
+      smf.n4LoadBalancer.enabled: true
+      smf.n4LoadBalancer.ips:
+        - "10.50.0.30"
+    asserts:
+      - hasDocuments:
+          count: 3
+      - documentIndex: 2
+        equal:
+          path: metadata.name
+          value: oai-smf-n4
+      - documentIndex: 2
+        equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: "10.50.0.30"
+      - documentIndex: 2
+        equal:
+          path: spec.type
+          value: LoadBalancer
+      - documentIndex: 2
+        equal:
+          path: spec.ports[0].port
+          value: 8805
+      - documentIndex: 2
+        equal:
+          path: spec.ports[0].protocol
+          value: UDP
+
+  - it: "SMF n4LoadBalancer with smf.activeActive renders per-seat N4 LoadBalancer Service"
+    template: templates/smf/service.yaml
+    set:
+      network.loadBalancer.provider: cilium
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.replicas: 1
+      smf.n4LoadBalancer.enabled: true
+      smf.n4LoadBalancer.ips:
+        - "10.50.0.31"
+    asserts:
+      - hasDocuments:
+          count: 4
+      - documentIndex: 3
+        equal:
+          path: metadata.name
+          value: oai-smf-aa-0-n4
+      - documentIndex: 3
+        equal:
+          path: spec.selector["statefulset.kubernetes.io/pod-name"]
+          value: oai-smf-aa-0
+
+  - it: "UDSF extraDnsNames and extraIpAddresses appear in cert-manager Certificate"
+    template: templates/sbi-security/cert-manager.yaml
+    set:
+      global.sbi.tls.enabled: true
+      global.sbi.tls.source: certManager
+      global.sbi.tls.externalCa.secretName: shared-sbi-ca
+      nrf.enabled: false
+      udr.enabled: false
+      udm.enabled: false
+      ausf.enabled: false
+      amf.enabled: false
+      smf.enabled: false
+      pcf.enabled: false
+      nef.enabled: false
+      nssf.enabled: false
+      eir.enabled: false
+      udsf.enabled: true
+      udsf.tls.extraDnsNames:
+        - udsf-central.edge.example
+      udsf.tls.extraIpAddresses:
+        - "10.50.0.10"
+    asserts:
+      - documentIndex: 1
+        contains:
+          path: spec.dnsNames
+          content: udsf-central.edge.example
+      - documentIndex: 1
+        contains:
+          path: spec.ipAddresses
+          content: "10.50.0.10"
+
+  - it: "networkPolicies.edgeClientCidrs renders UDSF, SMF PFCP and AMF N2 ingress policies"
+    template: templates/network-policies/central-edge-ingress.yaml
+    set:
+      networkPolicies.enabled: true
+      networkPolicies.edgeClientCidrs:
+        - "10.60.0.0/24"
+    asserts:
+      - hasDocuments:
+          count: 3
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: central-edge-to-udsf
+      - documentIndex: 0
+        equal:
+          path: spec.ingress[0].ports[0].port
+          value: 8080
+      - documentIndex: 1
+        equal:
+          path: metadata.name
+          value: central-edge-to-smf-pfcp
+      - documentIndex: 1
+        equal:
+          path: spec.ingress[0].ports[0].port
+          value: 8805
+      - documentIndex: 2
+        equal:
+          path: metadata.name
+          value: central-edge-to-amf-n2
+      - documentIndex: 2
+        equal:
+          path: spec.ingress[0].ports[0].port
+          value: 38412

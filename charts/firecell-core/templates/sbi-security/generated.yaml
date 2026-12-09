@@ -69,8 +69,16 @@ data:
        it holds the base names. A change of names re-issues that one certificate, signed by
        the same CA; every other NF keeps its certificate. */}}
 {{- $wantNames := include "firecell-5gc.sbiCertDnsNames" (dict "ctx" $ "nf" $nf) | fromYamlArray }}
+{{- $wantIps := list }}
+{{- if eq $nf "udsf" }}
+{{- $extraDns := include "firecell-5gc.udsfExtraDnsNames" $ | fromYamlArray }}
+{{- if $extraDns }}{{- $wantNames = concat $wantNames $extraDns }}{{- end }}
+{{- $wantIps = include "firecell-5gc.udsfExtraIps" $ | fromYamlArray }}
+{{- end }}
 {{- $baseSha := include "firecell-5gc.sbiCertDnsNames" (dict "ctx" $ "nf" $nf "base" true) | fromYamlArray | join "," | sha256sum }}
-{{- $wantSha := $wantNames | join "," | sha256sum }}
+{{- $wantKey := $wantNames | join "," }}
+{{- if $wantIps }}{{- $wantKey = printf "%s|ips:%s" $wantKey ($wantIps | join ",") }}{{- end }}
+{{- $wantSha := $wantKey | sha256sum }}
 {{- $haveSha := $baseSha }}
 {{- with $old }}{{- with .metadata.annotations }}{{- with (index . "firecell.io/sbi-dns-names") }}{{- $haveSha = . }}{{- end }}{{- end }}{{- end }}
 {{- if and $caKept $old $old.data (hasKey $old.data "tls.crt") (hasKey $old.data "tls.key") (eq (index $old.data "ca.crt" | default "") $caB64) (eq $haveSha $wantSha) }}
@@ -79,7 +87,7 @@ data:
 {{- $svc := include "firecell-5gc.sbiCertService" (dict "ctx" $ "nf" $nf) }}
 {{- $names := $wantNames }}
 {{- /* Server and client authentication: each NF is both on the SBI (mutual TLS). */}}
-{{- $cert := genSignedCert $svc nil $names $days $ca }}
+{{- $cert := genSignedCert $svc $wantIps $names $days $ca }}
 {{- $data = dict "tls.crt" ($cert.Cert | b64enc) "tls.key" ($cert.Key | b64enc) }}
 {{- end }}
 ---

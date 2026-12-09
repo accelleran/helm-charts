@@ -154,5 +154,47 @@ spec:
       port: {{ .Values.amf.fcaps.mnsPort | default 9091 }}
       targetPort: {{ .Values.amf.fcaps.mnsPort | default 9091 }}
       protocol: TCP
+{{- $seatLb := (.Values.amf.activeActive).seatLoadBalancers | default dict }}
+{{- if $seatLb.enabled }}
+{{- $sts := (.Values.amf.activeActive).statefulSetName | default "oai-amf-aa" }}
+{{- $ips := $seatLb.ips | default list }}
+{{- $seatCount := len (.Values.amf.activeActive.seats | default list) }}
+{{- if and (gt (len $ips) 0) (ne (len $ips) $seatCount) }}
+{{- fail (printf "amf.activeActive.seatLoadBalancers.ips has %d entries for %d seats: leave empty for pool allocation or supply one entry per seat" (len $ips) $seatCount) }}
+{{- end }}
+{{- range $i := until $seatCount }}
+{{- $ip := "" }}
+{{- if lt $i (len $ips) }}{{- $ip = index $ips $i | default "" | toString }}{{- end }}
+---
+# AD-503 C-6: per-seat LoadBalancer Service for SCTP N2 from an edge N2 front.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-%d-n2" $sts $i }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app: oai-amf
+    tier: core-network
+    firecell.io/purpose: amf-aa-seat-lb
+  {{- with include "firecell-5gc.lbAnnotations" (dict "ctx" $ "ip" $ip "extra" ($seatLb.annotations | default dict)) }}
+  {{- . | nindent 2 }}
+  {{- end }}
+spec:
+  type: LoadBalancer
+  publishNotReadyAddresses: true
+  {{- with $seatLb.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
+  selector:
+    app: oai-amf
+    statefulset.kubernetes.io/pod-name: {{ printf "%s-%d" $sts $i }}
+  ports:
+    - name: ngap
+      port: 38412
+      targetPort: 38412
+      protocol: SCTP
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}

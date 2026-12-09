@@ -79,6 +79,20 @@ spec:
     {{- range $n := (include "firecell-5gc.sbiCertDnsNames" (dict "ctx" $ "nf" $nf) | fromYamlArray) }}
     - {{ $n }}
     {{- end }}
+    {{- if eq $nf "udsf" }}
+    {{- range $n := (include "firecell-5gc.udsfExtraDnsNames" $ | fromYamlArray) }}
+    - {{ $n }}
+    {{- end }}
+    {{- end }}
+  {{- if eq $nf "udsf" }}
+  {{- $udsfIps := include "firecell-5gc.udsfExtraIps" $ | fromYamlArray }}
+  {{- if $udsfIps }}
+  ipAddresses:
+    {{- range $ip := $udsfIps }}
+    - {{ $ip }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
   issuerRef:
     name: sbi-ca
     kind: Issuer

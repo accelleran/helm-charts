@@ -158,4 +158,81 @@ spec:
       targetPort: 9091
       protocol: TCP
 {{- end }}
+{{- $n4Lb := .Values.smf.n4LoadBalancer | default dict }}
+{{- if $n4Lb.enabled }}
+{{- $ips := $n4Lb.ips | default list }}
+{{- if include "firecell-5gc.smfAaWorkload" . }}
+{{- $sts := (.Values.smf.activeActive).statefulSetName | default "oai-smf-aa" }}
+{{- $seatCount := int ((.Values.smf.activeActive).replicas | default 1) }}
+{{- if and (gt (len $ips) 0) (ne (len $ips) $seatCount) }}
+{{- fail (printf "smf.n4LoadBalancer.ips has %d entries for %d SMF seats: leave empty for pool allocation or supply one entry per seat" (len $ips) $seatCount) }}
+{{- end }}
+{{- range $i := until $seatCount }}
+{{- $ip := "" }}
+{{- if lt $i (len $ips) }}{{- $ip = index $ips $i | default "" | toString }}{{- end }}
+---
+# AD-503 C-6: per-seat LoadBalancer Service for PFCP N4 (UDP 8805) from an edge UPF.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-%d-n4" $sts $i }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app: oai-smf
+    tier: core-network
+    firecell.io/purpose: smf-n4-lb
+  {{- with include "firecell-5gc.lbAnnotations" (dict "ctx" $ "ip" $ip "extra" ($n4Lb.annotations | default dict)) }}
+  {{- . | nindent 2 }}
+  {{- end }}
+spec:
+  type: LoadBalancer
+  publishNotReadyAddresses: true
+  {{- with $n4Lb.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
+  selector:
+    app: oai-smf
+    statefulset.kubernetes.io/pod-name: {{ printf "%s-%d" $sts $i }}
+  ports:
+    - name: n4
+      port: 8805
+      targetPort: 8805
+      protocol: UDP
+{{- end }}
+{{- else }}
+{{- $ip := "" }}
+{{- if gt (len $ips) 0 }}{{- $ip = index $ips 0 | default "" | toString }}{{- end }}
+---
+# AD-503 C-6: LoadBalancer Service for PFCP N4 (UDP 8805) from an edge UPF.
+apiVersion: v1
+kind: Service
+metadata:
+  name: oai-smf-n4
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-smf
+    tier: core-network
+    firecell.io/purpose: smf-n4-lb
+  {{- with include "firecell-5gc.lbAnnotations" (dict "ctx" . "ip" $ip "extra" ($n4Lb.annotations | default dict)) }}
+  {{- . | nindent 2 }}
+  {{- end }}
+spec:
+  type: LoadBalancer
+  {{- with $n4Lb.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
+  selector:
+    app: oai-smf
+    {{- if $smfWarm }}
+    firecell.io/lease: holder
+    {{- end }}
+  ports:
+    - name: n4
+      port: 8805
+      targetPort: 8805
+      protocol: UDP
+{{- end }}
+{{- end }}
 {{- end }}

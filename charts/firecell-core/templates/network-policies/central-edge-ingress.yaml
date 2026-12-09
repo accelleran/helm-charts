@@ -1,0 +1,81 @@
+{{- /* AD-503 C-6: central-side NetworkPolicies admitting remote edge site CIDRs to the
+       central UDSF (TCP sbiPort), SMF PFCP (UDP 8805), and AMF seats (SCTP 38412).
+       Rendered only when networkPolicies.enabled and networkPolicies.edgeClientCidrs is
+       non-empty (default empty -> nothing rendered). */ -}}
+{{- $cidrs := (.Values.networkPolicies).edgeClientCidrs | default list }}
+{{- if and .Values.networkPolicies.enabled $cidrs }}
+{{- if .Values.udsf.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: central-edge-to-udsf
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ .Values.udsf.serviceName }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- range $cidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.udsf.sbiPort | default 8080 }}
+{{- end }}
+{{- if .Values.smf.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: central-edge-to-smf-pfcp
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: oai-smf
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- range $cidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 8805
+{{- end }}
+{{- if .Values.amf.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: central-edge-to-amf-n2
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: oai-amf
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- range $cidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: SCTP
+          port: 38412
+{{- end }}
+{{- end }}
