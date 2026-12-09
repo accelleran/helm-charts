@@ -3,8 +3,10 @@ templates:
   - templates/holder-labeler/deployment.yaml
   - templates/holder-labeler/rbac.yaml
   - templates/holder-labeler/serviceaccount.yaml
+  - templates/nssf/service.yaml
 tests:
-  - it: default (enabled false / absent) renders nothing
+  - it: default (enabled false / absent) renders nothing for labeler
+    template: templates/holder-labeler/deployment.yaml
     asserts:
       - hasDocuments:
           count: 0
@@ -60,6 +62,7 @@ tests:
           value: ["get", "list", "watch", "patch"]
 
   - it: refuses enable without UDSF
+    template: templates/holder-labeler/deployment.yaml
     set:
       udsf.enabled: false
       holderLabeler:
@@ -69,3 +72,25 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "holderLabeler.enabled needs udsf.enabled or holderLabeler.udsfEndpoint"
+
+  - it: nssf Service gains firecell.io/lease selector only when holderLabeler.enabled
+    template: templates/nssf/service.yaml
+    set:
+      nssf.enabled: true
+      holderLabeler:
+        enabled: true
+        targets:
+          - nssf-control-plane|app=oai-nssf
+        udsfEndpoint: http://oai-udsf:8080
+    asserts:
+      - equal:
+          path: spec.selector["firecell.io/lease"]
+          value: holder
+
+  - it: nssf Service has no lease selector by default
+    template: templates/nssf/service.yaml
+    set:
+      nssf.enabled: true
+    asserts:
+      - isNull:
+          path: spec.selector["firecell.io/lease"]
