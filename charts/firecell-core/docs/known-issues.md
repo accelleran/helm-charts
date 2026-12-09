@@ -102,6 +102,20 @@ Then re-attach the UE (power off/on) and ping the N6 gateway.
 > a background `smf-watchdog` that resolves `oai-upf-pod`, injects `n3_local_ipv4`,
 > and restarts SMF automatically if the UPF pod IP changes. Running with
 > `upf.hostNetwork=true` (recommended for production/HA UPF) avoids this path altogether.
+>
+> **Stable UPF Node ID (default on this path):** with `upf.pfcpNodeIdFqdn` unset, the
+> single Multus UPF's PFCP Node ID is its headless Service name
+> `oai-upf-pod.<namespace>.svc.cluster.local` (`upf.pfcpNodeIdFqdnAuto: false` keeps the
+> pod IP). The SMF's `upfs[]` entry for that name carries `n3_local_ipv4`, so `smf-init`
+> injects no pod-IP entry. A UPF pod replace then keeps the PDU sessions; with the pod IP
+> as Node ID the SMF released them with 5GSM cause #39 (.30.11, 9 Dec 2026).
+> `smf-watchdog` still restarts the SMF once after a UPF pod replace, but only when the
+> name has settled on the new pod's address alone. The Service also publishes the
+> terminating pod's address, so until then the name has both addresses; taking the
+> first one gave two SMF restarts and a stale address on .30.11. `smf-init` also waits up
+> to 30 s for a single address.
+> Changing an existing site from the pod-IP Node ID to the name releases the sessions
+> stored under the old Node ID once, at the change.
 
 ---
 

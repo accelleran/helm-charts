@@ -1143,6 +1143,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | upf.oaiImageTag | string | `""` |  |
 | upf.pfcpHost | string | `""` |  |
 | upf.pfcpNodeIdFqdn | string | `""` |  |
+| upf.pfcpNodeIdFqdnAuto | bool | `true` |  |
 | upf.priorityClassName | string | `""` |  |
 | upf.privileged | bool | `true` |  |
 | upf.remoteN6Gw | string | `""` |  |
