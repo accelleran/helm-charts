@@ -1,0 +1,75 @@
+# AD-503 O-2 (plan/NOTE-EDGE-CHART.md §7): one external CA input for both central and
+# edge releases under global.sbi.tls.externalCa.
+suite: sbi external CA (AD-503 O-2)
+templates:
+  - templates/sbi-security/cert-manager.yaml
+  - templates/sbi-security/generated.yaml
+tests:
+  - it: "certManager with externalCa.secretName skips self-signed CA and points Issuer sbi-ca at it"
+    template: templates/sbi-security/cert-manager.yaml
+    set:
+      global.sbi.tls.enabled: true
+      global.sbi.tls.source: certManager
+      global.sbi.tls.externalCa.secretName: shared-sbi-ca
+      nrf.enabled: false
+      udr.enabled: false
+      udm.enabled: false
+      ausf.enabled: false
+      amf.enabled: false
+      smf.enabled: false
+      pcf.enabled: false
+      nef.enabled: false
+      nssf.enabled: false
+      eir.enabled: false
+      udsf.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        isKind:
+          of: Issuer
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: sbi-ca
+      - documentIndex: 0
+        equal:
+          path: spec.ca.secretName
+          value: shared-sbi-ca
+      - documentIndex: 1
+        isKind:
+          of: Certificate
+      - documentIndex: 1
+        equal:
+          path: metadata.name
+          value: sbi-tls-udsf
+
+  - it: "certManager refuses inline certPem without secretName"
+    template: templates/sbi-security/cert-manager.yaml
+    set:
+      global.sbi.tls.enabled: true
+      global.sbi.tls.source: certManager
+      global.sbi.tls.externalCa.certPem: "dummy"
+    asserts:
+      - failedTemplate:
+          errorPattern: "set externalCa.secretName"
+
+  - it: "helm refuses certPem without keyPem"
+    template: templates/sbi-security/generated.yaml
+    set:
+      global.sbi.tls.enabled: true
+      global.sbi.tls.source: helm
+      global.sbi.tls.externalCa.certPem: "dummy"
+    asserts:
+      - failedTemplate:
+          errorPattern: "certPem and keyPem must both be set together"
+
+  - it: "helm refuses secretName when lookup finds no Secret"
+    template: templates/sbi-security/generated.yaml
+    set:
+      global.sbi.tls.enabled: true
+      global.sbi.tls.source: helm
+      global.sbi.tls.externalCa.secretName: shared-sbi-ca
+    asserts:
+      - failedTemplate:
+          errorPattern: "Secret with tls.crt and tls.key not found"

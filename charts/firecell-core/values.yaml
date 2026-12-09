@@ -129,6 +129,18 @@ global:
       helm:
         caDays: 3650
         certDays: 825
+      # AD-503 O-2: one external CA shared by both central and edge releases.
+      # Default empty: each release creates its own CA as before.
+      # - source: helm: supply certPem + keyPem (PEM strings; works with helm install and
+      #   helm template), or secretName (an existing kubernetes.io/tls Secret in
+      #   global.namespace read via lookup). All NF Secrets in this release are signed by it.
+      # - source: certManager: supply secretName (an existing kubernetes.io/tls Secret in
+      #   global.namespace); the chart skips sbi-selfsigned and Certificate sbi-ca and points
+      #   Issuer sbi-ca at externalCa.secretName.
+      externalCa:
+        secretName: ""
+        certPem: ""
+        keyPem: ""
     # OAuth2 access tokens (TS 29.500 6.7.3, TS 33.501 13.4.1): the NRF signs them with ES256
     # (EC P-256), the producers check them with its public key. Two Secrets, made by
     # scripts/gen-sbi-certs.sh: signingKeySecret (key signing-key.pem, mounted in the NRF only) and

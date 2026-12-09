@@ -12,9 +12,31 @@
 {{- $prefix := $sbi.tls.secretPrefix }}
 {{- $days := int ($sbi.tls.helm.certDays | default 825) }}
 {{- $caName := printf "%s-ca" $prefix }}
-{{- $caSecret := lookup "v1" "Secret" $ns $caName }}
-{{- $caKept := and $caSecret $caSecret.data (hasKey $caSecret.data "tls.crt") (hasKey $caSecret.data "tls.key") }}
+{{- $extCa := $sbi.tls.externalCa | default dict }}
+{{- $extSecret := toString ($extCa.secretName | default "") }}
+{{- $extCert := toString ($extCa.certPem | default "") }}
+{{- $extKey := toString ($extCa.keyPem | default "") }}
+{{- if or (and (ne $extCert "") (eq $extKey "")) (and (eq $extCert "") (ne $extKey "")) }}
+{{- fail "global.sbi.tls.externalCa: certPem and keyPem must both be set together" }}
+{{- end }}
 {{- $ca := dict }}
+{{- $caKept := false }}
+{{- $renderCaSecret := true }}
+{{- if and (ne $extCert "") (ne $extKey "") }}
+{{- $ca = buildCustomCert ($extCert | b64enc) ($extKey | b64enc) }}
+{{- $caKept = true }}
+{{- else if ne $extSecret "" }}
+{{- $extObj := lookup "v1" "Secret" $ns $extSecret }}
+{{- if and $extObj $extObj.data (hasKey $extObj.data "tls.crt") (hasKey $extObj.data "tls.key") }}
+{{- $ca = buildCustomCert (index $extObj.data "tls.crt") (index $extObj.data "tls.key") }}
+{{- $caKept = true }}
+{{- if eq $extSecret $caName }}{{- $renderCaSecret = false }}{{- end }}
+{{- else }}
+{{- fail (printf "global.sbi.tls.externalCa.secretName %q: Secret with tls.crt and tls.key not found in namespace %s (for helm template without cluster access, set certPem and keyPem or use source certManager/secrets)" $extSecret $ns) }}
+{{- end }}
+{{- else }}
+{{- $caSecret := lookup "v1" "Secret" $ns $caName }}
+{{- $caKept = and $caSecret $caSecret.data (hasKey $caSecret.data "tls.crt") (hasKey $caSecret.data "tls.key") }}
 {{- if $caKept }}
 {{- $ca = buildCustomCert (index $caSecret.data "tls.crt") (index $caSecret.data "tls.key") }}
 {{- else }}
@@ -22,6 +44,9 @@
        fail the TLS handshake with an EC certificate (curl-gnutls certificate-info bug). */}}
 {{- $ca = genCA "firecell-core-sbi-ca" (int ($sbi.tls.helm.caDays | default 3650)) }}
 {{- end }}
+{{- end }}
+{{- $caB64 := $ca.Cert | b64enc }}
+{{- if $renderCaSecret }}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -31,8 +56,9 @@ metadata:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
 type: kubernetes.io/tls
 data:
-  tls.crt: {{ $ca.Cert | b64enc }}
+  tls.crt: {{ $caB64 }}
   tls.key: {{ $ca.Key | b64enc }}
+{{- end }}
 {{- range $nf := (include "firecell-5gc.sbiNfs" . | fromYamlArray) }}
 {{- $name := printf "%s-%s" $prefix $nf }}
 {{- $old := lookup "v1" "Secret" $ns $name }}
@@ -47,7 +73,7 @@ data:
 {{- $wantSha := $wantNames | join "," | sha256sum }}
 {{- $haveSha := $baseSha }}
 {{- with $old }}{{- with .metadata.annotations }}{{- with (index . "firecell.io/sbi-dns-names") }}{{- $haveSha = . }}{{- end }}{{- end }}{{- end }}
-{{- if and $caKept $old $old.data (hasKey $old.data "tls.crt") (hasKey $old.data "tls.key") (eq $haveSha $wantSha) }}
+{{- if and $caKept $old $old.data (hasKey $old.data "tls.crt") (hasKey $old.data "tls.key") (eq (index $old.data "ca.crt" | default "") $caB64) (eq $haveSha $wantSha) }}
 {{- $data = dict "tls.crt" (index $old.data "tls.crt") "tls.key" (index $old.data "tls.key") }}
 {{- else }}
 {{- $svc := include "firecell-5gc.sbiCertService" (dict "ctx" $ "nf" $nf) }}

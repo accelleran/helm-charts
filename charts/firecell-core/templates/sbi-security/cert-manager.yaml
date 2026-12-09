@@ -6,6 +6,12 @@
        are server auth and client auth. */}}
 {{- $sbi := .Values.global.sbi }}
 {{- $ns := .Values.global.namespace }}
+{{- $extCa := $sbi.tls.externalCa | default dict }}
+{{- $extSecret := toString ($extCa.secretName | default "") }}
+{{- if and (or (ne (toString ($extCa.certPem | default "")) "") (ne (toString ($extCa.keyPem | default "")) "")) (eq $extSecret "") }}
+{{- fail "global.sbi.tls.externalCa: with source certManager set externalCa.secretName (cert-manager reads a Kubernetes Secret, not inline PEM)" }}
+{{- end }}
+{{- if eq $extSecret "" }}
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -36,6 +42,7 @@ spec:
     name: sbi-selfsigned
     kind: Issuer
 ---
+{{- end }}
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -45,7 +52,7 @@ metadata:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
 spec:
   ca:
-    secretName: sbi-ca
+    secretName: {{ default "sbi-ca" $extSecret }}
 {{- range $nf := (include "firecell-5gc.sbiNfs" . | fromYamlArray) }}
 {{- $svc := include "firecell-5gc.sbiCertService" (dict "ctx" $ "nf" $nf) }}
 ---
