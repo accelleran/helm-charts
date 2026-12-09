@@ -129,9 +129,22 @@ spec:
       # AMF's SIGTERM stop up to its UDSF lease release (templates/amf/_amf-shutdown.tpl).
       terminationGracePeriodSeconds: {{ $amfShutdown.grace | int64 }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
+      {{- /* WS-F2: both ServiceAccount fields in every mode ("default" without warm
+           standby). The API server keeps the deprecated serviceAccount next to
+           serviceAccountName and fills the name back from it when a patch only
+           removes the name. A switch away from warm standby (or a rollback to such
+           a revision) that just dropped serviceAccountName therefore left the
+           Deployment on the deleted oai-amf-lease ServiceAccount: FailedCreate, no
+           AMF pod (fc-ha 9 Dec, 70.5 min). With both fields in every render, Helm's
+           patch always rewrites them. */}}
+      {{- $podSa := "default" }}
       {{- if $amfWarm }}
+      {{- $podSa = "oai-amf-lease" }}
       # W3H: the AMF patches the holder label on its pods (lease-rbac.yaml).
-      serviceAccountName: oai-amf-lease
+      {{- end }}
+      serviceAccountName: {{ $podSa }}
+      serviceAccount: {{ $podSa }}
+      {{- if $amfWarm }}
       automountServiceAccountToken: true
       {{- end }}
       initContainers:
