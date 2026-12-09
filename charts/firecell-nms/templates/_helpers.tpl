@@ -78,11 +78,12 @@ Usage: include "firecell-nms.backend.secretEnv" (list . (dict "DATABASE_URL" "da
 
 {{/*
 O1 NETCONF login of the RAN elements (KI-026) from backend.o1.netconf.existingSecret,
-keys username and password as in the firecell-du / firecell-cu Secret. Nothing
-when unset. Both keys are optional: these pods also run core, subscriber and
-alarm management, so a missing Secret or key must not stop them. It leaves the
-backend default netconf/netconf, which elements with the Secret refuse: they
-show UNREACHABLE with an authentication failure.
+keys username and password as in the firecell-du / firecell-cu Secret, and the key
+Secret. Nothing when unset. They are required by default (backend.o1.netconf.optional:
+false): a mistyped or missing Secret or key stops the pods (CreateContainerConfigError
+or ContainerCreating) instead of leaving a Ready NMS on the lab login. optional: true
+keeps the pods (core, subscriber and alarm management) running without them.
+previous-password is always optional: it exists only during a rotation.
 */}}
 {{- define "firecell-nms.backend.o1NetconfEnv" -}}
 {{- $o1 := .Values.backend.o1 | default dict -}}
@@ -92,12 +93,13 @@ show UNREACHABLE with an authentication failure.
 {{- end }}
 {{- end }}
 {{- $n := $o1.netconf | default dict -}}
-{{- $known := list "defaultFallback" "existingSecret" "hostKeyStore" "keySecret" }}
+{{- $known := list "defaultFallback" "existingSecret" "hostKeyStore" "keySecret" "optional" }}
 {{- range $k := keys $n | sortAlpha }}
 {{- if not (has $k $known) }}
 {{- fail (printf "backend.o1.netconf.%s: unknown key (known: %s)" $k (join ", " $known)) }}
 {{- end }}
 {{- end }}
+{{- $optional := include "firecell-nms.backend.o1Optional" . | eq "true" }}
 {{- $owned := list }}
 {{- if $n.existingSecret }}{{ $owned = concat $owned (list "O1_NETCONF_USER" "O1_NETCONF_PASSWORD" "O1_NETCONF_PASSWORD_PREVIOUS") }}{{ end }}
 {{- if $n.keySecret }}{{ $owned = append $owned "O1_NETCONF_KEY_FILE" }}{{ end }}
@@ -117,13 +119,13 @@ show UNREACHABLE with an authentication failure.
     secretKeyRef:
       name: {{ . | quote }}
       key: username
-      optional: true
+      optional: {{ $optional }}
 - name: O1_NETCONF_PASSWORD
   valueFrom:
     secretKeyRef:
       name: {{ . | quote }}
       key: password
-      optional: true
+      optional: {{ $optional }}
 - name: O1_NETCONF_PASSWORD_PREVIOUS
   valueFrom:
     secretKeyRef:
@@ -145,6 +147,9 @@ show UNREACHABLE with an authentication failure.
 - name: O1_NETCONF_DEFAULT_FALLBACK
   value: {{ $n.defaultFallback | quote }}
 {{- end }}
+{{- if not (kindIs "invalid" $n.hostKeyStore) }}{{ if not (kindIs "string" $n.hostKeyStore) }}
+{{- fail (printf "backend.o1.netconf.hostKeyStore must be a string, db or tmp; quote it (got %v)" $n.hostKeyStore) }}
+{{- end }}{{ end }}
 {{- with $n.hostKeyStore }}
 {{- if not (has . (list "db" "tmp")) }}
 {{- fail (printf "backend.o1.netconf.hostKeyStore must be db or tmp (got %v)" .) }}
@@ -155,9 +160,22 @@ show UNREACHABLE with an authentication failure.
 {{- end }}
 
 {{/*
+"true" when backend.o1.netconf.optional is true (refused unless a boolean), else "false".
+*/}}
+{{- define "firecell-nms.backend.o1Optional" -}}
+{{- $n := ((.Values.backend.o1 | default dict).netconf | default dict) -}}
+{{- if kindIs "invalid" $n.optional -}}false
+{{- else if not (kindIs "bool" $n.optional) -}}
+{{- fail (printf "backend.o1.netconf.optional must be true or false (got %v)" $n.optional) -}}
+{{- else -}}{{ $n.optional }}
+{{- end -}}
+{{- end }}
+
+{{/*
 The NMS's private key for key-based O1 NETCONF login (backend.o1.netconf.keySecret, key private-key).
-optional: a missing Secret leaves an empty folder; the backend then logs an ERROR and logs in with the
-password candidates instead of failing to start.
+Required unless backend.o1.netconf.optional: a missing Secret or key keeps the pods in ContainerCreating.
+With optional: true a missing Secret leaves an empty folder; the backend then logs an ERROR and logs in
+with the password candidates.
 */}}
 {{- define "firecell-nms.backend.o1KeyMount" -}}
 {{- with ((.Values.backend.o1 | default dict).netconf | default dict).keySecret }}
@@ -170,7 +188,7 @@ password candidates instead of failing to start.
 - name: o1-netconf-key
   secret:
     secretName: {{ . | quote }}
-    optional: true
+    optional: {{ include "firecell-nms.backend.o1Optional" $ }}
     items:
       - {key: private-key, path: private-key}
     defaultMode: 0440

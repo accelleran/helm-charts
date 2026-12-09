@@ -27,7 +27,7 @@ tests:
             name: o1-netconf-key
             secret:
               secretName: nms-o1-key
-              optional: true
+              optional: false
               items: [{key: private-key, path: private-key}]
               defaultMode: 0440
 
@@ -110,3 +110,28 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "backend.extraEnv sets O1_NETCONF_KEY_FILE, which backend.o1.netconf also sets: remove it from extraEnv"
+
+  - it: the key volume is optional with optional true
+    template: templates/backend/control-plane.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    set:
+      backend.o1.netconf.keySecret: nms-o1-key
+      backend.o1.netconf.optional: true
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: o1-netconf-key
+            secret:
+              secretName: nms-o1-key
+              optional: true
+              items: [{key: private-key, path: private-key}]
+              defaultMode: 0440
+
+  - it: refuses a hostKeyStore that is not a string (YAML no is a boolean)
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.hostKeyStore: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.hostKeyStore must be a string, db or tmp; quote it (got false)"

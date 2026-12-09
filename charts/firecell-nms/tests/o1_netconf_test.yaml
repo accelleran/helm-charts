@@ -25,13 +25,13 @@ tests:
           content:
             name: O1_NETCONF_USER
             valueFrom:
-              secretKeyRef: {name: o1-netconf, key: username, optional: true}
+              secretKeyRef: {name: o1-netconf, key: username, optional: false}
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: O1_NETCONF_PASSWORD
             valueFrom:
-              secretKeyRef: {name: o1-netconf, key: password, optional: true}
+              secretKeyRef: {name: o1-netconf, key: password, optional: false}
 
   - it: nms-worker gets the login from the Secret
     template: templates/backend/worker.yaml
@@ -98,7 +98,7 @@ tests:
       backend.o1.netconf.existingsecret: o1-netconf
     asserts:
       - failedTemplate:
-          errorMessage: "backend.o1.netconf.existingsecret: unknown key (known: defaultFallback, existingSecret, hostKeyStore, keySecret)"
+          errorMessage: "backend.o1.netconf.existingsecret: unknown key (known: defaultFallback, existingSecret, hostKeyStore, keySecret, optional)"
 
   - it: refuses a Secret name that is not a string
     template: templates/backend/worker.yaml
@@ -107,3 +107,26 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "backend.o1.netconf.existingSecret must be a string; quote it (got 1234)"
+
+  - it: optional true lets the pods start without the Secret
+    template: templates/backend/control-plane.yaml
+    documentSelector:
+      path: kind
+      value: StatefulSet
+    set:
+      backend.o1.netconf.optional: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: O1_NETCONF_PASSWORD
+            valueFrom:
+              secretKeyRef: {name: o1-netconf, key: password, optional: true}
+
+  - it: refuses an optional that is not a boolean
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.optional: "yes"
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.optional must be true or false (got yes)"
