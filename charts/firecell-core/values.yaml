@@ -1652,6 +1652,25 @@ upf:
   # an SMF older than v6.0 rc-02 P20 (a new Recovery Time Stamp in every Heartbeat) talks to
   # this UPF, e.g. during a mixed-version upgrade or an SMF rollback.
   deleteSessionsOnSmfRestart: ""
+  # OAI UPF (cn5g-upf upf.smfs): the N4 IPv4 addresses of the SMFs this UPF opens its PFCP
+  # associations to, for example ["10.0.4.10"]. The UPF then sends the heartbeats on these
+  # associations and so notices when the SMF is lost. Needs registerNf "no" (coreConfig.registerNf
+  # or the instance's): a UPF that registers at the NRF opens no association by itself, and the
+  # render refuses the list. Quoted IPv4 addresses only (no names: the list must not need DNS).
+  # An SMF-initiated association whose Node ID is an FQDN is also accepted only from an address
+  # in this list. Empty: no list (the SMF opens the association, as before). An instance's own
+  # `smfs` replaces this list for that instance.
+  smfs: []
+  # OAI UPF (cn5g-upf upf.support_features.smf_unreachable_hold_s): seconds the UPF keeps the
+  # PFCP sessions of an SMF that stopped answering its PFCP heartbeats (TS 23.527 4.4.3.1: "not
+  # reachable for a preconfigured time"), 0 to 86400, added to the heartbeat detection time. The
+  # held sessions keep forwarding with their last rules; they go back to the SMF when it returns,
+  # or to another SMF that takes them over, and what is left at the end of the time is deleted.
+  # Empty: not written (the UPF default 0: the sessions are deleted when the heartbeat fails).
+  # Above 0 it needs `smfs`: the UPF sends heartbeats only on the associations it opened.
+  # Needs a UPF image that reads the key; an older UPF ignores it without a warning and holds
+  # nothing. An instance's own `smfUnreachableHoldS` replaces this value for that instance.
+  smfUnreachableHoldS: ""
   # OAI UPF (cn5g-upf upf.gtpu_error_indication_restart_holdoff_s, accelleran/cn5g-upf#68):
   # seconds after the UPF start in which it sends no GTP-U Error Indication for a G-PDU that
   # matches no PDR (TS 23.527 4.3.2), both datapaths; 0..3600, 0 = none. "" (unset): not
@@ -1976,6 +1995,11 @@ upf:
   #     # DNAIs. A UL CL instance (smfUpfInfo) should therefore not register
   #     # ("no"), or register only with an N4 address (or fqdn) equal to pfcpHost.
   #     registerNf: "no"
+  #     # The SMFs this UPF opens its PFCP associations to; replaces upf.smfs
+  #     # (see there). Needs registerNf "no".
+  #     smfs: ["10.x.x.z"]
+  #     # Replaces upf.smfUnreachableHoldS (see there). Above 0 needs smfs.
+  #     smfUnreachableHoldS: 1800
   #     # FCAPS for this instance: enabled replaces upf.fcaps.enabled (MnS env,
   #     # port, intent ConfigMap mount, Service port mns); every other fcaps
   #     # setting stays UPF-wide. Not with upf.fcaps.intentMode pvc.
