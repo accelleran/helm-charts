@@ -2539,8 +2539,8 @@ true
 {{- end -}}
 
 {{/*
-The default smf.location_api_root of the single SMF pod with the UDSF on: the apiRoot of Service
-oai-smf, <scheme>://oai-smf:8080, https with SBI TLS. The short name: the AMF (pod network)
+The default smf.location_api_root of Deployment oai-smf (one pod or smf.warmStandby) with the
+UDSF on: the apiRoot of Service oai-smf, <scheme>://oai-smf:8080, https with SBI TLS. The short name: the AMF (pod network)
 resolves it through its search list, and every SMF certificate carries it (sbiCertDnsNames;
 gen-sbi-certs.sh -p oai-). Context: root.
 */}}

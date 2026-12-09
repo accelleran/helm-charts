@@ -389,12 +389,12 @@ smf:
   {{- /* AD-214 (GS-11): the seats put the set-level URI (Service oai-smf, Ready seats only)
          in the Location header, so the AMF's next request may reach any seat. */}}
   location_api_root: {{ include "firecell-5gc.smfAaSetUri" $ctx | quote }}
-  {{- else if and (include "firecell-5gc.smfUdsfOn" $ctx) (not (($v.smf.warmStandby | default dict).enabled | default false)) }}
-  {{- /* One SMF pod (Deployment oai-smf) with the UDSF: the SM contexts outlive the pod, and
-         the AMF keeps the Location apiRoot in its UDSF record. The SMF's own default is its
-         pod IP, which a pod replace leaves stale (P0-R-3q: 23 s data stall after an AMF
-         restart). The Service apiRoot survives the replace (TS 29.500 6.10.4). smf.warmStandby
-         keeps the SMF default here (set coreConfig.smf.locationApiRoot for it). */}}
+  {{- else if include "firecell-5gc.smfUdsfOn" $ctx }}
+  {{- /* Deployment oai-smf (one pod, or the smf.warmStandby pair whose Service selects the
+         lease holder only) with the UDSF: the SM contexts outlive the pod, and the AMF keeps
+         the Location apiRoot in its UDSF record. The SMF's own default is its pod IP, which a
+         pod replace or a takeover leaves stale (P0-R-3q: 23 s data stall after an AMF
+         restart). The Service apiRoot survives both (TS 29.500 6.10.4). */}}
   location_api_root: {{ include "firecell-5gc.smfServiceApiRoot" $ctx | quote }}
   {{- end }}
   {{- end }}

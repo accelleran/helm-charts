@@ -1,8 +1,8 @@
-# smf.location_api_root (accelleran/cn5g-smf#49): with the UDSF on, the single SMF pod puts
-# the apiRoot of Service oai-smf in the Location of a new SM context, so the AMF's UDSF record
+# smf.location_api_root (accelleran/cn5g-smf#49): with the UDSF on, the SMF Deployment (one pod
+# or the smf.warmStandby pair) puts the apiRoot of Service oai-smf in the Location of a new SM context, so the AMF's UDSF record
 # survives an SMF pod replace (P0-R-3q, 9 Dec: the stored pod IP of a replaced SMF stalled the
 # UE data 23 s after an AMF restart). The SMF seats keep their set URI (AD-214); the UDSF off
-# and smf.warmStandby keep the SMF default (no key); an explicit value wins.
+# keeps the SMF default (no key); an explicit value wins.
 suite: smf location_api_root
 templates:
   - templates/configmap.yaml
@@ -87,16 +87,16 @@ tests:
           path: data["basic_nrf_config_ebpf_qos.yaml"]
           pattern: '\n  location_api_root: "http://oai-smf\.firecell-core\.svc\.cluster\.local:8080"\n'
 
-  - it: "warm standby (UDSF on): no location_api_root (SMF default, unchanged), holder selector unchanged"
+  - it: "warm standby (UDSF on): https://oai-smf:8080, Service oai-smf still selects the lease holder only"
     set:
       udsf.enabled: true
       coreConfig.smf.enableUdsf: "yes"
       smf.warmStandby.enabled: true
       smf.readyMarker.enabled: true
     asserts:
-      - notMatchRegex:
+      - matchRegex:
           path: data["basic_nrf_config_ebpf_qos.yaml"]
-          pattern: 'location_api_root'
+          pattern: '\n  location_api_root: "https://oai-smf:8080"\n'
         template: templates/configmap.yaml
       - equal:
           path: spec.selector
