@@ -6,6 +6,26 @@
 {{- fail (printf "upf.configSchema=%q is invalid; must be one of %v (legacy=v5.1.0.x release, mr97=develop+MR97). SMF/UPF PFCP will silently fail on mismatch." .Values.upf.configSchema $validSchemas) }}
 {{- end }}
 {{- end }}
+{{- /* upf.smfs and upf.smfUnreachableHoldS (and the instance keys) are written only into the
+       hostNetwork UPF configuration (upf/_oai-upf-hostnet-config.tpl, where they are checked).
+       A pod-network UPF reads the common configuration, which has neither key, so they are
+       refused there instead of being ignored. A hold time of 0 (the UPF default) passes. */}}
+{{- if not .Values.upf.hostNetwork }}
+{{- $hostnetOnly := list }}
+{{- range $i, $src := prepend (.Values.upf.instances | default list) .Values.upf }}
+{{- $where := ternary "upf" (printf "upf.instances[%d]" (sub $i 1)) (eq $i 0) }}
+{{- if and (hasKey $src "smfs") (get $src "smfs") }}
+{{- $hostnetOnly = append $hostnetOnly (printf "%s.smfs" $where) }}
+{{- end }}
+{{- $h := get $src "smfUnreachableHoldS" }}
+{{- if and (hasKey $src "smfUnreachableHoldS") (not (kindIs "invalid" $h)) (not (has (toString $h) (list "" "0"))) }}
+{{- $hostnetOnly = append $hostnetOnly (printf "%s.smfUnreachableHoldS" $where) }}
+{{- end }}
+{{- end }}
+{{- with $hostnetOnly }}
+{{- fail (printf "%s: needs upf.hostNetwork true; the pod-network UPF reads the common configuration, which has no smfs and no smf_unreachable_hold_s, so the UPF would ignore them" (join ", " .)) }}
+{{- end }}
+{{- end }}
 {{- include "firecell-5gc.upfHaCheck" . }}
 {{- /* UPF HA rollout guard and pod template fingerprints (firecell-5gc.upfHaRolloutGuard).
        It renders this file once more with upfHaFingerprintPass set, which skips it there. */}}
