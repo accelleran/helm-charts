@@ -419,12 +419,15 @@ tests:
           path: data["basic_nrf_config_ebpf_qos.yaml"]
           pattern: 'location_api_root: "https://oai-smf\.firecell-core\.svc\.cluster\.local:8080"'
 
-  - it: "default: no location_api_root"
+  - it: "default (no seats, UDSF on): location_api_root is Service oai-smf, not the set URI"
     template: templates/configmap.yaml
     asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'location_api_root: "https://oai-smf:8080"'
       - notMatchRegex:
           path: data["basic_nrf_config_ebpf_qos.yaml"]
-          pattern: 'location_api_root'
+          pattern: 'oai-smf\.firecell-core\.svc'
 
   - it: "seats: every UDSF replica may take part in cas-on"
     set:
