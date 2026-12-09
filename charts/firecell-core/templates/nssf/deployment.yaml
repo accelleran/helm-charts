@@ -5,6 +5,27 @@
 {{- $cfg := $nssf.config }}
 {{- $sbi := .Values.global.sbi }}
 {{- $http2Only := or $sbi.tls.enabled $sbi.oauth2.enabled }}
+{{- /* Writer-lease warm standby (AD-504; cn5g-nssf nssf_writer_lease): two replicas, the
+       one that holds the UDSF writer lease nssf-control-plane serves. The steering is
+       readiness (AD-510): only the holder is Ready, so the oai-nssf Service has no
+       endpoint for the standby. No Kubernetes API access from the NSSF (no RBAC). */}}
+{{- $nssfWarm := ($nssf.warmStandby | default dict).enabled | default false }}
+{{- if and $nssfWarm (not .Values.udsf.enabled) }}
+{{- fail "nssf.warmStandby.enabled needs the UDSF (udsf.enabled): the writer lease decides which replica serves" }}
+{{- end }}
+{{- /* With warm standby the probes read the healthz sidecar, whose check.sh finds the SBI
+       listener only on port 8080 or 80. The NSSF listens on http2Port, and on http1Port
+       unless SBI TLS or OAuth2 is on: one of them must be 8080 or 80, else the holder is
+       never Ready and oai-nssf has no endpoint. */}}
+{{- if $nssfWarm }}
+{{- $listens := list (toString $cfg.http2Port) }}
+{{- if not $http2Only }}
+{{- $listens = append $listens (toString $cfg.http1Port) }}
+{{- end }}
+{{- if not (or (has "8080" $listens) (has "80" $listens)) }}
+{{- fail (printf "nssf.warmStandby.enabled needs the NSSF to listen on port 8080 or 80 (the healthz sidecar's SBI check); it listens on %s (nssf.config.http2Port%s)" (join ", " $listens) (ternary "" ", http1Port" $http2Only)) }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,12 +36,28 @@ metadata:
     app: oai-nssf
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ ternary 2 1 $nssfWarm }}
+  {{- if $nssfWarm }}
+  # A new pod counts as available only after it has been Ready this long (as
+  # amf.warmStandby.minReadySeconds).
+  minReadySeconds: {{ int (dig "minReadySeconds" 40 $nssf.warmStandby) }}
+  {{- end }}
   selector:
     matchLabels:
       app: oai-nssf
   strategy:
     type: RollingUpdate
+    {{- if $nssfWarm }}
+    # Replace one pod at a time, never a third pod (the anti-affinity leaves no node for
+    # it on a two-node core), as the AMF. FIXME(limitation): the standby is never Ready,
+    # so after the old standby is replaced the rollout waits on the old holder (no new
+    # pod becomes available while it holds the lease) until that pod is deleted; then
+    # the new standby takes the lease and the rollout goes on. A helm --wait upgrade
+    # times out on it. To revisit with the external holder labeler.
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- end }}
   template:
     metadata:
       labels:
@@ -31,11 +68,21 @@ spec:
     spec:
       priorityClassName: {{ $nssf.priorityClassName }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.nssf "indent" 6) }}
-      {{- if $cfg.nrf.register }}
+      {{- if or $cfg.nrf.register $nssfWarm }}
       initContainers:
+        {{- if $cfg.nrf.register }}
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
+        {{- end }}
+        {{- if $nssfWarm }}
+        {{- include "firecell-5gc.waitForUdsf" . | nindent 8 }}
+        {{- end }}
       {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nssf "indent" 6) }}
+      {{- $nssfPlacementNf := $.Values.nssf }}
+      {{- if $nssfWarm }}
+      {{- /* WS-6: the two replicas never share a node (required anti-affinity) */}}
+      {{- $nssfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.nssf "app" "oai-nssf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $nssfPlacementNf "indent" 6) }}
       containers:
         - name: nssf
           image: {{ $nssf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" $nssf.image "imageTag" $nssf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -48,6 +95,35 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            {{- if $nssfWarm }}
+            # The writer lease (off without it): the UDSF URI root
+            - name: NSSF_UDSF_ENDPOINT
+              value: {{ printf "%s://%s:%v" (ternary "https" "http" $sbi.tls.enabled) .Values.udsf.host .Values.udsf.sbiPort | quote }}
+            {{- with $nssf.warmStandby.leaseTtlSeconds }}
+            - name: NSSF_UDSF_LEASE_TTL_SECONDS
+              value: {{ . | quote }}
+            {{- end }}
+            # Both replicas register the same NF instance ID (name-based UUID of this name)
+            - name: NSSF_INSTANCE_NAME
+              value: {{ printf "%s/oai-nssf" .Values.global.namespace | quote }}
+            # Lease owner = the pod UID: a restart in the same pod keeps the lease, and an
+            # external labeler can find the holder pod by it
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            # Q2 ready marker: written only while the NSSF holds the lease and serves
+            - name: NF_READY_FILE
+              value: /run/nf-ready/ready
+            # WS-6 liveness: touched while waiting for the lease (the sidecar's /alive)
+            - name: NF_STANDBY_FILE
+              value: /run/nf-ready/standby
+            # Two signals (as the AMF): with it set the NSSF touches NF_STANDBY_FILE on
+            # every lease attempt, answered or not, so a standby survives a UDSF outage;
+            # the file itself is not read for readiness here (no holder label)
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: /run/nf-ready/standby-answered
+            {{- end }}
           ports:
             {{- if not $http2Only }}
             - name: http1
@@ -64,8 +140,36 @@ spec:
             {{- with (include "firecell-5gc.sbiSecurityMounts" (dict "ctx" . "nf" "nssf")) }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- if $nssfWarm }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
           resources:
             {{- toYaml $nssf.resources | nindent 12 }}
+          {{- if $nssfWarm }}
+          # Warm standby: startup and liveness read the sidecar's /alive (the SBI checks pass,
+          # OR the standby file the NSSF touches while it waits for the lease is at most 30 s
+          # old); readiness reads /ready (the SBI checks pass AND the NSSF's ready marker:
+          # the holder only).
+          {{- include "firecell-5gc.nfStartupProbe" (dict "path" "/alive") | nindent 10 }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 9090
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            {{- $rft := (dig "readinessFailureThreshold" 2 $nssf.warmStandby) | int }}
+            {{- if lt $rft 1 }}
+            {{- fail "nssf.warmStandby.readinessFailureThreshold must be 1 or more (Kubernetes failureThreshold minimum)" }}
+            {{- end }}
+            failureThreshold: {{ $rft }}
+            timeoutSeconds: 1
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "path" "/alive" "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+        {{- /* healthPath "": the sidecar's check.sh tests only that the SBI port (8080 or 80)
+               listens and connects, as the tcpSocket probes without warm standby; its HTTP
+               GET would be HTTP/1.1 on the NSSF's HTTP/2 port. */}}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "nssf" "healthPath" "" "readyFile" "/run/nf-ready/ready" "standbyFile" "/run/nf-ready/standby") | nindent 8 }}
+          {{- else }}
           # The port the AMF dials.
           # fast-recovery R2: startup probe every 1 s, readiness from 0 s every 2 s.
           startupProbe:
@@ -89,12 +193,17 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 5
+          {{- end }}
       volumes:
         - name: config
           configMap:
             name: oai-nssf-config
         {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "nssf")) }}
         {{- . | nindent 8 }}
+        {{- end }}
+        {{- if $nssfWarm }}
+        {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
         {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
