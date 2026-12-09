@@ -1,4 +1,4 @@
-{{- if .Values.amf.enabled }}
+{{- if or .Values.amf.enabled (and (dig "enabled" false (.Values.n2front | default dict)) (dig "remoteSeats" false (.Values.n2front | default dict))) }}
 {{- $seats := include "firecell-5gc.amfAaSeats" . | fromYaml }}
 {{- if $seats }}
 {{- if include "firecell-5gc.amfAaWorkload" . }}

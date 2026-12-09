@@ -1,0 +1,191 @@
+# AD-503 C-3 & C-4 (plan/NOTE-EDGE-CHART.md §4.2): edge N2 front with remote central AMF
+# seats (n2front.remoteSeats) and separate seat UDSF (n2front.seatStore).
+suite: n2front remoteSeats and seatStore (C-3, C-4)
+templates:
+  - templates/n2front/statefulset.yaml
+  - templates/amf/aa-seats-configmap.yaml
+  - templates/network-policies/n2front-mns.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "C-3 & C-4: renders edge front without amf.enabled, with seatStore on n2f only and remoteSeatCidrs"
+    set:
+      amf.enabled: false
+      amf.activeActive.site: central
+      amf.activeActive.seats:
+        - pointer: "00"
+          address: "10.50.0.20:38412"
+        - pointer: "01"
+          address: "10.50.0.21:38412"
+      udsf.enabled: true
+      networkPolicies.enabled: true
+      n2front.enabled: true
+      n2front.preview: true
+      n2front.remoteSeats: true
+      n2front.remoteSeatCidrs:
+        - "10.50.0.0/24"
+      n2front.image.repository: ghcr.io/accelleran/cn5g-n2-front
+      n2front.image.tag: test
+      n2front.replicas: 1
+      n2front.site: edge1
+      n2front.amfName: firecell-amf
+      n2front.extAddrs:
+        - ["192.168.40.10/24"]
+      n2front.network.masterInterfaces:
+        - eth0
+      n2front.seatStore.uri: "https://10.50.0.10:8080"
+      n2front.seatStore.site: central
+      n2front.seatStore.rpcTimeoutMs: 750
+      n2front.seatStore.tls.secretName: sbi-tls-n2-front
+    asserts:
+      - template: templates/amf/aa-seats-configmap.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/amf/aa-seats-configmap.yaml
+        equal:
+          path: metadata.name
+          value: oai-amf-aa-seats
+      - template: templates/n2front/statefulset.yaml
+        contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_SEAT_UDSF_URI, value: "https://10.50.0.10:8080"}
+      - template: templates/n2front/statefulset.yaml
+        contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_SEAT_SITE, value: central}
+      - template: templates/n2front/statefulset.yaml
+        contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_SEAT_UDSF_RPC_TIMEOUT_MS, value: "750"}
+      - template: templates/n2front/statefulset.yaml
+        contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_SEAT_UDSF_TLS_CA, value: /etc/firecell/seat-udsf-tls/ca.crt}
+      - template: templates/n2front/statefulset.yaml
+        contains:
+          path: spec.template.spec.containers[1].volumeMounts
+          content: {name: seat-udsf-tls, mountPath: /etc/firecell/seat-udsf-tls, readOnly: true}
+      - template: templates/n2front/statefulset.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_SEAT_UDSF_URI}
+          any: true
+      - template: templates/n2front/statefulset.yaml
+        notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: seat-udsf-tls}
+          any: true
+      - template: templates/network-policies/n2front-mns.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/network-policies/n2front-mns.yaml
+        contains:
+          path: spec.ingress[1].from
+          content:
+            ipBlock:
+              cidr: "10.50.0.0/24"
+
+  - it: "C-4: seatStore.tls.verify false emits N2F_SEAT_UDSF_TLS_VERIFY=0"
+    template: templates/n2front/statefulset.yaml
+    set:
+      amf.enabled: false
+      amf.activeActive.site: central
+      amf.activeActive.seats:
+        - pointer: "00"
+          address: "10.50.0.20:38412"
+      udsf.enabled: true
+      n2front.enabled: true
+      n2front.preview: true
+      n2front.remoteSeats: true
+      n2front.image.repository: ghcr.io/accelleran/cn5g-n2-front
+      n2front.image.tag: test
+      n2front.replicas: 1
+      n2front.site: edge1
+      n2front.amfName: firecell-amf
+      n2front.extAddrs:
+        - ["192.168.40.10/24"]
+      n2front.network.masterInterfaces:
+        - eth0
+      n2front.seatStore.uri: "https://10.50.0.10:8080"
+      n2front.seatStore.tls.verify: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_SEAT_UDSF_TLS_VERIFY, value: "0"}
+
+  - it: "C-3: refuses remoteSeats when a seat lacks an explicit address"
+    template: templates/n2front/statefulset.yaml
+    set:
+      amf.enabled: false
+      amf.activeActive.seats:
+        - pointer: "00"
+      udsf.enabled: true
+      n2front.enabled: true
+      n2front.preview: true
+      n2front.remoteSeats: true
+      n2front.image.repository: ghcr.io/accelleran/cn5g-n2-front
+      n2front.image.tag: test
+      n2front.replicas: 1
+      n2front.site: site0
+      n2front.amfName: firecell-amf
+      n2front.extAddrs:
+        - ["192.168.40.10/24"]
+      n2front.network.masterInterfaces:
+        - eth0
+    asserts:
+      - failedTemplate:
+          errorPattern: "has no explicit address"
+
+  - it: "C-4: refuses seatStore.site mismatch against amf.activeActive.site"
+    template: templates/n2front/statefulset.yaml
+    set:
+      amf.enabled: false
+      amf.activeActive.site: central
+      amf.activeActive.seats:
+        - pointer: "00"
+          address: "10.50.0.20:38412"
+      udsf.enabled: true
+      n2front.enabled: true
+      n2front.preview: true
+      n2front.remoteSeats: true
+      n2front.image.repository: ghcr.io/accelleran/cn5g-n2-front
+      n2front.image.tag: test
+      n2front.replicas: 1
+      n2front.site: edge1
+      n2front.amfName: firecell-amf
+      n2front.extAddrs:
+        - ["192.168.40.10/24"]
+      n2front.network.masterInterfaces:
+        - eth0
+      n2front.seatStore.uri: "https://10.50.0.10:8080"
+      n2front.seatStore.site: wrongsite
+    asserts:
+      - failedTemplate:
+          errorPattern: "must equal amf.activeActive.site"
+
+  - it: "C-4: refuses seatStore subkeys without seatStore.uri"
+    template: templates/n2front/statefulset.yaml
+    set:
+      amf.enabled: false
+      amf.activeActive.site: site0
+      amf.activeActive.seats:
+        - pointer: "00"
+          address: "10.50.0.20:38412"
+      udsf.enabled: true
+      n2front.enabled: true
+      n2front.preview: true
+      n2front.remoteSeats: true
+      n2front.image.repository: ghcr.io/accelleran/cn5g-n2-front
+      n2front.image.tag: test
+      n2front.replicas: 1
+      n2front.site: site0
+      n2front.amfName: firecell-amf
+      n2front.extAddrs:
+        - ["192.168.40.10/24"]
+      n2front.network.masterInterfaces:
+        - eth0
+      n2front.seatStore.site: site0
+    asserts:
+      - failedTemplate:
+          errorPattern: "require n2front.seatStore.uri"

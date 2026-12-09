@@ -2030,7 +2030,8 @@ Called only with n2front.enabled.
 only through the front: Service oai-amf carries no NGAP port (AD-152).
 */}}
 {{- define "firecell-5gc.n2frontOn" -}}
-{{- if and .Values.amf.enabled (dig "enabled" false (.Values.n2front | default dict)) (include "firecell-5gc.amfAaWorkload" .) -}}true{{- end -}}
+{{- $n := .Values.n2front | default dict -}}
+{{- if and (dig "enabled" false $n) (or (dig "remoteSeats" false $n) (and .Values.amf.enabled (include "firecell-5gc.amfAaWorkload" .))) -}}true{{- end -}}
 {{- end -}}
 {{/*
 AD-286 (N2-10): "true" when NetworkPolicy n2-front-mns renders: network policies on and the
@@ -2090,19 +2091,30 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- define "firecell-5gc.n2frontChecks" -}}
 {{- $n := .Values.n2front -}}
-{{- if not .Values.amf.enabled -}}
+{{- $remote := dig "remoteSeats" false $n -}}
+{{- if and (not $remote) (not .Values.amf.enabled) -}}
 {{- fail "n2front.enabled needs amf.enabled: the front reads the AMF seat lists (ConfigMap oai-amf-aa-seats) (AD-152)" -}}
 {{- end -}}
 {{- if not $n.preview -}}
 {{- fail "n2front.enabled without n2front.preview: the N2 front cannot serve N2 on a cluster until it adds its own N2 addresses under its endpoint lease (N2-6; LLD-N2-FRONT §10.2/§10.3, §14); the NADs have IPAM none. Set n2front.preview to render it anyway (AD-152)" -}}
 {{- end -}}
-{{- if dig "headlessN2" "enabled" false .Values.amf -}}
+{{- if and (not $remote) (dig "headlessN2" "enabled" false .Values.amf) -}}
 {{- fail "n2front.enabled with amf.headlessN2.enabled: with the front, N2 goes only through the front to the seats' headless DNS; a headless NGAP Service over all seats would let a gNB bypass it (AD-152)" -}}
 {{- end -}}
-{{- if not (include "firecell-5gc.amfAaWorkload" .) -}}
+{{- if and (not $remote) (not (include "firecell-5gc.amfAaWorkload" .)) -}}
 {{- fail "n2front.enabled needs amf.activeActive.enabled with amf.activeActive.seats: the front serves the per-seat AMF (AD-152)" -}}
 {{- end -}}
 {{- $seats := include "firecell-5gc.amfAaSeats" . | fromYaml -}}
+{{- if $remote -}}
+{{- if not $seats -}}
+{{- fail "n2front.remoteSeats needs amf.activeActive.seats: list every remote central AMF seat with its pointer and explicit address (AD-503 C-3)" -}}
+{{- end -}}
+{{- range $idx, $s := (.Values.amf.activeActive.seats | default list) -}}
+{{- if not (get $s "address") -}}
+{{- fail (printf "n2front.remoteSeats: amf.activeActive.seats[%d] has no explicit address (a remote front cannot resolve central pod DNS names, AD-503 C-3)" $idx) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if or (not ($n.image).repository) (not ($n.image).tag) -}}
 {{- fail "n2front.image.repository and n2front.image.tag are empty: there is no published N2 front image yet (FIXME(owner: lane8): GHCR cn5g-n2-front); set both to a local build of target oai-n2-front (AD-152)" -}}
 {{- end -}}
@@ -2118,8 +2130,32 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- fail (printf "n2front.site %q: 1-32 characters a-z, 0-9 and - (the UDSF seat-lease ID grammar, contract K-1; the holder refuses anything else) (AD-152)" $site) -}}
 {{- end -}}
 {{- $seatSite := include "firecell-5gc.nfSite" . -}}
+{{- $ss := $n.seatStore | default dict -}}
+{{- $ssUri := toString ($ss.uri | default "") -}}
+{{- $ssSite := toString ($ss.site | default "") -}}
+{{- $ssTls := $ss.tls | default dict -}}
+{{- $ssSecret := toString ($ssTls.secretName | default "") -}}
+{{- if ne $ssUri "" -}}
+{{- $effSsSite := $ssSite | default $seatSite -}}
+{{- if not (regexMatch "^[a-z0-9-]{1,32}$" $effSsSite) -}}
+{{- fail (printf "n2front.seatStore.site %q: 1-32 characters a-z, 0-9 and - (AD-503 C-4)" $effSsSite) -}}
+{{- end -}}
+{{- if ne $effSsSite $seatSite -}}
+{{- fail (printf "n2front.seatStore.site (%s) must equal amf.activeActive.site (%s) (AD-503 C-4)" $effSsSite $seatSite) -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $ss.rpcTimeoutMs) -}}
+{{- $sst := include "firecell-5gc.wholeNumber" $ss.rpcTimeoutMs -}}
+{{- if or (not $sst) (lt (int64 $sst) 50) (gt (int64 $sst) 10000) -}}
+{{- fail (printf "n2front.seatStore.rpcTimeoutMs %v: 50-10000 (AD-503 C-4)" $ss.rpcTimeoutMs) -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- if or (ne $ssSite "") (ne $ssSecret "") (not (kindIs "invalid" $ss.rpcTimeoutMs)) -}}
+{{- fail "n2front.seatStore.{site,rpcTimeoutMs,tls.secretName} require n2front.seatStore.uri (cn5g-n2-front refuses N2F_SEAT_UDSF_* without N2F_SEAT_UDSF_URI, AD-503 C-4)" -}}
+{{- end -}}
 {{- if ne $site $seatSite -}}
 {{- fail (printf "n2front.site (%s) must equal amf.activeActive.site (%s): the front looks for the AMF seat leases under its own site. Setting amf.activeActive.site renames the AMF and SMF seat leases: drain the AMF and SMF seats first (their records are not adopted) (AD-337b)" $site $seatSite) -}}
+{{- end -}}
 {{- end -}}
 {{- if not .Values.udsf.enabled -}}
 {{- fail "n2front.enabled needs udsf.enabled: the holder holds its endpoint lease in the UDSF (N2F_UDSF_URI, N2-6a) (AD-152)" -}}

@@ -159,6 +159,31 @@ spec:
                   fieldPath: status.podIP
             - name: N2F_MNS
               value: {{ ternary "1" "0" $chk.mnsOn | quote }}
+            {{- $ss := $n.seatStore | default dict }}
+            {{- if ($ss.uri | default "") }}
+            # AD-503 C-4: separate central UDSF for the n2f seat-lease poll (F10, F11).
+            - name: N2F_SEAT_UDSF_URI
+              value: {{ $ss.uri | toString | quote }}
+            - name: N2F_SEAT_SITE
+              value: {{ ($ss.site | default (include "firecell-5gc.nfSite" $)) | toString | quote }}
+            {{- if not (kindIs "invalid" $ss.rpcTimeoutMs) }}
+            - name: N2F_SEAT_UDSF_RPC_TIMEOUT_MS
+              value: {{ include "firecell-5gc.wholeNumber" $ss.rpcTimeoutMs | quote }}
+            {{- end }}
+            {{- $ssTls := $ss.tls | default dict }}
+            {{- if ($ssTls.secretName | default "") }}
+            - name: N2F_SEAT_UDSF_TLS_CA
+              value: /etc/firecell/seat-udsf-tls/ca.crt
+            - name: N2F_SEAT_UDSF_TLS_CERT
+              value: /etc/firecell/seat-udsf-tls/tls.crt
+            - name: N2F_SEAT_UDSF_TLS_KEY
+              value: /etc/firecell/seat-udsf-tls/tls.key
+            {{- end }}
+            {{- if and (hasKey $ssTls "verify") (eq (include "firecell-5gc.flag" (list $ssTls.verify true)) "false") }}
+            - name: N2F_SEAT_UDSF_TLS_VERIFY
+              value: "0"
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- if eq $c.name "sctp-holder" }}
             # N2-6a (accelleran/cn5g-n2-front#19): the holder holds its endpoint lease in
@@ -276,6 +301,12 @@ spec:
               mountPath: /etc/firecell/sbi-tls
               readOnly: true
             {{- end }}
+            {{- $ssTlsMount := dig "seatStore" "tls" "secretName" "" $n }}
+            {{- if and (eq $c.name "n2f") (dig "seatStore" "uri" "" $n) $ssTlsMount }}
+            - name: seat-udsf-tls
+              mountPath: /etc/firecell/seat-udsf-tls
+              readOnly: true
+            {{- end }}
             - name: ext-addrs
               mountPath: /etc/n2f/ext-addrs
               readOnly: true
@@ -298,6 +329,12 @@ spec:
         - name: sbi-tls
           secret:
             secretName: {{ printf "%s-n2-front" .Values.global.sbi.tls.secretPrefix }}
+        {{- end }}
+        {{- $ssTlsSecret := dig "seatStore" "tls" "secretName" "" $n }}
+        {{- if and (dig "seatStore" "uri" "" $n) $ssTlsSecret }}
+        - name: seat-udsf-tls
+          secret:
+            secretName: {{ $ssTlsSecret | quote }}
         {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:

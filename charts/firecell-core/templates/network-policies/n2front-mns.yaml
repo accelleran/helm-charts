@@ -43,6 +43,17 @@ spec:
               app: oai-amf
       ports:
         - protocol: SCTP
+    {{- $remoteCidrs := (.Values.n2front).remoteSeatCidrs | default list }}
+    {{- if $remoteCidrs }}
+    # AD-503 C-3: remote central AMF seats' SCTP on the front-opened internal associations
+    - from:
+        {{- range $remoteCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: SCTP
+    {{- end }}
     {{- if and $mnsOn $allowNms $apps }}
     # The MnS port: the NMS backends only. Closed with n2front.mns.enabled false,
     # allowNmsNamespace false or an empty n2frontMnsClientApps.

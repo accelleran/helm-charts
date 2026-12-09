@@ -1267,8 +1267,20 @@ n2front:
     enabled: true
   # -- AD-152: front endpoints (StatefulSet replicas), 1-255; N2F_ENDPOINT_ID = ordinal. Hard pod anti-affinity puts each on its own node.
   replicas: 2
-  # -- AD-152: N2F_SITE, part of the front's UDSF lease IDs, 1-32 characters a-z, 0-9 and -. Required with the front on, and must equal amf.activeActive.site (site0 when that is empty), the site of the AMF seat leases the front looks for (AD-337b).
+  # -- AD-152: N2F_SITE, part of the front's UDSF lease IDs, 1-32 characters a-z, 0-9 and -. Required with the front on, and must equal amf.activeActive.site (site0 when that is empty) unless n2front.seatStore.uri is set (AD-337b, AD-503 C-4).
   site: ""
+  # -- AD-503 C-3: run the N2 front without an AMF workload in this release (for example an edge release dialing central AMF seats). Requires explicit `address` on every entry in `amf.activeActive.seats`. Default false.
+  remoteSeats: false
+  # -- AD-503 C-3: CIDRs of remote central AMF seats allowed to send SCTP to the N2 front in NetworkPolicy n2-front-mns. Empty by default.
+  remoteSeatCidrs: []
+  # -- AD-503 C-4: separate UDSF for the `n2f` container's AMF seat-lease poll (N2F_SEAT_UDSF_URI, N2F_SEAT_SITE, N2F_SEAT_UDSF_RPC_TIMEOUT_MS, N2F_SEAT_UDSF_TLS_*). Empty uri: none rendered.
+  seatStore:
+    uri: ""
+    site: ""
+    rpcTimeoutMs: null
+    tls:
+      secretName: ""
+      verify: true
   # -- AD-152: N2F_AMF_NAME, the AMF Name in NG Setup Response, the same on every front. Required; a PrintableString of at most 150 characters (TS 38.413).
   amfName: ""
   # -- AD-152: N2F_EXT_ADDRS per front endpoint, index = ordinal: one list of 1-2 numeric `address/prefix` entries per endpoint (one per path), unique, for example `[["10.0.1.10/24","10.0.2.10/24"],["10.0.1.11/24","10.0.2.11/24"]]`. Rendered into ConfigMap n2-front-ext-addrs (key = ordinal); the `sctp-holder` container adds them on `net1`/`net2` under its UDSF endpoint lease (N2-6a, `NET_ADMIN`), while the NADs use IPAM none.
