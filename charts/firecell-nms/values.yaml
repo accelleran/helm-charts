@@ -55,6 +55,22 @@ backend:
     # -- Secret with key `token` (one token per line, for rotation).
     secretName: nms-alarm-webhook-token
 
+  # SBI security towards the core (TLS and OAuth2, nms-backend docs/sbi-security.md).
+  # firecell-core (0.3.0 on, nms.sbiClientCert) writes the NMS's client
+  # certificate into this namespace as Secret clientCertSecret (ca.crt,
+  # tls.crt, tls.key). The chart mounts it optional at /etc/firecell/sbi-tls in
+  # the API, worker and control plane: with it the backend speaks HTTP/2 over
+  # mutual TLS and gets OAuth2 tokens from the NRF when the core issues them;
+  # without it, cleartext HTTP/1.1 as before. Nothing to set for either core.
+  # A Secret that appears, a new CA or a renewed certificate is picked up while
+  # the NMS runs (the backend restarts itself for the first two).
+  sbi:
+    # -- auto (follow the mounted Secret), tls (refuse to start without it) or
+    # off (cleartext, nothing mounted).
+    mode: auto
+    # -- The Secret firecell-core writes (its nms.sbiClientCert.secretName).
+    clientCertSecret: sbi-tls-nms
+
   api:
     # -- API replicas (at least 2).
     replicas: 2
