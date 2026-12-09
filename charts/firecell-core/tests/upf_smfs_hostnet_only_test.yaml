@@ -1,0 +1,51 @@
+# upf.smfs / upf.smfUnreachableHoldS (and the instance keys) are written only into the
+# hostNetwork UPF configuration (templates/upf/_oai-upf-hostnet-config.tpl). A pod-network
+# UPF reads the common configuration, which has neither key, so deployment-oai.yaml refuses
+# them with upf.hostNetwork false instead of letting the UPF ignore them.
+suite: upf smfs and hold time need hostNetwork
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: refuses upf.smfs on a pod-network UPF
+    template: templates/upf/deployment-oai.yaml
+    set:
+      upf.hostNetwork: false
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'upf.smfs: needs upf.hostNetwork true'
+  - it: refuses upf.smfUnreachableHoldS above 0 on a pod-network UPF
+    template: templates/upf/deployment-oai.yaml
+    set:
+      upf.hostNetwork: false
+      upf.smfUnreachableHoldS: 60
+    asserts:
+      - failedTemplate:
+          errorPattern: 'upf.smfUnreachableHoldS: needs upf.hostNetwork true'
+  - it: refuses an instance's smfs and hold time on a pod-network UPF
+    template: templates/upf/deployment-oai.yaml
+    set:
+      upf.hostNetwork: false
+      upf.instances:
+        - suffix: ""
+          smfs: ["10.0.4.9"]
+          smfUnreachableHoldS: 30
+    asserts:
+      - failedTemplate:
+          errorPattern: 'upf.instances\[0\].smfs, upf.instances\[0\].smfUnreachableHoldS: needs upf.hostNetwork true'
+  - it: renders a pod-network UPF without the keys, or with a hold time of 0
+    template: templates/upf/deployment-oai.yaml
+    set:
+      upf.hostNetwork: false
+      upf.smfs: []
+      upf.smfUnreachableHoldS: 0
+    asserts:
+      - isKind:
+          of: Deployment
