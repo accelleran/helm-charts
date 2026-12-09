@@ -1,0 +1,173 @@
+# Edge site values profile (ISL-S1-C1 / L5-T51, AD-503, plan/NOTE-EDGE-CHART.md §4.3).
+#
+# Installs an edge site as its own Helm release of firecell-core (AD-485):
+#   - Edge UPF (N9 fast path + N6 downlink gate + SMF-unreachable hold + FCAPS)
+#   - Edge UDSF + Redis (site-local store for the N2 front's endpoint leases)
+#   - Edge N2 front (remoteSeats: true, polling central AMF seat leases via seatStore)
+#   - Central NFs turned off
+#
+# Default class in this file: 1-node edge site (standalone Redis with persistence, 1 N2 front).
+# For 3-member edge classes (3 nodes, or 2 nodes + RAN host):
+#   - Set udsf.redis.layout: statefulset and udsf.redis.instances: 3.
+#   - For 2 nodes + RAN host, add the RAN taint toleration on udsf.redis.tolerations
+#     (e.g. key: node-role.firecell/ran, operator: Exists, effect: NoSchedule).
+#   - Set n2front.replicas: 2 (hard pod anti-affinity places each front on its own node)
+#     and add a second extAddrs entry.
+#
+# One-cluster lab form (two namespaces on one cluster):
+#   - Set global.namespace to the edge namespace (e.g. firecell-edge).
+#   - Set priorityClasses.create: false (PriorityClasses are cluster-scoped).
+#   - Pin the edge UPF to a different node than any central hostNetwork UPF (PFCP 8805,
+#     MnS 9091 and health ports collide on one node).
+#
+# SurvMgr (not yet in the chart; run on the edge host until its workload lands):
+#   - udp-echo target_host and source_address MUST be IP literals of the same IP version
+#     (never DNS names).
+
+global:
+  namespace: firecell-edge
+  sbi:
+    tls:
+      enabled: true
+      # AD-503 O-2: both central and edge releases share one external CA.
+      # Pre-create kubernetes.io/tls Secret "shared-sbi-ca" in global.namespace (or switch
+      # source to helm with externalCa.certPem/keyPem, or secrets with gen-sbi-certs.sh).
+      source: certManager
+      externalCa:
+        secretName: shared-sbi-ca
+    oauth2:
+      # No NRF in the edge release; disable OAuth2 token checks here.
+      enabled: false
+
+# Set false when installing a second release into the same cluster as central.
+priorityClasses:
+  create: false
+
+network:
+  loadBalancer:
+    provider: cilium
+
+# Central NFs: off in the edge release (Slice 1).
+nrf:
+  enabled: false
+udr:
+  enabled: false
+udm:
+  enabled: false
+ausf:
+  enabled: false
+smf:
+  enabled: false
+pcf:
+  enabled: false
+nef:
+  enabled: false
+nssf:
+  enabled: false
+eir:
+  enabled: false
+mysql:
+  enabled: false
+ims:
+  enabled: false
+fcAcsAgent:
+  enabled: false
+
+# Copy of the central release's PLMN and AMF identity (must match central; drift gives
+# gNBs GUAMIs that the central AMF seats do not own).
+coreConfig:
+  mcc: "001"
+  mnc: "01"
+  amf:
+    amfRegionId: "01"
+    amfSetId: "001"
+    amfPointer: "00"
+
+# No AMF workload in the edge release; seat list is copied from central for the edge N2 front
+# (every seat carries its central LoadBalancer SCTP address from C-6).
+amf:
+  enabled: false
+  headlessN2:
+    enabled: false
+  activeActive:
+    site: central
+    seats:
+      - pointer: "00"
+        address: "10.50.0.20:38412"
+      - pointer: "01"
+        address: "10.50.0.21:38412"
+
+# Edge UPF: N9 fast path + N6 downlink gate + SMF-unreachable hold + FCAPS.
+upf:
+  enabled: true
+  hostNetwork: true
+  instances:
+    - suffix: "-edge1"
+      n3IP: "10.60.0.10"
+      n3Interface: eth0
+      n6Interface: eth0
+      n4Interface: eth0
+      n9Interface: eth1
+      hostPfcpIP: "10.60.1.10"
+      pfcpHost: "10.60.1.10"
+      registerNf: "no"
+      # Central SMF N4 LoadBalancer addresses (C-6); UPF opens PFCP associations to them.
+      smfs:
+        - "10.50.0.30"
+      # Per-class hold duration (seconds); 1800 is the HLD suggestion for a 3-member site.
+      smfUnreachableHoldS: 1800
+      fcaps:
+        enabled: true
+      n9:
+        enabled: true
+        peers:
+          - "10.50.9.10"
+        failover:
+          enableFastPath: true
+          requireFallbackFar: true
+          ulclForceLocalOnGap: true
+        # N6 downlink PDRs stay inactive until SurvMgr asserts n9CentralDown.
+        n6DownlinkNeedsN9Down: true
+
+# Edge UDSF + Redis: site-local store for the edge N2 front's endpoint leases.
+udsf:
+  enabled: true
+  casOnJob:
+    enabled: true
+  redis:
+    # 1-node edge class: standalone with persistence.
+    # 3-member edge classes: layout: statefulset, instances: 3.
+    layout: standalone
+    persistence:
+      enabled: true
+
+# Edge N2 front: dials central AMF seats over SCTP and polls central UDSF seat leases.
+n2front:
+  enabled: true
+  preview: true
+  remoteSeats: true
+  remoteSeatCidrs:
+    - "10.50.0.0/24"
+  image:
+    repository: ghcr.io/accelleran/cn5g-n2-front
+    tag: edge-replace-me
+  # 1-node edge class: 1 front endpoint; 3-member edge classes: 2.
+  replicas: 1
+  site: edge1
+  amfName: firecell-amf
+  # Maximum endpoint lease TTL for island resilience (R-ST3).
+  endpointLeaseTtlS: 15
+  holderMaxAssocs: 64
+  extAddrs:
+    - ["192.168.40.10/24"]
+  network:
+    masterInterfaces:
+      - eth0
+  # Central UDSF LoadBalancer (C-6) for AMF seat-lease polling (C-4).
+  seatStore:
+    uri: "https://10.50.0.10:8080"
+    site: central
+    tls:
+      secretName: sbi-tls-n2-front
+      # Lab-only exception (AD-503 O-2): set false only when skipping central cert verify.
+      verify: true

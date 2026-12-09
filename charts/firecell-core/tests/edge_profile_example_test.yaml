@@ -1,0 +1,72 @@
+# ISL-S1-C1 / L5-T51 (AD-503): verify examples/values-edge.yaml renders cleanly with only
+# edge workloads (UPF, UDSF + Redis, N2 front, seat list ConfigMap, external CA Issuer) and
+# no central NF workloads.
+suite: edge profile example values (ISL-S1-C1 / L5-T51)
+values:
+  - ../examples/values-edge.yaml
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/udsf/deployment.yaml
+  - templates/n2front/statefulset.yaml
+  - templates/amf/aa-seats-configmap.yaml
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/nrf/deployment.yaml
+  - templates/sbi-security/cert-manager.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "renders edge UPF, UDSF, N2 front, seat list ConfigMap and shared CA Issuer without central NFs"
+    asserts:
+      - template: templates/upf/deployment-oai.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/upf/deployment-oai.yaml
+        equal:
+          path: metadata.name
+          value: oai-upf-edge1
+      - template: templates/upf/configmap-oai-hostnet.yaml
+        matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: "smf_unreachable_hold_s: 1800"
+      - template: templates/upf/configmap-oai-hostnet.yaml
+        matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: "n6_downlink_needs_n9_down: yes"
+      - template: templates/udsf/deployment.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/n2front/statefulset.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/n2front/statefulset.yaml
+        contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_SEAT_UDSF_URI, value: "https://10.50.0.10:8080"}
+      - template: templates/n2front/statefulset.yaml
+        contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_SEAT_SITE, value: central}
+      - template: templates/amf/aa-seats-configmap.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/amf/deployment.yaml
+        hasDocuments:
+          count: 0
+      - template: templates/smf/deployment.yaml
+        hasDocuments:
+          count: 0
+      - template: templates/nrf/deployment.yaml
+        hasDocuments:
+          count: 0
+      - template: templates/sbi-security/cert-manager.yaml
+        documentIndex: 0
+        isKind:
+          of: Issuer
+      - template: templates/sbi-security/cert-manager.yaml
+        documentIndex: 0
+        equal:
+          path: spec.ca.secretName
+          value: shared-sbi-ca
