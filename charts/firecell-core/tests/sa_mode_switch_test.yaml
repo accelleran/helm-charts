@@ -1,0 +1,164 @@
+# WS-F2 (fc-ha 9 Dec, 70.5 min AMF + SMF outage): the AMF and SMF pod templates
+# carry serviceAccountName AND the deprecated serviceAccount in every mode:
+# "default" without warm standby, oai-<nf>-lease with it. The API server stores
+# serviceAccount next to serviceAccountName and fills the name back from it when a
+# patch removes only the name, so a revision that just dropped serviceAccountName
+# (warm standby off, or a Flux rollback to such a revision) left the Deployment on
+# the deleted oai-<nf>-lease ServiceAccount: ReplicaSet FailedCreate, no pods.
+#
+# helm unittest renders one revision and cannot run an upgrade or a rollback. The
+# on -> off sequence is checked by hand on a lab (PR body): install with
+# <nf>.warmStandby.enabled true, upgrade (or roll back) to a revision with it off,
+# then both fields read "default", ServiceAccount oai-<nf>-lease is gone and the
+# ReplicaSet has no FailedCreate event.
+suite: serviceaccount fields in every amf/smf mode
+templates:
+  - templates/amf/deployment.yaml
+  - templates/amf/lease-rbac.yaml
+  - templates/smf/deployment.yaml
+  - templates/smf/lease-rbac.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "amf warm standby off: both fields default, token mount not set"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: default
+      - equal:
+          path: spec.template.spec.serviceAccount
+          value: default
+      - notExists:
+          path: spec.template.spec.automountServiceAccountToken
+  - it: "amf warm standby off: no lease ServiceAccount or RBAC"
+    template: templates/amf/lease-rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "amf warm standby on: both fields oai-amf-lease, token mounted"
+    template: templates/amf/deployment.yaml
+    set:
+      udsf.enabled: true
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: oai-amf-lease
+      - equal:
+          path: spec.template.spec.serviceAccount
+          value: oai-amf-lease
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: true
+  - it: "amf warm standby on: the ServiceAccount the pods name is rendered"
+    template: templates/amf/lease-rbac.yaml
+    documentSelector:
+      path: kind
+      value: ServiceAccount
+    set:
+      udsf.enabled: true
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: oai-amf-lease
+
+  - it: "amf seats: StatefulSet oai-amf-aa, both fields default"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: default
+      - equal:
+          path: spec.template.spec.serviceAccount
+          value: default
+      - notExists:
+          path: spec.template.spec.automountServiceAccountToken
+
+  - it: "smf warm standby off: both fields default, token mount not set"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: default
+      - equal:
+          path: spec.template.spec.serviceAccount
+          value: default
+      - notExists:
+          path: spec.template.spec.automountServiceAccountToken
+  - it: "smf warm standby off: no lease ServiceAccount or RBAC"
+    template: templates/smf/lease-rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "smf warm standby on: both fields oai-smf-lease, token mounted"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.enabled: true
+      smf.warmStandby.enabled: true
+      smf.readyMarker.enabled: true
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: oai-smf-lease
+      - equal:
+          path: spec.template.spec.serviceAccount
+          value: oai-smf-lease
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: true
+  - it: "smf warm standby on: the ServiceAccount the pods name is rendered"
+    template: templates/smf/lease-rbac.yaml
+    documentSelector:
+      path: kind
+      value: ServiceAccount
+    set:
+      udsf.enabled: true
+      smf.warmStandby.enabled: true
+      smf.readyMarker.enabled: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: oai-smf-lease
+
+  - it: "smf seats: StatefulSet oai-smf-aa, both fields default"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: default
+      - equal:
+          path: spec.template.spec.serviceAccount
+          value: default
+      - notExists:
+          path: spec.template.spec.automountServiceAccountToken
