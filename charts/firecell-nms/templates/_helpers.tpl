@@ -79,10 +79,11 @@ Usage: include "firecell-nms.backend.secretEnv" (list . (dict "DATABASE_URL" "da
 {{/*
 O1 NETCONF login of the RAN elements (KI-026) from backend.o1.netconf.existingSecret,
 keys username and password as in the firecell-du / firecell-cu Secret. Nothing
-when unset. Both keys are optional: these pods also run core, subscriber and
-alarm management, so a missing Secret or key must not stop them. It leaves the
-backend default netconf/netconf, which elements with the Secret refuse: they
-show UNREACHABLE with an authentication failure.
+when unset. Both keys are required by default (backend.o1.netconf.optional:
+false): a mistyped or missing Secret stops the pods (CreateContainerConfigError)
+instead of leaving a Ready NMS on the lab login netconf/netconf. optional: true
+keeps the pods (core, subscriber and alarm management) running without it, and
+the backend then falls back to netconf/netconf.
 */}}
 {{- define "firecell-nms.backend.o1NetconfEnv" -}}
 {{- $o1 := .Values.backend.o1 | default dict -}}
@@ -92,10 +93,18 @@ show UNREACHABLE with an authentication failure.
 {{- end }}
 {{- end }}
 {{- $n := $o1.netconf | default dict -}}
+{{- $known := list "existingSecret" "optional" }}
 {{- range $k := keys $n | sortAlpha }}
-{{- if ne $k "existingSecret" }}
-{{- fail (printf "backend.o1.netconf.%s: unknown key (known: existingSecret)" $k) }}
+{{- if not (has $k $known) }}
+{{- fail (printf "backend.o1.netconf.%s: unknown key (known: %s)" $k (join ", " $known)) }}
 {{- end }}
+{{- end }}
+{{- $optional := false }}
+{{- if not (kindIs "invalid" $n.optional) }}
+{{- if not (kindIs "bool" $n.optional) }}
+{{- fail (printf "backend.o1.netconf.optional must be true or false (got %v)" $n.optional) }}
+{{- end }}
+{{- $optional = $n.optional }}
 {{- end }}
 {{- with $n.existingSecret }}
 {{- if not (kindIs "string" .) }}
@@ -111,13 +120,13 @@ show UNREACHABLE with an authentication failure.
     secretKeyRef:
       name: {{ . | quote }}
       key: username
-      optional: true
+      optional: {{ $optional }}
 - name: O1_NETCONF_PASSWORD
   valueFrom:
     secretKeyRef:
       name: {{ . | quote }}
       key: password
-      optional: true
+      optional: {{ $optional }}
 {{- end }}
 {{- end }}
 
