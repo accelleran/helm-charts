@@ -1,0 +1,201 @@
+# P-L3-3 (.30.11 L-3, 9 Dec 2026): on the single pod-network UPF with Multus, the UPF's PFCP
+# Node ID defaults to its headless Service name (firecell-5gc.upfPfcpNodeIdFqdn), so a UPF pod
+# replace keeps the PDU sessions; with the pod IP as Node ID the SMF released them (cause #39).
+# The SMF wrapper (smf/deployment.yaml) injects no pod-IP upfs[] entry on that path, takes the
+# UPF's address only when the headless name has a single one (the Service also publishes the
+# terminating pod), and its watchdog restarts the SMF once, when the name has settled.
+suite: upf pfcp node id fqdn default
+templates:
+  - templates/configmap.yaml
+  - templates/smf/deployment.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  # (1) the default Node ID
+  - it: "pod-network UPF with Multus: Node ID is the headless Service name, the SMF host the same"
+    template: templates/configmap.yaml
+    set:
+      upf.hostNetwork: false
+      upf.multus.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^  pfcp_node_id_fqdn: "oai-upf-pod\.firecell-core\.svc\.cluster\.local"$'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^  upf_pool:\n    - host: oai-upf-pod\.firecell-core\.svc\.cluster\.local$'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^  upfs:\n    - host: oai-upf-pod\.firecell-core\.svc\.cluster\.local\n(?:      .*\n)*?        n3_local_ipv4: 198\.51\.100\.101$'
+
+  - it: "the default follows global.namespace"
+    template: templates/configmap.yaml
+    set:
+      global.namespace: core-b
+      upf.hostNetwork: false
+      upf.multus.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^  pfcp_node_id_fqdn: "oai-upf-pod\.core-b\.svc\.cluster\.local"$'
+
+  - it: "an explicit upf.pfcpNodeIdFqdn wins over the default"
+    template: templates/configmap.yaml
+    set:
+      upf.hostNetwork: false
+      upf.multus.enabled: true
+      upf.pfcpNodeIdFqdn: upf1.core.example.org
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^  pfcp_node_id_fqdn: "upf1\.core\.example\.org"$'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^  upfs:\n    - host: upf1\.core\.example\.org$'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'oai-upf-pod'
+
+  - it: "upf.pfcpNodeIdFqdnAuto false keeps the pod IP as Node ID (no key, SMF host oai-upf)"
+    template: templates/configmap.yaml
+    set:
+      upf.hostNetwork: false
+      upf.multus.enabled: true
+      upf.pfcpNodeIdFqdnAuto: false
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'pfcp_node_id_fqdn'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^  upfs:\n    - host: oai-upf$'
+
+  - it: "hostNetwork UPF (chart default): no default, both UPF files unchanged"
+    template: templates/configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'pfcp_node_id_fqdn'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: 'pfcp_node_id_fqdn'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^  upfs:\n    - host: oai-upf$'
+
+  - it: "pod-network UPF without Multus (no headless Service): no default"
+    template: templates/configmap.yaml
+    set:
+      upf.hostNetwork: false
+      upf.multus.enabled: false
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'pfcp_node_id_fqdn'
+
+  - it: "upf.instances[]: no default, the instance host as before"
+    template: templates/configmap.yaml
+    set:
+      upf.hostNetwork: false
+      upf.multus.enabled: true
+      upf.instances:
+        - suffix: -a
+          n3IP: 10.0.3.1
+          pfcpHost: 10.0.4.1
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'pfcp_node_id_fqdn'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^  upfs:\n    - host: 10\.0\.4\.1$'
+
+  - it: "upf.pfcpHost set: no default (the render does not fail), the SMF host is pfcpHost"
+    template: templates/configmap.yaml
+    set:
+      upf.hostNetwork: false
+      upf.multus.enabled: true
+      upf.pfcpHost: upf-n4.core.example.org
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'pfcp_node_id_fqdn'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^  upfs:\n    - host: upf-n4\.core\.example\.org$'
+
+  # (2) and (3) the SMF wrapper
+  - it: "FQDN Node ID: smf-init injects no pod-IP entry and starts from the mounted config"
+    template: templates/smf/deployment.yaml
+    set:
+      upf.hostNetwork: false
+      upf.multus.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'UPF PFCP Node ID oai-upf-pod\.firecell-core\.svc\.cluster\.local: the SMF resolves it, no n3_local_ipv4 entry injected'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '(?m)^cp /openair-smf/etc/config\.yaml /tmp/smf-config\.yaml$'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'injecting n3_local_ipv4|print "    - host: " ip'
+
+  - it: "pod-IP Node ID (opt-out): smf-init still injects the KI-1 entry"
+    template: templates/smf/deployment.yaml
+    set:
+      upf.hostNetwork: false
+      upf.multus.enabled: true
+      upf.pfcpNodeIdFqdnAuto: false
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'injecting n3_local_ipv4=198\.51\.100\.101 entry \(KI-1\)'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '(?m)^  UPF_POD_IP="\$\{_a%% \*\}"$'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'no n3_local_ipv4 entry injected'
+
+  - it: "smf-init takes the UPF address only when the headless name has exactly one"
+    template: templates/smf/deployment.yaml
+    set:
+      upf.hostNetwork: false
+      upf.multus.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'upf_addrs\(\) \{ getent ahostsv4 "\$\{UPF_NAME\}" 2>/dev/null \| awk .\{print \$1\}. \| sort -u \| paste -sd . . -; \}'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '(?m)^    ""\|\*" "\*\) ;;\n    \*\) UPF_POD_IP="\$\{_a\}"; break ;;$'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'getent hosts'
+
+  - it: "smf-watchdog restarts the SMF only on a single address other than the one it started with"
+    template: templates/smf/deployment.yaml
+    set:
+      upf.hostNetwork: false
+      upf.multus.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '(?m)^    CUR_IP=\$\(upf_addrs\)\n    case "\$\{CUR_IP\}" in\n      ""\|\*" "\*\) continue ;;\n    esac\n    if \[ "\$\{CUR_IP\}" != "\$\{OLD_IP\}" \]; then$'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '(?m)^  OLD_IP="\$\{WATCH_IP\}"$'
+
+  - it: "hostNetwork UPF (chart default): the SMF runs its plain command, no wrapper"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value:
+            - /openair-smf/bin/oai_smf
+            - -c
+            - /openair-smf/etc/config.yaml
+            - -o
