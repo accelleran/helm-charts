@@ -1,0 +1,41 @@
+# UDSF Redis, W-4 step U1 (LLD-REDIS-HA §8.9, §9.7): cut-over from the standalone
+# udsf-redis Deployment to the StatefulSet layout with one copy. Layer on the site
+# values; one step file per release, in order U1, U2, U3, U4:
+#
+#   helm upgrade firecell-core ./charts/firecell-core -n firecell-core \
+#     -f <site values> -f examples/values-redis-w4-u1.yaml
+#
+# Each step changes exactly one of layout, instances, durability, failover, appendfsync
+# and templateRevision against the live ConfigMap udsf-redis-w4-state; the render
+# refuses more. No `helm rollback` across a step: go back with the opposite step as a
+# forward release (README §3.10). A Flux HelmRelease that carries a step sets
+# spec.upgrade.remediation {retries: 0, remediateLastFailure: false}.
+#
+# U1 starts udsf-redis-0 with an empty volume: the standalone Redis data (and its
+# udsf-redis-data PVC, if any) is not taken over (§8.9). The AMF and SMF get 409 on
+# their next lease renew, restart and acquire again; UE contexts are lost once and the
+# UEs register again. Run it in a maintenance window. Needs Kubernetes >= 1.32 and a
+# default StorageClass.
+#
+# Not in these steps: Sentinel failover (udsf.redis.failover true, U5) and appendfsync
+# everysec (U6). The chart refuses both until the ha-agent on-mode is in it; until then
+# ordinal 0 is the primary and a lost primary is not replaced automatically.
+# Placement: set the three-copy placement already in U1. The pod template must not
+# change across the steps (LLD-REDIS-HA §9.7 item 2), and U2 needs three schedulable
+# nodes (required one copy per node). udsf.redis takes no global.* placement. On a
+# two-core-node site whose third node is the RAN host (LLD §9.6, RH-8; the fc-ha lab
+# with examples/values-fcha-round2.yaml, which pins udsf.redis to site: central), add in
+# the site values from U1 on:
+#
+#   udsf:
+#     redis:
+#       nodeSelector: null    # null deletes round-2's site: central (an empty map would not)
+#       tolerations:
+#         - {key: node-role.firecell/ran, operator: Equal, value: "true", effect: NoSchedule}
+#
+# Without it udsf-redis-1 and -2 stay Pending in U2 on such a site.
+udsf:
+  redis:
+    layout: statefulset
+    instances: 1
+    durability: a

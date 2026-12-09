@@ -1,0 +1,108 @@
+# ISL-S1-U4 (U4-2): upf.instances[].n9.n6DownlinkNeedsN9Down renders the cn5g-upf
+# load-time key n6_downlink_needs_n9_down in that instance's n9 block, only when set.
+suite: upf n9 n6 downlink gate
+templates:
+  - templates/upf/configmap-oai-hostnet.yaml
+set:
+  upf.hostNetwork: true
+  upf.instances:
+    - suffix: ""
+    - suffix: "-edge"
+      n9Interface: upf-n9
+      n9:
+        enabled: true
+        peers: ["10.0.0.1"]
+        failover:
+          enableFastPath: true
+tests:
+  - it: "unset: no n6_downlink_needs_n9_down (the UPF default, false)"
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-edge-hostnet
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: "n6_downlink_needs_n9_down"
+
+  - it: "true with n9 and the fast path: rendered true in the n9 block"
+    set:
+      upf.instances:
+        - suffix: ""
+        - suffix: "-edge"
+          n9Interface: upf-n9
+          n9:
+            enabled: true
+            peers: ["10.0.0.1"]
+            failover:
+              enableFastPath: true
+            n6DownlinkNeedsN9Down: true
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-edge-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: "n9:\\n(.*\\n)*? +n6_downlink_needs_n9_down: true\\n"
+
+  - it: "false is rendered as written"
+    set:
+      upf.instances:
+        - suffix: ""
+        - suffix: "-edge"
+          n9Interface: upf-n9
+          n9:
+            enabled: true
+            n6DownlinkNeedsN9Down: false
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-edge-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: "n6_downlink_needs_n9_down: false"
+
+  - it: "the other instance is not touched"
+    set:
+      upf.instances:
+        - suffix: ""
+        - suffix: "-edge"
+          n9Interface: upf-n9
+          n9:
+            enabled: true
+            failover:
+              enableFastPath: true
+            n6DownlinkNeedsN9Down: true
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-hostnet
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: "n6_downlink_needs_n9_down"
+
+  - it: "refuses true without the fast path"
+    set:
+      upf.instances:
+        - suffix: ""
+        - suffix: "-edge"
+          n9Interface: upf-n9
+          n9:
+            enabled: true
+            n6DownlinkNeedsN9Down: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "n9.n6DownlinkNeedsN9Down true needs n9.enabled true and n9.failover.enableFastPath true"
+
+  - it: "refuses true with n9 off"
+    set:
+      upf.instances:
+        - suffix: ""
+        - suffix: "-edge"
+          n9:
+            enabled: false
+            failover:
+              enableFastPath: true
+            n6DownlinkNeedsN9Down: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "n9.n6DownlinkNeedsN9Down true needs"

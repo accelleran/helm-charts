@@ -3,6 +3,7 @@
 {{- $redis := include "firecell-5gc.udsfRedisAddr" . | fromYaml }}
 {{- $redisAuth := .Values.udsf.redis.auth | default dict }}
 {{- $redisSidecar := eq $redis.mode "sentinel-sidecar" }}
+{{- $udsfReplicas := int64 (include "firecell-5gc.udsfReplicas" .) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,12 +14,18 @@ metadata:
     app: {{ .Values.udsf.serviceName }}
     tier: udsf
 spec:
-  replicas: 1
+  replicas: {{ $udsfReplicas }}
   selector:
     matchLabels:
       app: {{ .Values.udsf.serviceName }}
   strategy:
     type: RollingUpdate
+    {{- if gt $udsfReplicas 1 }}
+    # LLD-REDIS-HA §9.5 (RH-24): one replica at a time, never an extra one.
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- end }}
   template:
     metadata:
       {{- if $redisSidecar }}
@@ -76,10 +83,16 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
-            {{- if or .Values.udsf.casAllowed (include "firecell-5gc.amfAaWorkload" .) (dig "enabled" false (.Values.n2front | default dict)) (include "firecell-5gc.smfAaWorkload" .) }}
+            {{- if or .Values.udsf.casAllowed (include "firecell-5gc.amfAaWorkload" .) (dig "enabled" false (.Values.n2front | default dict)) (include "firecell-5gc.smfAaWorkload" .) (include "firecell-5gc.nrfAa" .) }}
             # AD-201: this replica may take part in the UDSF cas-on mode (seat leases,
             # fences). The mode itself is switched on once with `udsf mode cas-on`.
             - name: UDSF_CAS_ALLOWED
+              value: "true"
+            {{- end }}
+            {{- if .Values.udsf.cmInRedis }}
+            # LLD-REDIS-HA C-10 / RH-31: the ProvMnS CM overlay in Redis (udsf-meta:cm),
+            # shared by every UDSF replica.
+            - name: UDSF_CM_IN_REDIS
               value: "true"
             {{- end }}
             - name: DB_HOST
