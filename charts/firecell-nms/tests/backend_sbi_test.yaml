@@ -10,7 +10,7 @@ templates:
 set:
   backend.existingSecret: backend-secret-under-test
 tests:
-  - it: auto (the default) mounts the core's Secret sbi-tls-nms optional in the API
+  - it: mounts the core's Secret sbi-tls-nms optional in the API
     template: templates/backend/api.yaml
     documentSelector: {path: kind, value: Deployment}
     asserts:
@@ -49,58 +49,42 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+      # By name, not by index: a check-schema init container comes first in some releases.
       - notContains:
-          path: spec.template.spec.initContainers[1].volumeMounts
+          path: spec.template.spec.initContainers[?(@.name == "migrate")].volumeMounts
           content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "bootstrap")].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+      - lengthEqual:
+          path: spec.template.spec.initContainers[?(@.name == "migrate")].volumeMounts
+          count: 1
       - contains:
           path: spec.template.spec.volumes
           content: {name: sbi-tls}
           any: true
 
-  - it: tells the backend the mode
+  - it: sets no SBI mode in the backend's config (the backend always follows the mount)
     template: templates/backend/configmap.yaml
     documentSelector: {path: metadata.name, value: nms-config}
     asserts:
-      - equal:
+      - notExists:
           path: data.FIRECELL_NMS_NG_SBI_MODE
-          value: auto
+      - notExists:
+          path: data.FIRECELL_NMS_NG_SBI_POLICY
       - equal:
           path: data.FIRECELL_NMS_NG_UDR_URL
           value: http://oai-udr.firecell-core.svc.cluster.local:8080
 
-  - it: tls keeps the mount and says tls
-    template: templates/backend/configmap.yaml
-    documentSelector: {path: metadata.name, value: nms-config}
-    set:
-      backend.sbi.mode: tls
-    asserts:
-      - equal:
-          path: data.FIRECELL_NMS_NG_SBI_MODE
-          value: tls
-
-  - it: off mounts nothing
+  - it: a left-over backend.sbi.mode changes nothing (the mount stays)
     template: templates/backend/api.yaml
     documentSelector: {path: kind, value: Deployment}
     set:
       backend.sbi.mode: "off"
     asserts:
-      - notContains:
-          path: spec.template.spec.volumes
-          content: {name: sbi-tls}
-          any: true
-      - notContains:
+      - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
-
-  - it: off says off to the backend
-    template: templates/backend/configmap.yaml
-    documentSelector: {path: metadata.name, value: nms-config}
-    set:
-      backend.sbi.mode: "off"
-    asserts:
-      - equal:
-          path: data.FIRECELL_NMS_NG_SBI_MODE
-          value: "off"
 
   - it: takes another Secret name (firecell-core nms.sbiClientCert.secretName)
     template: templates/backend/worker.yaml
@@ -120,11 +104,3 @@ tests:
                 - {key: ca.crt, path: ca.crt}
                 - {key: tls.crt, path: tls.crt}
                 - {key: tls.key, path: tls.key}
-
-  - it: refuses an unknown mode
-    template: templates/backend/worker.yaml
-    set:
-      backend.sbi.mode: sometimes
-    asserts:
-      - failedTemplate:
-          errorMessage: backend.sbi.mode must be auto, tls or off, not "sometimes"
