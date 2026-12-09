@@ -7,6 +7,7 @@ templates:
   - templates/upf/service.yaml
   - templates/upf/configmap-oai-hostnet.yaml
   - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
   - templates/network-policies/upf-hostnet-remote-node.yaml
 tests:
   - it: "deploy false skips Deployment, Service and hostnet ConfigMap while keeping SMF upf_pool/upfs"
@@ -49,11 +50,11 @@ tests:
           value: firecell-oai-upf-central-hostnet
       - template: templates/configmap.yaml
         matchRegex:
-          path: data["basic_nrf_config.yaml"]
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
           pattern: "10\\.10\\.1\\.10"
       - template: templates/configmap.yaml
         matchRegex:
-          path: data["basic_nrf_config.yaml"]
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
           pattern: "10\\.20\\.1\\.10"
 
   - it: "all instances deploy false renders no UPF workload or remote-node policy"
