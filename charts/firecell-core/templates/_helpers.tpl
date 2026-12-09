@@ -2529,6 +2529,26 @@ peers too, and it is in the SMF certificate. Context: root.
 {{- end -}}
 
 {{/*
+"true" when the SMF uses the UDSF (udsf.enabled or coreConfig.smf.enableUdsf yes), the test of
+smf/deployment.yaml and the SMF seat guard. Context: root.
+*/}}
+{{- define "firecell-5gc.smfUdsfOn" -}}
+{{- if or .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes") -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+The default smf.location_api_root of Deployment oai-smf (one pod or smf.warmStandby) with the
+UDSF on: the apiRoot of Service oai-smf, <scheme>://oai-smf:8080, https with SBI TLS. The short name: the AMF (pod network)
+resolves it through its search list, and every SMF certificate carries it (sbiCertDnsNames;
+gen-sbi-certs.sh -p oai-). Context: root.
+*/}}
+{{- define "firecell-5gc.smfServiceApiRoot" -}}
+{{- printf "%s://oai-smf:8080" (ternary "https" "http" (eq (toString .Values.global.sbi.tls.enabled) "true")) -}}
+{{- end -}}
+
+{{/*
 AD-214: the per-seat FQDN domain, <headlessServiceName>.<namespace>.svc.<clusterDomain>
 (SMF_AA_NODE_ID_DOMAIN; seat n >= 1 uses <hostname>.<domain> as its PFCP Node ID, seat 0 keeps
 today's). Context: root.
