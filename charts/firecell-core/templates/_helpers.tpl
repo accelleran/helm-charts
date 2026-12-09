@@ -2932,7 +2932,10 @@ Usage: {{- if include "firecell-5gc.nrfAa" . }}
 {{- fail (printf "nrf.activeActive.env key %s: the chart sets it (instanceId, udsf.host, udsf.sbiPort, storeCas, expiryLeaseTtlS)" $k) -}}
 {{- end -}}
 {{- end -}}
-{{- $cas := toString ($aa.storeCas | default "enforced") -}}
+{{- if and (kindIs "bool" $aa.storeCas) $aa.storeCas -}}
+{{- fail "nrf.activeActive.storeCas true (an unquoted on, yes or true is YAML true): enforced or off (NRF_STORE_CAS)" -}}
+{{- end -}}
+{{- $cas := include "firecell-5gc.nrfStoreCas" . -}}
 {{- if not (has $cas (list "enforced" "off")) -}}
 {{- fail (printf "nrf.activeActive.storeCas %q: enforced or off (NRF_STORE_CAS)" $cas) -}}
 {{- end -}}
@@ -2953,6 +2956,20 @@ Usage: {{- if include "firecell-5gc.nrfAa" . }}
 true
 {{- end -}}
 {{- end }}
+
+{{/*
+NRF-7: NRF_STORE_CAS from nrf.activeActive.storeCas; unset or empty: enforced. An unquoted
+`off` is YAML false, which `default` would turn into enforced: false is read as off (true
+is refused by firecell-5gc.nrfAa).
+*/}}
+{{- define "firecell-5gc.nrfStoreCas" -}}
+{{- $v := (.Values.nrf.activeActive | default dict).storeCas -}}
+{{- if kindIs "bool" $v -}}
+{{- ternary "true" "off" $v -}}
+{{- else -}}
+{{- toString ($v | default "enforced") -}}
+{{- end -}}
+{{- end -}}
 
 {{/*
 NRF-7: NRF_UDSF_ENDPOINT, this chart's UDSF Service (udsf.host, udsf.sbiPort) with the

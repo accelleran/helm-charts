@@ -223,6 +223,18 @@ tests:
           content: {name: NRF_EXPIRY_LEASE_TTL_S}
           any: true
 
+  - it: "on, one replica: storeCas false (an unquoted off in values) renders NRF_STORE_CAS off"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.activeActive.replicas: 1
+      nrf.activeActive.storeCas: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_STORE_CAS, value: "off"}
+
   - it: "on: expiryLeaseTtlS renders NRF_EXPIRY_LEASE_TTL_S"
     template: templates/nrf/deployment.yaml
     set:
