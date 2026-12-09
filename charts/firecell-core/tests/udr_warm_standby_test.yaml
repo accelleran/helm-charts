@@ -1,0 +1,160 @@
+suite: udr warm standby
+templates:
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/udr/deployment.yaml
+  - templates/udr/service.yaml
+tests:
+  - it: "default (warmStandby disabled) keeps 1 replica and /health probes with no UDSF env"
+    template: templates/udr/deployment.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /health
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDR_UDSF_ENDPOINT
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_UID
+
+  - it: "warmStandby enabled sets 2 replicas, RollingUpdate 0/1, UDSF/POD_UID env, /ready + /alive probes, and no K8s RBAC or holder label env"
+    template: templates/udr/deployment.yaml
+    documentIndex: 0
+    set:
+      udsf.enabled: true
+      udr.warmStandby.enabled: true
+      udr.warmStandby.leaseTtlSeconds: "12"
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.strategy.type
+          value: RollingUpdate
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 0
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDR_UDSF_ENDPOINT
+            value: "https://oai-udsf:8080"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDR_UDSF_LEASE_TTL_SECONDS
+            value: "12"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_UID
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.uid
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_READY_FILE
+            value: /run/nf-ready/ready
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_STANDBY_FILE
+            value: /run/nf-ready/standby
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_STANDBY_ANSWERED_FILE
+            value: /run/nf-ready/standby-answered
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDR_INSTANCE_NAME
+            value: "firecell-core/oai-udr"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_LEASE_LABEL
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /ready
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /alive
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: nf-ready
+            emptyDir: {}
+
+  - it: "warmStandby uses http://udsf.host:udsf.sbiPort when global.sbi.tls.enabled is false"
+    template: templates/udr/deployment.yaml
+    documentIndex: 0
+    set:
+      udsf.enabled: true
+      udr.warmStandby.enabled: true
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDR_UDSF_ENDPOINT
+            value: "http://oai-udsf:8080"
+
+  - it: "warmStandby keeps the MySQL wait and adds the UDSF wait"
+    template: templates/udr/deployment.yaml
+    documentIndex: 0
+    set:
+      udsf.enabled: true
+      udr.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[1].name
+          value: wait-for-mysql
+      - equal:
+          path: spec.template.spec.initContainers[2].name
+          value: wait-for-udsf
+
+  - it: "service selector stays app=oai-udr without holder label (AD-510)"
+    template: templates/udr/service.yaml
+    set:
+      udsf.enabled: true
+      udr.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            app: oai-udr
+
+  - it: "refuses warmStandby when neither udsf.enabled nor udsfEndpoint is set"
+    template: templates/udr/deployment.yaml
+    set:
+      udsf.enabled: false
+      udr.warmStandby.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.warmStandby.enabled needs udsf.enabled or udr.warmStandby.udsfEndpoint"
+
+  - it: "refuses warmStandby when httpRequestTimeoutMs >= 30000"
+    template: templates/udr/deployment.yaml
+    set:
+      udsf.enabled: true
+      udr.warmStandby.enabled: true
+      coreConfig.httpRequestTimeoutMs: 30000
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000"

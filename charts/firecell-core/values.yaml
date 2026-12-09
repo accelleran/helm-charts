@@ -663,6 +663,24 @@ udr:
       name: oai-udr-cm-intent
       optional: true
     seedConfigPath: /openair-udr/etc/config.yaml
+  # Writer-lease warm standby (AD-504, AD-510): off by default.
+  # When enabled: 2 replicas, required host anti-affinity, RollingUpdate 0/1,
+  # UDR_UDSF_ENDPOINT (udsf.host:udsf.sbiPort, https with global.sbi.tls.enabled),
+  # POD_UID, UDR_INSTANCE_NAME, and ready/standby markers. Only the lease holder
+  # opens the database; the standby waits for the lease without a DB connection.
+  # Traffic is steered by readiness (no K8s API client or RBAC in the UDR).
+  # FIXME(limitation): the standby is never Ready, so a rollout stalls on the old
+  # holder until it is deleted or the external holder labeler (AD-511) lands.
+  # Left commented by default so the default render (and release.json valuesDigest)
+  # stays byte-equal to rc-03. To enable, set udr.warmStandby.enabled=true:
+  # warmStandby:
+  #   enabled: false
+  #   # Override the UDSF endpoint (defaults to http(s)://<udsf.host>:<udsf.sbiPort>).
+  #   udsfEndpoint: ""
+  #   # Optional UDR_UDSF_LEASE_TTL_SECONDS (3..15); empty uses the UDR default (15 s).
+  #   leaseTtlSeconds: ""
+  #   # Readiness failureThreshold when warmStandby is enabled (default 2).
+  #   readinessFailureThreshold: 2
 
 # --- UDM (Unified Data Management) ---
 udm:

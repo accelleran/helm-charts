@@ -1,4 +1,13 @@
 {{- if .Values.udr.enabled }}
+{{- $sbi := .Values.global.sbi }}
+{{- $udrWarm := (.Values.udr.warmStandby | default dict).enabled | default false }}
+{{- $udrUdsfEp := (.Values.udr.warmStandby | default dict).udsfEndpoint | default "" }}
+{{- if and $udrWarm (not (or .Values.udsf.enabled $udrUdsfEp)) }}
+{{- fail "udr.warmStandby.enabled needs udsf.enabled or udr.warmStandby.udsfEndpoint" }}
+{{- end }}
+{{- if and $udrWarm (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "udr.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +18,22 @@ metadata:
     app: oai-udr
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ ternary 2 1 $udrWarm }}
   selector:
     matchLabels:
       app: oai-udr
   strategy:
     type: RollingUpdate
+    {{- if $udrWarm }}
+    # Replace one pod at a time, never a third pod (the anti-affinity leaves no node for
+    # it on a two-node core). FIXME(limitation): the standby is never Ready, so after the
+    # old standby is replaced the rollout stalls on the old holder (no new pod becomes
+    # available while it holds the lease) until that pod is deleted or the external holder
+    # labeler (AD-511) lands; a helm --wait upgrade times out on it.
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- end }}
   template:
     metadata:
       labels:
@@ -32,7 +51,14 @@ spec:
         {{- if .Values.udr.waitForMysql }}
         {{- include "firecell-5gc.waitForMysql" . | nindent 8 }}
         {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.udr "indent" 6) }}
+        {{- if and $udrWarm .Values.udsf.enabled }}
+        {{- include "firecell-5gc.waitForUdsf" . | nindent 8 }}
+        {{- end }}
+      {{- $udrPlacementNf := $.Values.udr }}
+      {{- if $udrWarm }}
+      {{- $udrPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.udr "app" "oai-udr") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $udrPlacementNf "indent" 6) }}
       containers:
         - name: udr
           image: {{ .Values.udr.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.udr.image "imageTag" .Values.udr.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -49,6 +75,26 @@ spec:
             - name: FCAPS_SEED_CONFIG
               value: {{ . | quote }}
             {{- end }}
+            {{- end }}
+            {{- if $udrWarm }}
+            - name: UDR_UDSF_ENDPOINT
+              value: {{ $udrUdsfEp | default (printf "%s://%s:%v" (ternary "https" "http" $sbi.tls.enabled) (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080)) | quote }}
+            {{- with (.Values.udr.warmStandby | default dict).leaseTtlSeconds }}
+            - name: UDR_UDSF_LEASE_TTL_SECONDS
+              value: {{ . | quote }}
+            {{- end }}
+            - name: UDR_INSTANCE_NAME
+              value: {{ printf "%s/oai-udr" .Values.global.namespace | quote }}
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: NF_READY_FILE
+              value: /run/nf-ready/ready
+            - name: NF_STANDBY_FILE
+              value: /run/nf-ready/standby
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: /run/nf-ready/standby-answered
             {{- end }}
           ports:
             {{- toYaml .Values.udr.ports | nindent 12 }}
@@ -69,8 +115,32 @@ spec:
               {{- if and .Values.udr.fcaps.enabled (eq .Values.udr.fcaps.intentMode "configmap") }}
               readOnly: true
               {{- end }}
+            {{- if $udrWarm }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
           resources:
             {{- toYaml .Values.udr.resources | nindent 12 }}
+          {{- if $udrWarm }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "path" "/alive") | nindent 10 }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 9090
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            {{- $rft := 2 }}
+            {{- if hasKey (.Values.udr.warmStandby | default dict) "readinessFailureThreshold" }}
+            {{- $rft = (.Values.udr.warmStandby.readinessFailureThreshold | int) }}
+            {{- if lt $rft 1 }}
+            {{- fail "udr.warmStandby.readinessFailureThreshold must be 1 or more" }}
+            {{- end }}
+            {{- end }}
+            failureThreshold: {{ $rft }}
+            timeoutSeconds: 1
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "path" "/alive" "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "udr" "healthPath" "/nudr-dr/v1/health" "readyFile" "/run/nf-ready/ready" "standbyFile" "/run/nf-ready/standby") | nindent 8 }}
+          {{- else }}
           {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
             httpGet:
@@ -82,6 +152,7 @@ spec:
             timeoutSeconds: 2
           {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "udr" "healthPath" "/nudr-dr/v1/health") | nindent 8 }}
+          {{- end }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "udr")) }}
 {{ . | indent 8 }}
@@ -106,6 +177,10 @@ spec:
             claimName: oai-udr-cm-state
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- if $udrWarm }}
+        - name: nf-ready
+          emptyDir: {}
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
