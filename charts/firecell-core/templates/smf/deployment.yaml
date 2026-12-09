@@ -335,10 +335,10 @@ spec:
             {{- end }}
             {{- end }}
             {{- if $aaOn }}
-            # AD-214, SMF seats. P1 seat identity/lease merged in cn5g-smf 2470c135/db007880:
-            # the SMF reads SMF_ACTIVE_ACTIVE, STATEFULSET_NAME, SMF_AA_NODE_ID_DOMAIN,
-            # SMF_SET_ID, SMF_ADVERTISE_NF_SET and SMF_AA_MPAS. P2-P7 pending; not for
-            # production (smf.activeActive.preview, AD-287).
+            # AD-214, SMF seats: the SMF reads SMF_ACTIVE_ACTIVE, STATEFULSET_NAME,
+            # SMF_AA_NODE_ID_DOMAIN, SMF_SET_ID, SMF_ADVERTISE_NF_SET, SMF_AA_MPAS and
+            # SMF_AA_UPF_HOLD_S. Seat drain (S-5) not built; not for production
+            # (smf.activeActive.preview, AD-287).
             - name: SMF_ACTIVE_ACTIVE
               value: "true"
             # The seat number comes from <STATEFULSET_NAME>-<n> in the hostname (as the AMF,
@@ -371,6 +371,11 @@ spec:
             # AD-220: off by default; not supported before cn5g-smf P3.
             - name: SMF_AA_MPAS
               value: "true"
+            {{- end }}
+            {{- if and (hasKey $aa "upfHoldS") (ne $aa.upfHoldS nil) (ne (toString $aa.upfHoldS) "") }}
+            # AD-490 (1): UPF hold duration for a lost SMF's sessions (0-86400 s).
+            - name: SMF_AA_UPF_HOLD_S
+              value: {{ $aa.upfHoldS | toString | quote }}
             {{- end }}
             # FIXME(owner: lane1, S-5): not read before S-5; the preStop wait below runs to
             # this bound until then.
