@@ -90,6 +90,20 @@ tests:
       - failedTemplate:
           errorPattern: "more than one replica needs enforced"
 
+  - it: "refuses storeCas false (an unquoted off in values) with two replicas"
+    set:
+      nrf.activeActive.storeCas: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "more than one replica needs enforced"
+
+  - it: "refuses storeCas true (an unquoted on in values)"
+    set:
+      nrf.activeActive.storeCas: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "is YAML true"
+
   - it: "refuses an unknown storeCas"
     set:
       nrf.activeActive.storeCas: strict

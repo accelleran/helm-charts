@@ -218,3 +218,15 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: NRF_STORE_CAS, value: "off"}
+
+  - it: "on, one replica: storeCas false (an unquoted off in values) renders NRF_STORE_CAS off"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.activeActive.replicas: 1
+      nrf.activeActive.storeCas: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_STORE_CAS, value: "off"}
