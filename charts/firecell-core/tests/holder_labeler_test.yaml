@@ -1,0 +1,71 @@
+suite: holder labeler (WL-LBL)
+templates:
+  - templates/holder-labeler/deployment.yaml
+  - templates/holder-labeler/rbac.yaml
+  - templates/holder-labeler/serviceaccount.yaml
+tests:
+  - it: default (enabled false / absent) renders nothing
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: enabled deploys SA, Role, RoleBinding and Deployment
+    set:
+      udsf.enabled: true
+      holderLabeler:
+        enabled: true
+        targets:
+          - nssf-control-plane|app=oai-nssf
+          - ausf-control-plane|app=oai-ausf
+    template: templates/holder-labeler/deployment.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Deployment
+      - equal:
+          path: metadata.name
+          value: firecell-holder-labeler
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: firecell-holder-labeler
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: HOLDER_LABELER
+            value: "on"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: HOLDER_LABELER_TARGETS
+            value: nssf-control-plane|app=oai-nssf,ausf-control-plane|app=oai-ausf
+
+  - it: enabled Role allows pods get list watch patch only
+    set:
+      udsf.enabled: true
+      holderLabeler:
+        enabled: true
+        targets:
+          - nssf-control-plane|app=oai-nssf
+    template: templates/holder-labeler/rbac.yaml
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: rules[0].resources
+          value: ["pods"]
+      - equal:
+          path: rules[0].verbs
+          value: ["get", "list", "watch", "patch"]
+
+  - it: refuses enable without UDSF
+    set:
+      udsf.enabled: false
+      holderLabeler:
+        enabled: true
+        targets:
+          - nssf-control-plane|app=oai-nssf
+    asserts:
+      - failedTemplate:
+          errorMessage: "holderLabeler.enabled needs udsf.enabled or holderLabeler.udsfEndpoint"

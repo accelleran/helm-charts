@@ -1,0 +1,78 @@
+{{- /*
+holderLabeler Deployment: same nms-firecell-platform-monitor image with
+HOLDER_LABELER=on (labeler-only loop). Requires the UDSF GET …/leases/{id}/holder
+(AD-510/AD-511, NOTE-WL-LBL). Off by default — readiness steering stays until on.
+*/}}
+{{- $hl := .Values.holderLabeler | default dict }}
+{{- if ($hl.enabled | default false) }}
+{{- if not (or .Values.udsf.enabled ($hl.udsfEndpoint | default "" | ne "")) }}
+{{- fail "holderLabeler.enabled needs udsf.enabled or holderLabeler.udsfEndpoint" }}
+{{- end }}
+{{- $sbi := .Values.global.sbi | default dict }}
+{{- $tls := ($sbi.tls | default dict).enabled | default false }}
+{{- $scheme := ternary "https" "http" $tls }}
+{{- $udsfHost := .Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf" }}
+{{- $udsfPort := .Values.udsf.sbiPort | default 8080 | int }}
+{{- $udsfEp := $hl.udsfEndpoint | default (printf "%s://%s:%d" $scheme $udsfHost $udsfPort) }}
+{{- $targets := $hl.targets | default list }}
+{{- if eq (len $targets) 0 }}
+{{- fail "holderLabeler.enabled needs holderLabeler.targets (list of leaseId|selector)" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: firecell-holder-labeler
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: firecell-holder-labeler
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: firecell-holder-labeler
+  template:
+    metadata:
+      labels:
+        app: firecell-holder-labeler
+        tier: management
+    spec:
+      serviceAccountName: firecell-holder-labeler
+      containers:
+        - name: holder-labeler
+          image: {{ $hl.image | default "ghcr.io/accelleran/nms-firecell-platform-monitor:edge-c25b790" | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          args: ["--holder-labeler"]
+          env:
+            - name: HOLDER_LABELER
+              value: "on"
+            - name: HOLDER_LABELER_UDSF
+              value: {{ $udsfEp | quote }}
+            - name: HOLDER_LABELER_REALM
+              value: {{ $hl.realm | default "oai" | quote }}
+            - name: HOLDER_LABELER_NAMESPACE
+              value: {{ .Values.global.namespace | quote }}
+            - name: HOLDER_LABELER_TARGETS
+              value: {{ join "," $targets | quote }}
+            - name: HOLDER_LABELER_POLL_MS
+              value: {{ ($hl.pollMs | default 2000) | toString | quote }}
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: DEPLOYMENT
+              value: kubernetes
+          # Labeler-only process: no MnS listener on :9091 (HOLDER_LABELER=on).
+          readinessProbe:
+            exec:
+              command: ["true"]
+            initialDelaySeconds: 1
+            periodSeconds: 30
+          livenessProbe:
+            exec:
+              command: ["true"]
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            {{- toYaml ($hl.resources | default (dict "requests" (dict "cpu" "20m" "memory" "64Mi") "limits" (dict "cpu" "200m" "memory" "256Mi"))) | nindent 12 }}
+{{- end }}

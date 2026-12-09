@@ -1,0 +1,35 @@
+{{- /*
+Least privilege: get/list/patch pods in the core namespace only (NOTE-WL-LBL D-RBAC).
+*/}}
+{{- $hl := .Values.holderLabeler | default dict }}
+{{- if ($hl.enabled | default false) }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: firecell-holder-labeler
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: firecell-holder-labeler
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: firecell-holder-labeler
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: firecell-holder-labeler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: firecell-holder-labeler
+subjects:
+  - kind: ServiceAccount
+    name: firecell-holder-labeler
+    namespace: {{ .Values.global.namespace }}
+{{- end }}

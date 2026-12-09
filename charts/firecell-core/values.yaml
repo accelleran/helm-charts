@@ -3071,6 +3071,21 @@ hooks:
     # Default true; left commented so the values digest does not change.
     # deleteHostN3Macvlan: true
 
+# --- Holder labeler (WL-LBL / AD-510 / AD-511) ---
+# External process that reads each <nf>-control-plane lease owner from the UDSF
+# and patches firecell.io/lease=holder on the matching pod. Off by default so
+# readiness steering stays the warm-standby default until this is enabled.
+# Left commented so the values digest in <release>-release-info does not change.
+# holderLabeler:
+#   enabled: false
+#   image: ghcr.io/accelleran/nms-firecell-platform-monitor:edge-c25b790
+#   pollMs: 2000
+#   realm: oai
+#   # udsfEndpoint: ""   # default: chart UDSF Service (scheme from global.sbi.tls)
+#   targets: []          # e.g. [nssf-control-plane|app=oai-nssf, ausf-control-plane|app=oai-ausf]
+#   # When enabled, each warmStandby NF Service must also select
+#   # firecell.io/lease=holder and pass leaseLabelsFile to healthz (WL-LBL-5).
+
 # --- Image Pull Secret ---
 # Pre-create before helm install (Docker Hub):
 #   kubectl create secret docker-registry dockerhub-regcred \
