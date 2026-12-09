@@ -221,6 +221,19 @@ Roles come only from `X-Forwarded-Groups`. The backend reads it as a JSON object
 
 The alarm webhook token Secret (`backend.alarmWebhookToken.secretName`, default `nms-alarm-webhook-token`, key `token`) is created by the installer, never by the chart. It is mounted into nms-api only, at `/var/run/secrets/nms/alarm-webhook/token` (mode 0440 with the pod's fsGroup), with `optional: true`, so a release without it starts unchanged and the webhook takes posts without a token. Once the file exists every webhook post needs `Authorization: Bearer <token>` (one token per line, for rotation); the backend reads it again without a restart. Grafana's contact point must send the same token.
 
+### SBI security towards the core
+
+firecell-core (0.3.0 on) serves its SBI over mutual TLS and HTTP/2 and checks OAuth2 tokens by default. With `nms.sbiClientCert` on and `tls.source: helm` (its defaults), it writes the NMS's client certificate into this namespace as Secret `sbi-tls-nms` (`ca.crt`, `tls.crt`, `tls.key`, signed by the core's CA). The chart mounts that Secret, with `optional: true` and mode 0440, at `/etc/firecell/sbi-tls` in nms-api, the worker and the control plane (`backend.sbi.clientCertSecret`). With `backend.sbi.mode: auto` (the default) the backend follows it, so there is nothing to set for either kind of core:
+
+- **Secret present:** HTTP/2 over mutual TLS to the UDR, UDM, PCF, AMF and NRF, with every core URL on https. OAuth2 tokens come from the NRF when the core issues them; the NMS registers there as an AF under an id it keeps in its database.
+- **Secret absent:** cleartext HTTP/1.1, as before.
+
+`tls` refuses to start without the Secret. `off` mounts nothing.
+
+The core can write the Secret only into a namespace that already exists (it uses a lookup, which `helm template` never runs). Install in this order: the namespace (the platform recipe's `namespaces` stage), then the core, then the NMS. If the core was installed first, run `helm upgrade` on it once the namespace exists. With `tls.source: certManager` the core makes no NMS certificate: create `sbi-tls-nms` from its CA yourself.
+
+The backend picks up changes while it runs. A renewed certificate is loaded without a restart. A new CA, or the Secret appearing or going away, makes each backend process restart within a minute (alarm `nms-sbi-trust-changed`). Certificate expiry and token failures raise `nms-sbi-cert-expiring` and `nms-sbi-auth-failed`. `GET /api/sbi/status` (SI) shows the state. Details: nms-backend `docs/sbi-security.md`.
+
 ## 6. Support Logs
 
 The backend builds support bundles from the per-node log stores, which the [`logs` stage of the Firecell platform](https://github.com/accelleran/galaxy/tree/fcdevelop/firecell-6-flux/recipe/logs) runs (VictoriaLogs and vlagent on every node):
@@ -344,6 +357,8 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.image.tag | string | `"6.0.1"` | Image tag. |
 | backend.initResources | object | `{"limits":{"cpu":"500m","memory":"512Mi"},"requests":{"cpu":"50m","memory":"128Mi"}}` | Resources of the check-schema, migrate, bootstrap and wait-for-schema init containers. |
 | backend.progressDeadlineSeconds | int | `1200` | Rollout deadline of the API and worker Deployments. New pods wait for the old control plane to stop and the migration to finish, so it must exceed terminationGracePeriodSeconds plus the migration time. Keep the Helm / HelmRelease timeout above it. |
+| backend.sbi.clientCertSecret | string | `"sbi-tls-nms"` | The Secret firecell-core writes (its nms.sbiClientCert.secretName). |
+| backend.sbi.mode | string | `"auto"` | auto (follow the mounted Secret), tls (refuse to start without it) or off (cleartext, nothing mounted). |
 | backend.terminationGracePeriodSeconds | int | `660` | Longer than the backend's slowest lifecycle operation (600s), so workers and the control plane can finish in-flight work after SIGTERM. On an image change the new control plane, and so the migration, starts only after the old one has stopped: up to this long. |
 | backend.worker.minReadySeconds | int | `20` | Seconds a new worker must stay up before it counts as available (its probes only check that the process lives). |
 | backend.worker.replicas | int | `1` | Worker replicas (at least 1). |

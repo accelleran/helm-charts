@@ -91,6 +91,7 @@ spec:
             - {name: kubeconfig, mountPath: /etc/firecell-nms/kubeconfig, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             {{- include "firecell-nms.acs.clientMount" . | nindent 12 }}
+            {{- include "firecell-nms.backend.sbiMount" . | nindent 12 }}
             - name: alarm-webhook-token
               mountPath: {{ include "firecell-nms.backend.alarmWebhookTokenDir" . }}
               readOnly: true
@@ -104,6 +105,7 @@ spec:
             defaultMode: 0444
         - {name: tmp, emptyDir: {}}
         {{- include "firecell-nms.acs.clientVolume" . | nindent 8 }}
+        {{- include "firecell-nms.backend.sbiVolume" . | nindent 8 }}
         - name: alarm-webhook-token
           secret:
             secretName: {{ $be.alarmWebhookToken.secretName }}

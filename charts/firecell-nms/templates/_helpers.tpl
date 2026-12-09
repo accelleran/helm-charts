@@ -215,6 +215,38 @@ northbound token, mounted from the generated Secret fc-acs. Only with acs.enable
 {{- end }}
 {{- end }}
 
+{{/*
+The core's SBI client certificate for the NMS (Secret backend.sbi.clientCertSecret, written by
+firecell-core), mounted optional: absent, the backend's SBI_MODE auto stays in cleartext.
+*/}}
+{{- define "firecell-nms.backend.sbiMode" -}}
+{{- $mode := .Values.backend.sbi.mode | default "auto" -}}
+{{- if not (has $mode (list "auto" "tls" "off")) -}}
+{{- fail (printf "backend.sbi.mode must be auto, tls or off, not %q" $mode) -}}
+{{- end -}}
+{{- $mode -}}
+{{- end }}
+
+{{- define "firecell-nms.backend.sbiMount" -}}
+{{- if ne (include "firecell-nms.backend.sbiMode" .) "off" }}
+- {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+{{- end }}
+{{- end }}
+
+{{- define "firecell-nms.backend.sbiVolume" -}}
+{{- if ne (include "firecell-nms.backend.sbiMode" .) "off" }}
+- name: sbi-tls
+  secret:
+    secretName: {{ required "backend.sbi.clientCertSecret is required" .Values.backend.sbi.clientCertSecret }}
+    optional: true
+    defaultMode: 0440
+    items:
+      - {key: ca.crt, path: ca.crt}
+      - {key: tls.crt, path: tls.crt}
+      - {key: tls.key, path: tls.key}
+{{- end }}
+{{- end }}
+
 {{- define "firecell-nms.acs.clientMount" -}}
 {{- if .Values.acs.enabled }}
 - {name: acs-token, mountPath: /etc/firecell-nms/acs, readOnly: true}
