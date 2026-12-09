@@ -1580,16 +1580,25 @@ a YAML-file float64 or a --set int64). Called with the upf values map.
 
 {{/*
 cn5g-upf upf.pfcp_node_id_fqdn (accelleran/cn5g-upf#67): the PFCP Node ID of the UPF as an FQDN (TS 29.244
-5.8.1), also its NRF profile fqdn. Unset or "": not written, the Node ID is the N4 IPv4 address (as before).
+5.8.1), also its NRF profile fqdn. Unset or "" (outside the default below): not written, the Node ID is the
+N4 IPv4 address (as before).
 The SMF compares the Node ID with its upfs[].host / upf_pool[].host exactly, so the SMF side renders the
 same string (firecell-5gc.upfPfcpHost); the SMF resolves it for N4, so it has to resolve to the UPF's N4
 address. Only for the single UPF (not upf.instances[]), and upf.pfcpHost must be unset or the same string.
 The UPF does not start on a value its PFCP encoder cannot carry, so the render fails first: 3 to 253
 characters, labels of 1 to 63 letters, digits or '-' (not at either end), last label not all digits (so no
 IPv4 address; IPv6 fails the character set). Called with the root values ($v).
+Default: unset or "" on the single pod-network UPF with Multus (firecell-5gc.upfPfcpNodeIdFqdnAuto) gives
+the name of the UPF's headless Service, oai-upf-pod.<namespace>.svc.cluster.local (upf/service.yaml), so
+the Node ID stays the same when the UPF pod is replaced and gets a new IP. With the pod IP as Node ID, the
+SMF's stored sessions name a Node ID no UPF has after the replace, and the SMF releases them (5GSM cause
+#39; .30.11 L-3 case F3b, 9 Dec 2026).
 */}}
 {{- define "firecell-5gc.upfPfcpNodeIdFqdn" -}}
 {{- $f := toString (.upf.pfcpNodeIdFqdn | default "") -}}
+{{- if and (not $f) (include "firecell-5gc.upfPfcpNodeIdFqdnAuto" .) }}
+{{- $f = printf "oai-upf-pod.%s.svc.cluster.local" .global.namespace }}
+{{- end }}
 {{- if $f }}
 {{- if .upf.instances }}
 {{- fail "upf.pfcpNodeIdFqdn is for the single UPF; with upf.instances[] it is not supported" }}
@@ -1603,6 +1612,18 @@ IPv4 address; IPv6 fails the character set). Called with the root values ($v).
 {{- end }}
 {{- $f -}}
 {{- end }}
+{{- end }}
+
+{{/*
+"true" when upf.pfcpNodeIdFqdn defaults to the headless Service name (firecell-5gc.upfPfcpNodeIdFqdn):
+the chart's single UPF (upf.enabled, no upf.instances[]) on the pod network (upf.hostNetwork false) with
+Multus (upf.multus.enabled: the only case in which Service oai-upf-pod is rendered), no upf.pfcpHost, and
+upf.pfcpNodeIdFqdnAuto not false. Called with the root values ($v).
+*/}}
+{{- define "firecell-5gc.upfPfcpNodeIdFqdnAuto" -}}
+{{- if and .upf.enabled (not .upf.hostNetwork) (.upf.multus | default dict).enabled (not .upf.instances) (not .upf.pfcpHost) (ne (toString .upf.pfcpNodeIdFqdnAuto) "false") -}}
+true
+{{- end -}}
 {{- end }}
 
 {{/*
