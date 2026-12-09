@@ -1707,13 +1707,21 @@ upf:
   # A UPF image without accelleran/cn5g-upf#68 ignores it.
   gtpuErrorIndicationRestartHoldoffS: ""
   # OAI UPF (cn5g-upf upf.pfcp_node_id_fqdn, accelleran/cn5g-upf#67): the PFCP Node ID of the UPF as an
-  # FQDN (TS 29.244 5.8.1), also its NRF profile fqdn. "" (unset): not written, the Node ID is the N4 IPv4
-  # address. When set, the SMF's upf_pool[].host and upfs[].host become the same string (the SMF compares
-  # the Node ID exactly and resolves the name for N4, so it must resolve to the UPF's N4 address), and
-  # upf.pfcpHost must be unset or equal. Single UPF only (not upf.instances[]). Needs a UPF and an SMF with
-  # FQDN Node ID support; an older UPF ignores the key and sends its IPv4 address, which the SMF then
-  # does not match. The render fails on a value the UPF refuses.
+  # FQDN (TS 29.244 5.8.1), also its NRF profile fqdn. "" (unset): see pfcpNodeIdFqdnAuto; otherwise not
+  # written, the Node ID is the N4 IPv4 address. When set, the SMF's upf_pool[].host and upfs[].host become
+  # the same string (the SMF compares the Node ID exactly and resolves the name for N4, so it must resolve
+  # to the UPF's N4 address), and upf.pfcpHost must be unset or equal. Single UPF only (not
+  # upf.instances[]). Needs a UPF and an SMF with FQDN Node ID support; an older UPF ignores the key and
+  # sends its IPv4 address, which the SMF then does not match. The render fails on a value the UPF refuses.
   pfcpNodeIdFqdn: ""
+  # With pfcpNodeIdFqdn "" on the single pod-network UPF with Multus (hostNetwork false,
+  # multus.enabled, no instances[], no pfcpHost), the Node ID is the UPF's headless Service name,
+  # oai-upf-pod.<global.namespace>.svc.cluster.local, so it survives a UPF pod replace (the pod IP does
+  # not: the SMF then releases the sessions with 5GSM cause #39). An existing site that changes from the
+  # pod-IP Node ID to this name releases the sessions stored under the old Node ID once, at the change.
+  # false: keep the pod IP as Node ID (a UPF or SMF image without FQDN Node ID support). hostNetwork
+  # and instances[] UPFs are not affected.
+  pfcpNodeIdFqdnAuto: true
   # OAI UPF only: Layer-2 Ethernet PDU sessions (cn5g-upf support_features.enable_eth_pdu).
   # Default no — set true only when SMF/UE use Ethernet PDU; does not remove XDP "ETH PDU"
   # fallback trace strings (see cn5g-upf UserPlaneComponent / pfcp_session_lookup_xdp_kernel).
