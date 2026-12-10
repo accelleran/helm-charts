@@ -506,6 +506,16 @@
 {{- if eq $mode "pair" -}}
 {{- if eq $member 0 -}}{{- $hi = "2147483647" -}}{{- else -}}{{- $lo = "2147483648" -}}{{- end -}}
 {{- end -}}
+{{- /* Takeover TEIDs (upf.ha.upf.takeoverTeid): shared (default, today) gives both pods
+       [1, 2^32-1]; halves gives the primary pod [1, 2^31-1] and the takeover pod
+       [2^31, 2^32-1] (upf.ha.teid_half low / high), so a session the takeover pod
+       creates during the restore never takes a TEID the restore still needs (the UPF
+       reserves restored TEIDs outside its half without moving its counter). */ -}}
+{{- $teidSplit := toString (dig "ha" "upf" "takeoverTeid" "shared" $v.upf | default "shared") -}}
+{{- if not (has $teidSplit (list "shared" "halves")) -}}
+{{- fail (printf "upf.ha.upf.takeoverTeid must be shared or halves (got %q)" $teidSplit) -}}
+{{- end -}}
+{{- $teidHalves := and (eq $mode "takeover") (eq $teidSplit "halves") -}}
 {{- if hasKey $ha "teidRange" -}}
 {{- fail (printf "%s.teidRange: not supported by the UPF; it derives the TEID range from member_id (pair member 0 [1, 2^31-1], member 1 [2^31, 2^32-1], single [1, 2^32-1]) and refuses an unknown upf.ha key at start (cn5g-upf parse_ha, AD-208)" $where) -}}
 {{- end -}}
@@ -677,7 +687,7 @@
   "vips" $vips "vipCidrs" $vipCidrs "witness" $wl "teidLo" $lo "teidHi" $hi
   "links" $links "memberKeys" $memberKeys "publicKeys" $pubKeys "ensEdge" (eq (include "firecell-5gc.flag" (list $ha.ensEdge false)) "true")
   "smfHost" $smfHost "pfcpAddr" $pfcpAddr "pfcpNodeId" $nodeId "pfcpNodeIdFqdn" $nodeIdFqdn "pfcpNodeIdIpv4" $nodeIdIpv4 "appName" $appName "where" $where
-  "tunDevice" $tun "pinRoot" $pinRoot "pins" $pins "probe" $probe
+  "tunDevice" $tun "pinRoot" $pinRoot "pins" $pins "probe" $probe "teidHalves" $teidHalves
   "devs" (dict "n3" $n3 "n4" $n4 "n6" $n6 "n9" $n9) "n9on" $n9on) -}}
 {{- end -}}
 {{- end -}}
@@ -974,22 +984,71 @@
 
 {{- /*
   Pod placement of one HA Deployment: pinned to its node, with a hard anti-affinity
-  against the other pods of its group, so two members never share a node (LLD §4.1).
-  upf.nodeSelector is not used here (the node is explicit); upf.affinity is kept and
-  the anti-affinity term is added to it. upf.tolerations apply as before.
-  dict keys: ctx, h (firecell-5gc.upfHa), node.
+  against the other pods of its group, so two members never share a node and a takeover
+  pod never shares one with its own primary (LLD §4.1, §15.7). upf.nodeSelector is not
+  used here (the node is explicit); upf.affinity is kept and the anti-affinity terms are
+  added to it. upf.tolerations apply as before. With upf.ha.antiAffinity primaries,
+  every pod but a takeover pod also gets firecell-5gc.upfPrimariesApartTerm.
+  dict keys: ctx, h (firecell-5gc.upfHa), node, role (primary, takeover; default primary).
 */ -}}
 {{- define "firecell-5gc.upfHaPlacement" -}}
 {{- $aff := deepCopy (.ctx.Values.upf.affinity | default dict) -}}
 {{- $paa := get $aff "podAntiAffinity" | default dict -}}
 {{- $req := get $paa "requiredDuringSchedulingIgnoredDuringExecution" | default list -}}
 {{- $req = append $req (dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "firecell.io/upf-ha-group" .h.group))) -}}
+{{- if and (eq (include "firecell-5gc.upfAntiAffinity" .ctx) "primaries") (ne (.role | default "primary") "takeover") -}}
+{{- $req = append $req (include "firecell-5gc.upfPrimariesApartTerm" . | fromJson) -}}
+{{- end -}}
 {{- $_ := set $paa "requiredDuringSchedulingIgnoredDuringExecution" $req -}}
 {{- $_ := set $aff "podAntiAffinity" $paa -}}
 nodeSelector:
   kubernetes.io/hostname: {{ .node | quote }}
 affinity:
   {{- toYaml $aff | nindent 2 }}
+{{- end -}}
+
+{{- /*
+  upf.ha.antiAffinity (one strategy key for how UPF pods share servers):
+  - group (default, today): HA pods stay apart from the pods of their own group only;
+    pods without HA keep upf.affinity / their own affinity.
+  - primaries: in addition, every UPF pod that is not a takeover pod (items without HA,
+    pair members, single and takeover primaries) stays apart from every other such UPF
+    pod. A takeover pod waits fenced and holds nothing until it claims, so it may run
+    next to another UPF instance (never next to its own primary: the group rule).
+  Returns the value. Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfAntiAffinity" -}}
+{{- $m := toString (dig "ha" "antiAffinity" "group" .Values.upf | default "group") -}}
+{{- if not (has $m (list "group" "primaries")) -}}
+{{- fail (printf "upf.ha.antiAffinity must be group or primaries (got %q)" $m) -}}
+{{- end -}}
+{{- $m -}}
+{{- end -}}
+
+{{- /* The required anti-affinity term of upf.ha.antiAffinity primaries, as JSON: no
+       other UPF pod of this chart (label firecell.io/upf-instance) that is not a
+       takeover pod (label firecell.io/upf-ha-role takeover; NotIn also selects pods
+       without the label) on the same host. */ -}}
+{{- define "firecell-5gc.upfPrimariesApartTerm" -}}
+{{- toJson (dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchExpressions" (list (dict "key" "firecell.io/upf-instance" "operator" "Exists") (dict "key" "firecell.io/upf-ha-role" "operator" "NotIn" "values" (list "takeover"))))) -}}
+{{- end -}}
+
+{{- /*
+  SMF_UPF_CONTINUITY for the SMF pods: the SMF's UPF continuity provider, read once at
+  start (none | takeover | pair | nplus1; the SMF's default is none). pair when any item
+  is in mode pair (the pair provider; takeover items behave as with none there),
+  takeover when any item is in mode takeover, else none (single is today's code path).
+  The chart writes the env only when it is not none, so the default render is unchanged.
+  Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfContinuity" -}}
+{{- $modes := list -}}
+{{- if .Values.upf.enabled -}}
+{{- range (.Values.upf.instances | default list) -}}
+{{- $modes = append $modes (include "firecell-5gc.upfHaModeOf" (dict "ctx" $ "inst" .)) -}}
+{{- end -}}
+{{- end -}}
+{{- if has "pair" $modes -}}pair{{- else if has "takeover" $modes -}}takeover{{- else -}}none{{- end -}}
 {{- end -}}
 
 {{- /*
@@ -1401,7 +1460,13 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
            upf_config_yaml.cpp L1262-1345; it refuses any other key at start). The HMAC
            link keys are the agent's (ha_agent, LLD §7.3); tests/upf_ha_keys_test.yaml
            checks this block against that list. */}}
+    {{- if $h.teidHalves }}
+    {{- $takeoverPod := eq ($.role | default "primary") "takeover" }}
+    # teid [{{ ternary "2147483648" "1" $takeoverPod }}, {{ ternary "4294967295" "2147483647" $takeoverPod }}], from teid_half
+    teid_half: {{ ternary "high" "low" $takeoverPod }}
+    {{- else }}
     # teid [{{ $h.teidLo }}, {{ $h.teidHi }}], from member_id
+    {{- end }}
     address:
       n3: {{ $h.vips.n3.ip | quote }}
       n6: {{ $h.vips.n6.ip | quote }}
