@@ -17,9 +17,11 @@
 # UEs register again. Run it in a maintenance window. Needs Kubernetes >= 1.32 and a
 # default StorageClass.
 #
-# Not in these steps: Sentinel failover (udsf.redis.failover true, U5) and appendfsync
-# everysec (U6). The chart refuses both until the ha-agent on-mode is in it; until then
-# ordinal 0 is the primary and a lost primary is not replaced automatically.
+# Sentinel failover (udsf.redis.failover true, U5) needs templateRevision 2 (the
+# stage-0 agent): set it here at U1 (no extra roll), or as its own release U4b
+# (values-redis-w4-u4b.yaml). U5: values-redis-w4-u5.yaml. appendfsync everysec (U6)
+# is not in these steps. Until U5, ordinal 0 is the primary and a lost primary is not
+# replaced automatically.
 # Placement: set the three-copy placement already in U1. The pod template must not
 # change across the steps (LLD-REDIS-HA §9.7 item 2), and U2 needs three schedulable
 # nodes (required one copy per node). udsf.redis takes no global.* placement. On a

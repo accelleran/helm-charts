@@ -1,0 +1,150 @@
+{{- /*
+W-4 Sentinel hooks of the udsf-redis StatefulSet (LLD-REDIS-HA §9.7 item 2 and
+(2b); AD-549 stage 0). Both are pre-upgrade hooks: a failed hook stops the
+release before udsf-redis-w4-state moves, so re-running the same values
+renders the hook again. No `helm rollback` across a step.
+
+udsf-redis-sentinel-on (U5: the live state shows failover false, this release
+  true): checks W-4 D0 (udsf-redis-0 is role master with both replicas
+  online) and that every copy and Sentinel announces its Service ClusterIP
+  (agent revision 2 runs on every pod), then on each Sentinel SENTINEL MONITOR
+  udsf <ClusterIP of udsf-redis-0> 6379 2, SENTINEL SET down-after-milliseconds
+  2000, failover-timeout 10000, parallel-syncs 1 and SENTINEL FLUSHCONFIG (the
+  Sentinel's own config rewrite, kept on its PVC). It ends once SENTINEL
+  CKQUORUM answers OK on all three. Idempotent: a Sentinel that already
+  monitors udsf at the same address counts as done.
+udsf-redis-sentinel-off (D2: live failover true, this release false): checks
+  W-4 D0, runs SENTINEL REMOVE udsf on each Sentinel ("No such master" counts
+  as done) and checks that none monitors udsf at the end.
+No AUTH in this layout yet (RH-15), so no auth-pass is set.
+*/ -}}
+{{- if and .Values.udsf.enabled (eq (.Values.udsf.redis.layout | default "standalone") "statefulset") }}
+{{- include "firecell-5gc.udsfRedisValidate" . }}
+{{- $r := .Values.udsf.redis }}
+{{- $st := $r.statefulset | default dict }}
+{{- $dom := printf "%s.svc.%s" .Values.global.namespace ($st.clusterDomain | default "cluster.local") }}
+{{- $live := lookup "v1" "ConfigMap" .Values.global.namespace "udsf-redis-w4-state" }}
+{{- $w := include "firecell-5gc.udsfRedisW4" . | fromYaml }}
+{{- $s := include "firecell-5gc.udsfRedisSentinelSettings" . | fromYaml }}
+{{- if and $live $live.data (eq (index $live.data "layout" | default "") "statefulset") (ne (index $live.data "failover" | default "false" | toString) $w.failover) }}
+{{- $on := eq $w.failover "true" }}
+{{- $name := ternary "udsf-redis-sentinel-on" "udsf-redis-sentinel-off" $on }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  # LLD-REDIS-HA §9.7 (2b): 30 s, below the agent's 60 s re-add gate.
+  activeDeadlineSeconds: 30
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: {{ $name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with $st.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: sentinel
+          image: {{ $st.image }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              N={{ int $r.instances }}
+              fail() { echo "[{{ $name }}] FATAL: $*" >&2; exit 1; }
+              h() { echo "udsf-redis-$1.{{ $dom }}"; }
+              ip_of() { getent hosts "$(h "$1")" 2>/dev/null | awk 'NR == 1 { print $1 }'; }
+              r() { o="$1"; shift; timeout 5 valkey-cli -h "$(h "$o")" -p 6379 "$@" 2>&1; }
+              s() { o="$1"; shift; timeout 5 valkey-cli -h "$(h "$o")" -p 26379 "$@" 2>&1; }
+              # W-4 D0 (LLD-REDIS-HA §9.7 (2b)).
+              [ "$(r 0 ROLE | head -n 1)" = master ] || fail "udsf-redis-0 is not role master. {{ if $on }}U5 starts from udsf-redis-0 as the primary{{ else }}Sentinel moved the primary; stage 0 has no planned move (FIXME(limitation): LLD-REDIS-HA §8.5). Runbook: CONFIG SET replica-priority 0 on the replica that is not udsf-redis-0, SENTINEL FAILOVER udsf, wait until udsf-redis-0 is role master, CONFIG SET replica-priority 100 again, then re-run this release{{ end }}"
+              {{- if $on }}
+              info="$(r 0 INFO replication | tr -d '\r')"
+              [ "$(echo "$info" | grep -c '^slave[0-9]*:.*state=online')" -eq $((N - 1)) ] || fail "udsf-redis-0 needs $((N - 1)) replicas online: $(echo "$info" | grep '^slave' || echo none)"
+              # RH-13: every copy and Sentinel announces its Service ClusterIP,
+              # which only agent revision 2 sets.
+              i=0
+              while [ "$i" -lt "$N" ]; do
+                ip="$(ip_of "$i")"
+                [ -n "$ip" ] || fail "$(h "$i") does not resolve"
+                [ "$(r "$i" CONFIG GET replica-announce-ip | sed -n 2p)" = "$ip" ] || fail "udsf-redis-$i: replica-announce-ip is not $ip: the pod still runs agent revision 1 (the templateRevision 2 roll is not finished)"
+                [ "$(s "$i" SENTINEL CONFIG GET announce-ip | sed -n 2p)" = "$ip" ] || fail "udsf-redis-$i: Sentinel announce-ip is not $ip: the pod still runs agent revision 1"
+                i=$((i + 1))
+              done
+              P="$(ip_of 0)"
+              i=0
+              while [ "$i" -lt "$N" ]; do
+                cur="$(s "$i" SENTINEL MASTER udsf)"
+                case "$cur" in
+                  *"No such master"*)
+                    out="$(s "$i" SENTINEL MONITOR udsf "$P" 6379 {{ $s.quorum }})"
+                    [ "$out" = OK ] || fail "udsf-redis-$i: SENTINEL MONITOR udsf $P: $out"
+                    echo "[{{ $name }}] udsf-redis-$i: monitors udsf at $P" ;;
+                  *name*udsf*)
+                    at="$(echo "$cur" | awk 'p { print; exit } $0 == "ip" { p = 1 }')"
+                    [ "$at" = "$P" ] || fail "udsf-redis-$i: its Sentinel monitors udsf at $at, not $P"
+                    echo "[{{ $name }}] udsf-redis-$i: already monitors udsf at $P" ;;
+                  *) fail "udsf-redis-$i: SENTINEL MASTER udsf: $cur" ;;
+                esac
+                out="$(s "$i" SENTINEL SET udsf down-after-milliseconds {{ $s.downAfterMs }} failover-timeout {{ $s.failoverTimeoutMs }} parallel-syncs {{ $s.parallelSyncs }})"
+                [ "$out" = OK ] || fail "udsf-redis-$i: SENTINEL SET: $out"
+                out="$(s "$i" SENTINEL FLUSHCONFIG)"
+                [ "$out" = OK ] || fail "udsf-redis-$i: SENTINEL FLUSHCONFIG: $out"
+                i=$((i + 1))
+              done
+              # The Sentinels find each other through the primary's hello channel.
+              end=$(($(date +%s) + 20))
+              i=0
+              while [ "$i" -lt "$N" ]; do
+                out="$(s "$i" SENTINEL CKQUORUM udsf)"
+                case "$out" in
+                  "OK $N usable"*) i=$((i + 1)) ;;
+                  *) [ "$(date +%s)" -lt "$end" ] || fail "udsf-redis-$i: SENTINEL CKQUORUM udsf: $out"; sleep 1 ;;
+                esac
+              done
+              echo "[{{ $name }}] done: $N Sentinels monitor udsf at $P (quorum {{ $s.quorum }})"
+              {{- else }}
+              i=0
+              while [ "$i" -lt "$N" ]; do
+                out="$(s "$i" SENTINEL REMOVE udsf)"
+                case "$out" in
+                  OK) echo "[{{ $name }}] udsf-redis-$i: removed udsf" ;;
+                  *"No such master"*) echo "[{{ $name }}] udsf-redis-$i: monitors nothing" ;;
+                  *) fail "udsf-redis-$i: SENTINEL REMOVE udsf: $out" ;;
+                esac
+                i=$((i + 1))
+              done
+              i=0
+              while [ "$i" -lt "$N" ]; do
+                case "$(s "$i" SENTINEL MASTER udsf)" in
+                  *"No such master"*) ;;
+                  *) fail "udsf-redis-$i: its Sentinel monitors udsf again (the pod restarted during this hook); re-run this release" ;;
+                esac
+                i=$((i + 1))
+              done
+              echo "[{{ $name }}] done: no Sentinel monitors udsf"
+              {{- end }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+{{- end }}
+{{- end }}
