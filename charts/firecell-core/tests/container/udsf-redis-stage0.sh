@@ -70,7 +70,12 @@ ord_of_ip() { for i in 0 1 2; do [ "$(svcip "$i")" = "$1" ] && echo "$i"; done; 
 agent_log() { kx logs "udsf-redis-$1" -c ha-agent "${@:2}" 2>/dev/null; }
 # until_ok <seconds> <cmd...>
 until_ok() { t="$1"; shift; end=$(($(date +%s) + t)); while ! "$@" >/dev/null 2>&1; do [ "$(date +%s)" -lt "$end" ] || return 1; sleep 1; done; }
-ready() { [ "$(kx get pod "udsf-redis-$1" -o jsonpath='{.status.containerStatuses[?(@.name=="redis")].ready}' 2>/dev/null)" = true ]; }
+# Ready and not terminating (a deleted pod keeps ready=true until its containers stop).
+ready() { [ "$(kx get pod "udsf-redis-$1" -o jsonpath='{.metadata.deletionTimestamp}/{.status.containerStatuses[?(@.name=="redis")].ready}' 2>/dev/null)" = /true ]; }
+uid() { kx get pod "udsf-redis-$1" -o jsonpath='{.metadata.uid}' 2>/dev/null; }
+new_pod_ready() { u="$(uid "$1")"; [ -n "$u" ] && [ "$u" != "$2" ] && ready "$1"; }
+# restart_pod <ordinal>: delete the pod and wait for its replacement to be Ready, then all.
+restart_pod() { u0="$(uid "$1")"; kx delete pod "udsf-redis-$1" --wait=false >/dev/null; until_ok 240 new_pod_ready "$1" "$u0" && until_ok 120 all_ready; }
 all_ready() { ready 0 && ready 1 && ready 2; }
 # Predicates for until_ok (functions, so the kubectl timeouts above apply).
 is_master() { [ "$(role "$1")" = master ]; }
@@ -212,15 +217,16 @@ main() {
   up U3 --set udsf.redis.instances=3 --set udsf.redis.durability=b-redis || fail S0-1 "U3 helm"
   up U4 --set udsf.redis.instances=3 --set udsf.redis.durability=b --set udsf.redis.sentinel.writeFenceAcknowledged=true || fail S0-1 "U4 helm"
   U4="--set udsf.redis.instances=3 --set udsf.redis.durability=b --set udsf.redis.sentinel.writeFenceAcknowledged=true"
-  kx delete pod udsf-redis-1 --wait=false >/dev/null; sleep 3; until_ok 180 all_ready
+  restart_pod 1 || fail S0-2 "udsf-redis-1 not back"
   check S0-2-replica-restart masters_are "0 "
   check S0-2-replica-role replica_of_ip 1 "udsf-redis-0.$NS.svc.cluster.local"
   marker_set m-s02 v
-  kx delete pod udsf-redis-0 --wait=false >/dev/null; sleep 3; until_ok 180 all_ready
+  restart_pod 0 || fail S0-2 "udsf-redis-0 not back"
   check S0-2-primary-restart masters_are "0 "
   check S0-2-marker marker_on 0 m-s02 v
 
-  # S0-3: U5.
+  # S0-3: U5 (after both replicas are in sync again).
+  until_ok 120 sh -c "[ \"\$(kubectl -n $NS exec udsf-redis-0 -c redis -- valkey-cli INFO replication | grep -c 'state=online')\" = 2 ]"
   if up U5 $U4 --set udsf.redis.failover=true; then pass S0-3-hook; else fail S0-3-hook "$(tail -3 "$WORK/helm-U5.log")"; fi
   kx logs job/udsf-redis-sentinel-on > "$WORK/hook-on.log" 2>&1 || true
   for i in 0 1 2; do check "S0-3-monitor-$i" named_is "$i" "$(svcip 0)"; done
@@ -268,7 +274,7 @@ main() {
   for i in 0 1 2; do
     if sc "$i" SENTINEL MASTER udsf | grep -q 'No such master'; then pass "S0-8-removed-$i"; else fail "S0-8-removed-$i"; fi
   done
-  kx delete pod udsf-redis-0 --wait=false >/dev/null; sleep 3; until_ok 180 all_ready
+  restart_pod 0 || fail S0-8 "udsf-redis-0 not back"
   check S0-8-off-mode masters_are "0 "
 
   for i in 0 1 2; do agent_log "$i" > "$WORK/agent-$i.log"; agent_log "$i" --previous >> "$WORK/agent-$i.log"; done
