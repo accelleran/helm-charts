@@ -69,3 +69,14 @@ during the climb.
 {{- end -}}
 {{- end -}}
 {{- end }}
+
+{{- /* "true" when the udsf-redis NetworkPolicy renders: network policies on, the UDSF on,
+       an in-chart Redis (mode standalone or layout statefulset) and
+       udsf.redis.networkPolicy.enabled. */ -}}
+{{- define "firecell-5gc.udsfRedisPolicyOn" -}}
+{{- $r := .Values.udsf.redis -}}
+{{- $inChart := or (eq ($r.mode | default "standalone") "standalone") (eq ($r.layout | default "standalone") "statefulset") -}}
+{{- if and .Values.networkPolicies.enabled .Values.udsf.enabled $inChart ($r.networkPolicy | default dict).enabled -}}
+true
+{{- end -}}
+{{- end }}
