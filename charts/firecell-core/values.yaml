@@ -1816,6 +1816,15 @@ upf:
     #   continuity provider for it exists.
     # The item still gives its own ha.nodes, ha.vips, ha.pfcpNodeId and ha.probe.
     strategy: none
+    # How UPF pods share servers (required pod anti-affinity):
+    # - group (default): the pods of one HA group never share a node (pair members, a
+    #   takeover pod and its own primary); nothing else is added.
+    # - primaries: in addition, no two UPF pods that are not takeover pods share a node
+    #   (items without HA included). A takeover pod waits fenced until it claims, so it
+    #   may run next to another UPF instance, e.g. the central takeover pod on the edge
+    #   server. Use it instead of a hand-written "one UPF per host" anti-affinity, which
+    #   would also keep the takeover pod away.
+    antiAffinity: group
     # Witnesses of every HA item that sets no ha.witness of its own: a host:port list,
     # one witness or three. Three (one on each server, galaxy upf_witness) with a
     # majority: an instance holds its lease only while two of the three grant it, so
@@ -1897,6 +1906,19 @@ upf:
         misses: 3
       smfSilenceHoldS: 300
       mirrorLeaseMs: 1000
+      # support_features.smf_unreachable_hold_s of every HA item that sets no
+      # smfUnreachableHoldS of its own (empty: upf.smfUnreachableHoldS, as for items
+      # without HA). Keep it above the time the SMF holder needs to move to the other
+      # server, so the UPF does not drop its sessions during that move. Above 0 it needs
+      # smfs on the item (see upf.smfUnreachableHoldS).
+      smfUnreachableHoldS: ""
+      # TEIDs of a takeover item's two pods: shared (default) gives both [1, 2^32-1];
+      # halves gives the primary pod [1, 2^31-1] and the takeover pod [2^31, 2^32-1]
+      # (upf.ha.teid_half low / high in each pod's config), so a session the takeover
+      # pod creates during the restore cannot take a TEID the restore still needs.
+      # halves needs a UPF image that reads upf.ha.teid_half; an older one refuses the
+      # unknown key at start.
+      takeoverTeid: shared
     # smf.upf_ha in the SMF config (LLD §7.2), written when a pair exists.
     smf:
       standbyWriteTimeoutMs: 300
