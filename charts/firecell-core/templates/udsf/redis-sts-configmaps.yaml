@@ -55,6 +55,12 @@ metadata:
 data:
   # The rendered copies: the agent asks this many Sentinels (§9.7 (2a)).
   instances: {{ .Values.udsf.redis.instances | default 1 | int | quote }}
+  {{- $force := (.Values.udsf.redis.coldStart | default dict).force }}
+  {{- if not (kindIs "invalid" $force) }}
+  # udsf.redis.coldStart.force (agent revision 2, rule 8, LLD-REDIS-HA §8.11):
+  # the copy that starts as primary after a held cold start.
+  coldStartForce: {{ $force | int | quote }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
