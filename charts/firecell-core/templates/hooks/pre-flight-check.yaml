@@ -120,7 +120,7 @@ spec:
               ) }}
               {{- end }}
               {{- range $idx, $inst := $instances }}
-              {{- if include "firecell-5gc.upfHaOn" $inst }}
+              {{- if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst) }}
               # UPF HA item: its pods run on ha.nodes with the host macvlans (galaxy), not on
               # this hook's node, so its interfaces are not checked here.
               echo "[pre-flight]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item (runs on ha.nodes, host macvlans)"
@@ -190,7 +190,7 @@ spec:
               {{- range $idx, $inst := $gwInstances }}
               {{- $instGw := coalesce $inst.remoteN6Gw $n6gw "" | toString | trim }}
               {{- /* UPF HA items: the N6 gateway is reached from ha.nodes, not from this node. */}}
-              {{- if and $instGw (not (include "firecell-5gc.upfHaOn" $inst)) }}
+              {{- if and $instGw (not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst))) }}
               N6_GW="{{ $instGw }}"
               echo "[pre-flight] 4/4 Verifying N6 gateway (${N6_GW}) reachability..."
               GW_OK=0
