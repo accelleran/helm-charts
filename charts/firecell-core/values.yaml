@@ -318,6 +318,19 @@ udsf:
   host: oai-udsf
   sbiPort: 8080
   healthPath: /nudsf-data-mgmt/v1/healthz
+  # UE/session store strategy as one profile (unset by default: the udsf.redis
+  # keys alone decide, as before). The profile names the values the low-level
+  # keys must have and the render fails on a conflict, naming the keys; it does
+  # not set them, so it never skips a W-4 step (set sentinel at U5, leave it unset
+  # during the U1-U4 climb).
+  #   single    one data copy: layout standalone + mode standalone, or layout
+  #             statefulset with instances 1, durability a, failover false.
+  #   sentinel  layout statefulset, instances 3, durability b, failover true,
+  #             templateRevision 2, udsf.replicas >= 2 and cmInRedis true.
+  #   external  layout standalone with mode external or sentinel-sidecar.
+  #   cluster   reserved, refused.
+  # store:
+  #   mode: sentinel
   redis:
     # Where the UDSF finds Redis (LLD-REDIS-HA §9.1 / RH-14):
     #   standalone       (default) the chart's udsf-redis Deployment + Service
