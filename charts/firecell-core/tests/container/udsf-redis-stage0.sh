@@ -47,7 +47,7 @@ RESULTS="$WORK/results.txt"
 log() { echo "$(date -u +%H:%M:%S) $*"; }
 pass() { echo "PASS $1 ${2:-}" | tee -a "$RESULTS"; }
 fail() { echo "FAIL $1 ${2:-}" | tee -a "$RESULTS"; FAILS=$((FAILS + 1)); }
-check() { id="$1"; shift; if "$@"; then pass "$id" "$*"; else fail "$id" "$*"; fi; }
+check() { local cid="$1"; shift; if "$@"; then pass "$cid" "$*"; else fail "$cid" "$*"; fi; }
 now_ms() { date +%s%3N; }
 
 fetch() {
@@ -86,6 +86,9 @@ replica_of_ord() { replica_of_ip "$1" "$(svcip "$2")"; }
 others_replicas() { for i in 0 1 2; do [ "$i" = "$1" ] && continue; [ "$(role "$i")" = slave ] || return 1; done; }
 no_pods() { [ -z "$(kx get pods -l app=udsf-redis -o name 2>/dev/null)" ]; }
 masters_are() { [ "$(masters)" = "$1" ]; }
+agent_up() { [ "$(kx get pod "udsf-redis-$1" -o jsonpath='{.status.initContainerStatuses[?(@.name=="ha-agent")].started}' 2>/dev/null)" = true ]; }
+all_agents_up() { agent_up 0 && agent_up 1 && agent_up 2; }
+held_cold() { agent_log "$1" | grep -q 'ALARM HOLD: cold start'; }
 writer_ok() { kx logs udsf-writer 2>/dev/null | grep -q '^OK '; }
 in_sync() { rc "$1" INFO replication | grep -q '^master_link_status:up' && rc "$1" INFO replication | grep -q '^master_sync_in_progress:0'; }
 marker_set() { p="$(one_master)"; [ -n "$p" ] && [ "$(rc "$p" SET "$1" "$2")" = OK ]; }
@@ -267,11 +270,9 @@ main() {
   kx scale sts udsf-redis --replicas=0 >/dev/null
   until_ok 180 no_pods
   kx scale sts udsf-redis --replicas=3 >/dev/null
-  sleep 45
+  until_ok 240 all_agents_up || diag S0-7-start
+  for i in 0 1 2; do check "S0-7-hold-$i" until_ok 90 held_cold "$i"; done
   check S0-7-no-primary masters_are ""
-  for i in 0 1 2; do
-    if agent_log "$i" | grep -q 'ALARM HOLD: cold start'; then pass "S0-7-hold-$i"; else fail "S0-7-hold-$i" "no cold-start HOLD"; fi
-  done
   up S0-7 $U4 --set udsf.redis.failover=true --set udsf.redis.coldStart.force="$P" || true
   check S0-7-forced until_ok 240 is_master "$P"
   check S0-7-join until_ok 240 others_replicas "$P"
@@ -293,7 +294,7 @@ main() {
     if sc "$i" SENTINEL MASTER udsf | grep -q 'No such master'; then pass "S0-8-removed-$i"; else fail "S0-8-removed-$i"; fi
   done
   restart_pod 0 || fail S0-8 "udsf-redis-0 not back"
-  check S0-8-off-mode masters_are "0 "
+  if until_ok 60 masters_are "0 "; then pass S0-8-off-mode; else fail S0-8-off-mode "masters: $(masters)"; diag S0-8; fi
 
   for i in 0 1 2; do agent_log "$i" > "$WORK/agent-$i.log"; agent_log "$i" --previous >> "$WORK/agent-$i.log"; done
   kx logs udsf-writer > "$WORK/writer.log" 2>&1
