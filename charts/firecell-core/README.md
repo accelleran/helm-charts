@@ -220,6 +220,7 @@ With `udsf.redis.layout: statefulset` the chart runs the UDSF Redis as StatefulS
 ### 3.11 Fast-recovery readiness and warm standby (`readyMarker`, `warmStandby`)
 - **`amf.readyMarker.enabled` / `smf.readyMarker.enabled`** (default `false`): the NF writes `NF_READY_FILE` only while it has completed UDSF restore and holds its writer lease. The `healthz` sidecar's `/ready` endpoint gates pod readiness on both listener checks and this marker (while startup and liveness stay on `/health`, or `/alive` when warm standby or `amf.n2Address` is enabled).
 - **`amf.warmStandby.enabled` / `smf.warmStandby.enabled`** (default `false`): runs 2 replicas on distinct nodes (required pod anti-affinity, `RollingUpdate` `maxSurge: 0` / `maxUnavailable: 1`, `minReadySeconds: 40`). One replica holds the UDSF single-writer lease and labels itself `firecell.io/lease=holder` (plus `pod-deletion-cost: 1000`); the Services select `firecell.io/lease=holder`, while the standby touches `NF_STANDBY_FILE` and `NF_STANDBY_ANSWERED_FILE` so `/alive` keeps it Ready. Enforced by a `ValidatingAdmissionPolicy` (`v1`, requires Kubernetes ≥ 1.30). Requires `udsf.enabled`, `readyMarker.enabled`, `coreConfig.httpRequestTimeoutMs < 30000`, and for the SMF `smf.hostNetwork: false` (mutually exclusive with `amf.activeActive.enabled` / `smf.activeActive.enabled`).
+- **`amf.warmStandby.switchMode` / `smf.warmStandby.switchMode`** (WS-F3, default `immediate`): how the Services move to the holder label when warm standby is switched on. `immediate`: at that apply; entering from one instance, the old pod holds the writer lease without the label until the rollout stops it, so the Service has no endpoint meanwhile (fc-ha, 10 Dec: AMF ~2 min, SMF ~1.5 min). `holderFirst`: a pre-upgrade hook Job (`templates/hooks/warm-standby-switch.yaml`) labels the NF's single Ready, not terminating pod `firecell.io/lease=holder` when no pod carries the label; that pod serves until it stops and a standby takes the lease and moves the label (about 1-2 s). The Job does nothing when a holder label exists or the NF has more than one pod, logs every API error and exits 0; its image is `hooks.postFlight.apiImage`, else the MySQL image (curl), and it must be pullable on the nodes, because a hook pod that cannot run fails the upgrade.
 
 ## 4. Configuration Parameters
 The following table lists the configurable parameters of the Firecell Core chart and their default values.
@@ -288,6 +289,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | amf.warmStandby.enabled | bool | `false` |  |
 | amf.warmStandby.minReadySeconds | int | `40` |  |
 | amf.warmStandby.readinessFailureThreshold | int | `2` |  |
+| amf.warmStandby.switchMode | string | `"immediate"` | WS-F3 (HLD W-12): how the Services move to the holder label when warm standby is switched on. immediate: at this apply (entering from one instance, the old pod holds the lease without the label until the rollout stops it: no endpoint meanwhile, fc-ha 10 Dec AMF ~2 min). holderFirst: a pre-upgrade hook Job labels the single Ready pod firecell.io/lease=holder when no pod carries the label, so it serves until a standby takes the lease (templates/hooks/warm-standby-switch.yaml; image hooks.postFlight.apiImage, else the MySQL image). |
 | ausf.command[0] | string | `"/openair-ausf/bin/oai_ausf"` |  |
 | ausf.command[1] | string | `"-c"` |  |
 | ausf.command[2] | string | `"/openair-ausf/etc/config.yaml"` |  |
@@ -890,6 +892,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | smf.warmStandby.enabled | bool | `false` |  |
 | smf.warmStandby.minReadySeconds | int | `40` |  |
 | smf.warmStandby.readinessFailureThreshold | int | `2` |  |
+| smf.warmStandby.switchMode | string | `"immediate"` | WS-F3 (HLD W-12): how the Services move to the holder label when warm standby is switched on. immediate: at this apply (entering from one instance, the old pod holds the lease without the label until the rollout stops it: no endpoint meanwhile, fc-ha 10 Dec SMF ~1.5 min). holderFirst: a pre-upgrade hook Job labels the single Ready pod firecell.io/lease=holder when no pod carries the label, so it serves until a standby takes the lease (templates/hooks/warm-standby-switch.yaml; image hooks.postFlight.apiImage, else the MySQL image). |
 | udm.command[0] | string | `"/openair-udm/bin/oai_udm"` |  |
 | udm.command[1] | string | `"-c"` |  |
 | udm.command[2] | string | `"/openair-udm/etc/config.yaml"` |  |

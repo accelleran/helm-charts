@@ -1097,6 +1097,8 @@ amf:
     # worst case. 1 is faster but drops a healthy holder on a single slow check;
     # 0 is refused.
     readinessFailureThreshold: 2
+    # -- WS-F3 (HLD W-12): how the Services move to the holder label when warm standby is switched on. immediate: at this apply (entering from one instance, the old pod holds the lease without the label until the rollout stops it: no endpoint meanwhile, fc-ha 10 Dec AMF ~2 min). holderFirst: a pre-upgrade hook Job labels the single Ready pod firecell.io/lease=holder when no pod carries the label, so it serves until a standby takes the lease (templates/hooks/warm-standby-switch.yaml; image hooks.postFlight.apiImage, else the MySQL image).
+    switchMode: immediate
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -1388,6 +1390,8 @@ smf:
     # worst case. 1 is faster but drops a healthy holder on a single slow check;
     # 0 is refused.
     readinessFailureThreshold: 2
+    # -- WS-F3 (HLD W-12): how the Services move to the holder label when warm standby is switched on. immediate: at this apply (entering from one instance, the old pod holds the lease without the label until the rollout stops it: no endpoint meanwhile, fc-ha 10 Dec SMF ~1.5 min). holderFirst: a pre-upgrade hook Job labels the single Ready pod firecell.io/lease=holder when no pod carries the label, so it serves until a standby takes the lease (templates/hooks/warm-standby-switch.yaml; image hooks.postFlight.apiImage, else the MySQL image).
+    switchMode: immediate
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
