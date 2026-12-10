@@ -102,10 +102,9 @@ udsf:
   redis:
     layout: statefulset
     templateRevision: 2
-    tolerations:
-      - key: CriticalAddonsOnly
-        operator: Exists
-        effect: NoExecute
+    # No toleration for the server's CriticalAddonsOnly taint: the three copies must land
+    # on the three agents (a copy on the server breaks local-path provisioning there and
+    # would put the API server into the node-stop case).
     statefulset:
       resources:
         redis: {cpu: 300m, memory: 256Mi}
