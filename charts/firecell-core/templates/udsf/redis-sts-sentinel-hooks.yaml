@@ -14,7 +14,9 @@ udsf-redis-sentinel-on (U5: the live state shows failover false, this release
   CKQUORUM answers OK on all three. Idempotent: a Sentinel that already
   monitors udsf at the same address counts as done.
 udsf-redis-sentinel-off (D2: live failover true, this release false): checks
-  W-4 D0, runs SENTINEL REMOVE udsf on each Sentinel ("No such master" counts
+  W-4 D0 and that every other copy replicates from udsf-redis-0 (a demoted old
+  primary is converted by Sentinel some seconds after a failover; removing the
+  monitor earlier would leave two primaries), runs SENTINEL REMOVE udsf on each Sentinel ("No such master" counts
   as done) and checks that none monitors udsf at the end.
 No AUTH in this layout yet (RH-15), so no auth-pass is set.
 */ -}}
@@ -79,7 +81,7 @@ spec:
               # starting after a roll does not fail the step.
               end=$(($(date +%s) + 10))
               until [ "$(r 0 ROLE | head -n 1)" = master ] || [ "$(date +%s)" -ge "$end" ]; do sleep 1; done
-              [ "$(r 0 ROLE | head -n 1)" = master ] || fail "udsf-redis-0 is not role master (ROLE: $(r 0 ROLE | head -n 3 | tr '\n' ' ')). {{ if $on }}U5 starts from udsf-redis-0 as the primary{{ else }}Sentinel moved the primary; stage 0 has no planned move (FIXME(limitation): LLD-REDIS-HA §8.5). Runbook: CONFIG SET replica-priority 0 on the replica that is not udsf-redis-0, SENTINEL FAILOVER udsf, wait until udsf-redis-0 is role master, CONFIG SET replica-priority 100 again, then re-run this release{{ end }}"
+              [ "$(r 0 ROLE | head -n 1)" = master ] || fail "udsf-redis-0 is not role master (ROLE: $(r 0 ROLE | head -n 3 | tr '\n' ' ')). {{ if $on }}U5 starts from udsf-redis-0 as the primary{{ else }}Sentinel moved the primary; stage 0 has no planned move (FIXME(limitation): LLD-REDIS-HA §8.5). Runbook: CONFIG SET replica-priority 0 on the replica that is not udsf-redis-0, SENTINEL FAILOVER udsf, wait until udsf-redis-0 is role master, CONFIG SET replica-priority 100 again, wait until the other copies are its replicas, then re-run this release{{ end }}"
               {{- if $on }}
               info="$(r 0 INFO replication | tr -d '\r')"
               [ "$(echo "$info" | grep -c '^slave[0-9]*:.*state=online')" -eq $((N - 1)) ] || fail "udsf-redis-0 needs $((N - 1)) replicas online: $(echo "$info" | grep '^slave' || echo none)"
@@ -126,6 +128,24 @@ spec:
               done
               echo "[{{ $name }}] done: $N Sentinels monitor udsf at $P (quorum {{ $s.quorum }})"
               {{- else }}
+              # One primary only: Sentinel turns a returning or demoted old primary into a
+              # replica some seconds after a failover; removing the monitor before that
+              # would leave two primaries. Every other copy must replicate from
+              # udsf-redis-0 (its Service name or ClusterIP) with the link up; up to 15 s.
+              P0="$(ip_of 0)"
+              others_ok() {
+                j=1
+                while [ "$j" -lt "$N" ]; do
+                  set -- $(r "$j" ROLE | head -n 3 | tr '\n' ' ') "" ""
+                  [ "$1" = slave ] || return 1
+                  [ "$2" = "$P0" ] || [ "$2" = "$(h 0)" ] || return 1
+                  r "$j" INFO replication | tr -d '\r' | grep -q '^master_link_status:up' || return 1
+                  j=$((j + 1))
+                done
+              }
+              end=$(($(date +%s) + 15))
+              until others_ok || [ "$(date +%s)" -ge "$end" ]; do sleep 1; done
+              others_ok || fail "every copy other than udsf-redis-0 must be a replica of it with the link up before the Sentinels go (one primary only); ROLE: $(j=1; while [ "$j" -lt "$N" ]; do printf 'udsf-redis-%s %s; ' "$j" "$(r "$j" ROLE | head -n 2 | tr '\n' ' ')"; j=$((j + 1)); done). Wait until Sentinel has reconfigured them, then re-run this release"
               i=0
               while [ "$i" -lt "$N" ]; do
                 out="$(s "$i" SENTINEL REMOVE udsf)"
