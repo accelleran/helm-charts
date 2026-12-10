@@ -117,6 +117,13 @@
        load its configuration, so the render fails first). Written only when set. Above 0
        it needs smfs: the UPF sends heartbeats only on the associations it opened. */ -}}
 {{- $holdRaw := ternary (get ($inst | default dict) "smfUnreachableHoldS") $v.upf.smfUnreachableHoldS (hasKey ($inst | default dict) "smfUnreachableHoldS") -}}
+{{- /* An HA item without its own key takes upf.ha.upf.smfUnreachableHoldS when that is
+       set (empty: upf.smfUnreachableHoldS, as before), so a takeover or pair UPF keeps
+       its sessions while the SMF holder moves to the other server. */ -}}
+{{- if and (hasKey $h "mode") (not (hasKey ($inst | default dict) "smfUnreachableHoldS")) -}}
+{{- $haHold := dig "ha" "upf" "smfUnreachableHoldS" "" $v.upf -}}
+{{- if not (or (kindIs "invalid" $haHold) (eq (toString $haHold) "")) -}}{{- $holdRaw = $haHold -}}{{- end -}}
+{{- end -}}
 {{- $hold := "" -}}
 {{- if not (or (kindIs "invalid" $holdRaw) (eq (toString $holdRaw) "")) -}}
 {{- $hold = include "firecell-5gc.wholeNumber" $holdRaw -}}
@@ -309,7 +316,7 @@ upf:
   {{- end }}
   {{- end }}
   {{- if hasKey $h "mode" }}
-  {{- include "firecell-5gc.upfHaUpfConfig" (dict "ctx" $root "h" $h "appName" $appName "part" "upf") }}
+  {{- include "firecell-5gc.upfHaUpfConfig" (dict "ctx" $root "h" $h "appName" $appName "part" "upf" "role" $role) }}
   {{- end }}
   upf_info:
     sNssaiUpfInfoList:
