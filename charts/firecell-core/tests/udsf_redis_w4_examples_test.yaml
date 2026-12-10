@@ -1,4 +1,4 @@
-# The W-4 step files examples/values-redis-w4-u{1..4}.yaml: each renders against the
+# The W-4 step files examples/values-redis-w4-u{1..4,4b,5}.yaml: each renders against the
 # live udsf-redis-w4-state the step before it left (lookup, mocked), and changes one
 # step key only. Only the UDSF Deployment is listed (it includes the validating helper).
 suite: udsf redis W-4 example step files
@@ -80,6 +80,72 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: UDSF_NFWIDE_DURABLE, value: "true"}
+
+  - it: "U4b (templateRevision 2) after U4 renders"
+    values:
+      - ../examples/values-redis-w4-u4b.yaml
+    release:
+      upgrade: true
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr: {version: v1, resource: configmaps}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+          data: {layout: statefulset, instances: "3", durability: b, failover: "false", appendfsync: always, templateRevision: "1"}
+    asserts:
+      - isKind:
+          of: Deployment
+
+  - it: "U5 (failover true) after U4b renders"
+    values:
+      - ../examples/values-redis-w4-u5.yaml
+    release:
+      upgrade: true
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr: {version: v1, resource: configmaps}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+          data: {layout: statefulset, instances: "3", durability: b, failover: "false", appendfsync: always, templateRevision: "2"}
+    asserts:
+      - isKind:
+          of: Deployment
+
+  - it: "U5 straight after U4 (templateRevision 1) is refused (two keys change)"
+    values:
+      - ../examples/values-redis-w4-u5.yaml
+    release:
+      upgrade: true
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr: {version: v1, resource: configmaps}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+          data: {layout: statefulset, instances: "3", durability: b, failover: "false", appendfsync: always, templateRevision: "1"}
+    asserts:
+      - failedTemplate:
+          errorPattern: this release changes failover, templateRevision
 
   - it: "U3 straight after U1 is refused (two keys change)"
     values:

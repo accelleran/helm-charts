@@ -413,17 +413,41 @@ udsf:
     # udsf-redis-converge pre-upgrade hook (CONFIG SET + CONFIG REWRITE on
     # each copy), never by a pod restart.
     durability: a
-    # Sentinel failover (W-4 `sentinel: on`, U5). FIXME(limitation): true is
-    # refused until the ha-agent on-mode (W-4b: LLD-REDIS-HA §9.2 rules,
-    # §8.5 planned moves, RH-T5 tests, R-9) is in the chart. The Sentinel
-    # sidecars always run, without a monitor line, so W-4b changes no pod.
+    # Sentinel failover (W-4 `sentinel: on`, U5): the pre-upgrade hook
+    # udsf-redis-sentinel-on adds the udsf monitor (quorum 2,
+    # down-after-milliseconds 2000, failover-timeout 10000, parallel-syncs 1)
+    # on every Sentinel; false again (D2) removes it (udsf-redis-sentinel-off,
+    # which needs udsf-redis-0 as the primary). true needs instances 3,
+    # durability b, templateRevision 2 on every copy and an upgrade from U4.
+    # The agent of revision 2 is stage 0 of the on-mode (AD-549): a copy
+    # joins the primary the Sentinels name, and a copy the Sentinels name
+    # never restarts as primary (it waits for the failover). FIXME(limitation):
+    # rules 2/2a (fast restart from the own AOF), the automatic cold start
+    # (rules 3, 5-7; use coldStart.force) and the §8.5 planned moves are not
+    # in stage 0, so every restart of the primary, a roll included, is a
+    # failover (write gap about 1.5-6.6 s).
     failover: false
     # always (D-a, LLD-11) or everysec (RH-6). everysec needs failover true.
     appendfsync: always
-    # Bumped by any chart change to the agent scripts (the immutable
-    # ConfigMap udsf-redis-agent-r<templateRevision>): a planned Redis roll.
-    # It counts as the one change of its release.
+    # Revision of the agent scripts (the immutable ConfigMap
+    # udsf-redis-agent-r<templateRevision>); a change is a planned Redis
+    # roll and counts as the one change of its release.
+    #   1  off-mode only (W-4a, today).
+    #   2  stage 0 of the on-mode (needed for failover true). Without a
+    #      Sentinel monitor it decides as revision 1; it also announces each
+    #      copy at its Service ClusterIP (replica-announce-ip, sentinel
+    #      announce-ip). Set it at U1 (no extra roll), or as its own release
+    #      before U5.
     templateRevision: 1
+    # coldStart.force (unset by default): rule 8 (LLD-REDIS-HA §8.11),
+    # agent revision 2. After a full stop with failover true every copy
+    # HOLDs (no automatic cold start in stage 0). The runbook compares the
+    # copies and sets the ordinal of the newest one here; that copy starts
+    # as primary (only while no other copy answers ROLE master) and the
+    # others join it. Read from the udsf-redis-knobs ConfigMap without a pod
+    # restart. Remove it after the run.
+    # coldStart:
+    #   force: 1
     statefulset:
       # Valkey (BSD-3-Clause, RH-12), pinned by index digest: the data,
       # Sentinel and agent containers and the converge hook use it.
