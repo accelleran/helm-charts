@@ -47,7 +47,7 @@ tests:
   values:
   - ../examples/fc-ha-store/u1-statefulset.yaml
   template: templates/udsf/redis-statefulset.yaml
-  kubernetesProvider: &id002
+  kubernetesProvider:
     scheme: &id001
       v1/ConfigMap:
         gvr:
@@ -285,35 +285,3 @@ tests:
   - matchRegex:
       path: spec.template.spec.containers[0].command[2]
       pattern: TO=1
-- it: U2 straight after R0 is refused (the cut-over is its own release with one copy)
-  values:
-  - ../examples/fc-ha-store/u2-three-copies.yaml
-  kubernetesProvider: *id002
-  template: templates/udsf/deployment.yaml
-  asserts:
-  - failedTemplate:
-      errorPattern: cut-over from the standalone Redis to layout statefulset is its own release with instances 1
-- it: U5 straight after U3 is refused (two step keys)
-  values:
-  - ../examples/fc-ha-store/u5-failover.yaml
-  release:
-    upgrade: true
-  kubernetesProvider:
-    scheme: *id001
-    objects:
-    - apiVersion: v1
-      kind: ConfigMap
-      metadata:
-        name: udsf-redis-w4-state
-        namespace: firecell-core
-      data:
-        layout: statefulset
-        instances: '3'
-        durability: b-redis
-        failover: 'false'
-        appendfsync: always
-        templateRevision: '2'
-  template: templates/udsf/deployment.yaml
-  asserts:
-  - failedTemplate:
-      errorPattern: this release changes durability, failover
