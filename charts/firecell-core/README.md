@@ -1094,6 +1094,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | upf.ha.smf.mirrorHbIntervalMs | int | `250` |  |
 | upf.ha.smf.roleReportWaitMs | int | `1000` |  |
 | upf.ha.smf.standbyWriteTimeoutMs | int | `300` |  |
+| upf.ha.strategy | string | `"none"` |  |
 | upf.ha.upf.mirrorLeaseMs | int | `1000` |  |
 | upf.ha.upf.n4Hb.intervalMs | int | `1000` |  |
 | upf.ha.upf.n4Hb.misses | int | `3` |  |

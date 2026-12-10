@@ -55,13 +55,13 @@ spec:
                 values:
                   {{- range (.Values.upf.instances | default (list (dict))) }}
                   - {{ printf "oai-upf%s" (.suffix | default "" | toString) | quote }}
-                  {{- if and $.Values.upf.enabled (include "firecell-5gc.upfHaOn" .) (eq (toString (dig "ha" "mode" "" .)) "takeover") }}
+                  {{- if and $.Values.upf.enabled (eq (include "firecell-5gc.upfHaModeOf" (dict "ctx" $ "inst" .)) "takeover") }}
                   - {{ printf "oai-upf%s-takeover" (.suffix | default "" | toString) | quote }}
                   {{- end }}
                   {{- end }}
         {{- $n4ips := list }}
         {{- range $idx, $inst := (.Values.upf.instances | default (list (dict "hostPfcpMacvlan" .Values.upf.hostPfcpMacvlan "hostPfcpIP" .Values.upf.hostPfcpIP))) }}
-        {{- if and $.Values.upf.enabled (include "firecell-5gc.upfHaOn" $inst) }}
+        {{- if and $.Values.upf.enabled (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst)) }}
         {{- /* Only with upf.enabled, the gate of the HA checks and the SMF HA host; with
                the UPFs outside this release an item keeps the plain rule below.
                UPF HA: the item's PFCP (N4) address (pfcpHost, else hostPfcpIP), a pair

@@ -1908,6 +1908,17 @@ upf:
   # sockets (in progress); N4 uses a plain bind() on its own address. A
   # hostNetwork pod cannot set net.* sysctls, and the render cannot check it.
   ha:
+    # HA strategy of every upf.instances[] item that sets no ha.mode of its own (one
+    # strategy key for UPF survival; an item's ha.mode always wins, and an item opts out
+    # with ha.mode none, off or false):
+    # - none (default): no HA, today's render;
+    # - takeover: restart elsewhere (two Deployments of one UPF, fenced claim under the
+    #   witness lease; see upf.instances[].ha.mode takeover);
+    # - pair: hot-standby pair (each item one member; ha.pairId and ha.member per item);
+    # - nplus1: reserved for N+1 restoration; the render refuses it until the SMF
+    #   continuity provider for it exists.
+    # The item still gives its own ha.nodes, ha.vips, ha.pfcpNodeId and ha.probe.
+    strategy: none
     # The HA agent (LLD §4.1; cn5g-upf UP-7): a native sidecar of each UPF pod
     # (initContainers[] with restartPolicy Always), so it starts before the UPF and
     # stops after it. It owns the probes, the role lease, the kernel lease map and the
