@@ -53,28 +53,81 @@
 {{- end -}}
 
 {{- /*
-  Is HA mode set on this upf.instances[] item? "true" or "".
-  Absent, "", false and "off" (YAML 1.1 reads an unquoted off as false) are off, and
-  so is an empty "ha:" (null), which dig cannot walk into.
+  The HA strategy of one upf.instances[] item: its ha.mode, else the chart-wide
+  upf.ha.strategy. Returns the mode ("pair", "single", "takeover", "nplus1" or any other
+  string, which firecell-5gc.upfHa refuses), or "" for no HA.
+  - ha.mode false, "off" or "none": no HA, whatever upf.ha.strategy says (an item opts
+    out). YAML 1.1 reads an unquoted off as false.
+  - ha.mode absent, null or "", or an empty "ha:" (null, which dig cannot walk into):
+    upf.ha.strategy (default none, which is no HA: today's render).
+  - ha.mode true (YAML 1.1 on, yes, true): refused.
+  dict keys: ctx (root), inst (the item).
 */ -}}
-{{- define "firecell-5gc.upfHaOn" -}}
-{{- $ha := get (. | default dict) "ha" | default dict -}}
+{{- define "firecell-5gc.upfHaModeOf" -}}
+{{- $inst := .inst | default dict -}}
+{{- $ha := get $inst "ha" | default dict -}}
 {{- if not (kindIs "map" $ha) -}}
-{{- fail (printf "upf.instances[] (oai-upf%s): ha must be a map (got %v)" (get . "suffix" | default "" | toString) $ha) -}}
+{{- fail (printf "upf.instances[] (oai-upf%s): ha must be a map (got %v)" (get $inst "suffix" | default "" | toString) $ha) -}}
 {{- end -}}
 {{- $m := get $ha "mode" -}}
 {{- if and (kindIs "bool" $m) $m -}}
-{{- fail (printf "upf.instances[] (oai-upf%s): ha.mode is the boolean true (YAML 1.1 reads an unquoted on, yes or true as true); set pair, single or takeover, or false/off for no HA" (get . "suffix" | default "" | toString)) -}}
+{{- fail (printf "upf.instances[] (oai-upf%s): ha.mode is the boolean true (YAML 1.1 reads an unquoted on, yes or true as true); set pair, single or takeover, or false/off/none for no HA" (get $inst "suffix" | default "" | toString)) -}}
 {{- end -}}
-{{- if and (not (kindIs "bool" $m)) (not (kindIs "invalid" $m)) (ne (toString $m) "") (ne (toString $m) "off") -}}true{{- end -}}
+{{- $mode := "" -}}
+{{- if or (kindIs "bool" $m) (has (toString $m) (list "off" "none")) -}}
+{{- $mode = "" -}}
+{{- else if and (not (kindIs "invalid" $m)) (ne (toString $m) "") -}}
+{{- $mode = toString $m -}}
+{{- else -}}
+{{- $s := include "firecell-5gc.upfHaStrategy" .ctx -}}
+{{- if ne $s "none" -}}{{- $mode = $s -}}{{- end -}}
+{{- end -}}
+{{- $mode -}}
 {{- end -}}
 
-{{- /* Any upf.instances[] item in HA mode? "true" or "". Context: root. */ -}}
+{{- /*
+  upf.ha.strategy (AD-551; BRIEF design rule: one strategy key per concern): the HA
+  strategy of every upf.instances[] item that sets no ha.mode of its own.
+  none (default, today's render) | takeover | pair | nplus1 (reserved: refused until
+  the SMF provider for N+1 restoration exists). Returns the value. Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfHaStrategy" -}}
+{{- $s := dig "ha" "strategy" "none" (.Values.upf | default dict) -}}
+{{- if or (kindIs "invalid" $s) (eq (toString $s) "") -}}{{- $s = "none" -}}{{- end -}}
+{{- $s = toString $s -}}
+{{- $ok := list "none" "takeover" "pair" "nplus1" -}}
+{{- if not (has $s $ok) -}}
+{{- fail (printf "upf.ha.strategy must be one of %v (got %q)" $ok $s) -}}
+{{- end -}}
+{{- if eq $s "nplus1" -}}
+{{- fail "upf.ha.strategy nplus1 is reserved: N+1 restoration needs the SMF continuity provider nplus1 (SMF_UPF_CONTINUITY), which does not exist yet; use none, takeover or pair" -}}
+{{- end -}}
+{{- $s -}}
+{{- end -}}
+
+{{- /*
+  Is HA on for this upf.instances[] item (firecell-5gc.upfHaModeOf not "")? "true" or "".
+  dict keys: ctx (root), inst (the item).
+*/ -}}
+{{- define "firecell-5gc.upfHaOn" -}}
+{{- if not (and (kindIs "map" .) (hasKey . "ctx") (hasKey . "inst")) -}}
+{{- fail "firecell-5gc.upfHaOn takes (dict \"ctx\" $ \"inst\" <upf.instances[] item>) (chart bug)" -}}
+{{- end -}}
+{{- if include "firecell-5gc.upfHaModeOf" . -}}true{{- end -}}
+{{- end -}}
+
+{{- /* Any upf.instances[] item in HA mode? "true" or "". Context: root. Also checks
+       upf.ha.strategy whenever the UPF is on (a strategy without upf.instances[] has
+       nothing to apply to). */ -}}
 {{- define "firecell-5gc.upfHaAny" -}}
 {{- $on := false -}}
 {{- if .Values.upf.enabled -}}
+{{- $s := include "firecell-5gc.upfHaStrategy" . -}}
+{{- if and (ne $s "none") (not (.Values.upf.instances | default list)) -}}
+{{- fail (printf "upf.ha.strategy %s needs upf.instances[]: the strategy applies to the items of that list (the single legacy UPF has no HA)" $s) -}}
+{{- end -}}
 {{- range (.Values.upf.instances | default list) -}}
-{{- if include "firecell-5gc.upfHaOn" . -}}{{- $on = true -}}{{- end -}}
+{{- if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" .) -}}{{- $on = true -}}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if $on -}}true{{- end -}}
@@ -89,14 +142,17 @@
 {{- define "firecell-5gc.upfHa" -}}
 {{- $v := .ctx.Values -}}
 {{- $inst := .inst -}}
-{{- if not (include "firecell-5gc.upfHaOn" $inst) -}}
+{{- $mode := include "firecell-5gc.upfHaModeOf" (dict "ctx" .ctx "inst" $inst) -}}
+{{- if not $mode -}}
 {}
 {{- else -}}
-{{- $ha := $inst.ha -}}
+{{- $ha := get $inst "ha" | default dict -}}
 {{- $appName := printf "oai-upf%s" ($inst.suffix | default "" | toString) -}}
 {{- $where := printf "upf.instances[%d] (%s).ha" (int .idx) $appName -}}
-{{- $mode := toString $ha.mode -}}
 {{- $modes := list "pair" "single" "takeover" -}}
+{{- if eq $mode "nplus1" -}}
+{{- fail (printf "%s.mode nplus1 is reserved: N+1 restoration needs the SMF continuity provider nplus1 (SMF_UPF_CONTINUITY), which does not exist yet" $where) -}}
+{{- end -}}
 {{- if not (has $mode $modes) -}}
 {{- fail (printf "%s.mode must be one of %v (got %q)" $where $modes $mode) -}}
 {{- end -}}
@@ -646,15 +702,15 @@
 {{- $hosts := list -}}
 {{- range $idx, $inst := $v.upf.instances -}}
 {{- $hosts = append $hosts (toString ($inst.pfcpHost | default $inst.hostPfcpIP | default "")) -}}
-{{- if include "firecell-5gc.upfHaOn" $inst -}}
-{{- $hosts = append $hosts (toString ($inst.ha.pfcpNodeId | default "")) -}}
+{{- if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst) -}}
+{{- $hosts = append $hosts (toString (get (get $inst "ha" | default dict) "pfcpNodeId" | default "")) -}}
 {{- end -}}
 {{- end -}}
 {{- /* PFCP Node IDs: an HA item's ha.pfcpNodeId, an item without HA its SMF host
        (pfcpHost, hostPfcpIP); one owner each (a takeover's two pods are one UPF). */ -}}
 {{- $nodeIds := dict -}}
 {{- range $idx, $inst := $v.upf.instances -}}
-{{- if not (include "firecell-5gc.upfHaOn" $inst) -}}
+{{- if not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst)) -}}
 {{- with toString ($inst.pfcpHost | default $inst.hostPfcpIP | default "") -}}
 {{- $_ := set $nodeIds . (printf "upf.instances[%d] (oai-upf%s), its SMF host" (int $idx) ($inst.suffix | default "" | toString)) -}}
 {{- end -}}
