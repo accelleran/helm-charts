@@ -1816,6 +1816,14 @@ upf:
     #   continuity provider for it exists.
     # The item still gives its own ha.nodes, ha.vips, ha.pfcpNodeId and ha.probe.
     strategy: none
+    # Witnesses of every HA item that sets no ha.witness of its own: a host:port list,
+    # one witness or three. Three (one on each server, galaxy upf_witness) with a
+    # majority: an instance holds its lease only while two of the three grant it, so
+    # losing any one server, its witness included, does not stop a UPF that still
+    # reaches the other two. Rendered into ha_agent as witnesses: [{address, port}]
+    # (one witness: witness {address, port}, as before). The witness hosts are not
+    # pods of this chart. Every HA item uses the same set.
+    witness: []
     # The HA agent (LLD §4.1; cn5g-upf UP-7): a native sidecar of each UPF pod
     # (initContainers[] with restartPolicy Always), so it starts before the UPF and
     # stops after it. It owns the probes, the role lease, the kernel lease map and the
@@ -2144,7 +2152,8 @@ upf:
   #                               # Every VIP and PFCP address must be unique across
   #                               # upf.instances[] (only a pair's two members share the
   #                               # pair's VIPs); the render names any clash.
-  #       witness: ["192.0.2.30:7790"]   # host:port; one witness for now (LLD §7.2/§7.3)
+  #       witness: ["192.0.2.30:7790"]   # host:port, one witness or three (one per server,
+  #                                      # majority of two); empty = upf.ha.witness
   #       # Keys (LLD §15.1 item 3, §15.3; UF-29/UF-30): Secret and ConfigMap names only.
   #       # The chart never creates keys or holds key bytes; the site creates these
   #       # objects in the namespace before the install (a missing one keeps the pod from

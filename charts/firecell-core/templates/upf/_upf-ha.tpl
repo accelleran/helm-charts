@@ -20,7 +20,8 @@
     instance at epoch n gets superseded(n+1), stays fenced and removes its addresses.
     There is no variant without the witness lease (the rev 3 node-watcher stand-in is
     withdrawn). Takeover needs UP-3, UP-5b, UP-13 and SM-8 (§15.7 item 8); with one
-    witness, losing it stops the UPF (§15.7 item 4b, expected fail).
+    witness, losing it stops the UPF (§15.7 item 4b, expected fail); with three (one per
+    server, AD-551) the lease needs two grants, so any one server can go.
   - single (§4.13): one item, one Deployment on ha.nodes[0]; the agent holds the
     UPF's own service addresses under a single-member lease (claim before start).
 */ -}}
@@ -463,13 +464,20 @@
 {{- $_ := set $pins $r (dict "key" $key "upfImage" (toString $p.upfImage) "agentImage" (toString $p.agentImage) "config" $p.config) -}}
 {{- end -}}
 {{- end -}}
-{{- /* Witness: host:port list. */ -}}
-{{- $witness := $ha.witness | default list -}}
+{{- /* Witnesses: a host:port list, the item's ha.witness, else the chart-wide
+       upf.ha.witness. One witness (today's shape) or three with a majority (AD-551;
+       LLD §15.5 option (b), UF-26): an instance holds its lease only while two of the
+       three grant it, so losing any one server (its witness included) never stops a
+       UPF that still reaches the other two. Two witnesses are refused (a majority of
+       two is both, so either loss stops the UPF), and so are more than three (only
+       three servers). The hosts must differ: two entries on one host fall together. */ -}}
+{{- $witness := $ha.witness | default (dig "ha" "witness" list $v.upf) | default list -}}
 {{- if not (kindIs "slice" $witness) -}}{{- $witness = list $witness -}}{{- end -}}
 {{- if not $witness -}}
-{{- fail (printf "%s.witness is required: a list of host:port (LLD §4.3)" $where) -}}
+{{- fail (printf "%s.witness is required (or upf.ha.witness for every item): a list of host:port, one witness or three (LLD §4.3, §15.5)" $where) -}}
 {{- end -}}
 {{- $wl := list -}}
+{{- $wHosts := list -}}
 {{- range $witness -}}
 {{- $w := toString . -}}
 {{- if not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[0-9]{1,5}$" $w) -}}
@@ -479,13 +487,15 @@
 {{- if or (lt $p 1) (gt $p 65535) -}}
 {{- fail (printf "%s.witness: port of %q must be 1-65535" $where $w) -}}
 {{- end -}}
+{{- $wh := lower (first (splitList ":" $w)) -}}
+{{- if has $wh $wHosts -}}
+{{- fail (printf "%s.witness: host %s is listed twice; each witness runs on its own server" $where $wh) -}}
+{{- end -}}
+{{- $wHosts = append $wHosts $wh -}}
 {{- $wl = append $wl $w -}}
 {{- end -}}
-{{- /* FIXME(limitation): the LLD's agent and SMF configs (§7.2, §7.3) carry one witness
-       {address, port}. Three witnesses with a majority (§15.5 option (b), UF-26) have no
-       config shape yet, so the list holds one entry for now. */ -}}
-{{- if gt (len $wl) 1 -}}
-{{- fail (printf "%s.witness: one witness for now (got %d): the agent and SMF configs of LLD §7.2/§7.3 hold one {address, port}; the majority of §15.5 (b) has no config shape yet" $where (len $wl)) -}}
+{{- if not (has (len $wl) (list 1 3)) -}}
+{{- fail (printf "%s.witness: one witness or three (got %d): with three the lease needs a majority of two; two witnesses would need both, so losing either would stop the UPF" $where (len $wl)) -}}
 {{- end -}}
 {{- /* TEID range (LLD §4.7): pair member 0 [1, 2^31-1], member 1 [2^31, 2^32-1], single
        and takeover [1, 2^32-1]. The UPF derives it from member_id and mode
@@ -721,7 +731,7 @@
 {{- if $h.mode -}}
 {{- $w := toJson $h.witness -}}
 {{- if and $witness (ne $w $witness) -}}
-{{- fail (printf "%s.witness %s differs from another HA instance (%s): the SMF has one witness (LLD §7.2)" $h.where $w $witness) -}}
+{{- fail (printf "%s.witness %s differs from another HA instance (%s): every HA item uses the same witness set (the SMF has one, LLD §7.2; galaxy runs the set on its servers)" $h.where $w $witness) -}}
 {{- end -}}
 {{- $witness = $w -}}
 {{- if has $h.group $hosts -}}
@@ -1427,7 +1437,6 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     smf_silence_hold_s: {{ $u.smfSilenceHoldS | default 300 | int }}
     mirror_lease_ms: {{ $u.mirrorLeaseMs | default 1000 | int }}
 {{- else if eq .part "agent" }}
-{{- $w := splitList ":" (index $h.witness 0) }}
 {{- /* UPF HA agent (LLD §7.3), read by the upf-ha-agent sidecar from this file. */}}
 ha_agent:
   probe_period_ms: {{ $a.probePeriodMs | default 50 | int }}
@@ -1457,7 +1466,21 @@ ha_agent:
   n4_switch_hold_ms: {{ $a.n4SwitchHoldMs | default 10000 | int }}
   upf_dead_fence_ms: {{ $a.upfDeadFenceMs | default 2000 | int }}
   garp_ms: [{{ range $i, $g := ($a.garpMs | default (list 0 50 200)) }}{{ if $i }}, {{ end }}{{ int $g }}{{ end }}]
+  {{- /* One witness: witness {address, port} (today's key). Three (AD-551): witnesses,
+         a list of {address, port} in the order of ha.witness; the agent holds the lease
+         only with a majority (two of three) of grants. An agent that does not know
+         witnesses refuses the config at start (unknown key, AD-208), so it never runs
+         on one witness while the chart means three. */}}
+  {{- if eq (len $h.witness) 1 }}
+  {{- $w := splitList ":" (index $h.witness 0) }}
   witness: {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
+  {{- else }}
+  witnesses:
+  {{- range $h.witness }}
+  {{- $w := splitList ":" . }}
+    - {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
+  {{- end }}
+  {{- end }}
   {{- /* UF-68 path probe (ha.probe, see firecell-5gc.upfHa): only when set, so a release
          without it renders as before. The takeover pod probes from its own node. */}}
   {{- with $h.probe }}
@@ -1504,7 +1527,7 @@ ha_agent:
 {{- $_ := set $pairs $h.group (dict "h" $h "members" (dict)) -}}
 {{- end -}}
 {{- $_ := set (get (get $pairs $h.group) "members") (toString (int $h.member)) $h.smfHost -}}
-{{- $witness = index $h.witness 0 -}}
+{{- $witness = $h.witness -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1523,9 +1546,23 @@ ha_agent:
     standby_write_timeout_ms: {{ $s.standbyWriteTimeoutMs | default 300 | int }}
     mirror_hb_interval_ms: {{ $s.mirrorHbIntervalMs | default 250 | int }}
     role_report_wait_ms: {{ $s.roleReportWaitMs | default 1000 | int }}
-    {{- $w := splitList ":" $witness }}
+    {{- $w := splitList ":" (index $witness 0) }}
     witness: {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
+    {{- /* Three witnesses (AD-551): witness stays the first one (the key the SMF reads
+           today, smf_upf_ha_config.hpp read_witness), witnesses lists all three.
+           FIXME(limitation): the SMF reads one witness; a majority read of the witness
+           state is not designed yet, so witnessApi is refused with three. */}}
+    {{- if gt (len $witness) 1 }}
+    witnesses:
+    {{- range $witness }}
+    {{- $wi := splitList ":" . }}
+      - {address: {{ index $wi 0 | quote }}, port: {{ index $wi 1 | int }}}
+    {{- end }}
+    {{- end }}
     {{- $api := include "firecell-5gc.upfWitnessApi" $ | fromJson }}
+    {{- if and $api.enabled (gt (len $witness) 1) }}
+    {{- fail (printf "upf.ha.witnessApi.enabled with %d witnesses: the SMF's witness API client reads one witness (smf.upf_ha.witness_api.address); a majority read of the relocated and give-back state is not designed yet. Use one witness, or witnessApi.enabled false" (len $witness)) }}
+    {{- end }}
     {{- if $api.enabled }}
     # W-3: witness SMF API (LLD-UPF-SEAMLESS-FAILOVER §15.16), upf.ha.witnessApi. The
     # directories are whole-directory mounts of smf/deployment.yaml.
