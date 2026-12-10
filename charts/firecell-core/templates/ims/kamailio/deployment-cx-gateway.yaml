@@ -2,6 +2,7 @@
 {{- $imsDomain := include "firecell-5gc.imsDomain" . }}
 {{- $image := .Values.ims.cxGateway.imageOverride | default (printf "%s/%s:%s" .Values.global.imageRegistry .Values.ims.cxGateway.image (.Values.ims.cxGateway.imageTag | default .Values.global.pkgVersion)) }}
 {{- $split := eq (.Values.ims.cxGateway.mode | default "split") "split" }}
+{{- $coldMove := include "firecell-5gc.imsColdMove" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -30,6 +31,9 @@ spec:
         # The image runs as uid 10001; the group lets it read the 0440 secret files.
         fsGroup: 10001
       initContainers:
+        {{- if and $coldMove (eq (include "firecell-5gc.flag" (list $.Values.ims.cxGateway.hostNetwork true)) "true") }}
+        {{- include "firecell-5gc.imsAddrSidecar" (dict "root" $ "ip" .Values.ims.cxGateway.ip) | nindent 8 }}
+        {{- end }}
         {{- include "firecell-5gc.waitForImsMysql" . | nindent 8 }}
         {{- if $split }}
         # CX_MODE=provision: the only step that needs the MySQL root password. It
