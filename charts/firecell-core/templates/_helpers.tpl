@@ -426,6 +426,7 @@ Fails the render on an invalid udsf.redis block (unknown mode, missing host or
 instances, auth that cannot work).
 */}}
 {{- define "firecell-5gc.udsfRedisValidate" -}}
+{{- include "firecell-5gc.udsfStoreModeValidate" . -}}
 {{- $r := .Values.udsf.redis -}}
 {{- $mode := $r.mode | default "standalone" -}}
 {{- $auth := $r.auth | default dict -}}
