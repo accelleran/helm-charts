@@ -1,0 +1,53 @@
+# Node survival (AD-547, N1-C3; AD-548: no 5GC NF workload on the RAN witness node): the N2
+# front takes ha.placement.coreNodeLabel as its nodeSelector with ha.placement.mode spread,
+# unless n2front.nodeSelector is set. single-site: as before.
+suite: n2 front placement with ha.placement
+templates:
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+  amf.activeActive.site: fcha
+  n2front.preview: true
+  n2front.enabled: true
+  n2front.image.repository: oai-n2-front
+  n2front.image.tag: dev
+  n2front.site: fcha
+  n2front.amfName: FC-AMF-SET-1
+  n2front.extAddrs:
+    - ["10.31.1.10/24", "10.31.2.10/24"]
+    - ["10.31.1.11/24", "10.31.2.11/24"]
+  n2front.network.masterInterfaces: [enp1s0f0, enp1s0f1]
+tests:
+  - it: "single-site: no nodeSelector (as before)"
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+  - it: "spread: the core node label"
+    set:
+      ha.placement.mode: spread
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {firecell.io/core: "true"}
+  - it: "spread: n2front.nodeSelector wins"
+    set:
+      ha.placement.mode: spread
+      n2front.nodeSelector: {zone: a}
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {zone: a}
+  - it: "spread: the hard anti-affinity stays"
+    set:
+      ha.placement.mode: spread
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
+          value: n2-front
