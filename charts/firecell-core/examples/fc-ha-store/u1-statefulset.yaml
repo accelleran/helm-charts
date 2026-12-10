@@ -1,0 +1,51 @@
+# fc-ha UE/session store across servers: one Helm release (one NMS core-deploy revision)
+# per file, in this order, each file ON TOP OF the current fc-ha site values (the files
+# are cumulative: file N holds every key of the files before it):
+#   R0  r0-udsf-front.yaml   UDSF x2 (one per core node), CM overlay in Redis, PDB
+#   U1  u1-statefulset.yaml  Redis StatefulSet, 1 copy, agent revision 2
+#                            !! WIPES EVERY UE CONTEXT AND LEASE ONCE: the new store starts
+#                            !! empty, the AMF/SMF demote and restart, every UE registers
+#                            !! again. Maintenance window only, before the node-loss cases.
+#   U2  u2-three-copies.yaml 3 copies (fc-ha-a, fc-ha-b, fc-ha-c), still no failover
+#   U3  u3-replica-fence.yaml durability b-redis (min-replicas-to-write 1)
+#   U4  u4-wait.yaml         durability b (UDSF WAIT 200 ms, NF-wide durable leases)
+#   U5  u5-failover.yaml     Sentinel failover on (udsf.store.mode sentinel)
+# Path (i): this chart (agent revision 2) is merged before U1, so U1 carries
+# templateRevision 2 and no U4b roll is needed. The render refuses two step keys in one
+# release and checks each step against the live udsf-redis-w4-state ConfigMap.
+# Every revision from U1 on: HelmRelease spec.upgrade.remediation
+# {retries: 0, remediateLastFailure: false} (a failed step stays failed, never rolled back;
+# the way back is the opposite step as a new release). Before the next step: every
+# udsf-redis pod Ready and, from U2 on, both replicas in sync (INFO replication on the
+# primary: connected_slaves:2, state=online). NOT APPLIED: the lab stream applies them.
+#
+# U1: the cut-over to the StatefulSet layout, one copy. WIPES EVERY CONTEXT ONCE (above).
+# Everything the StatefulSet pod template reads is set here once and never changed
+# afterwards (a change rolls every copy): priority, placement (no site pin; the RAN taint
+# tolerated, so U2 can place the third copy on fc-ha-c), image and resources (the chart
+# defaults, written out so a later chart default cannot roll the store), and
+# templateRevision 2 (the stage-0 agent; no extra roll at U1). fc-ha-c then holds about
+# 2.2 CPU and 1.15 GiB guaranteed for its copy.
+udsf:
+  priorityClassName: firecell-prio-crit
+  replicas: 2
+  cmInRedis: true
+  pdb:
+    minAvailable: 1
+  nodeSelector: null
+  redis:
+    layout: statefulset
+    instances: 1
+    durability: a
+    templateRevision: 2
+    priorityClassName: firecell-prio-crit
+    # null deletes a site pin (an empty map would not).
+    nodeSelector: null
+    tolerations:
+      - {key: node-role.firecell/ran, operator: Equal, value: "true", effect: NoSchedule}
+    statefulset:
+      image: valkey/valkey:9.1.4-alpine@sha256:56729e68bdda139cbd3f6a2538683dc3523325fc5711ea1a379938f1b37893f0
+      resources:
+        redis: {cpu: 1500m, memory: 768Mi}
+        sentinel: {cpu: 200m, memory: 64Mi}
+        haAgent: {cpu: 500m, memory: 320Mi}
