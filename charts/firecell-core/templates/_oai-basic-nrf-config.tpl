@@ -502,7 +502,7 @@ smf:
   {{- range $v.upf.instances }}
   {{- $upfInst := . }}
   {{- if dig "inSmfPool" true $upfInst }}
-    - host: {{ if and $v.upf.enabled (include "firecell-5gc.upfHaOn" $upfInst) }}{{ $upfInst.ha.pfcpNodeId | toString | trim }}{{ else }}{{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}{{ end }}
+    - host: {{ if and $v.upf.enabled (include "firecell-5gc.upfHaOn" (dict "ctx" $ctx "inst" $upfInst)) }}{{ get (get $upfInst "ha" | default dict) "pfcpNodeId" | default "" | toString | trim }}{{ else }}{{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}{{ end }}
       port: 8805
       state: {{ dig "poolState" "ACTIVE" $upfInst | upper | quote }}
       n3_interface: {{ $upfInst.n3Interface | default $v.upf.n3Interface | quote }}
@@ -544,7 +544,7 @@ smf:
   {{- fail (printf "upf.instances[] oai-upf%s: smfUpfInfo needs pfcpHost or hostPfcpIP: it becomes the SMF upfs[].host, which the peer's N9 items (endpointFqdn) must name" ($upfInst.suffix | default "" | toString)) }}
   {{- end }}
   {{- end }}
-    - host: {{ if and $v.upf.enabled (include "firecell-5gc.upfHaOn" $upfInst) }}{{ $upfInst.ha.pfcpNodeId | toString | trim }}{{ else }}{{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}{{ end }}
+    - host: {{ if and $v.upf.enabled (include "firecell-5gc.upfHaOn" (dict "ctx" $ctx "inst" $upfInst)) }}{{ get (get $upfInst "ha" | default dict) "pfcpNodeId" | default "" | toString | trim }}{{ else }}{{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}{{ end }}
       port: 8805
       config:
         enable_upf_wo_nf_discovery: {{ $v.coreConfig.smf.enableUpfWoNfDiscovery | default "yes" }}
