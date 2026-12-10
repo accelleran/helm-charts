@@ -1,0 +1,165 @@
+# udsf.store.mode: one profile name per store strategy that maps onto the udsf.redis /
+# udsf.replicas keys; the render fails on a conflict and names the keys (the profile never
+# sets them, so it cannot skip a W-4 step). Unset = the default render, unchanged. Only the
+# UDSF Deployment is listed (it includes the validating helper).
+suite: udsf.store.mode profile (single | sentinel | external; cluster reserved)
+templates:
+- templates/udsf/deployment.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'unset (default): the udsf.redis keys alone decide, the UDSF dials udsf-redis as before'
+  set: {}
+  asserts:
+  - isKind:
+      of: Deployment
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: DB_HOST
+        value: udsf-redis
+- it: single with the default keys (standalone Redis) renders
+  set:
+    udsf.store.mode: single
+  asserts:
+  - isKind:
+      of: Deployment
+- it: single with the one-copy StatefulSet (instances 1, durability a) renders
+  set:
+    udsf.store.mode: single
+    udsf.redis.layout: statefulset
+  asserts:
+  - isKind:
+      of: Deployment
+- it: single refuses three copies, naming udsf.redis.instances
+  set:
+    udsf.store.mode: single
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+  asserts:
+  - failedTemplate:
+      errorPattern: udsf.store.mode single conflicts with udsf.redis.instances 3 \(needs 1\)
+- it: single refuses mode external
+  set:
+    udsf.store.mode: single
+    udsf.redis.mode: external
+    udsf.redis.external.host: redis.example
+  asserts:
+  - failedTemplate:
+      errorPattern: udsf.store.mode single conflicts with udsf.redis.mode external \(needs standalone\)
+- it: sentinel with the U5 keys, UDSF x2 and cmInRedis renders (upgrade from U4)
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.failover: true
+    udsf.replicas: 2
+    udsf.cmInRedis: true
+    udsf.store.mode: sentinel
+  asserts:
+  - isKind:
+      of: Deployment
+  release:
+    upgrade: true
+  kubernetesProvider: &id001
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '2'
+- it: sentinel refuses the standalone layout, naming udsf.redis.layout
+  set:
+    udsf.store.mode: sentinel
+  asserts:
+  - failedTemplate:
+      errorPattern: udsf.store.mode sentinel conflicts with .*udsf.redis.layout standalone \(needs statefulset\)
+- it: sentinel refuses failover false (the profile is set at U5, not during the climb)
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.failover: false
+    udsf.replicas: 2
+    udsf.cmInRedis: true
+    udsf.store.mode: sentinel
+  asserts:
+  - failedTemplate:
+      errorPattern: udsf.store.mode sentinel conflicts with udsf.redis.failover false \(needs true\)
+  release:
+    upgrade: true
+  kubernetesProvider: *id001
+- it: sentinel refuses one UDSF replica
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.failover: true
+    udsf.replicas: 1
+    udsf.cmInRedis: false
+    udsf.store.mode: sentinel
+  asserts:
+  - failedTemplate:
+      errorPattern: udsf.store.mode sentinel conflicts with udsf.replicas 1 \(needs 2 or more
+  release:
+    upgrade: true
+  kubernetesProvider: *id001
+- it: external with mode external renders
+  set:
+    udsf.store.mode: external
+    udsf.redis.mode: external
+    udsf.redis.external.host: redis.example
+  asserts:
+  - isKind:
+      of: Deployment
+- it: external refuses the in-chart standalone Redis
+  set:
+    udsf.store.mode: external
+  asserts:
+  - failedTemplate:
+      errorPattern: udsf.store.mode external conflicts with udsf.redis.mode standalone \(needs external or sentinel-sidecar\)
+- it: external refuses the in-chart StatefulSet layout
+  set:
+    udsf.store.mode: external
+    udsf.redis.layout: statefulset
+  asserts:
+  - failedTemplate:
+      errorPattern: udsf.store.mode external conflicts with udsf.redis.layout statefulset
+- it: cluster is reserved and refused
+  set:
+    udsf.store.mode: cluster
+  asserts:
+  - failedTemplate:
+      errorPattern: udsf.store.mode cluster is reserved and not built
+- it: an unknown mode is refused
+  set:
+    udsf.store.mode: raft
+  asserts:
+  - failedTemplate:
+      errorPattern: udsf.store.mode "raft" is unknown
