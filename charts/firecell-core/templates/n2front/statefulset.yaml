@@ -60,13 +60,18 @@ spec:
                 matchLabels:
                   app: n2-front
               topologyKey: kubernetes.io/hostname
-      {{- with $n.nodeSelector }}
+      {{- /* Keep the fronts off the RAN witness node (LLD-N2-FRONT §10.2; AD-548: no 5GC NF
+             workload on it): n2front.nodeSelector, else with ha.placement.mode spread the
+             core node label ha.placement.coreNodeLabel (AD-547 N1-C3). */}}
+      {{- $n2fSel := $n.nodeSelector }}
+      {{- $haS := include "firecell-5gc.haSettings" $ | fromJson }}
+      {{- if and (not $n2fSel) (eq $haS.mode "spread") }}
+      {{- $n2fSel = $haS.coreNodeLabel }}
+      {{- end }}
+      {{- with $n2fSel }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- /* FIXME(owner: lane8): keep the fronts off the RAN witness node (LLD-N2-FRONT
-             §10.2). The chart has no witness node label convention; until one exists,
-             use n2front.nodeSelector. */}}
       containers:
         {{- range $c := list (dict "name" "sctp-holder" "bin" "/usr/local/bin/n2f-sctp-holder") (dict "name" "n2f" "bin" "/usr/local/bin/n2f") }}
         - name: {{ $c.name }}
