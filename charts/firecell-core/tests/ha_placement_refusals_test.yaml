@@ -1,0 +1,59 @@
+# Node survival (AD-547): the ha.* refusals and the ha.placement.strict gate. This suite
+# lists only templates/ha/placement-check.yaml, which checks ha.* once per render, so each
+# refusal is attributed to it.
+suite: ha placement refusals
+templates:
+  - templates/ha/placement-check.yaml
+tests:
+  - it: "refuses an unknown ha.placement.mode"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.placement.mode: spred
+    asserts:
+      - failedTemplate:
+          errorPattern: "ha.placement.mode is \"spred\""
+
+  - it: "refuses spread without coreNodeLabel"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodeLabel: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "spread needs ha.placement.coreNodeLabel"
+
+  - it: "refuses negative seconds"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.nodeLoss.tolerationSeconds.fenced: -1
+    asserts:
+      - failedTemplate:
+          errorPattern: "tolerationSeconds.fenced is -1"
+
+  - it: "refuses an unknown class key"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.nodeLoss.tolerationSeconds.sticky: 5
+    asserts:
+      - failedTemplate:
+          errorPattern: "tolerationSeconds.sticky: unknown class"
+
+  - it: "strict: fails while node-bound single copies remain"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.placement.strict: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "node-bound single copies remain.*mysql"
+
+  - it: "strict: passes when none remains"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.placement.strict: true
+      mysql.enabled: false
+      udsf.enabled: false
+      upf.enabled: false
+      ims.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

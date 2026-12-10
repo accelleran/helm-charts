@@ -190,7 +190,7 @@ spec:
              term added to smf.affinity or global.affinity, so placement renders one affinity). */}}
       {{- $smfPlacementNf = include "firecell-5gc.seatSpreadPlacementNf" (dict "root" $ "nf" $.Values.smf "app" "oai-smf") | fromYaml }}
       {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $smfPlacementNf "indent" 6) }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $smfPlacementNf "nodeLossClass" (ternary "fenced" "stateless" (or $smfWarm (not (empty $aaOn)))) "indent" 6) }}
       {{- $readyMarker := (.Values.smf.readyMarker | default dict).enabled | default false }}
       containers:
         - name: smf
