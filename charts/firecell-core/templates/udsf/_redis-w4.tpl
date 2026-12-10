@@ -18,6 +18,18 @@ templateRevision: {{ ternary "1" ($r.templateRevision | toString) (kindIs "inval
 {{- end }}
 
 {{- /*
+Sentinel settings of the stage-0 on-mode (AD-549, LLD-REDIS-HA §8.5
+values): quorum 2 of 3, down-after-milliseconds 2000, failover-timeout
+10000, parallel-syncs 1. Used by the U5 hook and the agent's re-add.
+*/ -}}
+{{- define "firecell-5gc.udsfRedisSentinelSettings" -}}
+quorum: 2
+downAfterMs: 2000
+failoverTimeoutMs: 10000
+parallelSyncs: 1
+{{- end }}
+
+{{- /*
 The backends of the UDSF sidecar in layout statefulset: one per-instance
 Service per copy, fully qualified (HAProxy's run-time resolver does not use
 the search list). Emits a YAML list.
@@ -72,8 +84,35 @@ against the live udsf-redis-w4-state ConfigMap (W-4 §3 validation).
 {{- if and (ne $w.durability "a") (ne $w.instances "3") -}}
 {{- fail (printf "udsf.redis.durability %s needs udsf.redis.instances 3: min-replicas-to-write 1 refuses every write without a replica" $w.durability) -}}
 {{- end -}}
+{{- if not (has $w.templateRevision (list "1" "2")) -}}
+{{- fail (printf "udsf.redis.templateRevision %s: this chart has agent revisions 1 (off-mode only) and 2 (stage 0 of the on-mode)" $w.templateRevision) -}}
+{{- end -}}
 {{- if eq $w.failover "true" -}}
-{{- fail "udsf.redis.failover true needs the ha-agent on-mode, which is not in this chart yet (W-4b: LLD-REDIS-HA §9.2 boot and cold-start rules, §8.5 planned moves, RH-T5 tests, risk R-9). Keep failover false; the Sentinel sidecars already run without a monitor line" -}}
+{{- /* U5 (W-4 sentinel on) with the stage-0 agent (AD-549 U-2). */ -}}
+{{- if ne $w.templateRevision "2" -}}
+{{- fail "udsf.redis.failover true needs udsf.redis.templateRevision 2 (the stage-0 agent: Sentinel rules, announce addresses) on every copy: set it at U1, or as its own release (U4b, a planned Redis roll) before U5" -}}
+{{- end -}}
+{{- if ne $w.instances "3" -}}
+{{- fail "udsf.redis.failover true needs udsf.redis.instances 3: quorum 2 of 3 Sentinels, and a promoted copy keeps one replica for min-replicas-to-write 1" -}}
+{{- end -}}
+{{- if ne $w.durability "b" -}}
+{{- fail (printf "udsf.redis.failover true needs udsf.redis.durability b (min-replicas-to-write 1 and the UDSF WAIT fence, LLD-REDIS-HA §3, RH-7), not %s: U5 comes after U4, and on the way down D2 (failover false) comes before durability b-redis" $w.durability) -}}
+{{- end -}}
+{{- if and .Release.IsInstall (not (lookup "v1" "ConfigMap" .Values.global.namespace "udsf-redis-w4-state")) -}}
+{{- fail "udsf.redis.failover true is the W-4 step U5: it needs a running layout statefulset at U4 (the pre-upgrade hook adds the Sentinel monitors). A new install starts at U1 (failover false)" -}}
+{{- end -}}
+{{- end -}}
+{{- $force := ($r.coldStart | default dict).force -}}
+{{- if not (kindIs "invalid" $force) -}}
+{{- if ne $w.templateRevision "2" -}}
+{{- fail "udsf.redis.coldStart.force is read by the agent of templateRevision 2 only" -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9]+$" (toString $force)) -}}
+{{- fail (printf "udsf.redis.coldStart.force %v: the ordinal (0, 1 or 2) of the copy that starts as primary, or unset" $force) -}}
+{{- end -}}
+{{- if ge (int $force) (int $w.instances) -}}
+{{- fail (printf "udsf.redis.coldStart.force %v: no such copy (udsf.redis.instances %s)" $force $w.instances) -}}
+{{- end -}}
 {{- end -}}
 {{- if and (eq $w.appendfsync "everysec") (ne $w.failover "true") -}}
 {{- fail "udsf.redis.appendfsync everysec needs udsf.redis.failover true: without Sentinel failover the primary's AOF is the only durable copy (D-a, LLD-11; RH-6)" -}}
