@@ -320,6 +320,12 @@ spec:
             # (NF images with the holder-label handling); the Services select it.
             {{- include "firecell-5gc.leaseLabelEnv" (dict "app" "oai-smf") | nindent 12 }}
             {{- end }}
+            {{- with include "firecell-5gc.upfContinuity" . }}{{ if ne . "none" }}
+            # UPF continuity provider (upf.ha.strategy / upf.instances[].ha.mode), read
+            # once at start; SMF images without the provider ignore it.
+            - name: SMF_UPF_CONTINUITY
+              value: {{ . | quote }}
+            {{- end }}{{ end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}
