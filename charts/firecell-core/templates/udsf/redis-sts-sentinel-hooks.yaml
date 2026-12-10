@@ -45,8 +45,11 @@ metadata:
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   backoffLimit: 0
-  # LLD-REDIS-HA §9.7 (2b): 30 s, below the agent's 60 s re-add gate.
-  activeDeadlineSeconds: 30
+  # Above the script's own waits (D0 10 s, then CKQUORUM or the D2 replica check
+  # 15 s, plus the per-copy calls at up to 5 s each). LLD-REDIS-HA §9.7 (2b) puts 30 s
+  # below the agent's 60 s re-add gate; the stage-0 agent has no such gate (it re-adds
+  # only before its own Sentinel starts), so 60 s does not race it.
+  activeDeadlineSeconds: 60
   template:
     metadata:
       labels:

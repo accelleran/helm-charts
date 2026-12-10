@@ -28,7 +28,7 @@ tests:
       value: true
   - equal:
       path: metadata.annotations["firecell.io/content-sha256"]
-      value: 23ffb0fa10d558031ed30a1e1c7aa4f707be28a5acc4d32bd81fac40d0722c34
+      value: 66ec6c7115bf9ade1519556c81da0f87571d3d3f16e64f6c378f1ea3823d9679
   - matchRegex:
       path: data["ha-agent.sh"]
       pattern: 'revision 2: off-mode and the stage-0 on-mode'
@@ -38,6 +38,12 @@ tests:
   - matchRegex:
       path: data["ha-agent.sh"]
       pattern: 'FIXME\(limitation\): LLD-REDIS-HA §9.2 rules 3, 5-7'
+  - matchRegex:
+      path: data["ha-agent.sh"]
+      pattern: HOLD \(rule 1a\)
+  - notMatchRegex:
+      path: data["ha-agent.sh"]
+      pattern: reports itself a replica of this pod; joining it
   - matchRegex:
       path: data["ha-agent.sh"]
       pattern: sentinel monitor udsf %s 6379 2\\nsentinel down-after-milliseconds udsf 2000\\nsentinel failover-timeout udsf 10000\\nsentinel parallel-syncs udsf 1
@@ -192,7 +198,7 @@ tests:
       value: pre-upgrade
   - equal:
       path: spec.activeDeadlineSeconds
-      value: 30
+      value: 60
   - equal:
       path: spec.backoffLimit
       value: 0
