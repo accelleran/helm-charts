@@ -1,0 +1,22 @@
+{{- if and .Values.nssf.enabled ((.Values.nssf.warmStandby | default dict).enabled | default false) }}
+# AD-547 (N1-C2): the two warm-standby replicas of the NSSF are never both evicted by a
+# voluntary disruption (a node drain): the second eviction waits until a replacement is
+# Ready. With required anti-affinity over two core nodes that replacement cannot start
+# while one node is drained, so draining the second node blocks until the first is back.
+# A standby that is not Ready (an image without the standby answered file) leaves no
+# disruption allowed: the drain of the holder's node then waits too.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: oai-nssf
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-nssf
+    tier: core-network
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: oai-nssf
+{{- end }}

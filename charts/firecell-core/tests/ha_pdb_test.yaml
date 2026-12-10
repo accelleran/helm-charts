@@ -1,0 +1,76 @@
+# Node survival (AD-547, N1-C2): PodDisruptionBudget minAvailable 1 for the AMF, SMF and
+# NSSF warm-standby pairs, rendered only while the pair is on.
+suite: warm-standby pair PodDisruptionBudgets
+templates:
+  - templates/amf/pdb-warm-standby.yaml
+  - templates/smf/pdb-warm-standby.yaml
+  - templates/nssf/pdb-warm-standby.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default: no AMF PDB"
+    template: templates/amf/pdb-warm-standby.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: "default: no SMF PDB"
+    template: templates/smf/pdb-warm-standby.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: "default: no NSSF PDB"
+    template: templates/nssf/pdb-warm-standby.yaml
+    set:
+      nssf.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: "AMF warm standby: minAvailable 1 on app oai-amf"
+    template: templates/amf/pdb-warm-standby.yaml
+    set:
+      udsf.enabled: true
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+    asserts:
+      - isKind:
+          of: PodDisruptionBudget
+      - equal:
+          path: metadata.name
+          value: oai-amf
+      - equal:
+          path: spec
+          value:
+            minAvailable: 1
+            selector: {matchLabels: {app: oai-amf}}
+  - it: "SMF warm standby: minAvailable 1 on app oai-smf"
+    template: templates/smf/pdb-warm-standby.yaml
+    set:
+      udsf.enabled: true
+      smf.warmStandby.enabled: true
+      smf.readyMarker.enabled: true
+    asserts:
+      - equal:
+          path: spec
+          value:
+            minAvailable: 1
+            selector: {matchLabels: {app: oai-smf}}
+  - it: "NSSF warm standby: minAvailable 1 on app oai-nssf"
+    template: templates/nssf/pdb-warm-standby.yaml
+    set:
+      nssf.enabled: true
+      nssf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec
+          value:
+            minAvailable: 1
+            selector: {matchLabels: {app: oai-nssf}}
+  - it: "NSSF off: no PDB even with warmStandby set"
+    template: templates/nssf/pdb-warm-standby.yaml
+    set:
+      nssf.enabled: false
+      nssf.warmStandby.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
