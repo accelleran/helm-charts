@@ -21,6 +21,9 @@ spec:
   {{- if include "firecell-5gc.n2frontMnsPolicyOn" . }}
   {{- $own = append $own "n2-front" }}
   {{- end }}
+  {{- if include "firecell-5gc.udsfRedisPolicyOn" . }}
+  {{- $own = append $own "udsf-redis" }}
+  {{- end }}
   {{- if $own }}
   {{- if has "ims-rx-n5-iwf" $own }}
   # The rx-n5-iwf has its own policy (rx-n5-iwf.yaml): its notify port is for the PCF only.
@@ -33,6 +36,9 @@ spec:
   {{- end }}
   {{- if has "n2-front" $own }}
   # The N2 front has its own policy (n2front-mns.yaml): MnS for the NMS backends, SCTP from the AMF seats.
+  {{- end }}
+  {{- if has "udsf-redis" $own }}
+  # The UDSF Redis has its own policy (udsf-redis.yaml): its ports for the UDSF and its peers only.
   {{- end }}
   podSelector:
     matchExpressions:
