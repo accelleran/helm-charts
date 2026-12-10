@@ -49,6 +49,8 @@ pass() { echo "PASS $1 ${2:-}" | tee -a "$RESULTS"; }
 fail() { echo "FAIL $1 ${2:-}" | tee -a "$RESULTS"; FAILS=$((FAILS + 1)); }
 check() { local cid="$1"; shift; if "$@"; then pass "$cid" "$*"; else fail "$cid" "$*"; fi; }
 now_ms() { date +%s%3N; }
+# redis_ms: the server clock of a live copy (the writer stamps its writes with Redis TIME).
+redis_ms() { for i in 0 1 2; do t="$(rc "$i" TIME | tr '\n' ' ')"; set -- $t; [ -n "${2:-}" ] && { echo $(($1 * 1000 + $2 / 1000)); return; }; done; now_ms; }
 
 fetch() {
   command -v k3d >/dev/null || { curl -fsSL "https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION/k3d-linux-amd64" -o "$WORK/bin/k3d" && chmod +x "$WORK/bin/k3d"; } || return 1
@@ -168,7 +170,7 @@ failover_case() { # failover_case <id> <fault cmd...>: fault on the primary, the
   [ -n "$P1" ] || { fail "$id" "no single primary before the fault ($(masters))"; return; }
   restarts0="$(kx get pod "udsf-redis-$P1" -o jsonpath='{.status.containerStatuses[?(@.name=="redis")].restartCount}')"
   m="m-$id-$RANDOM"; marker_set "$m" v || { fail "$id" "marker write on udsf-redis-$P1"; return; }
-  t0="$(now_ms)"
+  t0="$(redis_ms)"
   log "$id: fault on udsf-redis-$P1: $*"
   "$@" "$P1"
   if ! until_ok 60 failed_over_from "$P1"; then
@@ -183,7 +185,7 @@ failover_case() { # failover_case <id> <fault cmd...>: fault on the primary, the
   check "$id-in-sync" until_ok 120 in_sync "$P1"
   check "$id-one-master" masters_are "$P2 "
   if agent_log "$P1" --since="$((($(now_ms) - t0) / 1000 + 2))s" | grep -q 'answered redis: master'; then fail "$id-never-master" "udsf-redis-$P1 answered master after the fault"; else pass "$id-never-master"; fi
-  t1="$(now_ms)"
+  t1="$(redis_ms)"
   echo "$id: write gap $(gap_ms "$t0" "$t1") ms (udsf-redis-$P1 restarts before: $restarts0)" | tee -a "$RESULTS"
 }
 fault_pod_delete() { kx delete pod "udsf-redis-$1" --wait=false >/dev/null; }
