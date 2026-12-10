@@ -1,0 +1,43 @@
+# helm-unittest values: a pair with three witnesses (item ha.witness), render only.
+upf:
+  hostNetwork: true
+  serviceType: ClusterIP
+  xdpAttachMode: generic
+  sbiInterface: eno8303
+  n3IP: ""
+  n6Cidr: ""
+  ha:
+    agent:
+      image: registry.example/cn5g-upf-ha-agent:test
+  instances:
+    - suffix: "-central-0"
+      n3IP: 192.168.26.104
+      n3Interface: upfc-n3
+      n4Interface: upfc-n4
+      n6Interface: upfc-n6
+      remoteN6Gw: 192.168.30.1
+      pfcpHost: 192.168.26.111
+      ha: &central
+        mode: pair
+        pfcpNodeId: upf-central-0.n4.fc-ha.example
+        pairId: upf-central
+        member: 0
+        nodes: [fc-ha-a, fc-ha-b]
+        vips: {n3: 192.168.26.104/24, n6: 192.168.30.166/24, n9: ""}
+        witness: ["192.168.30.36:7790", "192.168.30.32:7790", "192.168.30.37:7790"]
+        probe:
+          addrs:
+            fc-ha-a: {n4: 192.168.26.111, n3: 192.168.26.121}
+            fc-ha-b: {n4: 192.0.2.12, n3: 192.168.26.122}
+    - suffix: "-central-1"
+      n3IP: 192.168.26.104
+      n3Interface: upfc-n3
+      n4Interface: upfc-n4
+      n6Interface: upfc-n6
+      remoteN6Gw: 192.168.30.1
+      pfcpHost: 192.0.2.12
+      ha:
+        <<: *central
+        member: 1
+        pfcpNodeId: upf-central-1.n4.fc-ha.example
+        peerNode: fc-ha-a
