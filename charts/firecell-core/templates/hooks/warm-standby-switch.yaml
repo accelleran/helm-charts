@@ -1,0 +1,195 @@
+{{- /*
+WS-F3 (HLD W-12): the switch strategy into warm standby, per NF: <nf>.warmStandby.switchMode.
+
+  immediate (default): no object. The Services select firecell.io/lease=holder from this apply
+    on. Entering warm standby from one instance, the old pod keeps the UDSF writer lease until
+    the rolling update stops it, and it has no label (one instance runs without the label
+    code's env), so oai-amf / oai-smf have no endpoint until a new pod takes the lease and
+    labels itself (fc-ha, 10 Dec: AMF ~2 min, SMF ~1.5 min).
+
+  holderFirst: a pre-upgrade hook Job labels the one running, Ready, not terminating pod of
+    the NF firecell.io/lease=holder, when no pod of the NF carries that label yet. The old
+    pod then stays the Services' endpoint until it stops; on SIGTERM it releases the lease,
+    a standby takes it, removes the label from every other pod of the NF (W3H label thread)
+    and labels itself. The gap is the release-to-label time (about 1-2 s in the fc-ha warm
+    standby cases) instead of the whole rollout.
+    The Job does nothing when a holder label exists (every upgrade in warm standby), when
+    the NF has no pod or more than one pod (a lease holder is not known), or when the pod is
+    not Ready or terminating. It never fails the upgrade on an API answer: every error is
+    logged and the Job exits 0 (a failed pre-upgrade hook fails the upgrade, WS-F2). It
+    fails only when its pod cannot run, so its image must be one the nodes can pull:
+    hooks.postFlight.apiImage, else the chart's MySQL image (curl), as the post-flight
+    API checks.
+
+New strategies are new switchMode values here; the Services and the NF pods do not change.
+*/ -}}
+{{- $apps := list }}
+{{- range $nf := list "amf" "smf" }}
+{{- $v := get $.Values $nf | default dict }}
+{{- $ws := $v.warmStandby | default dict }}
+{{- $mode := toString ($ws.switchMode | default "immediate") }}
+{{- if not (has $mode (list "immediate" "holderFirst")) }}
+{{- fail (printf "%s.warmStandby.switchMode %q: immediate or holderFirst (WS-F3)" $nf $mode) }}
+{{- end }}
+{{- if and $v.enabled $ws.enabled (eq $mode "holderFirst") }}
+{{- $apps = append $apps (printf "oai-%s" $nf) }}
+{{- end }}
+{{- end }}
+{{- if $apps }}
+{{- $post := (.Values.hooks | default dict).postFlight | default dict }}
+{{- $name := printf "%s-ws-switch" (include "firecell-5gc.fullname" .) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ws-switch
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ws-switch
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+rules:
+  {{- /* FIXME(limitation): resourceNames cannot name generated pod names, so the Role may
+         patch every pod of the namespace; the script patches only the label
+         firecell.io/lease=holder on one pod of an NF listed below. */}}
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ws-switch
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Values.global.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ws-switch
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-9"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        {{- include "firecell-5gc.labels" . | nindent 8 }}
+        app.kubernetes.io/component: ws-switch
+    spec:
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dict) "indent" 6) }}
+      containers:
+        - name: ws-switch
+          image: {{ $post.apiImage | default (.Values.mysql.imageOverride | default (printf "%s/%s" .Values.global.imageRegistry .Values.mysql.image)) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: WS_SWITCH_APPS
+              value: {{ join " " $apps | quote }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -u
+              NS="{{ .Values.global.namespace }}"
+              SA=/var/run/secrets/kubernetes.io/serviceaccount
+              API="https://${KUBERNETES_SERVICE_HOST:-}:${KUBERNETES_SERVICE_PORT:-443}"
+              log() { echo "[ws-switch] $*"; }
+              if [ -z "${KUBERNETES_SERVICE_HOST:-}" ] || [ ! -r "$SA/token" ]; then
+                log "no Kubernetes API or ServiceAccount token: nothing done (switchMode holderFirst acts as immediate)"
+                exit 0
+              fi
+              TOKEN=$(cat "$SA/token")
+              if ! command -v curl >/dev/null 2>&1; then
+                log "the hook image has no curl: nothing done (switchMode holderFirst acts as immediate)"
+                exit 0
+              fi
+              api() {
+                curl -s --fail --max-time 5 --cacert "$SA/ca.crt" -H "Authorization: Bearer $TOKEN" "$@"
+              }
+              # Pod names of a PodList answer (the API server writes compact JSON, each item
+              # starting with {"metadata":{"name":"...").
+              names() { grep -o '{"metadata":{"name":"[^"]*"' | sed 's/.*"name":"//; s/"$//'; }
+              for app in $WS_SWITCH_APPS; do
+                if ! holders=$(api "$API/api/v1/namespaces/$NS/pods?labelSelector=app%3D$app%2Cfirecell.io%2Flease%3Dholder"); then
+                  log "$app: pod list failed: nothing done"
+                  continue
+                fi
+                h=$(printf '%s' "$holders" | names)
+                if [ -n "$h" ]; then
+                  log "$app: holder label already on $(echo $h): nothing to do"
+                  continue
+                fi
+                if ! pods=$(api "$API/api/v1/namespaces/$NS/pods?labelSelector=app%3D$app&fieldSelector=status.phase%3DRunning"); then
+                  log "$app: pod list failed: nothing done"
+                  continue
+                fi
+                p=$(printf '%s' "$pods" | names)
+                n=$(printf '%s\n' "$p" | grep -c .)
+                if [ "$n" -ne 1 ]; then
+                  log "$app: $n running pods and no holder label: nothing done (the lease holder is known only for one pod)"
+                  continue
+                fi
+                if printf '%s' "$pods" | grep -q '"deletionTimestamp"'; then
+                  log "$app: pod $p is terminating: nothing done"
+                  continue
+                fi
+                if ! printf '%s' "$pods" | grep -q '"type":"Ready","status":"True"'; then
+                  log "$app: pod $p is not Ready: nothing done"
+                  continue
+                fi
+                if api -X PATCH -H "Content-Type: application/merge-patch+json" \
+                    -d '{"metadata":{"labels":{"firecell.io/lease":"holder"}}}' \
+                    "$API/api/v1/namespaces/$NS/pods/$p" >/dev/null; then
+                  log "$app: pod $p labelled firecell.io/lease=holder: it serves until the new holder takes the lease"
+                else
+                  log "$app: label of pod $p failed: nothing done (the switch acts as immediate)"
+                fi
+              done
+              exit 0
+{{- end }}
