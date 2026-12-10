@@ -24,7 +24,7 @@
 # WORK unless on PATH). Run it on a build host under the build lock, not on a dev host:
 #   bash charts/firecell-core/tests/container/udsf-redis-stage0.sh
 # Env: WORK (default mktemp), NAME (k3d cluster, default udsf-s0), K3S_IMAGE,
-# KEEP=1 keeps the cluster.
+# K3S_FALLBACK_IMAGES, KEEP=1 keeps the cluster.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CHART_SRC="$(cd "$HERE/../.." && pwd)"
@@ -32,6 +32,8 @@ NAME="${NAME:-udsf-s0}"
 NS=firecell-core
 WORK="${WORK:-$(mktemp -d /tmp/udsf-s0.XXXXXX)}"
 K3S_IMAGE="${K3S_IMAGE:-rancher/k3s:v1.35.8-k3s1}"
+# Tried in turn when a cluster with K3S_IMAGE does not come up (the chart needs >= 1.32).
+K3S_FALLBACK_IMAGES="${K3S_FALLBACK_IMAGES-rancher/k3s:v1.33.6-k3s1}"
 K3D_VERSION="${K3D_VERSION:-v5.8.3}"
 KUBECTL_VERSION="${KUBECTL_VERSION:-v1.35.0}"
 HELM_VERSION="${HELM_VERSION:-v4.3.2}"
@@ -171,10 +173,22 @@ fault_node() {
 main() {
   trap cleanup EXIT
   fetch || { echo "FATAL: cannot fetch k3d/kubectl/helm"; exit 99; }
-  k3d cluster delete "$NAME" >/dev/null 2>&1
-  k3d cluster create "$NAME" --servers 1 --agents 3 --image "$K3S_IMAGE" \
-    --k3s-arg "--disable=traefik@server:0" --k3s-arg "--node-taint=CriticalAddonsOnly=true:NoExecute@server:0" \
-    --kubeconfig-update-default=false --wait --timeout 300s > "$WORK/k3d.log" 2>&1 || { cat "$WORK/k3d.log"; echo "FATAL: k3d cluster create"; exit 99; }
+  created=""
+  for img in $K3S_IMAGE $K3S_FALLBACK_IMAGES; do
+    k3d cluster delete "$NAME" >/dev/null 2>&1
+    log "k3d cluster create with $img"
+    if k3d cluster create "$NAME" --servers 1 --agents 3 --image "$img" --no-rollback \
+      --k3s-arg "--disable=traefik@server:0" --k3s-arg "--node-taint=CriticalAddonsOnly=true:NoExecute@server:0" \
+      --kubeconfig-update-default=false --wait --timeout 420s >> "$WORK/k3d.log" 2>&1; then
+      created="$img"; break
+    fi
+    # Keep what the nodes said before the next image (no rollback above).
+    for n in $(docker ps -a --format '{{.Names}}' | grep "^k3d-$NAME-"); do
+      { echo "=== $img $n"; docker logs --tail 60 "$n" 2>&1; } >> "$WORK/k3d-nodes.log"
+    done
+  done
+  [ -n "$created" ] || { tail -20 "$WORK/k3d.log"; echo "FATAL: k3d cluster create (node logs: $WORK/k3d-nodes.log)"; exit 99; }
+  echo "k3s image: $created" | tee -a "$RESULTS"
   k3d kubeconfig get "$NAME" > "$KUBECONFIG"
   until_ok 120 kubectl get nodes || { echo "FATAL: API"; exit 99; }
   # CoreDNS on the server: a node stop (S0-6) must not take the cluster DNS with it.
