@@ -1,0 +1,139 @@
+# WS-F3 (HLD W-12): <nf>.warmStandby.switchMode. immediate (default) renders nothing;
+# holderFirst renders the pre-upgrade hook that labels the single Ready pod of the NF
+# firecell.io/lease=holder before the Services move to the holder label.
+suite: warm standby switch mode
+templates:
+  - templates/hooks/warm-standby-switch.yaml
+tests:
+  - it: "default (immediate): no hook object"
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "immediate with warm standby on: no hook object (today's switch)"
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      smf.warmStandby.enabled: true
+      smf.readyMarker.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "holderFirst without warm standby: no hook object"
+    set:
+      amf.warmStandby.switchMode: holderFirst
+      smf.warmStandby.switchMode: holderFirst
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "holderFirst on the AMF: ServiceAccount, Role, RoleBinding and Job, pre-upgrade only"
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.switchMode: holderFirst
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-upgrade
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded
+
+  - it: "holderFirst on the AMF only: the Job acts on oai-amf only"
+    release:
+      name: fc
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.switchMode: holderFirst
+      smf.warmStandby.enabled: true
+      smf.readyMarker.enabled: true
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WS_SWITCH_APPS, value: "oai-amf"}
+      - equal:
+          path: spec.backoffLimit
+          value: 0
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: fc-firecell-core-ws-switch
+
+  - it: "holderFirst on both: one Job for oai-amf and oai-smf; it never fails on an API answer"
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.switchMode: holderFirst
+      smf.warmStandby.enabled: true
+      smf.readyMarker.enabled: true
+      smf.warmStandby.switchMode: holderFirst
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WS_SWITCH_APPS, value: "oai-amf oai-smf"}
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'firecell\.io%2Flease%3Dholder'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\{"metadata":\{"labels":\{"firecell\.io/lease":"holder"\}\}\}'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'exit 0\s*$'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'exit 1'
+
+  - it: "holderFirst: the Role may get, list and patch pods only"
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.switchMode: holderFirst
+    documentSelector:
+      path: kind
+      value: Role
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["get", "list", "patch"]
+
+  - it: "hook image: hooks.postFlight.apiImage when set"
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.switchMode: holderFirst
+      hooks.postFlight.apiImage: registry.example/curl:1
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/curl:1
+
+  - it: "refuses an unknown AMF switchMode"
+    set:
+      amf.warmStandby.switchMode: later
+    asserts:
+      - failedTemplate:
+          errorMessage: 'amf.warmStandby.switchMode "later": immediate or holderFirst (WS-F3)'
+
+  - it: "refuses an unknown SMF switchMode"
+    set:
+      smf.warmStandby.switchMode: holderfirst
+    asserts:
+      - failedTemplate:
+          errorMessage: 'smf.warmStandby.switchMode "holderfirst": immediate or holderFirst (WS-F3)'
