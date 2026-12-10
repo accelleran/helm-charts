@@ -13,9 +13,12 @@ Mode, at every decision (a container's new request, §9.7 (2a)):
   Rule 1:  the address most Sentinels name is another copy and ROLE there
            answers master: start as its replica. Before this pod's
            Sentinel starts, its monitor line is set to that address.
-  Rule 1a: the named copy answers ROLE slave of this pod (a handshake cut
-           by this pod's restart): start as its replica; it aborts and
-           stays primary.
+  Rule 1a: the named copy answers ROLE slave of this pod: HOLD. LLD rule 1a
+           (join it; its coordinated FAILOVER handshake aborts and it is
+           primary again) needs the §8.5 FAILOVER moves, which stage 0 does
+           not run, so a join would leave two replicas and no primary.
+           Sentinel counts a master that reports a replica role as down and
+           fails over; the next retry takes rule 1.
   HOLD:    the Sentinels name this pod. Stage 0 never restarts a primary
            from its own AOF: Redis stays down, Sentinel fails over after
            down-after-milliseconds and the next retry takes rule 1.
@@ -113,7 +116,7 @@ sentinel-start.sh: |
 ha-agent.sh: |
   #!/bin/sh
   # Native sidecar: answers the redis and sentinel requests (revision 2:
-  # off-mode, and the stage-0 on-mode rules 1, 1a, HOLD and 8).
+  # off-mode, and the stage-0 on-mode rules 1, 1a (as HOLD), HOLD and 8).
   set -u
   . /ha/common.sh
   CONF=/data/sentinel.conf
@@ -235,8 +238,11 @@ ha-agent.sh: |
       master) log ha-agent "rule 1: the Sentinels name $a, ROLE master there"; echo "replicaof $a $me" ;;
       slave)
         if [ "${2:-}" = "$me" ] || [ "${2:-}" = "$(peer "$ORD")" ]; then
-          log ha-agent "rule 1a: the named primary $a reports itself a replica of this pod; joining it"
-          echo "replicaof $a $me"
+          # Rule 1a as HOLD: joining it would leave two replicas and no primary (nothing
+          # in stage 0 promotes it). Sentinel counts a master that reports a replica role
+          # as down (Valkey 9.1.4 sentinel.c:4483-4487) and fails over; the next retry
+          # takes rule 1.
+          log ha-agent "HOLD (rule 1a): the named primary $a reports itself a replica of this pod; waiting for the Sentinel failover; retrying"
         else
           log ha-agent "HOLD: the named primary $a is a replica of ${2:-?}; retrying"
         fi ;;
