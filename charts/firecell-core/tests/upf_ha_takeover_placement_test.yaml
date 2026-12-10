@@ -1,0 +1,210 @@
+# Takeover UPF on a server next to another UPF (AD-551): TEID halves per pod
+# (upf.ha.upf.takeoverTeid), the SMF-unreachable hold of HA items
+# (upf.ha.upf.smfUnreachableHoldS), the anti-affinity strategy (upf.ha.antiAffinity) and
+# the SMF continuity provider env (SMF_UPF_CONTINUITY). Every default renders as before.
+# FIXME(limitation): upf.ha.teid_half is the chart's proposal for the UPF's per-pod TEID
+# half; tests/upf_ha_keys_test.yaml lists the UPF's accepted keys and gets it once the
+# UPF parses it.
+suite: upf ha takeover placement
+templates:
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/upf/deployment-oai.yaml
+  - templates/smf/deployment.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'takeoverTeid shared (default): no teid_half, both pods [1, 2^32-1]'
+    values:
+      - values/upf-ha-takeover.yaml
+    template: templates/upf/configmap-oai-hostnet.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: 'teid_half'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    # teid \[1, 4294967295\], from member_id$'
+  - it: 'takeoverTeid halves: the primary pod gets the low half'
+    values:
+      - values/upf-ha-takeover.yaml
+    set:
+      upf.ha.upf.takeoverTeid: halves
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    # teid \[1, 2147483647\], from teid_half\n    teid_half: low$'
+  - it: 'takeoverTeid halves: the takeover pod gets the high half'
+    values:
+      - values/upf-ha-takeover.yaml
+    set:
+      upf.ha.upf.takeoverTeid: halves
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-takeover-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    # teid \[2147483648, 4294967295\], from teid_half\n    teid_half: high$'
+  - it: 'takeoverTeid halves leaves a pair alone (member_id ranges)'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      upf.ha.upf.takeoverTeid: halves
+    template: templates/upf/configmap-oai-hostnet.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: 'teid_half'
+  - it: 'refuses an unknown takeoverTeid'
+    values:
+      - values/upf-ha-takeover.yaml
+    set:
+      upf.ha.upf.takeoverTeid: thirds
+    template: templates/upf/configmap-oai-hostnet.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'upf.ha.upf.takeoverTeid must be shared or halves'
+  - it: 'HA hold: an HA item takes upf.ha.upf.smfUnreachableHoldS'
+    values:
+      - values/upf-ha-takeover.yaml
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+      upf.ha.upf.smfUnreachableHoldS: 120
+    template: templates/upf/configmap-oai-hostnet.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    smf_unreachable_hold_s: 120$'
+  - it: 'HA hold: items without HA keep upf.smfUnreachableHoldS'
+    values:
+      - values/upf-ha-strategy-optout.yaml
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+      upf.smfUnreachableHoldS: 30
+      upf.ha.upf.smfUnreachableHoldS: 120
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-edge-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    smf_unreachable_hold_s: 30$'
+  - it: 'HA hold: refused without smfs, as for any item'
+    values:
+      - values/upf-ha-takeover.yaml
+    set:
+      upf.ha.upf.smfUnreachableHoldS: 120
+    template: templates/upf/configmap-oai-hostnet.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smfUnreachableHoldS 120 needs smfs'
+  - it: 'antiAffinity group (default): the HA pods carry only the group term'
+    values:
+      - values/upf-ha-takeover.yaml
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          count: 1
+  - it: 'antiAffinity primaries: the primary pod also stays apart from other primaries'
+    values:
+      - values/upf-ha-strategy-optout.yaml
+    set:
+      upf.ha.antiAffinity: primaries
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central
+    asserts:
+      - contains:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          content:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchExpressions:
+                - {key: firecell.io/upf-instance, operator: Exists}
+                - {key: firecell.io/upf-ha-role, operator: NotIn, values: [takeover]}
+  - it: 'antiAffinity primaries: the takeover pod keeps only the rule against its own primary'
+    values:
+      - values/upf-ha-strategy-optout.yaml
+    set:
+      upf.ha.antiAffinity: primaries
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-takeover
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  firecell.io/upf-ha-group: oai-upf-central
+  - it: 'antiAffinity primaries: an item without HA gets the term too'
+    values:
+      - values/upf-ha-strategy-optout.yaml
+    set:
+      upf.ha.antiAffinity: primaries
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-edge
+    asserts:
+      - contains:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          content:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchExpressions:
+                - {key: firecell.io/upf-instance, operator: Exists}
+                - {key: firecell.io/upf-ha-role, operator: NotIn, values: [takeover]}
+  - it: 'refuses an unknown antiAffinity'
+    values:
+      - values/upf-ha-takeover.yaml
+    set:
+      upf.ha.antiAffinity: spread
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'upf.ha.antiAffinity must be group or primaries'
+  - it: 'SMF_UPF_CONTINUITY absent without HA'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_CONTINUITY}
+          any: true
+  - it: 'SMF_UPF_CONTINUITY takeover'
+    values:
+      - values/upf-ha-takeover.yaml
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_CONTINUITY, value: takeover}
+  - it: 'SMF_UPF_CONTINUITY pair'
+    values:
+      - values/upf-ha-pair.yaml
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_CONTINUITY, value: pair}
+  - it: 'SMF_UPF_CONTINUITY follows upf.ha.strategy'
+    values:
+      - values/upf-ha-strategy-takeover.yaml
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_CONTINUITY, value: takeover}
