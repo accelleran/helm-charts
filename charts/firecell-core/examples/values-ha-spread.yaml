@@ -1,0 +1,35 @@
+# Node survival (AD-547): spread the core workloads over the core servers and evict from a
+# lost node by node-loss class. Layer it on top of the site values:
+#
+#   helm template firecell-core ./charts/firecell-core -n firecell-core \
+#     -f <site values> -f examples/values-ha-spread.yaml
+#
+# Node labels it expects (add firecell.io/core first, or every core NF pod stays Pending):
+#   core servers (fc-ha-a, fc-ha-b)   firecell.io/core=true
+#   RAN / witness node (fc-ha-c)      no core label (quorum and data members only)
+#
+# Remove global.nodeSelector from the site values (for example site: central): Helm merges
+# maps across -f files, and a single-node selector keeps every core NF on that node.
+#
+# What it does NOT do: give a second copy to a single-copy workload. NOTES.txt lists the
+# node-bound single copies that remain (MySQL, the standalone UDSF Redis, a hostNetwork UPF
+# without HA, the hostNetwork IMS pods); strict: true turns that list into a render failure,
+# for the "any one server lost" acceptance once those have their own strategies.
+#
+# The tolerationSeconds below assume the R7 node-detection timings (NotReady in about 20 s
+# instead of 50 s); without them a node loss still takes about 50 s to detect.
+
+ha:
+  placement:
+    mode: spread
+    coreNodeLabel:
+      firecell.io/core: "true"
+    strict: false
+  nodeLoss:
+    tolerationSeconds:
+      # Lease-fenced pairs: the other copy already serves; evict only for re-protection.
+      fenced: 30
+      # Single copies: restart elsewhere fast (cold reschedule).
+      stateless: 10
+      # Tied to one node: evicting gains nothing.
+      nodeBound: never

@@ -28,8 +28,17 @@ spec:
     spec:
       priorityClassName: {{ .Values.nrf.priorityClassName }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.nrf "indent" 6) }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nrf "indent" 6) }}
-      {{- if and $nrfAa (not (include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nrf "indent" 0) | fromYaml).affinity) }}
+      {{- /* AD-547: fenced node-loss class with two or more A-A replicas; with
+             ha.placement.mode spread the NRF-7 preferred term joins the affinity (next to
+             the core nodeAffinity) instead of the block below. */}}
+      {{- $nrfFenced := not (empty (and $nrfAa (gt (int64 (include "firecell-5gc.wholeNumber" .Values.nrf.activeActive.replicas)) 1))) }}
+      {{- $nrfSpread := not (empty (and $nrfAa (eq (include "firecell-5gc.haSettings" $ | fromJson).mode "spread"))) }}
+      {{- $nrfPlacementNf := $.Values.nrf }}
+      {{- if $nrfSpread }}
+      {{- $nrfPlacementNf = include "firecell-5gc.seatSpreadPlacementNf" (dict "root" $ "nf" $.Values.nrf "app" "oai-nrf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $nrfPlacementNf "nodeLossClass" (ternary "fenced" "stateless" $nrfFenced) "indent" 6) }}
+      {{- if and $nrfAa (not $nrfSpread) (not (include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nrf "indent" 0) | fromYaml).affinity) }}
       # NRF-7: spread the NRF replicas over the nodes when possible (no nrf.affinity or
       # global.affinity given).
       affinity:
