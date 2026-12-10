@@ -10,6 +10,8 @@ templates:
   - templates/upf/configmap-oai-hostnet.yaml
   - templates/upf/deployment-oai.yaml
   - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
 capabilities:
   majorVersion: "1"
   minorVersion: "35"
@@ -66,7 +68,7 @@ tests:
       - values/upf-ha-takeover.yaml
     set:
       upf.ha.upf.takeoverTeid: thirds
-    template: templates/upf/configmap-oai-hostnet.yaml
+    template: templates/upf/deployment-oai.yaml
     asserts:
       - failedTemplate:
           errorPattern: 'upf.ha.upf.takeoverTeid must be shared or halves'
@@ -103,7 +105,7 @@ tests:
       - values/upf-ha-takeover.yaml
     set:
       upf.ha.upf.smfUnreachableHoldS: 120
-    template: templates/upf/configmap-oai-hostnet.yaml
+    template: templates/upf/deployment-oai.yaml
     asserts:
       - failedTemplate:
           errorPattern: 'smfUnreachableHoldS 120 needs smfs'
