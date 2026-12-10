@@ -68,11 +68,18 @@ spec:
               N={{ int $r.instances }}
               fail() { echo "[{{ $name }}] FATAL: $*" >&2; exit 1; }
               h() { echo "udsf-redis-$1.{{ $dom }}"; }
-              ip_of() { getent hosts "$(h "$1")" 2>/dev/null | awk 'NR == 1 { print $1 }'; }
+              ip_of() {
+                ip="$(getent hosts "$(h "$1")" 2>/dev/null | awk 'NR == 1 { print $1 }')"
+                [ -n "$ip" ] || ip="$(nslookup "$(h "$1")" 2>/dev/null | awk '/^Name:/ { n = 1 } n && /^Address/ { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/) { print $i; exit } }')"
+                echo "$ip"
+              }
               r() { o="$1"; shift; timeout 5 valkey-cli -h "$(h "$o")" -p 6379 "$@" 2>&1; }
               s() { o="$1"; shift; timeout 5 valkey-cli -h "$(h "$o")" -p 26379 "$@" 2>&1; }
-              # W-4 D0 (LLD-REDIS-HA §9.7 (2b)).
-              [ "$(r 0 ROLE | head -n 1)" = master ] || fail "udsf-redis-0 is not role master. {{ if $on }}U5 starts from udsf-redis-0 as the primary{{ else }}Sentinel moved the primary; stage 0 has no planned move (FIXME(limitation): LLD-REDIS-HA §8.5). Runbook: CONFIG SET replica-priority 0 on the replica that is not udsf-redis-0, SENTINEL FAILOVER udsf, wait until udsf-redis-0 is role master, CONFIG SET replica-priority 100 again, then re-run this release{{ end }}"
+              # W-4 D0 (LLD-REDIS-HA §9.7 (2b)); up to 10 s, so a copy that is still
+              # starting after a roll does not fail the step.
+              end=$(($(date +%s) + 10))
+              until [ "$(r 0 ROLE | head -n 1)" = master ] || [ "$(date +%s)" -ge "$end" ]; do sleep 1; done
+              [ "$(r 0 ROLE | head -n 1)" = master ] || fail "udsf-redis-0 is not role master (ROLE: $(r 0 ROLE | head -n 3 | tr '\n' ' ')). {{ if $on }}U5 starts from udsf-redis-0 as the primary{{ else }}Sentinel moved the primary; stage 0 has no planned move (FIXME(limitation): LLD-REDIS-HA §8.5). Runbook: CONFIG SET replica-priority 0 on the replica that is not udsf-redis-0, SENTINEL FAILOVER udsf, wait until udsf-redis-0 is role master, CONFIG SET replica-priority 100 again, then re-run this release{{ end }}"
               {{- if $on }}
               info="$(r 0 INFO replication | tr -d '\r')"
               [ "$(echo "$info" | grep -c '^slave[0-9]*:.*state=online')" -eq $((N - 1)) ] || fail "udsf-redis-0 needs $((N - 1)) replicas online: $(echo "$info" | grep '^slave' || echo none)"
@@ -108,7 +115,7 @@ spec:
                 i=$((i + 1))
               done
               # The Sentinels find each other through the primary's hello channel.
-              end=$(($(date +%s) + 20))
+              end=$(($(date +%s) + 15))
               i=0
               while [ "$i" -lt "$N" ]; do
                 out="$(s "$i" SENTINEL CKQUORUM udsf)"
