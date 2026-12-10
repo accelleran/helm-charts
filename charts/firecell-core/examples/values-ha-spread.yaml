@@ -16,8 +16,13 @@
 # without HA, the hostNetwork IMS pods); strict: true turns that list into a render failure,
 # for the "any one server lost" acceptance once those have their own strategies.
 #
-# The tolerationSeconds below assume the R7 node-detection timings (NotReady in about 20 s
+# The tolerationSeconds below assume the R7 node-detection timings (NotReady in about 16 s
 # instead of 50 s); without them a node loss still takes about 50 s to detect.
+#
+# global.dnsConfig (fast-recovery review R12, test AA-DNS-02): until the lost node is NotReady
+# its CoreDNS replica stays a kube-dns endpoint; these options cut each lookup sent to it to 1 s
+# (glibc default 5 s). MySQL and the UDSF Redis keep their pod template unchanged (a change
+# restarts them, and the standalone Redis starts empty): their dnsConfig is turned off here.
 
 ha:
   placement:
@@ -33,3 +38,18 @@ ha:
       stateless: 10
       # Tied to one node: evicting gains nothing.
       nodeBound: never
+
+global:
+  dnsConfig:
+    options:
+      - name: timeout
+        value: "1"
+      - name: attempts
+        value: "2"
+      - name: ndots
+        value: "2"
+mysql:
+  dnsConfig: {}
+udsf:
+  redis:
+    dnsConfig: {}
