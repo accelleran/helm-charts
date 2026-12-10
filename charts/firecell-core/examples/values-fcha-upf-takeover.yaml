@@ -1,0 +1,208 @@
+# fc-ha lab: the central UPF survives the loss of fc-ha-a by restarting on fc-ha-b
+# (upf.ha.strategy takeover). NOT APPLIED: lab values for the takeover drill. Layer it last:
+#
+#   helm template firecell-core ./charts/firecell-core -n firecell-core \
+#     -f <site values> -f examples/values-fcha-round2.yaml -f examples/values-fcha-upf-takeover.yaml
+#
+# The render fails until every <...> below is set (fail closed):
+# - upf.ha.agent.image: the HA agent image of the cn5g-upf build;
+# - ha.probe.addrs: each node's own N4 and N3 macvlan address of the central identity
+#   (galaxy host_vars fc-ha-a / fc-ha-b, step 1 own_address of upfc-n4 / upfc-n3), after
+#   they are ping-checked free.
+#
+# Prerequisites (not checked by the render):
+# - galaxy host_vars fc-ha-a and fc-ha-b, step 1: the central identity on upfc-n3/n4/n6
+#   in lease mode on both nodes (the edge keeps upf-* on fc-ha-b, boot-owned);
+# - the UPF HA witness on fc-ha-a, fc-ha-b and fc-ha-c (galaxy upf_witness), pair
+#   upf-central with one member;
+# - Secrets and ConfigMap in firecell-core, made by the site (the chart never holds key
+#   bytes): upf-central-ha-link-w-m0 (the HMAC link of the takeover identity, the same
+#   secret in the witnesses' m0 directory), oai-upf-central-ha-member-key (the member's
+#   Ed25519 key, mounted by both pods), upf-central-ha-public-keys (signer primary and the
+#   three witness keys);
+# - images: a UPF that reads upf.ha.teid_half and an agent that reads ha_agent.witnesses.
+#   With an older agent, set upf.ha.witness to the fc-ha-c entry only: then the loss of
+#   fc-ha-c stops the central UPF (expected fail, one witness).
+#
+# Lab row N5-P0 (precondition, before any takeover case; run by the lab owner):
+#   Re-read the live values. Check where dn-fr (192.168.30.163) and dn-edge
+#   (192.168.30.165) run. Move a spare test /32 on the .26 and on the .30 network from
+#   fc-ha-a to fc-ha-b by hand, with a gratuitous ARP from fc-ha-b, and read the
+#   neighbour entry for it on the lab router 192.168.30.1 (if readable), on the .26 gNB
+#   host, on fc-ha-c, on the dn-fr host and on the P-CSCF host. Pass: every peer has
+#   fc-ha-b's MAC within 1 s of the gARP. Fail: the takeover keeps the address but loses
+#   traffic until the peer's ARP entry ages out; then the MAC move (D-1) becomes a task
+#   before the drill. Record per peer: time to follow, or "not followed after N s".
+#
+# Placement (soft, lab recipe): the AMF and SMF prefer the server without the central UPF's
+# primary pod, so a fc-ha-a loss leaves the control plane in place while the UPF moves. A
+# preference does not pick the warm-standby lease holder: with two replicas both run, and
+# the lease decides which one serves.
+
+upf:
+  # As in the fc-ha site values; HA needs both.
+  hostNetwork: true
+  serviceType: ClusterIP
+  ha:
+    strategy: takeover
+    # Three witnesses, one per server, majority of two (galaxy upf_witness on each host).
+    witness: ["192.168.30.36:7790", "192.168.30.32:7790", "192.168.30.37:7790"]
+    agent:
+      image: "<HA agent image of the cn5g-upf build>"
+    upf:
+      # Each pod allocates TEIDs in its own half (primary low, takeover high), so new
+      # sessions during the restore never take a restored session's TEID.
+      takeoverTeid: halves
+    # Every UPF pod but the takeover pod stays alone on its server; the central takeover
+    # pod may wait on fc-ha-b next to the edge UPF.
+    antiAffinity: primaries
+  instances:
+    - suffix: -central
+      # The central identity on its own netdevs (galaxy upfc-*), lease-owned on both nodes.
+      n3IP: 192.168.26.104
+      n3Cidr: 192.168.26.104/24
+      n3Interface: upfc-n3
+      n4Interface: upfc-n4
+      n6Interface: upfc-n6
+      n6Cidr: 192.168.30.166/24
+      remoteN6Gw: 192.168.30.163
+      pfcpHost: 192.168.26.111
+      dnns:
+        - oai
+        - ulcl
+      enableFramedRouting: true
+      registerNf: "no"
+      smfUpfInfo:
+        interfaceUpfInfoList:
+          - interfaceType: N3
+            networkInstance: central-access.oai.org
+            ipv4EndpointAddresses:
+              - 192.168.26.104
+          - interfaceType: N9
+            networkInstance: internet.oai.org
+            endpointFqdn: 192.168.26.112
+            ipv4EndpointAddresses:
+              - 192.168.26.104
+          - interfaceType: N6
+            networkInstance: internet.oai.org
+            ipv4EndpointAddresses:
+              - 192.168.30.166
+        sNssaiUpfInfoList:
+          - sNssai:
+              sst: 1
+              sd: "000001"
+            dnnUpfInfoList:
+              - dnn: oai
+              - dnn: ulcl
+                dnaiList:
+                  - internet
+                dnaiNwInstanceList:
+                  internet: internet.oai.org
+      fcaps:
+        enabled: false
+      # No ha.mode: upf.ha.strategy takeover applies.
+      ha:
+        pairId: upf-central
+        # The IP literal Node ID moves with the N4 lease address (same Node ID after the
+        # takeover; the SMF restores the sessions as after a UPF restart).
+        pfcpNodeId: 192.168.26.111
+        nodes: [fc-ha-a, fc-ha-b]
+        vips:
+          n3: 192.168.26.104/24
+          n4: 192.168.26.111/24
+          n6: 192.168.30.166/24
+        probe:
+          addrs:
+            fc-ha-a: {n4: "<a-central-n4-own>", n3: "<a-central-n3-own>"}
+            fc-ha-b: {n4: "<b-central-n4-own>", n3: "<b-central-n3-own>"}
+    - suffix: -edge
+      nodeSelector:
+        site: edge
+      healthPort: 9092
+      n3IP: 192.168.26.102
+      n3Cidr: 192.168.26.102/24
+      n3Interface: upf-n3
+      n4Interface: upf-n4
+      n6Interface: upf-n6
+      n9Interface: upf-n9
+      n6Cidr: 192.168.30.164/24
+      remoteN6Gw: 192.168.30.165
+      pfcpHost: 192.168.26.112
+      dnns:
+        - ulcl
+        - ims
+      enableFramedRouting: true
+      registerNf: "no"
+      n9:
+        enabled: true
+        peers:
+          - 192.168.26.104
+        failover:
+          enableFastPath: true
+      smfUpfInfo:
+        interfaceUpfInfoList:
+          - interfaceType: N3
+            networkInstance: access.oai.org
+            ipv4EndpointAddresses:
+              - 192.168.26.102
+          - interfaceType: N6
+            networkInstance: edge.oai.org
+            ipv4EndpointAddresses:
+              - 192.168.30.164
+          - interfaceType: N9
+            networkInstance: internet.oai.org
+            endpointFqdn: 192.168.26.111
+            ipv4EndpointAddresses:
+              - 192.168.26.103
+        sNssaiUpfInfoList:
+          - sNssai:
+              sst: 1
+              sd: "000001"
+            dnnUpfInfoList:
+              - dnn: ulcl
+                dnaiList:
+                  - access
+                  - edge
+                  - internet
+                dnaiNwInstanceList:
+                  access: access.oai.org
+                  edge: edge.oai.org
+                  internet: internet.oai.org
+              - dnn: ims
+      fcaps:
+        enabled: false
+      enableSnat: false
+      # Step 1: the edge UPF stays without HA (its takeover is step 2).
+      ha:
+        mode: none
+
+# Soft preference: away from the central UPF's primary pod (fc-ha-a while it holds), in
+# place of the round-2 preference for site central (the empty list clears it). With
+# ha.placement.mode spread instead of the round-2 overlay, leave nodeAffinity out: an
+# NF affinity with a nodeAffinity keeps spread from adding the core-node rule.
+amf:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution: []
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 50
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                firecell.io/upf-ha-group: upf-central
+                firecell.io/upf-ha-role: primary
+smf:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution: []
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 50
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                firecell.io/upf-ha-group: upf-central
+                firecell.io/upf-ha-role: primary
