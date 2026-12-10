@@ -2629,9 +2629,10 @@ ims:
     # the host addresses of the CSCFs and the Cx gateway (ims.<component>.ip) must already exist on
     # the node (put there outside the chart). coldMove: each IMS pod with a host address carries the
     # sidecar ims-addr, which puts that address on the node the pod runs on (after an ARP probe finds
-    # no other holder), sends gratuitous ARPs, and removes it when the pod stops, so a pod that
-    # starts again on a surviving server has the same addresses there. Registrations and calls in
-    # progress are lost (the P-CSCF and S-CSCF keep them in memory); handsets register again.
+    # no other holder), sends gratuitous ARPs, and removes it when the pod stops. The IMS pods
+    # tolerate a lost node for tolerationSeconds only, so after a server loss they start again on a
+    # surviving server with the same addresses. Registrations and calls in progress are lost (the
+    # P-CSCF and S-CSCF keep them in memory); handsets register again.
     mode: none
     coldMove:
       # -- coldMove: parent NIC of the IMS host addresses, the same name on every node that can run
@@ -2667,6 +2668,11 @@ ims:
       # -- coldMove: consecutive checks that see another host answer for the address before this pod
       # drops it and its sidecar exits (the container restarts and probes again). 1 or more.
       duplicateLimit: 3
+      # -- coldMove: tolerationSeconds of the node.kubernetes.io/unreachable and not-ready
+      # tolerations of every IMS pod (Kubernetes adds 300 s by default). Not added when the pod's
+      # tolerations (ims.<component>.tolerations, ims.tolerations or global.tolerations) already
+      # name that key. 0-3600.
+      tolerationSeconds: 30
       # -- coldMove: image of ims-addr (busybox sh, ip and arping). Empty: global.busyboxImage.
       image: ""
       resources:
