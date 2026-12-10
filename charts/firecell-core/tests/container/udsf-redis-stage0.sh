@@ -81,7 +81,7 @@ all_ready() { ready 0 && ready 1 && ready 2; }
 is_master() { [ "$(role "$1")" = master ]; }
 failed_over_from() { p="$(one_master)"; [ -n "$p" ] && [ "$p" != "$1" ]; }
 named_is() { [ "$(named "$1")" = "$2" ]; }
-replica_of_ip() { r="$(rc "$1" ROLE)"; set -- $r; [ "${1:-}" = slave ] && [ "${2:-}" = "$3" ]; }
+replica_of_ip() { want="$2"; r="$(rc "$1" ROLE)"; set -- $r "" ""; [ "$1" = slave ] && [ "$2" = "$want" ]; }
 replica_of_ord() { replica_of_ip "$1" "$(svcip "$2")"; }
 others_replicas() { for i in 0 1 2; do [ "$i" = "$1" ] && continue; [ "$(role "$i")" = slave ] || return 1; done; }
 no_pods() { [ -z "$(kx get pods -l app=udsf-redis -o name 2>/dev/null)" ]; }
@@ -117,10 +117,28 @@ mini_chart() {
   find "$WORK/chart/templates" -type f ! -name '*.tpl' ! -name 'redis-statefulset.yaml' ! -name 'redis-sts-*.yaml' -delete
 }
 
+# diag <id>: pods, events and every udsf-redis container log, for a failed step.
+diag() {
+  {
+    echo "=== $1 $(date -u +%T)"
+    kubectl get nodes -o wide; kx get pods -o wide; kx get pvc; kx get events --sort-by=.lastTimestamp | tail -40
+    for i in 0 1 2; do
+      for c in ha-agent sentinel redis; do
+        echo "--- udsf-redis-$i $c"; kx logs "udsf-redis-$i" -c "$c" --tail 40 2>&1
+      done
+    done
+    kubectl -n kube-system get pods -o wide
+  } >> "$WORK/diag-$1.txt" 2>&1
+}
+
 up() { # up <case id> <helm args...>
   id="$1"; shift
   log "helm upgrade --install ($id): $*"
-  helm upgrade --install s0 "$WORK/chart" -n "$NS" --create-namespace -f "$WORK/values-base.yaml" "$@" --wait --timeout 6m > "$WORK/helm-$id.log" 2>&1
+  if helm upgrade --install s0 "$WORK/chart" -n "$NS" --create-namespace -f "$WORK/values-base.yaml" "$@" --wait --timeout 6m > "$WORK/helm-$id.log" 2>&1; then
+    return 0
+  fi
+  diag "$id"
+  return 1
 }
 
 writer_start() {
@@ -205,10 +223,10 @@ main() {
   # S0-1 / S0-2: U1-U4, revision 2 in off-mode.
   up U1 --set udsf.redis.instances=1 || fail S0-1 "U1 helm (see helm-U1.log)"
   up U2 --set udsf.redis.instances=3 || fail S0-1 "U2 helm"
-  until_ok 180 all_ready
+  until_ok 180 all_ready || diag S0-1-ready
   check S0-1-roles masters_are "0 "
   for i in 1 2; do
-    r="$(rc "$i" ROLE)"; set -- $r
+    r="$(rc "$i" ROLE)"; set -- $r "" ""
     [ "$1" = slave ] && [ "$2" = "udsf-redis-0.$NS.svc.cluster.local" ] && pass "S0-1-replica-$i" "$2" || fail "S0-1-replica-$i" "$r"
   done
   for i in 0 1 2; do
