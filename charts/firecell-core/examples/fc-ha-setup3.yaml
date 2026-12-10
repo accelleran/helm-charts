@@ -1,0 +1,125 @@
+# Setup 3 on the fc-ha HA lab: active-active seats. DRAFT (preview keys; not for production).
+# Layer it on top of the fc-ha site values (the revision the lab runs today, Setup 1 shape:
+# warm standby off, one AMF Deployment, one SMF Deployment):
+#
+#   helm template firecell-core ./charts/firecell-core -n firecell-core \
+#     -f <site values> -f examples/fc-ha-setup3.yaml
+#
+# What it runs:
+# - AMF: 2 seats (StatefulSet oai-amf-aa, pods oai-amf-aa-0/-1), each with its own seat lease
+#   amf.site0.seat-<n> and AMF Pointer (seat 0 = coreConfig.amf.amfPointer, seat 1 = "02").
+# - N2 front: 2 endpoints (StatefulSet n2-front, one per core node by its hard anti-affinity)
+#   in compatibility mode: one shared N2 address (today's .158) held by one front at a time
+#   under the role lease n2front.site0.role-addr-0, added by the front itself and announced
+#   by gratuitous ARP at 0 and 2 s. Service oai-amf turns ClusterIP (no NGAP port), so .158
+#   leaves the Cilium LoadBalancer Service.
+# - SMF: 2 seats (StatefulSet oai-smf-aa, pods oai-smf-aa-0/-1) on the pod network, set-level
+#   Location (Service oai-smf), PFCP Node ID oai-smf-aa-1.oai-smf-aa.<ns>.svc.cluster.local for
+#   seat 1 (seat 0 keeps today's Node ID).
+# - UDSF: Redis append-only file (appendfsync always) on a local-path PVC and the one-shot
+#   `udsf mode cas-on` Job; every UDSF replica gets UDSF_CAS_ALLOWED (forced by the seats).
+#
+# Preconditions (check before the apply; each one stops the setup if missing):
+# P-1 Images: AMF with the seat lease and adoption (rc-03); SMF that gates seat >= 1 on the
+#     UDSF ownerMarker (accelleran/cn5g-smf#281; an older SMF keeps oai-smf-aa-1 not Ready);
+#     UDSF with cas-on and ownerMarker (rc-03); n2-front image (no published default).
+# P-2 The N2 NIC named in n2front.network.masterInterfaces exists, under the same name, on
+#     fc-ha-a and fc-ha-b, on the L2 of the .26 gNB and fc-ha-c (UERANSIM).
+# P-3 The two front endpoint addresses (extAddrs) are free on the N2 subnet (arping -D).
+# P-4 SMF N4 is on the pod network (no smf.multus.n4IP, no smf.hostNetwork in the site values).
+# P-5 The UPF N4 subnet is excluded from pod masquerading (galaxy, AD-204): n4NoMasquerade
+#     below asserts it. With SNAT a seat's CP F-SEID is not the source address of its PFCP
+#     association and the UPF deletes the sessions moved to that seat.
+# P-6 n2front.amfName = the AMF Name the AMF sends today (read from its NG Setup Response).
+# P-7 One-way door: turning the Redis persistence on restarts udsf-redis, which wipes every
+#     lease and UE context; the UEs register again. The rollback (back to the Setup 1
+#     revision) wipes it again (no AOF, cas-off).
+#
+# Known gaps (10 Dec 2026) that this file cannot close:
+# G-1 SMF image: rc-03 keeps seat >= 1 not Ready; seat 1 serves only with the SMF of P-1.
+# G-2 Platform: no galaxy change excludes the UPF N4 subnet from masquerading yet (P-5). On
+#     fc-ha a seat on fc-ha-b reaches the central UPF N4 address through the node, so
+#     n4NoMasquerade true is an assertion the site does not meet until that change lands.
+# G-3 Seat drain (S-5) is not built: stopping an SMF seat waits the whole preStop bound
+#     (drainTimeoutS + 5 s) and its UEs move by adoption, not by drain.
+# G-4 No new GUTI after an AMF adoption (A-G4): an idle UE of a lost seat registers again
+#     when it returns with the old GUTI.
+# G-5 Node loss: the setup keeps one udsf-redis copy and one MySQL; losing the node that
+#     holds them is still an outage (node survival work, separate overlays).
+# G-6 Switch: no make-before-break from the single AMF/SMF (allowDirectSwitch below = a CP
+#     outage during the apply), and no switch from warm standby (Setup 2): go via Setup 1.
+#
+# Placement: the seats follow global.nodeSelector / the per-NF nodeSelector. Set
+# amf.nodeSelector and smf.nodeSelector to {} (as Setup 2) so that the seats can use both
+# core nodes. The AMF and SMF seats carry a preferred pod anti-affinity (one seat per node
+# when both nodes have room) and a PodDisruptionBudget (maxUnavailable 1).
+# The front pods ignore global.nodeSelector and have a hard anti-affinity: one on a, one on b
+# (the fc-ha-c taint keeps them off c).
+#
+# The switch from Setup 1: the render refuses turning the seats on while Deployment oai-amf
+# or oai-smf (or their pods) still exist; allowDirectSwitch below accepts that in one apply
+# (both NFs are down for the switch: the old pods' grace period, then the seats start).
+# Lab note: this revision is applied from Setup 1, not from Setup 2 (warm standby): the
+# seats refuse amf/smf.warmStandby.enabled.
+
+coreConfig:
+  amf:
+    amfPointer: "01"
+
+amf:
+  nodeSelector: {}
+  activeActive:
+    enabled: true
+    preview: true
+    allowDirectSwitch: true
+    site: site0
+    seats:
+      - pointer: "01"
+      - pointer: "02"
+
+n2front:
+  enabled: true
+  preview: true
+  image:
+    # FIXME(site): the lab registry and the n2-front tag of the round (image map).
+    repository: "<registry>/cn5g-n2-front"
+    tag: "<tag>"
+  # The AMF Name of today's NG Setup Response on fc-ha (AMF config log "AMF Name: OAI-AMF");
+  # re-check at pre-flight (P-6).
+  amfName: "OAI-AMF"
+  site: site0
+  replicas: 2
+  # FIXME(site): two free addresses on the N2 subnet, one per front endpoint; check them free
+  # with arping -D before the apply (P-3). .150/.151 are the dry-run choice of 8 Dec.
+  extAddrs:
+    - ["192.168.30.150/24"]
+    - ["192.168.30.151/24"]
+  compat:
+    # Today's single-AMF N2 address: the gNBs keep it (single TNLA).
+    addrs: ["192.168.30.158/24"]
+    ifaces: [net1]
+  # The CNI tuning plugin on fc-ha is not checked; keep the link bounce off.
+  extLinkBounce: false
+  network:
+    # FIXME(site): the NIC that carries .158 today, present on fc-ha-a and fc-ha-b (P-2).
+    masterInterfaces: ["<n2-nic>"]
+
+smf:
+  nodeSelector: {}
+  activeActive:
+    enabled: true
+    preview: true
+    allowDirectSwitch: true
+    replicas: 2
+    # P-5: the site asserts N4 is not masqueraded.
+    n4NoMasquerade: true
+
+udsf:
+  redis:
+    persistence:
+      enabled: true
+      storageClassName: local-path
+      appendfsync: always
+  casOnJob:
+    enabled: true
+    replicas: 1

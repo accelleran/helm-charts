@@ -1977,7 +1977,7 @@ amf.activeActive.headlessServiceName, instead of Deployment oai-amf.
 {{- fail "amf.activeActive.enabled while Deployment oai-amf still exists: the move from the single-AMF Deployment to the seats is not supported yet (AD-202). In one apply the old AMF pod would run its grace period next to the starting seats, all of them matching the AMF Services, and a make-before-break migration (R-1) needs the AMF migration rule and a chart step that do not exist yet. Until then: a maintenance window (amf.enabled false first; this stops the AMF service and does not meet R-1), or amf.activeActive.allowDirectSwitch (preview; the old pod and the seats overlap for its grace period). Until accelleran/ocudu#1090 lands the gNB re-runs NG Setup towards the N2 front anyway, so this one-time move is the short-window R-1 exception of AD-186(c)" -}}
 {{- end -}}
 {{- if and (or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes")) (not $aa.preview) -}}
-{{- fail "amf.activeActive.enabled with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes): the seats compete for the one NF-wide writer lease until the AMF seat-lease PR (cs C4), so active-active is not functional; set amf.activeActive.preview to render anyway (AD-152)" -}}
+{{- fail "amf.activeActive.enabled with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes) needs amf.activeActive.preview: the seats (seat leases, lazy and bulk adoption) are not lab-tested and the new GUTI after an adoption (A-G4) is not built, so seat mode is not for production (AD-152)" -}}
 {{- end -}}
 true
 {{- end -}}

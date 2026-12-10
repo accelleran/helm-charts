@@ -185,6 +185,10 @@ spec:
       {{- $smfPlacementNf := $.Values.smf }}
       {{- if $smfWarm }}
       {{- $smfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.smf "app" "oai-smf") | fromYaml }}
+      {{- else if $aaOn }}
+      {{- /* AD-214: spread the seats over the nodes when possible, as the AMF seats (a preferred
+             term added to smf.affinity or global.affinity, so placement renders one affinity). */}}
+      {{- $smfPlacementNf = include "firecell-5gc.seatSpreadPlacementNf" (dict "root" $ "nf" $.Values.smf "app" "oai-smf") | fromYaml }}
       {{- end }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $smfPlacementNf "indent" 6) }}
       {{- $readyMarker := (.Values.smf.readyMarker | default dict).enabled | default false }}
