@@ -178,3 +178,24 @@ address (smf.sbiInterface, default cni0, or the FCAPS MnS interface when one is 
 FCAPS-built SMF image serves it, and its UPF give-back write has no MnS authentication in v1)
 is not limited to the NMS. Run the SMF on the pod network, or limit 9091 on that address.
 {{- end }}
+{{- $haS := include "firecell-5gc.haSettings" . | fromJson }}
+{{- if eq $haS.mode "spread" }}
+
+ha.placement.mode spread (AD-547): core workloads run on the nodes labelled
+{{ range $k, $val := $haS.coreNodeLabel }}{{ $k }}={{ $val }} {{ end }}(label the core servers, not the RAN/witness node).
+{{- $haSingles := include "firecell-5gc.haNodeBoundSingles" . | fromJsonArray }}
+{{- if $haSingles }}
+Node-bound single copies (the loss of their node stops their service until it
+returns; ha.placement.strict true fails the render while any remain):
+{{- range $haSingles }}
+  - {{ . }}
+{{- end }}
+{{- else }}
+No node-bound single copy remains.
+{{- end }}
+{{- with .Values.global.nodeSelector }}
+WARNING: global.nodeSelector {{ toJson . }} still applies to every core NF pod on top of
+ha.placement.coreNodeLabel; a single-node value (for example site: central) keeps
+them all on one node. Clear it for spread.
+{{- end }}
+{{- end }}

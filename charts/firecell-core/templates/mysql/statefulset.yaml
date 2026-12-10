@@ -27,7 +27,9 @@ spec:
       priorityClassName: {{ . }}
       {{- end }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.mysql "indent" 6) }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.mysql "indent" 6) }}
+      {{- /* haExclude: ha.placement / ha.nodeLoss never change MySQL (node-local volume; a pod
+             template change restarts it). */}}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.mysql "haExclude" true "indent" 6) }}
       containers:
         - name: mysql
           image: {{ .Values.mysql.imageOverride | default (printf "%s/%s" .Values.global.imageRegistry .Values.mysql.image) }}
