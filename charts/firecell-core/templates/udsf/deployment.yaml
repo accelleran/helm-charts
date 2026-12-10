@@ -75,7 +75,14 @@ spec:
               done
               echo "Redis is reachable!"
               {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.udsf "indent" 6) }}
+      {{- $udsfPlacementNf := $.Values.udsf }}
+      {{- if gt $udsfReplicas 1 }}
+      {{- /* LLD-REDIS-HA §7.4 (RH-24): one UDSF per node (a required anti-affinity term on
+             kubernetes.io/hostname, added to udsf.affinity or global.affinity), so a node
+             loss leaves a UDSF serving. */}}
+      {{- $udsfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.udsf "app" $.Values.udsf.serviceName) | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $udsfPlacementNf "indent" 6) }}
       containers:
         - name: udsf
           image: {{ .Values.udsf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.udsf.image "imageTag" .Values.udsf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -112,13 +119,12 @@ spec:
             # RH-21); cn5g-udsf reads it (rc-03 config/config.go :136, default 2000).
             - name: UDSF_ADOPTION_GRACE_MS
               value: {{ .Values.udsf.redis.sentinel.adoptionGraceMs | int64 | toString | quote }}
-            # WAIT after lease and CAS writes (LLD-REDIS-HA RH-7, RH-29).
-            # FIXME(limitation): read only by lane3's cn5g-udsf branches (U3
-            # evalDurable), not by integration/active-active or master yet.
+            # WAIT after lease and CAS writes (LLD-REDIS-HA RH-7, RH-29);
+            # cn5g-udsf reads it (rc-03 config/config.go :142, default 0).
             - name: UDSF_WAIT_MS
               value: {{ $redis.waitMs | int64 | toString | quote }}
-            # NF-wide lease durability (RH-28, LR-1). FIXME(limitation): not
-            # read by cn5g-udsf until LR-1 is merged (lane3).
+            # NF-wide lease durability (RH-28, LR-1); cn5g-udsf reads it
+            # (rc-03 config/config.go :143, refused at start with WAIT 0).
             - name: UDSF_NFWIDE_DURABLE
               value: {{ ternary "true" "false" (eq ($redis.nfWideDurable | toString) "true") | quote }}
             {{- end }}

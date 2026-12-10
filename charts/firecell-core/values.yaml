@@ -546,8 +546,8 @@ udsf:
       # answer" loop. So G = 3000 is enough only with the send-based
       # schedule, 4500 otherwise. The render fails below 4500 unless
       # sendBasedRenewSchedule is true, and below 3000 in any case.
-      # The UDSF must read this env (C-9); until it does, the value
-      # has no effect (contract default 2000).
+      # cn5g-udsf reads it (rc-03 config/config.go, C-9; default 2000 when
+      # unset).
       adoptionGraceMs: 4500
       # true only when every lease-holding NF on the site (AMF, SMF) runs
       # the send-based renew schedule (RH-22: next renew = previous send +
@@ -562,7 +562,8 @@ udsf:
       # UDSF_NFWIDE_DURABLE (LLD-REDIS-HA RH-28, request LR-1): the
       # NF-wide leases (amf-control-plane, smf-control-plane) also run WAIT,
       # set PEXPIRE = TTL + adoptionGraceMs and refuse other owners until
-      # then. FIXME(limitation): cn5g-udsf does not read it yet (LR-1).
+      # then. cn5g-udsf reads it (rc-03 config/config.go, LR-1) and refuses to
+      # start with it and waitMs 0.
       nfWideDurable: true
       sidecar:
         # Official HAProxy image, 3.2 LTS branch (docs.haproxy.org, 2 Dec
@@ -603,6 +604,16 @@ udsf:
           limits:
             memory: 128Mi
             cpu: 200m
+    # udsf.redis.networkPolicy.enabled (unset = off): NetworkPolicy udsf-redis
+    # (with networkPolicies.enabled): the in-chart Redis ports 6379, 26379 and
+    # 6390 take ingress only from the UDSF pods, the udsf-redis pods and the
+    # chart's Redis Jobs (W-4 converge, Sentinel on/off, cas-on, post-flight),
+    # plus extraFrom (NetworkPolicyPeer entries, for example a monitoring
+    # namespace). The StatefulSet layout has no AUTH (RH-15), so this is the
+    # cheap mitigation; cp-isolation then leaves the udsf-redis pods out.
+    # networkPolicy:
+    #   enabled: true
+    #   extraFrom: []
     # Redis persistence (fast-recovery R4 / FR-8): with enabled true, Redis keeps
     # an append-only file on a PVC, so a Redis pod restart no longer wipes every
     # UE/session context and writer lease in the UDSF (AA-UDSF-03). Off by
