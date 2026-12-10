@@ -186,7 +186,7 @@ spec:
       {{- if $smfWarm }}
       {{- $smfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.smf "app" "oai-smf") | fromYaml }}
       {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $smfPlacementNf "indent" 6) }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $smfPlacementNf "nodeLossClass" (ternary "fenced" "stateless" (or $smfWarm (not (empty $aaOn)))) "indent" 6) }}
       {{- $readyMarker := (.Values.smf.readyMarker | default dict).enabled | default false }}
       containers:
         - name: smf

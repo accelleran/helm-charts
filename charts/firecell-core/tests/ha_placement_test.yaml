@@ -1,0 +1,282 @@
+# Node survival (AD-547, N1-C1): ha.placement.mode (single-site | spread) and
+# ha.nodeLoss.tolerationSeconds (fenced, stateless, nodeBound) through
+# firecell-5gc.placement. Defaults: nothing changes. MySQL and the UDSF Redis (both
+# layouts) never change. The full-render byte comparison against the base branch is
+# tests/ha-placement-golden.sh.
+suite: ha placement and node-loss classes
+templates:
+  - templates/udr/deployment.yaml
+  - templates/amf/deployment.yaml
+  - templates/nrf/deployment.yaml
+  - templates/ims/kamailio/deployment-pcscf.yaml
+  - templates/mysql/statefulset.yaml
+  - templates/udsf/redis-deployment.yaml
+  - templates/udsf/redis-statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default: no placement keys on a single-copy NF"
+    template: templates/udr/deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+      - notExists:
+          path: spec.template.spec.affinity
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+      - notExists:
+          path: spec.template.spec.nodeSelector
+
+  - it: "default: the warm-standby AMF keeps only its required anti-affinity"
+    template: templates/amf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      udsf.enabled: true
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector: {matchLabels: {app: oai-amf}}
+                  topologyKey: kubernetes.io/hostname
+
+  - it: "spread: a single-copy NF gets the core nodeAffinity and the spread constraint"
+    template: templates/udr/deployment.yaml
+    set:
+      ha.placement.mode: spread
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - {key: firecell.io/core, operator: In, values: ["true"]}
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints
+          value:
+            - labelSelector: {matchLabels: {firecell.io/role: core-nf}}
+              maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+      - notExists:
+          path: spec.template.spec.tolerations
+
+  - it: "spread: the warm-standby AMF gets the nodeAffinity next to its anti-affinity, no spread constraint"
+    template: templates/amf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      udsf.enabled: true
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      ha.placement.mode: spread
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions
+          value:
+            - {key: firecell.io/core, operator: In, values: ["true"]}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
+          value: oai-amf
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+
+  - it: "spread: an affinity with its own nodeAffinity is kept as written"
+    template: templates/udr/deployment.yaml
+    set:
+      ha.placement.mode: spread
+      udr.affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: zone, operator: In, values: ["a"]}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key
+          value: zone
+      - lengthEqual:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+          count: 1
+
+  - it: "spread: an explicit empty topologySpreadConstraints opts the NF out of the spread constraint"
+    template: templates/udr/deployment.yaml
+    set:
+      ha.placement.mode: spread
+      udr.topologySpreadConstraints: []
+    asserts:
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+
+  - it: "spread: two coreNodeLabel pairs become two expressions of one term"
+    template: templates/udr/deployment.yaml
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodeLabel:
+        firecell.io/core: "true"
+        site: lab
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions
+          value:
+            - {key: firecell.io/core, operator: In, values: ["true"]}
+            - {key: site, operator: In, values: ["lab"]}
+
+  - it: "spread: the NRF active-active preferred term joins the affinity"
+    template: templates/nrf/deployment.yaml
+    set:
+      udsf.enabled: true
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.activeActive.replicas: 2
+      ha.placement.mode: spread
+      ha.nodeLoss.tolerationSeconds.fenced: 30
+    asserts:
+      - exists:
+          path: spec.template.spec.affinity.nodeAffinity
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm.labelSelector.matchLabels.app
+          value: oai-nrf
+      - equal:
+          path: spec.template.spec.tolerations[0].tolerationSeconds
+          value: 30
+
+  - it: "nodeLoss: a single copy takes the stateless seconds"
+    template: templates/udr/deployment.yaml
+    set:
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, stateless: 10, nodeBound: never}
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - {effect: NoExecute, key: node.kubernetes.io/not-ready, operator: Exists, tolerationSeconds: 10}
+            - {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists, tolerationSeconds: 10}
+      - notExists:
+          path: spec.template.spec.affinity
+
+  - it: "nodeLoss: the warm-standby AMF takes the fenced seconds"
+    template: templates/amf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      udsf.enabled: true
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, stateless: 10}
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations[1]
+          value: {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists, tolerationSeconds: 30}
+
+  - it: "nodeLoss: a hostNetwork IMS pod is nodeBound (never: no seconds) and keeps its placement under spread"
+    template: templates/ims/kamailio/deployment-pcscf.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ha.placement.mode: spread
+      ha.nodeLoss.tolerationSeconds: {stateless: 10, nodeBound: never}
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - {effect: NoExecute, key: node.kubernetes.io/not-ready, operator: Exists}
+            - {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists}
+      - notExists:
+          path: spec.template.spec.affinity
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+
+  - it: "nodeLoss: <nf>.ha.nodeLossClass overrides the class"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.nodeLossClass: fenced
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, stateless: 10}
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations[0].tolerationSeconds
+          value: 30
+
+  - it: "nodeLoss: a workload that sets tolerations itself is left alone (even [])"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.tolerations: []
+      ha.nodeLoss.tolerationSeconds: {stateless: 10}
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+
+  - it: "nodeLoss: appended to global.tolerations, a key global already has is left alone"
+    template: templates/udr/deployment.yaml
+    set:
+      global.tolerations:
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+      ha.nodeLoss.tolerationSeconds: {stateless: 10}
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - {effect: NoExecute, key: node.kubernetes.io/not-ready, operator: Exists, tolerationSeconds: 60}
+            - {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists, tolerationSeconds: 10}
+
+  - it: "excluded: MySQL never takes ha.* (spread + every class set)"
+    template: templates/mysql/statefulset.yaml
+    set:
+      ha.placement.mode: spread
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, stateless: 10, nodeBound: never}
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+      - notExists:
+          path: spec.template.spec.affinity
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+
+  - it: "excluded: MySQL keeps global.tolerations as before"
+    template: templates/mysql/statefulset.yaml
+    set:
+      global.tolerations:
+        - {key: site, operator: Exists}
+      ha.placement.mode: spread
+      ha.nodeLoss.tolerationSeconds: {stateless: 10, nodeBound: never}
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - {key: site, operator: Exists}
+      - notExists:
+          path: spec.template.spec.affinity
+
+  - it: "excluded: the standalone UDSF Redis never takes ha.*"
+    template: templates/udsf/redis-deployment.yaml
+    set:
+      udsf.enabled: true
+      ha.placement.mode: spread
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, stateless: 10, nodeBound: never}
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+      - notExists:
+          path: spec.template.spec.affinity
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+
+  - it: "excluded: the Redis StatefulSet keeps its own tolerations"
+    template: templates/udsf/redis-statefulset.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    values:
+      - ../examples/values-redis-w4-u1.yaml
+    set:
+      udsf.enabled: true
+      ha.placement.mode: spread
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, stateless: 10, nodeBound: never}
+    asserts:
+      - notContains:
+          path: spec.template.spec.tolerations
+          content: {effect: NoExecute, key: node.kubernetes.io/not-ready, operator: Exists, tolerationSeconds: 10}
+      - notExists:
+          path: spec.template.spec.affinity.nodeAffinity
