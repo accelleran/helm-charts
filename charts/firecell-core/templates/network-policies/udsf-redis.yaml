@@ -1,0 +1,51 @@
+{{- /* LLD-REDIS-HA §6.5 / RH-15 mitigation: the udsf-redis copies run without AUTH (the
+       StatefulSet layout refuses udsf.redis.auth), so with udsf.redis.networkPolicy.enabled
+       their ports 6379 (Redis), 26379 (Sentinel) and 6390 (agent) take ingress only from the
+       UDSF pods, the other udsf-redis pods, the chart's Jobs that talk to Redis (W-4 converge,
+       Sentinel on/off, udsf mode cas-on, post-flight verify) and udsf.redis.networkPolicy.extraFrom.
+       cp-isolation then leaves the udsf-redis pods out (NetworkPolicies add up). Off by default.
+       FIXME(limitation): NetworkPolicy matches pod traffic only; exec probes are not affected,
+       node-host traffic depends on the CNI (Cilium admits the local host by default). */}}
+{{- if include "firecell-5gc.udsfRedisPolicyOn" . }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: udsf-redis
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: udsf-redis
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: {{ .Values.udsf.serviceName }}
+        - podSelector:
+            matchLabels:
+              app: udsf-redis
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values:
+                  - udsf-redis-converge
+                  - udsf-redis-sentinel-on
+                  - udsf-redis-sentinel-off
+                  - udsf-mode-cas-on
+                  - postflight-verify
+        {{- with ((.Values.udsf.redis.networkPolicy | default dict).extraFrom) }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 6379
+        - protocol: TCP
+          port: 26379
+        - protocol: TCP
+          port: 6390
+{{- end }}
