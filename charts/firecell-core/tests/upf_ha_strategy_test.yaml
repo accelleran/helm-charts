@@ -7,11 +7,15 @@
 suite: upf ha strategy
 templates:
   - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
 capabilities:
   majorVersion: "1"
   minorVersion: "35"
 tests:
   - it: 'none (default): an item without ha.mode has no HA'
+    template: templates/upf/deployment-oai.yaml
     values:
       - values/upf-ha-strategy-takeover.yaml
     set:
@@ -27,6 +31,7 @@ tests:
       - notExists:
           path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")]
   - it: 'empty strategy reads as none'
+    template: templates/upf/deployment-oai.yaml
     values:
       - values/upf-ha-strategy-takeover.yaml
     set:
@@ -35,6 +40,7 @@ tests:
       - hasDocuments:
           count: 1
   - it: 'takeover: fills ha.mode, two Deployments of one UPF'
+    template: templates/upf/deployment-oai.yaml
     values:
       - values/upf-ha-strategy-takeover.yaml
     asserts:
@@ -53,12 +59,14 @@ tests:
           content: {name: UPF_HA_MODE, value: takeover}
         documentIndex: 1
   - it: 'takeover: the same Deployments as ha.mode takeover on the item'
+    template: templates/upf/deployment-oai.yaml
     values:
       - values/upf-ha-takeover.yaml
     asserts:
       - hasDocuments:
           count: 2
   - it: 'pair: fills ha.mode on both members'
+    template: templates/upf/deployment-oai.yaml
     values:
       - values/upf-ha-strategy-pair.yaml
     asserts:
@@ -73,6 +81,7 @@ tests:
           content: {name: UPF_HA_MODE, value: pair}
         documentIndex: 1
   - it: 'an item ha.mode wins over the strategy (single under takeover)'
+    template: templates/upf/deployment-oai.yaml
     values:
       - values/upf-ha-single.yaml
     set:
@@ -84,6 +93,7 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
           content: {name: UPF_HA_MODE, value: single}
   - it: 'items opt out with ha.mode none and false'
+    template: templates/upf/deployment-oai.yaml
     values:
       - values/upf-ha-strategy-optout.yaml
     asserts:
@@ -104,6 +114,7 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")]
         documentIndex: 3
   - it: 'nplus1 is reserved (strategy)'
+    template: templates/upf/deployment-oai.yaml
     values:
       - values/upf-ha-strategy-takeover.yaml
     set:
@@ -112,12 +123,14 @@ tests:
       - failedTemplate:
           errorPattern: 'upf.ha.strategy nplus1 is reserved'
   - it: 'nplus1 is reserved (item ha.mode)'
+    template: templates/upf/deployment-oai.yaml
     values:
       - values/upf-ha-strategy-nplus1-item.yaml
     asserts:
       - failedTemplate:
           errorPattern: 'ha.mode nplus1 is reserved'
   - it: 'refuses an unknown strategy'
+    template: templates/upf/deployment-oai.yaml
     values:
       - values/upf-ha-strategy-takeover.yaml
     set:
@@ -126,6 +139,7 @@ tests:
       - failedTemplate:
           errorPattern: 'upf.ha.strategy must be one of \[none takeover pair nplus1\]'
   - it: 'refuses a strategy without upf.instances[]'
+    template: templates/upf/deployment-oai.yaml
     set:
       upf.hostNetwork: true
       upf.serviceType: ClusterIP
