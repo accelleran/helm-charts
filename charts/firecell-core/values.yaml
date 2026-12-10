@@ -2475,6 +2475,82 @@ ims:
       limits:
         memory: 512Mi
         cpu: 500m
+  # Survival of the IMS when its server is lost (one strategy key; new strategies are new values).
+  ha:
+    # -- IMS server-loss strategy. none (default): the chart renders exactly as without this block;
+    # the host addresses of the CSCFs and the Cx gateway (ims.<component>.ip) must already exist on
+    # the node (put there outside the chart). coldMove: each IMS pod with a host address carries the
+    # sidecar ims-addr, which puts that address on the node the pod runs on (after an ARP probe finds
+    # no other holder), sends gratuitous ARPs, and removes it when the pod stops, so a pod that
+    # starts again on a surviving server has the same addresses there. Registrations and calls in
+    # progress are lost (the P-CSCF and S-CSCF keep them in memory); handsets register again.
+    mode: none
+    coldMove:
+      # -- coldMove: parent NIC of the IMS host addresses, the same name on every node that can run
+      # the IMS (e.g. eno8303). Required in coldMove.
+      interface: ""
+      # -- coldMove: where the address goes on a node: parent (on interface itself, as a /32) or
+      # macvlan (on a macvlan child macvlanName of interface, created if missing and never removed).
+      # macvlan is for a node whose host network also holds the UPF N6 macvlan of the IMS DNN: the
+      # P-CSCF then reaches the local N6 router (a sibling macvlan) through its own macvlan, which the
+      # parent NIC cannot. Per node: nodes.<name>.device.
+      device: parent
+      macvlanName: ims0
+      # -- coldMove: prefix length of each address on the node.
+      prefixLength: 32
+      # -- coldMove: next hop of the P-CSCF route to ims.ueImsSubnet (the N6 side of the IMS DNN UPF),
+      # set by the P-CSCF's ims-addr sidecar as "via <gw> dev <device> onlink". Empty: ims.upfN6Gateway.
+      # In coldMove the P-CSCF container gets an empty UPF_N6_GW, so its own start does not replace
+      # this route (it logs that UPF_N6_GW is not set). Per node: nodes.<name>.upfN6Gateway.
+      upfN6Gateway: ""
+      # -- coldMove: per-node overrides, keyed by Kubernetes node name: device (parent|macvlan) and
+      # upfN6Gateway. Example for a node that also runs the IMS DNN UPF (its N6 address is local, so
+      # the route goes through the edge N6 router in a netns on that node):
+      #   fc-ha-b: {device: macvlan, upfN6Gateway: 192.168.30.165}
+      nodes: {}
+      # -- coldMove: ARP probes (DAD, 1 s each) before the address is added; any reply from another
+      # host means it is still held there, and the sidecar waits. 1 or more.
+      probeCount: 2
+      # -- coldMove: gratuitous ARPs sent after the address is added. 1 or more.
+      garpCount: 3
+      # -- coldMove: seconds between checks while the address is held (re-adds a lost address, and
+      # one ARP probe for another holder). 1-60.
+      checkIntervalS: 5
+      # -- coldMove: consecutive checks that see another host answer for the address before this pod
+      # drops it and its sidecar exits (the container restarts and probes again). 1 or more.
+      duplicateLimit: 3
+      # -- coldMove: image of ims-addr (busybox sh, ip and arping). Empty: global.busyboxImage.
+      image: ""
+      resources:
+        requests:
+          memory: 4Mi
+          cpu: 5m
+        limits:
+          memory: 16Mi
+          cpu: 50m
+      # Host network pieces of the IMS path that are not on the IMS pods. In coldMove, DaemonSet
+      # ims-host-net (privileged, hostNetwork) applies them on each node it runs on and checks them
+      # every 30 s: the macvlan child on a node whose device is macvlan, the route to
+      # ims.ueImsSubnet (via the node's upfN6Gateway, dev <device> onlink), and the pieces below.
+      hostNet:
+        # -- coldMove hostNet: nodes it runs on. Empty: ims.nodeSelector.
+        nodeSelector: {}
+        # -- coldMove hostNet: host sysctls, "key=value" (e.g. net.ipv4.conf.all.accept_redirects=0).
+        sysctls: []
+        # -- coldMove hostNet: a network namespace on the node (e.g. the edge N6 router dn-edge). The
+        # chart does not create it; on a node without /run/netns/<name> this part is skipped.
+        netns:
+          name: ""
+          # -- "ip route replace" arguments inside the netns (e.g. "14.1.1.0/25 via 192.168.30.164 dev dnedge0").
+          routes: []
+          # -- sysctls inside the netns, "key=value".
+          sysctls: []
+          # -- nft ruleset loaded inside the netns when its first table is missing (nft -f). The image
+          # must have nft (the kamailio-ims image does not); empty: no nft.
+          nftRules: ""
+        # -- coldMove hostNet image (ip with netns support, sysctl; nft when nftRules is set).
+        # Empty: the IMS image.
+        image: ""
 
 # --- External Data Network ---
 # Off by default; lab/examples enable it when a traffic generator is needed.
