@@ -4,6 +4,7 @@
        Diameter port; the PCF calls it back on the notify port. Settings follow
        rx-n5-iwf/config.py. */}}
 {{- $iwf := .Values.ims.rxN5Iwf }}
+{{- $coldMove := include "firecell-5gc.imsColdMove" . }}
 {{- $svc := "ims-rx-n5-iwf" }}
 {{- $ns := .Values.global.namespace }}
 {{- $stateVol := $iwf.state.volume | default "none" }}
@@ -63,7 +64,11 @@ spec:
       securityContext:
         fsGroup: 10001
       {{- end }}
+      {{- if $coldMove }}
+      {{- include "firecell-5gc.imsColdMovePlacement" (dict "root" $ "nf" (dig "rxN5Iwf" dict $.Values.ims) "follow" true) }}
+      {{- else }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "rxN5Iwf" dict $.Values.ims) "parent" $.Values.ims "indent" 6) }}
+      {{- end }}
       containers:
         - name: rx-n5-iwf
           image: {{ $iwf.imageOverride | default (printf "%s/%s:%s" .Values.global.imageRegistry $iwf.image ($iwf.imageTag | default .Values.global.pkgVersion)) }}
