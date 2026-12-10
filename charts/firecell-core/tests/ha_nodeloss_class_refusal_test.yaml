@@ -1,0 +1,13 @@
+# Node survival (AD-547): an unknown <nf>.ha.nodeLossClass fails the render of that NF.
+suite: ha node-loss class refusal
+templates:
+  - templates/udr/deployment.yaml
+tests:
+  - it: "refuses an unknown nodeLossClass"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.nodeLossClass: sticky
+    asserts:
+      - failedTemplate:
+          errorPattern: "ha.nodeLossClass is \"sticky\""
+
