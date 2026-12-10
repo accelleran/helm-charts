@@ -1,0 +1,434 @@
+# Agent revision 2 = stage 0 of the ha-agent on-mode (LLD-REDIS-HA §9.2, §9.7; AD-524 subset,
+# AD-549): udsf.redis.failover true allowed with instances 3, durability b, templateRevision 2
+# and an upgrade from U4; U5/D2 pre-upgrade Sentinel hooks; coldStart.force (rule 8). Revision 1
+# is frozen (its sha stays pinned in udsf_redis_w4_test.yaml). Live state mocked with
+# kubernetesProvider. The agent's behaviour is tested in tests/container/udsf-redis-stage0.sh.
+suite: 'udsf redis agent revision 2: stage-0 on-mode, U5/D2 Sentinel hooks, coldStart.force'
+templates:
+- templates/udsf/redis-statefulset.yaml
+- templates/udsf/redis-sts-services.yaml
+- templates/udsf/redis-sts-configmaps.yaml
+- templates/udsf/redis-sts-sentinel-hooks.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'agent revision 2 (stage 0): own immutable ConfigMap r2, content sha pinned (a script change needs a new revision)'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+  template: templates/udsf/redis-sts-configmaps.yaml
+  documentIndex: 0
+  asserts:
+  - equal:
+      path: metadata.name
+      value: udsf-redis-agent-r2
+  - equal:
+      path: immutable
+      value: true
+  - equal:
+      path: metadata.annotations["firecell.io/content-sha256"]
+      value: 23ffb0fa10d558031ed30a1e1c7aa4f707be28a5acc4d32bd81fac40d0722c34
+  - matchRegex:
+      path: data["ha-agent.sh"]
+      pattern: 'revision 2: off-mode and the stage-0 on-mode'
+  - matchRegex:
+      path: data["ha-agent.sh"]
+      pattern: Stage 0 never restarts a primary from its own AOF
+  - matchRegex:
+      path: data["ha-agent.sh"]
+      pattern: 'FIXME\(limitation\): LLD-REDIS-HA §9.2 rules 3, 5-7'
+  - matchRegex:
+      path: data["ha-agent.sh"]
+      pattern: sentinel monitor udsf %s 6379 2\\nsentinel down-after-milliseconds udsf 2000\\nsentinel failover-timeout udsf 10000\\nsentinel parallel-syncs udsf 1
+  - matchRegex:
+      path: data["redis-start.sh"]
+      pattern: --replica-announce-ip
+  - matchRegex:
+      path: data["sentinel-start.sh"]
+      pattern: sentinel announce-ip %s
+- it: 'agent revision 2 keeps the off-mode rule of revision 1 (majority no-such-master: ordinal 0 primary, others replicaof udsf-redis-0)'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+  template: templates/udsf/redis-sts-configmaps.yaml
+  documentIndex: 0
+  asserts:
+  - matchRegex:
+      path: data["ha-agent.sh"]
+      pattern: if \[ \$\(\(NOSUCH \* 2\)\) -gt "\$N" \]; then\n\s+if \[ "\$ORD" = 0 \]; then echo "master \$me"; else echo "replicaof \$\(peer 0\) \$me"; fi
+- it: 'pod template of revision 2 unchanged across the steps: U1 (1 copy, revision 2)'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+  template: templates/udsf/redis-statefulset.yaml
+  asserts:
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: 4ae039685a6c648003301906a8f2a14208b255431926ceda887affc09ae136c3
+  - equal:
+      path: spec.template.spec.volumes[1].configMap.name
+      value: udsf-redis-agent-r2
+- it: 'pod template of revision 2 unchanged across the steps: U4 (3 copies, durability b)'
+  set: &id003
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+  template: templates/udsf/redis-statefulset.yaml
+  asserts:
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: 4ae039685a6c648003301906a8f2a14208b255431926ceda887affc09ae136c3
+  - equal:
+      path: spec.template.spec.volumes[1].configMap.name
+      value: udsf-redis-agent-r2
+- it: 'pod template of revision 2 unchanged across the steps: U5 (failover true)'
+  set: &id001
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.failover: true
+  template: templates/udsf/redis-statefulset.yaml
+  asserts:
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: 4ae039685a6c648003301906a8f2a14208b255431926ceda887affc09ae136c3
+  - equal:
+      path: spec.template.spec.volumes[1].configMap.name
+      value: udsf-redis-agent-r2
+  release:
+    upgrade: true
+  kubernetesProvider:
+    scheme: &id002
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '2'
+- it: 'knobs: no coldStartForce unless udsf.redis.coldStart.force is set'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+  template: templates/udsf/redis-sts-configmaps.yaml
+  documentIndex: 2
+  asserts:
+  - equal:
+      path: metadata.name
+      value: udsf-redis-knobs
+  - notExists:
+      path: data.coldStartForce
+- it: 'knobs: coldStart.force 0 is rendered (rule 8 override, read without a pod restart)'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.coldStart.force: 0
+  template: templates/udsf/redis-sts-configmaps.yaml
+  documentIndex: 2
+  asserts:
+  - equal:
+      path: data.coldStartForce
+      value: '0'
+- it: 'U5: pre-upgrade hook udsf-redis-sentinel-on with the stage-0 Sentinel settings'
+  set: *id001
+  release:
+    upgrade: true
+  kubernetesProvider:
+    scheme: *id002
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '2'
+  template: templates/udsf/redis-sts-sentinel-hooks.yaml
+  asserts:
+  - hasDocuments:
+      count: 1
+  - isKind:
+      of: Job
+  - equal:
+      path: metadata.name
+      value: udsf-redis-sentinel-on
+  - equal:
+      path: metadata.annotations["helm.sh/hook"]
+      value: pre-upgrade
+  - equal:
+      path: spec.activeDeadlineSeconds
+      value: 30
+  - equal:
+      path: spec.backoffLimit
+      value: 0
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: SENTINEL MONITOR udsf "\$P" 6379 2\)
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: SENTINEL SET udsf down-after-milliseconds 2000 failover-timeout 10000 parallel-syncs 1\)
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: SENTINEL FLUSHCONFIG
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: SENTINEL CKQUORUM udsf
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: CONFIG GET replica-announce-ip
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: \[ "\$\(r 0 ROLE \| head -n 1\)" = master \]
+- it: no Sentinel hook when failover stays true (U5 already done)
+  set: *id001
+  release:
+    upgrade: true
+  kubernetesProvider:
+    scheme: *id002
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'true'
+        appendfsync: always
+        templateRevision: '2'
+  template: templates/udsf/redis-sts-sentinel-hooks.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: no Sentinel hook while failover stays false (U4)
+  set: *id003
+  release:
+    upgrade: true
+  kubernetesProvider:
+    scheme: *id002
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '2'
+  template: templates/udsf/redis-sts-sentinel-hooks.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: no Sentinel hook in the first statefulset release (no live state)
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+  template: templates/udsf/redis-sts-sentinel-hooks.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'D2: failover true -> false renders pre-upgrade hook udsf-redis-sentinel-off (SENTINEL REMOVE, end check)'
+  set: *id003
+  release:
+    upgrade: true
+  kubernetesProvider:
+    scheme: *id002
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'true'
+        appendfsync: always
+        templateRevision: '2'
+  template: templates/udsf/redis-sts-sentinel-hooks.yaml
+  asserts:
+  - hasDocuments:
+      count: 1
+  - equal:
+      path: metadata.name
+      value: udsf-redis-sentinel-off
+  - equal:
+      path: metadata.annotations["helm.sh/hook"]
+      value: pre-upgrade
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: SENTINEL REMOVE udsf
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: 'FIXME\(limitation\): LLD-REDIS-HA §8.5'
+  - notMatchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: SENTINEL MONITOR
+- it: U5 is one W-4 change against the live U4 state (renders)
+  set: *id001
+  release:
+    upgrade: true
+  kubernetesProvider:
+    scheme: *id002
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '2'
+  template: templates/udsf/redis-sts-services.yaml
+  asserts:
+  - hasDocuments:
+      count: 5
+- it: refuses failover true with agent revision 1
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 1
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.failover: true
+  template: templates/udsf/redis-sts-services.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: failover true needs udsf.redis.templateRevision 2
+  release:
+    upgrade: true
+  kubernetesProvider:
+    scheme: *id002
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+- it: refuses failover true with 1 copy
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+    udsf.redis.instances: 1
+    udsf.redis.durability: a
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.failover: true
+  template: templates/udsf/redis-sts-services.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: failover true needs udsf.redis.instances 3
+  release:
+    upgrade: true
+- it: refuses failover true with durability b-redis (D2 before durability goes down)
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+    udsf.redis.instances: 3
+    udsf.redis.durability: b-redis
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.failover: true
+  template: templates/udsf/redis-sts-services.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: failover true needs udsf.redis.durability b
+  release:
+    upgrade: true
+- it: refuses failover true on a new install (U5 is a step after U4)
+  set: *id001
+  template: templates/udsf/redis-sts-services.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: failover true is the W-4 step U5
+- it: refuses an unknown templateRevision
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 3
+  template: templates/udsf/redis-sts-services.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: agent revisions 1 \(off-mode only\) and 2
+- it: refuses coldStart.force with agent revision 1
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.coldStart.force: 0
+  template: templates/udsf/redis-sts-services.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: coldStart.force is read by the agent of templateRevision 2 only
+- it: refuses coldStart.force beyond the copies
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.coldStart.force: 3
+  template: templates/udsf/redis-sts-services.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: 'coldStart.force 3: no such copy'
+- it: refuses a coldStart.force that is not an ordinal
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.templateRevision: 2
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.coldStart.force: a
+  template: templates/udsf/redis-sts-services.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: 'coldStart.force a: the ordinal'
