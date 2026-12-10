@@ -1,0 +1,58 @@
+# Skipped fc-ha store steps are refused. Only the UDSF Deployment is listed: helm names the
+# first rendered template that includes the validating helper for a fail.
+suite: fc-ha store steps refusals (examples/fc-ha-store)
+templates:
+- templates/udsf/deployment.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: U2 straight after R0 is refused (the cut-over is its own release with one copy)
+  values:
+  - ../examples/fc-ha-store/u2-three-copies.yaml
+  kubernetesProvider:
+    scheme: &id001
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: udsf-redis
+        namespace: firecell-core
+      spec: {}
+  asserts:
+  - failedTemplate:
+      errorPattern: cut-over from the standalone Redis to layout statefulset is its own release with instances 1
+- it: U5 straight after U3 is refused (two step keys)
+  values:
+  - ../examples/fc-ha-store/u5-failover.yaml
+  release:
+    upgrade: true
+  kubernetesProvider:
+    scheme: *id001
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b-redis
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '2'
+  asserts:
+  - failedTemplate:
+      errorPattern: this release changes durability, failover
