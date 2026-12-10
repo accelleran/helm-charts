@@ -1,5 +1,6 @@
 {{- if and .Values.ims.enabled (eq (.Values.ims.engine | default "kamailio") "kamailio") }}
 {{- $scscfIp := .Values.ims.scscf.ip }}
+{{- $coldMove := include "firecell-5gc.imsColdMove" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,6 +30,9 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.ims.scscf "parent" $.Values.ims "indent" 6) }}
       initContainers:
+        {{- if and $coldMove (eq (include "firecell-5gc.flag" (list $.Values.ims.scscf.hostNetwork true)) "true") }}
+        {{- include "firecell-5gc.imsAddrSidecar" (dict "root" $ "ip" $scscfIp) | nindent 8 }}
+        {{- end }}
         {{- if .Values.ims.cxGateway.enabled }}
         {{- include "firecell-5gc.waitForImsMysql" . | nindent 8 }}
         {{- end }}
