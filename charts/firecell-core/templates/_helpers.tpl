@@ -523,6 +523,8 @@ instances, auth that cannot work).
 {{/*
 Sidecar that serves /health (default port 9090) with busybox httpd.
 Runs /scripts/check.sh every 2 s; /health returns 200 if it exited 0, 404 otherwise.
+On SIGTERM it exits 0 once /health is gone (the NF stopped serving), at most 5 s
+later, instead of waiting for the SIGKILL at the end of the grace period.
 
 Optional dict key healthPort — required when multiple hostNetwork pods share a node.
 
@@ -714,7 +716,34 @@ Usage:
           sleep 1
         done
       ) &
-      exec busybox httpd -f -p {{ $healthPort }} -h /tmp/www
+      _loop=$!
+      # SIGTERM: PID 1 gets no default signal action, so httpd exec'd as PID 1
+      # ignored SIGTERM and the pod stayed Terminating until the SIGKILL at
+      # terminationGracePeriodSeconds (30 s, fc-ha 10 Dec). httpd now runs as a
+      # child and this sh (PID 1) traps TERM: the probes keep their answers while
+      # the NF still passes check.sh (the loop keeps /health), at most 5 s (the
+      # bound: with hostNetwork check.sh reads the node's sockets), then httpd and
+      # the loop stop and the container exits 0. A pod being deleted needs no
+      # probe answer: the kubelet then counts liveness and startup as success and
+      # restarts no container in it.
+      busybox httpd -f -p {{ $healthPort }} -h /tmp/www &
+      _httpd=$!
+      _term() {
+        _t=0
+        while [ -e /tmp/www/health ] && [ "${_t}" -lt 5 ]; do
+          sleep 1
+          _t=$((_t + 1))
+        done
+        kill "${_httpd}" "${_loop}" 2>/dev/null
+        exit 0
+      }
+      trap _term TERM INT
+      # httpd exits on its own (bind error, crash): the container exits with its
+      # status, as when httpd was PID 1, so the kubelet restarts it.
+      wait "${_httpd}"
+      _rc=$?
+      kill "${_loop}" 2>/dev/null
+      exit "${_rc}"
   {{- if not $omitHealthzPort }}
   ports:
     - name: healthz
