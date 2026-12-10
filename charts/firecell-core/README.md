@@ -1087,6 +1087,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | upf.ha.agent.startupWaitSeconds | int | `120` |  |
 | upf.ha.agent.stateHostPath | string | `"/var/lib/firecell/upf-ha"` |  |
 | upf.ha.allowPairRestart | bool | `false` |  |
+| upf.ha.antiAffinity | string | `"group"` |  |
 | upf.ha.clusterDomain | string | `"cluster.local"` |  |
 | upf.ha.liveFingerprints | object | `{}` |  |
 | upf.ha.podCidr | string | `"10.42.0.0/16"` |  |
@@ -1100,6 +1101,8 @@ The following table lists the configurable parameters of the Firecell Core chart
 | upf.ha.upf.n4Hb.misses | int | `3` |  |
 | upf.ha.upf.n4Hb.timeoutMs | int | `500` |  |
 | upf.ha.upf.smfSilenceHoldS | int | `300` |  |
+| upf.ha.upf.smfUnreachableHoldS | string | `""` |  |
+| upf.ha.upf.takeoverTeid | string | `"shared"` |  |
 | upf.ha.witness | list | `[]` |  |
 | upf.ha.witnessApi.certificates.caDuration | string | `"87600h"` |  |
 | upf.ha.witnessApi.certificates.caRenewBefore | string | `"720h"` |  |
