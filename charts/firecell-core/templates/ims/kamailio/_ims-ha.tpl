@@ -3,7 +3,8 @@ IMS server-loss strategy (ims.ha.mode). One key, one value per strategy:
   none      the chart renders exactly as before; the CSCF / Cx host addresses are put on the
             node outside the chart.
   coldMove  every IMS pod with a host address carries the ims-addr sidecar (the address
-            follows the pod) and DaemonSet ims-host-net owns the host pieces of the IMS path (macvlan child, the
+            follows the pod), every IMS pod tolerates a lost node for a short time only, and
+            DaemonSet ims-host-net owns the host pieces of the IMS path (macvlan child, the
             route to the UE IMS subnet, sysctls, the edge N6 router netns).
 A new strategy is a new value here, not a fork of the deployment templates.
 */}}
@@ -74,6 +75,10 @@ Usage: {{- if include "firecell-5gc.imsColdMove" . }}
 {{- if or (not $ci) (lt (atoi $ci) 1) (gt (atoi $ci) 60) -}}
 {{- fail "ims.ha.coldMove.checkIntervalS must be a whole number from 1 to 60" -}}
 {{- end -}}
+{{- $ts := include "firecell-5gc.wholeNumber" $cm.tolerationSeconds -}}
+{{- if or (not $ts) (lt (atoi $ts) 0) (gt (atoi $ts) 3600) -}}
+{{- fail "ims.ha.coldMove.tolerationSeconds must be a whole number from 0 to 3600" -}}
+{{- end -}}
 {{- /* Every host-network component needs its address: in coldMove the chart puts it on the node. */ -}}
 {{- range $c := (fromYamlArray (include "firecell-5gc.imsAddrComponents" $)) -}}
 {{- if not $c.ip -}}
@@ -140,6 +145,67 @@ host network. Used by the coldMove checks.
 {{- $out = append $out (dict "name" "ims-cx-gateway" "key" "ims.cxGateway.ip" "ip" ($ims.cxGateway.ip | default "" | toString)) -}}
 {{- end -}}
 {{- toYaml $out -}}
+{{- end -}}
+
+{{/*
+coldMove: the NF values with the node-loss tolerations (node.kubernetes.io/unreachable and
+not-ready, NoExecute, ims.ha.coldMove.tolerationSeconds) added to the pod's tolerations: the
+component's own, else ims.tolerations, else global.tolerations (the order of
+firecell-5gc.placement). A key the pod already tolerates is left as it is. With follow, one
+more PREFERRED podAffinity term (weight 100, kubernetes.io/hostname, app ims-pcscf) on the
+pod's affinity (its own, else ims.affinity, else global.affinity). Output: YAML of the NF
+values, to pass to firecell-5gc.placement as nf. dict keys: root, nf, follow.
+*/}}
+{{- define "firecell-5gc.imsColdMovePlacementNf" -}}
+{{- $nf := deepCopy (.nf | default dict) -}}
+{{- $v := .root.Values -}}
+{{- $tol := list -}}
+{{- if and (hasKey $nf "tolerations") (not (kindIs "invalid" $nf.tolerations)) -}}
+{{- $tol = $nf.tolerations | default list -}}
+{{- else if and (hasKey $v.ims "tolerations") (not (kindIs "invalid" $v.ims.tolerations)) -}}
+{{- $tol = $v.ims.tolerations | default list -}}
+{{- else if and (hasKey ($v.global | default dict) "tolerations") (not (kindIs "invalid" $v.global.tolerations)) -}}
+{{- $tol = $v.global.tolerations | default list -}}
+{{- end -}}
+{{- $have := list -}}
+{{- range $t := $tol -}}{{- if kindIs "map" $t -}}{{- $have = append $have ($t.key | default "") -}}{{- end -}}{{- end -}}
+{{- $secs := int64 (include "firecell-5gc.wholeNumber" $v.ims.ha.coldMove.tolerationSeconds) -}}
+{{- $out := deepCopy $tol -}}
+{{- range $k := list "node.kubernetes.io/unreachable" "node.kubernetes.io/not-ready" -}}
+{{- if not (has $k $have) -}}
+{{- $out = append $out (dict "key" $k "operator" "Exists" "effect" "NoExecute" "tolerationSeconds" $secs) -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $nf "tolerations" $out -}}
+{{- if .follow -}}
+{{- /* Keep the IMS on one server: every other IMS pod prefers the node of the P-CSCF, so a fresh
+       install does not spread the IMS over both servers (where losing either would stop voice). */ -}}
+{{- $aff := dict -}}
+{{- if and (hasKey $nf "affinity") $nf.affinity -}}
+{{- $aff = deepCopy $nf.affinity -}}
+{{- else if $v.ims.affinity -}}
+{{- $aff = deepCopy $v.ims.affinity -}}
+{{- else if ($v.global | default dict).affinity -}}
+{{- $aff = deepCopy $v.global.affinity -}}
+{{- end -}}
+{{- $pa := get $aff "podAffinity" | default dict -}}
+{{- $pref := get $pa "preferredDuringSchedulingIgnoredDuringExecution" | default list -}}
+{{- $term := dict "weight" 100 "podAffinityTerm" (dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "app" "ims-pcscf"))) -}}
+{{- $_ := set $pa "preferredDuringSchedulingIgnoredDuringExecution" (append $pref $term) -}}
+{{- $_ := set $aff "podAffinity" $pa -}}
+{{- $_ := set $nf "affinity" $aff -}}
+{{- end -}}
+{{- toYaml $nf -}}
+{{- end -}}
+
+{{/*
+coldMove: the placement block of one IMS pod (indent 6), the component's values with the
+node-loss tolerations and, with follow, the preferred affinity to the P-CSCF's node. dict keys:
+root, nf (the component's values), follow (every IMS pod but the P-CSCF).
+*/}}
+{{- define "firecell-5gc.imsColdMovePlacement" -}}
+{{- $nf := include "firecell-5gc.imsColdMovePlacementNf" (dict "root" .root "nf" .nf "follow" (.follow | default false)) | fromYaml -}}
+{{- include "firecell-5gc.placement" (dict "root" .root "nf" $nf "parent" .root.Values.ims "indent" 6) -}}
 {{- end -}}
 
 {{/*

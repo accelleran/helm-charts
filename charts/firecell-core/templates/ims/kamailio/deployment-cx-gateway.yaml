@@ -56,7 +56,11 @@ spec:
               mountPath: /run/secrets/ims
               readOnly: true
         {{- end }}
+      {{- if $coldMove }}
+      {{- include "firecell-5gc.imsColdMovePlacement" (dict "root" $ "nf" (dig "cxGateway" dict $.Values.ims) "follow" true) }}
+      {{- else }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "cxGateway" dict $.Values.ims) "parent" $.Values.ims "indent" 6) }}
+      {{- end }}
       containers:
         - name: cx-gateway
           # Diameter Cx peer for S-CSCF SAR/MAR. CX_SOT=udr hydrates from oai_db on Cx lookup.

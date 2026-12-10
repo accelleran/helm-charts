@@ -41,7 +41,11 @@ spec:
       hostNetwork: {{ include "firecell-5gc.flag" (list .Values.ims.pcscf.hostNetwork true) }}
       dnsPolicy: ClusterFirstWithHostNet
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.ims.pcscf.alternative "parent" $.Values.ims "indent" 6) }}
+      {{- if $coldMove }}
+      {{- include "firecell-5gc.imsColdMovePlacement" (dict "root" $ "nf" (dig "pcscf" "alternative" dict $.Values.ims) "follow" true) }}
+      {{- else }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "pcscf" "alternative" dict $.Values.ims) "parent" $.Values.ims "indent" 6) }}
+      {{- end }}
       {{- if and $coldMove (eq (include "firecell-5gc.flag" (list $.Values.ims.pcscf.hostNetwork true)) "true") }}
       initContainers:
         {{- if and $coldMove (eq (include "firecell-5gc.flag" (list $.Values.ims.pcscf.hostNetwork true)) "true") }}

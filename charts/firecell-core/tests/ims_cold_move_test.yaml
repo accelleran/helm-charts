@@ -1,7 +1,8 @@
-# ims.ha.mode (IMS server-loss strategy). none: no ims-addr sidecar, no ims-host-net; the byte-identical render of the default against the base branch is checked
+# ims.ha.mode (IMS server-loss strategy). none: no ims-addr sidecar, no node-loss tolerations, no
+# ims-host-net; the byte-identical render of the default against the base branch is checked
 # outside this suite (helm template of both trees, generated secrets normalised).
-# coldMove: the address follows the pod (ims-addr native sidecar), DaemonSet ims-host-net, and
-# the refusals of firecell-5gc.imsColdMove.
+# coldMove: the address follows the pod (ims-addr native sidecar), short node-loss
+# tolerations, DaemonSet ims-host-net, and the refusals of firecell-5gc.imsColdMove.
 suite: ims cold move
 templates:
   - templates/ims/kamailio/deployment-pcscf.yaml
@@ -17,12 +18,14 @@ set:
   ims.scscf.ip: 192.168.30.169
   ims.cxGateway.ip: 192.168.30.170
 tests:
-  - it: "none: the P-CSCF has no ims-addr and UPF_N6_GW as set"
+  - it: "none: the P-CSCF has no ims-addr, no node-loss toleration, UPF_N6_GW as set"
     template: templates/ims/kamailio/deployment-pcscf.yaml
     documentIndex: 0
     asserts:
       - notExists:
           path: spec.template.spec.initContainers
+      - notExists:
+          path: spec.template.spec.tolerations
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: UPF_N6_GW, value: "192.168.30.164"}
@@ -55,6 +58,42 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: UPF_N6_GW, value: ""}
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      - notExists:
+          path: spec.template.spec.affinity
+  - it: "coldMove: a toleration the site sets for a node-loss key is kept, the other one added"
+    template: templates/ims/kamailio/deployment-pcscf.yaml
+    documentIndex: 0
+    set:
+      ims.ha.mode: coldMove
+      ims.ha.coldMove.interface: eno8303
+      ims.tolerations:
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 5}
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.tolerations
+          count: 2
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 5}
+  - it: "coldMove: the I-CSCF prefers the P-CSCF's node"
+    template: templates/ims/kamailio/deployment-icscf.yaml
+    documentIndex: 0
+    set:
+      ims.ha.mode: coldMove
+      ims.ha.coldMove.interface: eno8303
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm.labelSelector.matchLabels.app
+          value: ims-pcscf
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content: {name: IMS_ADDR, value: "192.168.30.168"}
   - it: "coldMove: ims-host-net with the netns route"
     template: templates/ims/kamailio/daemonset-ims-host-net.yaml
     set:
