@@ -1,0 +1,19 @@
+# UDSF Redis, W-4 step U5: failover true. The pre-upgrade hook udsf-redis-sentinel-on
+# checks that udsf-redis-0 is the primary with both replicas online and that every copy
+# runs agent revision 2 (it announces its Service ClusterIP), then adds the udsf
+# monitor on the three Sentinels (quorum 2, down-after-milliseconds 2000,
+# failover-timeout 10000, parallel-syncs 1) and waits for SENTINEL CKQUORUM. After U4
+# (and U4b if U1 ran with templateRevision 1). appendfsync stays always (U6 skipped).
+# The way back is D2 (failover false), which needs udsf-redis-0 as the primary.
+# Stage 0 limits (FIXME(limitation)): every restart of the primary is a failover; a
+# full stop HOLDs every copy until udsf.redis.coldStart.force names the newest copy.
+# See values-redis-w4-u1.yaml for the rules of the steps.
+udsf:
+  redis:
+    layout: statefulset
+    instances: 3
+    durability: b
+    templateRevision: 2
+    failover: true
+    sentinel:
+      writeFenceAcknowledged: true
