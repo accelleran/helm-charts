@@ -386,6 +386,12 @@ The following table lists the configurable parameters of the Firecell Core chart
 | coreConfig.httpVersion | int | `1` |  |
 | coreConfig.ims.pcscfIpv4 | string | `""` |  |
 | coreConfig.ims.pcscfIpv6 | string | `""` |  |
+| coreConfig.ims.pcscfMonitor.intervalMs | string | `""` |  |
+| coreConfig.ims.pcscfMonitor.misses | string | `""` |  |
+| coreConfig.ims.pcscfMonitor.mode | string | `"none"` |  |
+| coreConfig.ims.pcscfMonitor.port | string | `""` |  |
+| coreConfig.ims.pcscfMonitor.restorePerS | string | `""` |  |
+| coreConfig.ims.pcscfMonitor.timeoutMs | string | `""` |  |
 | coreConfig.logLevel | string | `"info"` |  |
 | coreConfig.mcc | string | `"001"` |  |
 | coreConfig.mnc | string | `"01"` |  |
@@ -662,6 +668,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | ims.scscf.hostNetwork | bool | `true` |  |
 | ims.scscf.ip | string | `""` |  |
 | ims.scscf.pcscfDownSeconds | string | `""` |  |
+| ims.scscf.registrationExpires | string | `""` |  |
 | ims.sidecar.enabled | bool | `false` |  |
 | ims.sidecar.image | string | `"nms-ims-sidecar"` |  |
 | ims.sidecar.imageOverride | string | `""` |  |
