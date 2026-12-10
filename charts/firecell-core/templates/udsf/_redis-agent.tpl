@@ -4,10 +4,13 @@ the immutable ConfigMap udsf-redis-agent-r<templateRevision> (LLD-REDIS-HA
 §9.7 item 3). A change here needs a udsf.redis.templateRevision bump: the
 agent unittest pins the sha256 of this text.
 
-W-4a has the ha-agent off-mode only (LLD §9.7 (2a) rule 2): ordinal 0 is the
-primary, every other ordinal a replica of udsf-redis-0. The on-mode (rule 1,
-§9.2 boot and cold start, §8.5 planned moves) is W-4b; until then the agent
-HOLDs (no answer, alarm in the log) whenever a Sentinel monitors udsf.
+One script set per templateRevision (the ConfigMap of a revision is
+immutable, so a revision's text never changes):
+  1  W-4a, the ha-agent off-mode only (LLD §9.7 (2a) rule 2): ordinal 0 is
+     the primary, every other ordinal a replica of udsf-redis-0. It HOLDs
+     (no answer, alarm in the log) whenever a Sentinel monitors udsf.
+  2  stage 0 of the on-mode (_redis-agent-stage0.tpl): the same off-mode,
+     plus the Sentinel rules for udsf.redis.failover true.
 
 Request and answer (§9 Probes, review N28): each waiting container removes
 its answer, writes /ha-run/<c>.request with a new nonce and starts only on an
@@ -15,6 +18,17 @@ answer that carries that nonce. The agent answers with a temp file and a
 rename, after it re-read the request.
 */ -}}
 {{- define "firecell-5gc.udsfRedisAgentFiles" -}}
+{{- if eq (int .Values.udsf.redis.templateRevision) 1 -}}
+{{ include "firecell-5gc.udsfRedisAgentFilesR1" . }}
+{{- else -}}
+{{ include "firecell-5gc.udsfRedisAgentFilesStage0" . }}
+{{- end -}}
+{{- end }}
+
+{{- /* Revision 1 (W-4a, off-mode only). Frozen: the ConfigMap
+       udsf-redis-agent-r1 is immutable on live sites, so this text never
+       changes; a new script is a new revision. */ -}}
+{{- define "firecell-5gc.udsfRedisAgentFilesR1" -}}
 common.sh: |
   # Shared helpers (sourced).
   ORD="${POD_NAME##*-}"

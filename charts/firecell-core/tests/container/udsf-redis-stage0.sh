@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# Container test of the udsf-redis agent revision 2 (stage 0 of the ha-agent on-mode,
+# LLD-REDIS-HA §9.2 / §9.7) on a throw-away k3d cluster: 1 tainted server + 3 agents, so
+# the three copies land on three nodes (required anti-affinity) and a node stop never
+# takes the API server.
+#
+# Cases (each prints PASS/FAIL <id>; the exit code is the number of FAILs):
+#   S0-1  U1-U4 with templateRevision 2: off-mode as revision 1 (ordinal 0 primary,
+#         1 and 2 replicas of udsf-redis-0), announce addresses = Service ClusterIPs
+#   S0-2  off-mode restarts: replica pod and primary pod deleted, roles unchanged
+#   S0-3  U5 (failover true): the sentinel-on hook, 3 Sentinels monitor udsf, CKQUORUM
+#   S0-4  primary pod kill: failover, the old primary never restarts as primary and
+#         rejoins as replica, marker kept, write gap recorded
+#   S0-5  primary container restart (redis only, Sentinel sidecar keeps running): HOLD,
+#         failover, rejoin
+#   S0-6  primary node stop (docker kill of the k3d node): failover with one replica
+#         left, writes go on, the node returns and its copy rejoins
+#   S0-7  full stop (scale 0 / 3): every copy HOLDs; coldStart.force on the newest copy
+#         starts it as primary, the others join, marker kept
+#   S0-8  D2 (failover false; first the runbook move to udsf-redis-0): the sentinel-off
+#         hook, no Sentinel monitors, off-mode again
+#
+# Needs docker and network access (k3d, kubectl, helm and the images are fetched into
+# WORK unless on PATH). Run it on a build host under the build lock, not on a dev host:
+#   bash charts/firecell-core/tests/container/udsf-redis-stage0.sh
+# Env: WORK (default mktemp), NAME (k3d cluster, default udsf-s0), K3S_IMAGE,
+# KEEP=1 keeps the cluster.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+CHART_SRC="$(cd "$HERE/../.." && pwd)"
+NAME="${NAME:-udsf-s0}"
+NS=firecell-core
+WORK="${WORK:-$(mktemp -d /tmp/udsf-s0.XXXXXX)}"
+K3S_IMAGE="${K3S_IMAGE:-rancher/k3s:v1.35.8-k3s1}"
+K3D_VERSION="${K3D_VERSION:-v5.8.3}"
+KUBECTL_VERSION="${KUBECTL_VERSION:-v1.35.0}"
+HELM_VERSION="${HELM_VERSION:-v4.3.2}"
+mkdir -p "$WORK/bin"
+export PATH="$WORK/bin:$PATH"
+export KUBECONFIG="$WORK/kubeconfig"
+FAILS=0
+RESULTS="$WORK/results.txt"
+: > "$RESULTS"
+
+log() { echo "$(date -u +%H:%M:%S) $*"; }
+pass() { echo "PASS $1 ${2:-}" | tee -a "$RESULTS"; }
+fail() { echo "FAIL $1 ${2:-}" | tee -a "$RESULTS"; FAILS=$((FAILS + 1)); }
+check() { id="$1"; shift; if "$@"; then pass "$id" "$*"; else fail "$id" "$*"; fi; }
+now_ms() { date +%s%3N; }
+
+fetch() {
+  command -v k3d >/dev/null || { curl -fsSL "https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION/k3d-linux-amd64" -o "$WORK/bin/k3d" && chmod +x "$WORK/bin/k3d"; } || return 1
+  command -v kubectl >/dev/null || { curl -fsSL "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" -o "$WORK/bin/kubectl" && chmod +x "$WORK/bin/kubectl"; } || return 1
+  command -v helm >/dev/null || { curl -fsSL "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz" | tar -xz -C "$WORK" && install "$WORK/linux-amd64/helm" "$WORK/bin/helm"; } || return 1
+}
+
+cleanup() { [ "${KEEP:-0}" = 1 ] || k3d cluster delete "$NAME" >/dev/null 2>&1; }
+
+kx() { kubectl --request-timeout=8s -n "$NS" "$@"; }
+rc() { p="$1"; shift; kx exec "udsf-redis-$p" -c redis -- valkey-cli "$@" 2>/dev/null | tr -d '\r'; }
+sc() { p="$1"; shift; kx exec "udsf-redis-$p" -c sentinel -- valkey-cli -p 26379 "$@" 2>/dev/null | tr -d '\r'; }
+svcip() { kx get svc "udsf-redis-$1" -o jsonpath='{.spec.clusterIP}'; }
+role() { rc "$1" ROLE | head -n 1; }
+masters() { for i in 0 1 2; do [ "$(role "$i")" = master ] && printf '%s ' "$i"; done; }
+one_master() { set -- $(masters); [ "$#" -eq 1 ] && echo "$1"; }
+named() { sc "$1" SENTINEL GET-MASTER-ADDR-BY-NAME udsf | head -n 1; }
+ord_of_ip() { for i in 0 1 2; do [ "$(svcip "$i")" = "$1" ] && echo "$i"; done; }
+agent_log() { kx logs "udsf-redis-$1" -c ha-agent "${@:2}" 2>/dev/null; }
+# until_ok <seconds> <cmd...>
+until_ok() { t="$1"; shift; end=$(($(date +%s) + t)); while ! "$@" >/dev/null 2>&1; do [ "$(date +%s)" -lt "$end" ] || return 1; sleep 1; done; }
+ready() { [ "$(kx get pod "udsf-redis-$1" -o jsonpath='{.status.containerStatuses[?(@.name=="redis")].ready}' 2>/dev/null)" = true ]; }
+all_ready() { ready 0 && ready 1 && ready 2; }
+# Predicates for until_ok (functions, so the kubectl timeouts above apply).
+is_master() { [ "$(role "$1")" = master ]; }
+failed_over_from() { p="$(one_master)"; [ -n "$p" ] && [ "$p" != "$1" ]; }
+named_is() { [ "$(named "$1")" = "$2" ]; }
+replica_of_ip() { r="$(rc "$1" ROLE)"; set -- $r; [ "${1:-}" = slave ] && [ "${2:-}" = "$3" ]; }
+replica_of_ord() { replica_of_ip "$1" "$(svcip "$2")"; }
+others_replicas() { for i in 0 1 2; do [ "$i" = "$1" ] && continue; [ "$(role "$i")" = slave ] || return 1; done; }
+no_pods() { [ -z "$(kx get pods -l app=udsf-redis -o name 2>/dev/null)" ]; }
+masters_are() { [ "$(masters)" = "$1" ]; }
+writer_ok() { kx logs udsf-writer 2>/dev/null | grep -q '^OK '; }
+in_sync() { rc "$1" INFO replication | grep -q '^master_link_status:up' && rc "$1" INFO replication | grep -q '^master_sync_in_progress:0'; }
+marker_set() { p="$(one_master)"; [ -n "$p" ] && [ "$(rc "$p" SET "$1" "$2")" = OK ]; }
+marker_on() { [ "$(rc "$1" GET "$2")" = "$3" ]; }
+
+base_values() {
+  cat > "$WORK/values-base.yaml" <<EOF
+udsf:
+  redis:
+    layout: statefulset
+    templateRevision: 2
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
+        effect: NoExecute
+    statefulset:
+      resources:
+        redis: {cpu: 300m, memory: 256Mi}
+        sentinel: {cpu: 100m, memory: 64Mi}
+        haAgent: {cpu: 100m, memory: 96Mi}
+EOF
+}
+
+# A small chart from this chart: every helper (.tpl) plus the udsf-redis
+# StatefulSet manifests only (no NF, so the test needs no NF image).
+mini_chart() {
+  rm -rf "$WORK/chart"; mkdir -p "$WORK/chart"
+  cp -r "$CHART_SRC/Chart.yaml" "$CHART_SRC/values.yaml" "$CHART_SRC/templates" "$WORK/chart/"
+  find "$WORK/chart/templates" -type f ! -name '*.tpl' ! -name 'redis-statefulset.yaml' ! -name 'redis-sts-*.yaml' -delete
+}
+
+up() { # up <case id> <helm args...>
+  id="$1"; shift
+  log "helm upgrade --install ($id): $*"
+  helm upgrade --install s0 "$WORK/chart" -n "$NS" --create-namespace -f "$WORK/values-base.yaml" "$@" --wait --timeout 6m > "$WORK/helm-$id.log" 2>&1
+}
+
+writer_start() {
+  ips="$(svcip 0) $(svcip 1) $(svcip 2)"
+  kx delete pod udsf-writer --ignore-not-found --wait >/dev/null 2>&1
+  kx run udsf-writer --image="$VALKEY" --restart=Never --overrides='{"spec":{"nodeSelector":{"node-role.kubernetes.io/control-plane":"true"},"tolerations":[{"key":"CriticalAddonsOnly","operator":"Exists"}]}}' --command -- sh -c "
+    i=0
+    while :; do
+      i=\$((i + 1))
+      for h in $ips; do
+        r=\$(timeout 1 valkey-cli -h \$h EVAL \"redis.call('SET','w:last',ARGV[1]) local t = redis.call('TIME') return t[1] .. ' ' .. t[2]\" 0 \$i 2>&1)
+        case \"\$r\" in [0-9]*' '[0-9]*) set -- \$r; echo \"OK \$((\$1 * 1000 + \$2 / 1000)) \$h\"; break ;; esac
+      done
+      sleep 0.1
+    done" >/dev/null
+  until_ok 60 writer_ok
+}
+# gap_ms <from ms> <to ms>: the longest gap between two successful writes in the window.
+gap_ms() { kx logs udsf-writer 2>/dev/null | awk -v a="$1" -v b="$2" '$1 == "OK" && $2 >= a && $2 <= b { if (p) { g = $2 - p; if (g > m) m = g } p = $2 } END { print m + 0 }'; }
+
+failover_case() { # failover_case <id> <fault cmd...>: fault on the primary, then checks
+  id="$1"; shift
+  P1="$(one_master)"
+  [ -n "$P1" ] || { fail "$id" "no single primary before the fault ($(masters))"; return; }
+  restarts0="$(kx get pod "udsf-redis-$P1" -o jsonpath='{.status.containerStatuses[?(@.name=="redis")].restartCount}')"
+  m="m-$id-$RANDOM"; marker_set "$m" v || { fail "$id" "marker write on udsf-redis-$P1"; return; }
+  t0="$(now_ms)"
+  log "$id: fault on udsf-redis-$P1: $*"
+  "$@" "$P1"
+  if ! until_ok 60 failed_over_from "$P1"; then
+    fail "$id" "no failover away from udsf-redis-$P1 within 60 s"; return
+  fi
+  P2="$(one_master)"
+  [ -n "$P2" ] && [ "$P2" != "$P1" ] && pass "$id-failover" "udsf-redis-$P1 -> udsf-redis-$P2" || fail "$id-failover" "masters: $(masters)"
+  check "$id-named" until_ok 30 named_is "$P2" "$(svcip "$P2")"
+  check "$id-marker" marker_on "$P2" "$m" v
+  echo "$id: waiting for udsf-redis-$P1 to rejoin"
+  check "$id-rejoin" until_ok 240 replica_of_ord "$P1" "$P2"
+  check "$id-in-sync" until_ok 120 in_sync "$P1"
+  check "$id-one-master" masters_are "$P2 "
+  if agent_log "$P1" --since="$((($(now_ms) - t0) / 1000 + 2))s" | grep -q 'answered redis: master'; then fail "$id-never-master" "udsf-redis-$P1 answered master after the fault"; else pass "$id-never-master"; fi
+  t1="$(now_ms)"
+  echo "$id: write gap $(gap_ms "$t0" "$t1") ms (udsf-redis-$P1 restarts before: $restarts0)" | tee -a "$RESULTS"
+}
+fault_pod_delete() { kx delete pod "udsf-redis-$1" --wait=false >/dev/null; }
+fault_container() { kx exec "udsf-redis-$1" -c redis -- valkey-cli SHUTDOWN NOSAVE >/dev/null 2>&1 || true; }
+fault_node() {
+  NODE="$(kx get pod "udsf-redis-$1" -o jsonpath='{.spec.nodeName}')"
+  docker kill "$NODE" >/dev/null
+  STOPPED_NODE="$NODE"
+  # Bring the node back after the failover checks have started.
+  ( sleep 45; docker start "$NODE" >/dev/null ) &
+}
+
+main() {
+  trap cleanup EXIT
+  fetch || { echo "FATAL: cannot fetch k3d/kubectl/helm"; exit 99; }
+  k3d cluster delete "$NAME" >/dev/null 2>&1
+  k3d cluster create "$NAME" --servers 1 --agents 3 --image "$K3S_IMAGE" \
+    --k3s-arg "--disable=traefik@server:0" --k3s-arg "--node-taint=CriticalAddonsOnly=true:NoExecute@server:0" \
+    --kubeconfig-update-default=false --wait --timeout 300s > "$WORK/k3d.log" 2>&1 || { cat "$WORK/k3d.log"; echo "FATAL: k3d cluster create"; exit 99; }
+  k3d kubeconfig get "$NAME" > "$KUBECONFIG"
+  until_ok 120 kubectl get nodes || { echo "FATAL: API"; exit 99; }
+  # CoreDNS on the server: a node stop (S0-6) must not take the cluster DNS with it.
+  kubectl -n kube-system patch deploy coredns --type merge -p '{"spec":{"template":{"spec":{"nodeSelector":{"node-role.kubernetes.io/control-plane":"true"}}}}}' >/dev/null
+  kubectl -n kube-system rollout status deploy coredns --timeout 180s >/dev/null || { echo "FATAL: coredns"; exit 99; }
+  mini_chart; base_values
+  VALKEY="$(awk '/^ *image: valkey\/valkey/ { print $2; exit }' "$CHART_SRC/values.yaml")"
+
+  # S0-1 / S0-2: U1-U4, revision 2 in off-mode.
+  up U1 --set udsf.redis.instances=1 || fail S0-1 "U1 helm (see helm-U1.log)"
+  up U2 --set udsf.redis.instances=3 || fail S0-1 "U2 helm"
+  until_ok 180 all_ready
+  check S0-1-roles masters_are "0 "
+  for i in 1 2; do
+    r="$(rc "$i" ROLE)"; set -- $r
+    [ "$1" = slave ] && [ "$2" = "udsf-redis-0.$NS.svc.cluster.local" ] && pass "S0-1-replica-$i" "$2" || fail "S0-1-replica-$i" "$r"
+  done
+  for i in 0 1 2; do
+    check "S0-1-announce-$i" sh -c "[ \"$(rc "$i" CONFIG GET replica-announce-ip | sed -n 2p)\" = $(svcip "$i") ] && [ \"$(sc "$i" SENTINEL CONFIG GET announce-ip | sed -n 2p)\" = $(svcip "$i") ]"
+  done
+  up U3 --set udsf.redis.instances=3 --set udsf.redis.durability=b-redis || fail S0-1 "U3 helm"
+  up U4 --set udsf.redis.instances=3 --set udsf.redis.durability=b --set udsf.redis.sentinel.writeFenceAcknowledged=true || fail S0-1 "U4 helm"
+  U4="--set udsf.redis.instances=3 --set udsf.redis.durability=b --set udsf.redis.sentinel.writeFenceAcknowledged=true"
+  kx delete pod udsf-redis-1 --wait=false >/dev/null; sleep 3; until_ok 180 all_ready
+  check S0-2-replica-restart masters_are "0 "
+  check S0-2-replica-role replica_of_ip 1 "udsf-redis-0.$NS.svc.cluster.local"
+  marker_set m-s02 v
+  kx delete pod udsf-redis-0 --wait=false >/dev/null; sleep 3; until_ok 180 all_ready
+  check S0-2-primary-restart masters_are "0 "
+  check S0-2-marker marker_on 0 m-s02 v
+
+  # S0-3: U5.
+  if up U5 $U4 --set udsf.redis.failover=true; then pass S0-3-hook; else fail S0-3-hook "$(tail -3 "$WORK/helm-U5.log")"; fi
+  kx logs job/udsf-redis-sentinel-on > "$WORK/hook-on.log" 2>&1 || true
+  for i in 0 1 2; do check "S0-3-monitor-$i" named_is "$i" "$(svcip 0)"; done
+  check S0-3-ckquorum sh -c "[ \"$(sc 0 SENTINEL CKQUORUM udsf | cut -c1-12)\" = 'OK 3 usable ' ]"
+  writer_start || fail S0-W "writer did not start"
+
+  failover_case S0-4 fault_pod_delete
+  until_ok 120 all_ready
+  failover_case S0-5 fault_container
+  until_ok 120 all_ready
+  if agent_log "$P1" | grep -q 'HOLD: .* name this pod'; then pass S0-5-hold; else fail S0-5-hold "no HOLD line in udsf-redis-$P1 ha-agent log"; fi
+  until_ok 120 all_ready
+  failover_case S0-6 fault_node
+  wait
+  until_ok 240 all_ready || fail S0-6 "not all copies Ready after the node returned"
+
+  # S0-7: full stop, HOLD, coldStart.force.
+  P="$(one_master)"; marker_set m-s07 v
+  log "S0-7: full stop (newest copy udsf-redis-$P)"
+  kx scale sts udsf-redis --replicas=0 >/dev/null
+  until_ok 180 no_pods
+  kx scale sts udsf-redis --replicas=3 >/dev/null
+  sleep 45
+  check S0-7-no-primary masters_are ""
+  for i in 0 1 2; do
+    if agent_log "$i" | grep -q 'ALARM HOLD: cold start'; then pass "S0-7-hold-$i"; else fail "S0-7-hold-$i" "no cold-start HOLD"; fi
+  done
+  up S0-7 $U4 --set udsf.redis.failover=true --set udsf.redis.coldStart.force="$P" || true
+  check S0-7-forced until_ok 240 is_master "$P"
+  check S0-7-join until_ok 240 others_replicas "$P"
+  check S0-7-marker marker_on "$P" m-s07 v
+  until_ok 240 all_ready
+  up S0-7b $U4 --set udsf.redis.failover=true || fail S0-7b "helm without force"
+
+  # S0-8: runbook move to udsf-redis-0, then D2.
+  P="$(one_master)"
+  if [ "$P" != 0 ]; then
+    for i in 1 2; do [ "$i" = "$P" ] || rc "$i" CONFIG SET replica-priority 0 >/dev/null; done
+    sc 0 SENTINEL FAILOVER udsf >/dev/null
+    until_ok 60 is_master 0 || fail S0-8 "runbook move to udsf-redis-0"
+    for i in 1 2; do rc "$i" CONFIG SET replica-priority 100 >/dev/null; done
+  fi
+  until_ok 120 all_ready
+  if up D2 $U4 --set udsf.redis.failover=false; then pass S0-8-hook; else fail S0-8-hook "$(tail -3 "$WORK/helm-D2.log")"; fi
+  for i in 0 1 2; do
+    if sc "$i" SENTINEL MASTER udsf | grep -q 'No such master'; then pass "S0-8-removed-$i"; else fail "S0-8-removed-$i"; fi
+  done
+  kx delete pod udsf-redis-0 --wait=false >/dev/null; sleep 3; until_ok 180 all_ready
+  check S0-8-off-mode masters_are "0 "
+
+  for i in 0 1 2; do agent_log "$i" > "$WORK/agent-$i.log"; agent_log "$i" --previous >> "$WORK/agent-$i.log"; done
+  kx logs udsf-writer > "$WORK/writer.log" 2>&1
+  echo "results: $RESULTS (logs in $WORK)"
+  grep -c '^PASS' "$RESULTS" | sed 's/^/PASS count: /'
+  echo "FAIL count: $FAILS"
+  exit "$FAILS"
+}
+main "$@"
