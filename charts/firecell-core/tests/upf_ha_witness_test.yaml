@@ -1,0 +1,124 @@
+# UPF HA witnesses (AD-551): one witness (today's ha_agent witness {address, port}) or
+# three, one per server, with a majority of two (ha_agent witnesses [{address, port}]).
+# The item's ha.witness wins over the chart-wide upf.ha.witness. Two witnesses, more
+# than three, and two entries on one host are refused.
+# FIXME(limitation): ha_agent.witnesses is the chart's proposal for the agent's
+# majority config; tests/upf_ha_keys_test.yaml lists the agent's accepted keys and gets
+# it once the agent parses it.
+suite: upf ha witnesses
+templates:
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'one witness: witness {address, port}, no witnesses list'
+    values:
+      - values/upf-ha-takeover.yaml
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  witness: \{address: "192\.168\.30\.37", port: 7790\}$'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  witnesses:'
+  - it: 'three witnesses from upf.ha.witness: witnesses list in order, no witness map'
+    values:
+      - values/upf-ha-takeover-witness3.yaml
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  witnesses:\n    - \{address: "192\.168\.30\.36", port: 7790\}\n    - \{address: "192\.168\.30\.32", port: 7790\}\n    - \{address: "192\.168\.30\.37", port: 7790\}$'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  witness: \{'
+  - it: 'three witnesses: the takeover pod gets the same list'
+    values:
+      - values/upf-ha-takeover-witness3.yaml
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-takeover-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  witnesses:\n    - \{address: "192\.168\.30\.36", port: 7790\}\n'
+  - it: 'the item ha.witness wins over upf.ha.witness'
+    values:
+      - values/upf-ha-takeover.yaml
+    set:
+      upf.ha.witness: ["192.168.30.36:7790", "192.168.30.32:7790", "192.168.30.37:7790"]
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  witness: \{address: "192\.168\.30\.37", port: 7790\}$'
+  - it: 'refuses two witnesses'
+    values:
+      - values/upf-ha-takeover-witness3.yaml
+    set:
+      upf.ha.witness: ["192.168.30.36:7790", "192.168.30.32:7790"]
+    template: templates/upf/configmap-oai-hostnet.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'ha.witness: one witness or three \(got 2\)'
+  - it: 'refuses four witnesses'
+    values:
+      - values/upf-ha-takeover-witness3.yaml
+    set:
+      upf.ha.witness: ["192.168.30.36:7790", "192.168.30.32:7790", "192.168.30.37:7790", "192.168.30.38:7790"]
+    template: templates/upf/configmap-oai-hostnet.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'ha.witness: one witness or three \(got 4\)'
+  - it: 'refuses two witnesses on one host'
+    values:
+      - values/upf-ha-takeover-witness3.yaml
+    set:
+      upf.ha.witness: ["192.168.30.36:7790", "192.168.30.36:7791", "192.168.30.37:7790"]
+    template: templates/upf/configmap-oai-hostnet.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'host 192\.168\.30\.36 is listed twice'
+  - it: 'refuses an HA item with no witness (none on the item, upf.ha.witness empty)'
+    values:
+      - values/upf-ha-takeover-witness3.yaml
+    set:
+      upf.ha.witness: []
+    template: templates/upf/configmap-oai-hostnet.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'ha.witness is required \(or upf.ha.witness for every item\)'
+  - it: 'pair with three witnesses: SMF upf_ha keeps witness (first) and lists witnesses'
+    values:
+      - values/upf-ha-pair-witness3.yaml
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '(?m)^ +witness: \{address: "192\.168\.30\.36", port: 7790\}\n +witnesses:\n +- \{address: "192\.168\.30\.36", port: 7790\}\n +- \{address: "192\.168\.30\.32", port: 7790\}\n +- \{address: "192\.168\.30\.37", port: 7790\}$'
+  - it: 'pair with three witnesses: witnessApi is refused'
+    values:
+      - values/upf-ha-pair-witness3.yaml
+    set:
+      upf.ha.witnessApi.enabled: true
+      upf.ha.witnessApi.serverName: witness.fc-ha.example
+      upf.ha.witnessApi.clientIdentity: smf.fc-ha.example
+      upf.ha.witnessApi.keySecret: smf-witness-key
+      upf.ha.witnessApi.witnessPublicKeysConfigMap: witness-public-keys
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'upf.ha.witnessApi.enabled with 3 witnesses'
