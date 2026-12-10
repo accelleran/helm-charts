@@ -2445,6 +2445,13 @@ ims:
     # sign of life, before the S-CSCF tries it again (TS 23.380 5.4.2.2.1; cn5g-ims L8-P-1,
     # PCSCF_DOWN_SECONDS, 1..86400). Empty: the S-CSCF default, 60.
     pcscfDownSeconds: ""
+    # S-CSCF registration lifetime in seconds (default_expires and max_expires;
+    # SCSCF_REGISTRATION_EXPIRES, 60..604800, needs cn5g-ims with the knob). The S-CSCF keeps
+    # registrations in memory only: after a restart or a move of its pod the UEs are unknown
+    # until they register again, so a shorter lifetime shortens that time at the cost of more
+    # REGISTER traffic. Empty (default): no env, the configuration's 604800 s (7 days).
+    # Not ims.registrationExpires, which has no effect on the shipped IMS configuration.
+    registrationExpires: ""
   cxGateway:
     enabled: true
     ip: ""
@@ -2894,6 +2901,21 @@ coreConfig:
     # SMF refuse its config at start. IPv6 P-CSCF sent when set (needs smf L4-11-2b); the SMF
     # reads the two addresses independently.
     pcscfIpv6: ""
+    # P-CSCF failure detection at the SMF (TS 23.380 5.8.3; SMF_PCSCF_MONITOR, needs cn5g-smf
+    # with the monitor; an older SMF ignores the variables). none (default): no env is
+    # rendered, the SMF acts only on a PCF indication. sipOptions: the SMF sends SIP OPTIONS
+    # over UDP to its configured IPv4 P-CSCF address(es); after `misses` probes in a row without
+    # an answer the P-CSCF is failed, and the SMF sends the IMS PDU sessions a P-CSCF address
+    # update or a release with reactivation (5.8.2.2 / 5.8.2.4), so that the UEs register
+    # again: at once if another P-CSCF of the list answers, else at the first answer of the
+    # failed one (restart or cold move, ims.ha.mode). Empty numbers: the SMF defaults.
+    pcscfMonitor:
+      mode: none
+      intervalMs: ""   # 1000..60000, SMF default 5000
+      misses: ""       # 1..10, SMF default 3
+      port: ""         # 1..65535; empty: ims.pcscf.bindPort, else 5060
+      timeoutMs: ""    # 100..60000 (capped to intervalMs), SMF default 1000
+      restorePerS: ""  # 1..1000 PDU sessions per second, SMF default 50
 
   # SMF configuration
   smf:
