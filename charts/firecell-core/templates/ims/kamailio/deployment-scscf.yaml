@@ -73,6 +73,15 @@ spec:
             - name: PCSCF_DOWN_SECONDS
               value: {{ $pds | toString | quote }}
             {{- end }}
+            {{- $rex := .Values.ims.scscf.registrationExpires }}
+            {{- if and (not (kindIs "invalid" $rex)) (ne (toString $rex) "") }}
+            {{- if or (not (regexMatch "^[0-9]{1,6}$" (toString $rex))) (lt (int $rex) 60) (gt (int $rex) 604800) }}
+            {{- fail (printf "ims.scscf.registrationExpires must be 60 to 604800 seconds (got %v)" $rex) }}
+            {{- end }}
+            # S-CSCF registration lifetime (default_expires / max_expires of kamailio_scscf.cfg).
+            - name: SCSCF_REGISTRATION_EXPIRES
+              value: {{ $rex | toString | quote }}
+            {{- end }}
             {{- if .Values.ims.pcscf.alternative.enabled }}
             # P-CSCF restoration (cn5g-ims L4-A9-5): retry a terminating INVITE that the UE's
             # P-CSCF answers with 408 or 503 through the alternative P-CSCF.
