@@ -82,7 +82,7 @@ spec:
       {{- /* WS-6: the two replicas never share a node (required anti-affinity) */}}
       {{- $nssfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.nssf "app" "oai-nssf") | fromYaml }}
       {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $nssfPlacementNf "indent" 6) }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $nssfPlacementNf "nodeLossClass" (ternary "fenced" "stateless" $nssfWarm) "indent" 6) }}
       containers:
         - name: nssf
           image: {{ $nssf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" $nssf.image "imageTag" $nssf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}

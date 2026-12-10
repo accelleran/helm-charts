@@ -2598,6 +2598,13 @@ not set. affinity and topologySpreadConstraints are used as written (no merge
 with the global value). Renders nothing when no key is set anywhere, so the
 default render is unchanged.
 With "noGlobal" true the global values are not used (the UDSF Redis).
+Node survival (AD-547): the ha.placement and ha.nodeLoss strategies are then
+applied (firecell-5gc.haPlacementApply), except with "noGlobal" or
+"haExclude" true (the UDSF Redis, MySQL). "nodeLossClass" (fenced, stateless
+or nodeBound; default stateless) is the workload's class unless
+<nf>.ha.nodeLossClass (or <parent>.ha.nodeLossClass) names another. With the
+defaults (ha.placement.mode single-site, every ha.nodeLoss.tolerationSeconds
+null) nothing changes.
 Usage (pod spec at indent 6):
   {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
   {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "pcscf" dict $.Values.ims) "parent" $.Values.ims "indent" 6) }}
@@ -2671,16 +2678,149 @@ nf, app. Output: YAML of the NF values, to pass to firecell-5gc.placement as nf.
 {{- $sources := list (.nf | default dict) (.parent | default dict) -}}
 {{- if not .noGlobal -}}{{- $sources = append $sources (.root.Values.global | default dict) -}}{{- end -}}
 {{- $out := dict -}}
+{{- $from := dict -}}
 {{- range $key := list "nodeSelector" "tolerations" "affinity" "topologySpreadConstraints" -}}
 {{- $found := false -}}
-{{- range $src := $sources -}}
+{{- range $i, $src := $sources -}}
 {{- if and (not $found) (kindIs "map" $src) (hasKey $src $key) (not (kindIs "invalid" (index $src $key))) -}}
 {{- $found = true -}}
+{{- $_ := set $from $key (ternary "global" "own" (eq $i 2)) -}}
 {{- with (index $src $key) }}{{- $_ := set $out $key . -}}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- if not (or .noGlobal .haExclude) -}}
+{{- $_ := include "firecell-5gc.haPlacementApply" (dict "ctx" . "out" $out "from" $from) -}}
+{{- end -}}
 {{- if $out }}{{- toYaml $out | nindent (int .indent) }}{{- end -}}
+{{- end -}}
+
+{{/*
+Node survival (AD-547, N1): the ha.placement and ha.nodeLoss values, checked, as JSON:
+mode, coreNodeLabel (map), strict (bool), tolerationSeconds (class -> null, a whole
+number of seconds or "never"). Context: root. Fails the render on a bad value.
+*/}}
+{{- define "firecell-5gc.haSettings" -}}
+{{- $ha := .Values.ha | default dict -}}
+{{- if not (kindIs "map" $ha) -}}{{- fail (printf "ha must be a map (got %v)" $ha) -}}{{- end -}}
+{{- $pl := get $ha "placement" | default dict -}}
+{{- $nl := get $ha "nodeLoss" | default dict -}}
+{{- if not (and (kindIs "map" $pl) (kindIs "map" $nl)) -}}{{- fail "ha.placement and ha.nodeLoss must be maps" -}}{{- end -}}
+{{- $mode := get $pl "mode" | default "single-site" | toString -}}
+{{- if not (has $mode (list "single-site" "spread")) -}}
+{{- fail (printf "ha.placement.mode is %q: use single-site (the values decide, as before) or spread (core workloads on the nodes labelled ha.placement.coreNodeLabel, pairs on two nodes)" $mode) -}}
+{{- end -}}
+{{- $lbl := get $pl "coreNodeLabel" | default dict -}}
+{{- if not (kindIs "map" $lbl) -}}{{- fail "ha.placement.coreNodeLabel must be a map of node label key: value" -}}{{- end -}}
+{{- $lblOut := dict -}}
+{{- range $k, $v := $lbl -}}
+{{- if or (kindIs "map" $v) (kindIs "slice" $v) (kindIs "invalid" $v) (eq (toString $v) "") -}}
+{{- fail (printf "ha.placement.coreNodeLabel.%s must be a non-empty label value" $k) -}}
+{{- end -}}
+{{- $_ := set $lblOut $k (toString $v) -}}
+{{- end -}}
+{{- if and (eq $mode "spread") (not $lblOut) -}}
+{{- fail "ha.placement.mode spread needs ha.placement.coreNodeLabel (the label of the nodes that may run core workloads, for example firecell.io/core: \"true\")" -}}
+{{- end -}}
+{{- $strict := get $pl "strict" | default false -}}
+{{- if not (kindIs "bool" $strict) -}}{{- fail (printf "ha.placement.strict must be true or false (got %v)" $strict) -}}{{- end -}}
+{{- $ts := get $nl "tolerationSeconds" | default dict -}}
+{{- if not (kindIs "map" $ts) -}}{{- fail "ha.nodeLoss.tolerationSeconds must be a map: fenced, stateless, nodeBound" -}}{{- end -}}
+{{- $tsOut := dict "fenced" nil "stateless" nil "nodeBound" nil -}}
+{{- range $k, $v := $ts -}}
+{{- if not (hasKey $tsOut $k) -}}
+{{- fail (printf "ha.nodeLoss.tolerationSeconds.%s: unknown class (fenced, stateless, nodeBound)" $k) -}}
+{{- end -}}
+{{- if kindIs "invalid" $v -}}
+{{- else if and (kindIs "string" $v) (eq $v "never") -}}
+{{- $_ := set $tsOut $k "never" -}}
+{{- else if and (or (kindIs "float64" $v) (kindIs "int64" $v) (kindIs "int" $v)) (ge (float64 $v) 0.0) (eq (float64 $v) (float64 (int64 $v))) -}}
+{{- $_ := set $tsOut $k (int64 $v) -}}
+{{- else -}}
+{{- fail (printf "ha.nodeLoss.tolerationSeconds.%s is %v: use null (the Kubernetes default, nothing added), a whole number of seconds (0 or more) or never (never evicted)" $k $v) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (dict "mode" $mode "coreNodeLabel" $lblOut "strict" $strict "tolerationSeconds" $tsOut) -}}
+{{- end -}}
+
+{{/*
+The node-loss class of one workload (AD-547): <nf>.ha.nodeLossClass, else
+<parent>.ha.nodeLossClass, else the template's nodeLossClass, else stateless.
+Context: the firecell-5gc.placement dict.
+*/}}
+{{- define "firecell-5gc.haNodeLossClass" -}}
+{{- $class := "" -}}
+{{- range $src := list (.nf | default dict) (.parent | default dict) -}}
+{{- if and (not $class) (kindIs "map" $src) -}}
+{{- $h := get $src "ha" -}}
+{{- if kindIs "map" $h -}}{{- $class = get $h "nodeLossClass" | default "" | toString -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $class = $class | default .nodeLossClass | default "stateless" -}}
+{{- if not (has $class (list "fenced" "stateless" "nodeBound")) -}}
+{{- fail (printf "ha.nodeLossClass is %q: use fenced, stateless or nodeBound" $class) -}}
+{{- end -}}
+{{- $class -}}
+{{- end -}}
+
+{{/*
+Node survival (AD-547, N1-C1) on one pod's placement. dict keys: ctx (the
+firecell-5gc.placement dict), out (its result, changed in place), from (key ->
+"own" when the NF or parent block sets it, "global" when global.* does).
+- ha.nodeLoss: unless the workload sets tolerations itself, NoExecute tolerations
+  for node.kubernetes.io/not-ready and unreachable with the class's
+  tolerationSeconds are appended to the global ones (a key global.tolerations
+  already covers is left alone); "never" renders them with no seconds (never
+  evicted); null adds nothing (Kubernetes adds 300 s).
+- ha.placement.mode spread, for every class but nodeBound (node-bound workloads
+  keep their own pin): a required nodeAffinity on ha.placement.coreNodeLabel
+  unless the affinity already has a nodeAffinity; for stateless (single-copy)
+  workloads also a topologySpreadConstraints (maxSkew 1, hostname,
+  ScheduleAnyway, firecell.io/role: core-nf) unless one is set anywhere. The
+  two-copy workloads keep their own anti-affinity terms.
+*/}}
+{{- define "firecell-5gc.haPlacementApply" -}}
+{{- $c := .ctx -}}
+{{- $s := include "firecell-5gc.haSettings" $c.root | fromJson -}}
+{{- $class := include "firecell-5gc.haNodeLossClass" $c -}}
+{{- $secs := index $s.tolerationSeconds $class -}}
+{{- if and (not (kindIs "invalid" $secs)) (ne (get .from "tolerations" | default "") "own") -}}
+{{- $tols := list -}}
+{{- $have := list -}}
+{{- range (get .out "tolerations" | default list) -}}
+{{- $tols = append $tols . -}}
+{{- if kindIs "map" . -}}
+{{- $k := get . "key" | default "" | toString -}}
+{{- if and (eq $k "") (eq (get . "operator" | default "" | toString) "Exists") -}}
+{{- $have = concat $have (list "node.kubernetes.io/not-ready" "node.kubernetes.io/unreachable") -}}
+{{- else -}}
+{{- $have = append $have $k -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $k := list "node.kubernetes.io/not-ready" "node.kubernetes.io/unreachable" -}}
+{{- if not (has $k $have) -}}
+{{- $t := dict "key" $k "operator" "Exists" "effect" "NoExecute" -}}
+{{- if ne (toString $secs) "never" -}}{{- $_ := set $t "tolerationSeconds" (int64 $secs) -}}{{- end -}}
+{{- $tols = append $tols $t -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set .out "tolerations" $tols -}}
+{{- end -}}
+{{- if and (eq $s.mode "spread") (ne $class "nodeBound") -}}
+{{- $aff := deepCopy (get .out "affinity" | default dict) -}}
+{{- if not (hasKey $aff "nodeAffinity") -}}
+{{- $exprs := list -}}
+{{- range $k := keys $s.coreNodeLabel | sortAlpha -}}
+{{- $exprs = append $exprs (dict "key" $k "operator" "In" "values" (list (index $s.coreNodeLabel $k))) -}}
+{{- end -}}
+{{- $_ := set $aff "nodeAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (dict "nodeSelectorTerms" (list (dict "matchExpressions" $exprs)))) -}}
+{{- $_ := set .out "affinity" $aff -}}
+{{- end -}}
+{{- if and (eq $class "stateless") (not (hasKey .from "topologySpreadConstraints")) -}}
+{{- $_ := set .out "topologySpreadConstraints" (list (dict "maxSkew" 1 "topologyKey" "kubernetes.io/hostname" "whenUnsatisfiable" "ScheduleAnyway" "labelSelector" (dict "matchLabels" (dict "firecell.io/role" "core-nf")))) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -3045,3 +3185,66 @@ LLD-REDIS-HA §9.5 (RH-24): the UDSF replica count (udsf.replicas), validated. P
 {{- end -}}
 {{- $n -}}
 {{- end }}
+
+{{/*
+Node survival (AD-547, N1-C1): the node-bound single copies of this render, as a JSON
+list of "<workload>: <why>" lines. A node-bound single copy cannot move when its node
+is lost (node-local data, host addresses or interfaces), so its service stops until
+the node returns. Listed by NOTES.txt with ha.placement.mode spread; with
+ha.placement.strict true a non-empty list fails the render. Context: root.
+FIXME(owner: node-survival streams): the database, UDSF store and UPF strategies
+(database.mode, udsf.store.mode, upf.ha.strategy) take their workload off this list
+when they land.
+*/}}
+{{- define "firecell-5gc.haNodeBoundSingles" -}}
+{{- $v := .Values -}}
+{{- $out := list -}}
+{{- if $v.mysql.enabled -}}
+{{- $out = append $out "mysql (StatefulSet mysql, one copy on a node-local volume)" -}}
+{{- end -}}
+{{- if and $v.udsf.enabled (eq ($v.udsf.redis.mode | default "standalone") "standalone") -}}
+{{- if eq ($v.udsf.redis.layout | default "standalone") "standalone" -}}
+{{- $out = append $out "udsf-redis (Deployment, one copy; a move or restart starts it empty unless udsf.redis.persistence is on)" -}}
+{{- else if lt (int ($v.udsf.redis.instances | default 1)) 2 -}}
+{{- $out = append $out "udsf-redis (StatefulSet with one instance on a node-local volume)" -}}
+{{- end -}}
+{{- end -}}
+{{- if and $v.upf.enabled $v.upf.hostNetwork -}}
+{{- if not $v.upf.instances -}}
+{{- $out = append $out "oai-upf (hostNetwork, its N3/N4/N6 interfaces on one node; no upf.instances[].ha)" -}}
+{{- else -}}
+{{- range $inst := $v.upf.instances -}}
+{{- if not (include "firecell-5gc.upfHaOn" $inst) -}}
+{{- $out = append $out (printf "oai-upf%s (hostNetwork, its interfaces on one node; ha off)" ($inst.suffix | default "" | toString)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $v.ims.enabled (eq ($v.ims.engine | default "kamailio") "kamailio") -}}
+{{- $ims := list (list "ims-pcscf" $v.ims.pcscf true) (list "ims-icscf" $v.ims.icscf true) (list "ims-scscf" $v.ims.scscf true) (list "ims-cx-gateway" $v.ims.cxGateway $v.ims.cxGateway.enabled) (list "ims-pcscf-alt" $v.ims.pcscf (dig "alternative" "enabled" false $v.ims.pcscf)) -}}
+{{- range $p := $ims -}}
+{{- if and (index $p 2) (eq (include "firecell-5gc.flag" (list (index $p 1).hostNetwork true)) "true") -}}
+{{- $out = append $out (printf "%s (hostNetwork, its host addresses on one node)" (index $p 0)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and ($v.n2front | default dict).enabled (lt (int (include "firecell-5gc.wholeNumber" $v.n2front.replicas)) 2) -}}
+{{- $out = append $out "n2-front (one endpoint)" -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
+{{/*
+Node survival (AD-547): checks ha.* once per render (also when no pod uses the
+placement helper) and, with ha.placement.strict true, fails while a node-bound single
+copy remains. Renders nothing. Context: root.
+*/}}
+{{- define "firecell-5gc.haPlacementCheck" -}}
+{{- $s := include "firecell-5gc.haSettings" . | fromJson -}}
+{{- if $s.strict -}}
+{{- $singles := include "firecell-5gc.haNodeBoundSingles" . | fromJsonArray -}}
+{{- if $singles -}}
+{{- fail (printf "ha.placement.strict: node-bound single copies remain, so the loss of their node stops their service: %s. Give each a second copy on another node (or turn the workload off), or set ha.placement.strict false" (join "; " $singles)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
