@@ -1,0 +1,18 @@
+{{- if and .Values.amf.enabled (include "firecell-5gc.amfAaWorkload" .) }}
+# AD-152: at most one AMF seat down for a voluntary disruption (a node drain), as the SMF
+# seats (smf/pdb-seats.yaml): the other seats keep serving and adopt the drained seat's UEs.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ (.Values.amf.activeActive).statefulSetName | default "oai-amf-aa" }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-amf
+    tier: core-network
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: oai-amf
+{{- end }}
