@@ -184,14 +184,15 @@ global:
 # Two strategy keys; the defaults render exactly what the chart rendered before.
 # They act through the placement helper (the global.* comment above), on every NF
 # Deployment/StatefulSet that uses it. Never on MySQL, the UDSF Redis (both
-# layouts) or the UPF (its own placement keys).
+# layouts) or the UPF (its own placement keys); n2front only through ha.placement.
 ha:
   placement:
     # -- single-site: the values decide (global.*, <nf>.*), as before. spread: every
     # core workload gets a required nodeAffinity on coreNodeLabel (unless its affinity
     # already has a nodeAffinity), single-copy workloads (class stateless) also a
     # topologySpreadConstraints (maxSkew 1 per hostname, ScheduleAnyway, on
-    # firecell.io/role: core-nf) unless one is set. The two-copy workloads keep
+    # firecell.io/role: core-nf) unless one is set, and n2front takes coreNodeLabel as
+    # its nodeSelector when n2front.nodeSelector is empty. The two-copy workloads keep
     # their anti-affinity terms (warm standby: required, one per node; AMF seats and
     # NRF active-active: preferred). Node-bound workloads (class nodeBound) keep their
     # own pin. A global.nodeSelector still applies on top (for example site: central
@@ -1411,7 +1412,7 @@ n2front:
     mode: bridge
     # -- AD-152: name prefix of the N2 NetworkAttachmentDefinitions.
     nadNamePrefix: n2-front-path
-  # -- AD-152: nodeSelector of the front pods. Keep them off the RAN witness node (LLD-N2-FRONT §10.2); the chart has no witness label convention yet (FIXME).
+  # -- AD-152: nodeSelector of the front pods. Keep them off the RAN witness node (LLD-N2-FRONT §10.2). Empty: with ha.placement.mode spread the core node label ha.placement.coreNodeLabel (AD-547), else none.
   nodeSelector: {}
   # -- AD-152: resources of each front container (sctp-holder and n2f). Empty: none set (no sizing measured yet).
   resources: {}
