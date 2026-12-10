@@ -597,7 +597,7 @@ spec:
        upf.nodeSelector), and the standby or fenced node never has them. With only HA
        items there is nothing this Job can check, so it is not rendered. */ -}}
 {{- $dpPlain := 0 }}
-{{- range (.Values.upf.instances | default (list dict)) }}{{- if not (include "firecell-5gc.upfHaOn" .) }}{{- $dpPlain = add1 $dpPlain }}{{- end }}{{- end }}
+{{- range (.Values.upf.instances | default (list dict)) }}{{- if not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" .)) }}{{- $dpPlain = add1 $dpPlain }}{{- end }}{{- end }}
 {{- if and .Values.upf.enabled .Values.upf.hostNetwork (gt $dpPlain 0) }}
 ---
 apiVersion: batch/v1
@@ -696,7 +696,7 @@ spec:
                      Until then hooks.postFlight.verifyUpfDatapath: false skips checks 1-3. */}}
               {{- if eq (include "firecell-5gc.flag" (list $post.verifyUpfDatapath true)) "true" }}
               {{- range $idx, $inst := $instances }}
-              {{- if include "firecell-5gc.upfHaOn" $inst }}
+              {{- if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst) }}
               echo "[post-flight:datapath]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item (VIPs move with the lease)"
               {{- else }}
               N3_IF="{{ coalesce $inst.n3Interface $.Values.upf.n3Interface }}"
