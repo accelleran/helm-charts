@@ -161,7 +161,8 @@ writer_start() {
   until_ok 60 writer_ok
 }
 # gap_ms <from ms> <to ms>: the longest gap between two successful writes in the window.
-gap_ms() { kx logs udsf-writer 2>/dev/null | awk -v a="$1" -v b="$2" '$1 == "OK" && $2 >= a && $2 <= b { if (p) { g = $2 - p; if (g > m) m = g } p = $2 } END { print m + 0 }'; }
+# The last write before the window counts as the start of the first gap.
+gap_ms() { kx logs udsf-writer 2>/dev/null | awk -v a="$1" -v b="$2" '$1 != "OK" { next } $2 < a { p = $2; next } $2 <= b { if (p) { g = $2 - p; if (g > m) m = g } p = $2 } END { print m + 0 }'; }
 
 failover_case() { # failover_case <id> <fault cmd...>: fault on the primary, then checks
   id="$1"; shift
