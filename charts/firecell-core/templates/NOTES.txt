@@ -51,6 +51,19 @@ Without it the UDR answers 500 to the UDM's SIM lock read and no UE can register
 Create it before the UDM starts; it keeps existing data and changes nothing if the table exists:
   sql/oai_db-sim-lock.sql in this chart (CREATE TABLE IF NOT EXISTS OperatorSpecificData).
 {{- end }}
+{{- if eq (include "firecell-5gc.dbMode" .) "pxc" }}
+{{- $hap := (((.Values.database | default dict).pxc | default dict).haproxy | default dict) }}
+{{- if eq ($hap.internalTrafficPolicy | default "Local") "Local" }}
+
+NOTE (database.mode pxc): the Service mysql is node-local (internalTrafficPolicy Local): a
+database client (UDR, PCF, EIR, fc-acs-agent, the Kamailio CSCFs, the Cx gateway) reaches the
+database only on a node that runs a HAProxy pod of cluster {{ include "firecell-5gc.pxcClusterName" . }}
+{{- with $hap.nodes }} ({{ join ", " . }}){{ else }} (database.pxc.haproxy.nodes is empty: the scheduler picks the nodes){{ end }}.
+Place those clients on the same nodes (their nodeSelector or affinity, or ha.placement), or a
+client elsewhere waits at wait-for-mysql. The chart's own Jobs use the writer Service
+{{ include "firecell-5gc.dbJobHost" . }}, which any node reaches.
+{{- end }}
+{{- end }}
 
 Ensure Secret dockerhub-regcred (or your configured imagePullSecrets) is pre-created
 in namespace {{ .Values.global.namespace }} before installation.

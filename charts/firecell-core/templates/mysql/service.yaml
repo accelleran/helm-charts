@@ -109,6 +109,13 @@ endpoints:
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $host) }}
 {{- fail (printf "database.external.host %q is neither an IPv4 address nor a DNS name (lower case)" $host) }}
 {{- end }}
+{{- /* A live ClusterIP Service mysql (from mode single, pxc or an IPv4 external host) cannot be
+       changed into an ExternalName: its clusterIP is immutable, so the upgrade would fail half
+       way. Checked at install and upgrade (lookup; helm template cannot see the cluster). */}}
+{{- $live := lookup "v1" "Service" $.Values.global.namespace "mysql" }}
+{{- if and $live (ne (($live.spec | default dict).type | default "ClusterIP") "ExternalName") }}
+{{- fail (printf "database.external.host %q makes the Service mysql an ExternalName, but the live Service mysql is %s and Kubernetes cannot change it in place (immutable clusterIP). Stop the database clients, delete it once (kubectl -n %s delete service mysql), then run the upgrade again; or give database.external.host as an IPv4 address (a ClusterIP Service with an EndpointSlice)" $host (($live.spec | default dict).type | default "ClusterIP") $.Values.global.namespace) }}
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
