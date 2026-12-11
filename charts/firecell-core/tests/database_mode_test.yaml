@@ -1,0 +1,102 @@
+# database.mode (AD-548): the strategy key decides which database objects render. Unset =
+# mysql.enabled decides, as before. tests/database-mode-golden.sh checks that the default
+# and the mysql.enabled false renders equal the base branch.
+suite: database.mode strategy key (single | pxc | external)
+templates:
+- templates/mysql/statefulset.yaml
+- templates/mysql/service.yaml
+- templates/mysql/init-configmap.yaml
+- templates/secrets.yaml
+- templates/hooks/pre-upgrade-db.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+  apiVersions:
+  - pxc.percona.com/v1/PerconaXtraDBCluster
+tests:
+- it: 'unset (default): the one-copy StatefulSet mysql, as before'
+  template: templates/mysql/statefulset.yaml
+  asserts:
+  - isKind:
+      of: StatefulSet
+  - equal:
+      path: spec.replicas
+      value: 1
+- it: 'unset with mysql.enabled false: no StatefulSet (a site database)'
+  template: templates/mysql/statefulset.yaml
+  set:
+    mysql.enabled: false
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'unset with mysql.enabled false: no mysql-secrets (the site provides it)'
+  template: templates/secrets.yaml
+  set:
+    mysql.enabled: false
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: single renders the StatefulSet and the pre-upgrade DB Job
+  set:
+    database.mode: single
+  asserts:
+  - isKind:
+      of: StatefulSet
+    template: templates/mysql/statefulset.yaml
+  - isKind:
+      of: Job
+    template: templates/hooks/pre-upgrade-db.yaml
+- it: pxc renders no StatefulSet mysql
+  template: templates/mysql/statefulset.yaml
+  set:
+    database.mode: pxc
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: pxc renders no pre-upgrade DB Job (the cluster of a mode switch does not exist before the upgrade)
+  template: templates/hooks/pre-upgrade-db.yaml
+  set:
+    database.mode: pxc
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: pxc keeps mysql-secrets and the init scripts (the chart owns the database)
+  set:
+    database.mode: pxc
+  asserts:
+  - containsDocument:
+      kind: Secret
+      apiVersion: v1
+      name: mysql-secrets
+    template: templates/secrets.yaml
+  - isKind:
+      of: ConfigMap
+    template: templates/mysql/init-configmap.yaml
+- it: external renders no StatefulSet, no mysql-secrets and no init scripts, even with mysql.enabled true
+  set:
+    database.mode: external
+  asserts:
+  - hasDocuments:
+      count: 0
+    template: templates/mysql/statefulset.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/secrets.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/mysql/init-configmap.yaml
+- it: refuses an unknown mode
+  template: templates/mysql/statefulset.yaml
+  set:
+    database.mode: galera
+  asserts:
+  - failedTemplate:
+      errorPattern: database.mode "galera" is not a database strategy \(single, pxc or external
+- it: refuses single with mysql.enabled false
+  template: templates/mysql/statefulset.yaml
+  set:
+    database.mode: single
+    mysql.enabled: false
+  asserts:
+  - failedTemplate:
+      errorPattern: database.mode single conflicts with mysql.enabled false

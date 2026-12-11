@@ -23,7 +23,7 @@ gets a fresh data directory and the init scripts), and only with the chart's MyS
 */}}
 {{- $hooks := .Values.hooks | default dict }}
 {{- $dbu := $hooks.dbUpgrade | default dict }}
-{{- if and ($hooks.enabled | default false) .Values.mysql.enabled (eq (include "firecell-5gc.flag" (list $dbu.enabled true)) "true") }}
+{{- if and ($hooks.enabled | default false) (eq (include "firecell-5gc.dbMode" .) "single") (eq (include "firecell-5gc.flag" (list $dbu.enabled true)) "true") }}
 apiVersion: batch/v1
 kind: Job
 metadata:

@@ -85,7 +85,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if .Values.mysql.enabled }}
+      {{- if eq (include "firecell-5gc.dbOwned" .) "true" }}
       initContainers:
         - name: mysql-schema-verify
           image: {{ .Values.mysql.imageOverride | default (printf "%s/%s" .Values.global.imageRegistry .Values.mysql.image) }}
@@ -288,7 +288,7 @@ spec:
               }
 
               # 1. Verify enabled TCP Services & Endpoints
-              {{- if .Values.mysql.enabled }}
+              {{- if eq (include "firecell-5gc.dbOwned" .) "true" }}
               wait_tcp_service "mysql" "3306" "MySQL database"
               {{- end }}
               {{- if .Values.nrf.enabled }}
@@ -586,7 +586,7 @@ spec:
               {{- end }}
 
               echo "[post-flight] Kubernetes API checks PASSED."
-      {{- if .Values.mysql.enabled }}
+      {{- if eq (include "firecell-5gc.dbOwned" .) "true" }}
       volumes:
         - name: init-scripts
           configMap:
