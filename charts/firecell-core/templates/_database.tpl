@@ -119,3 +119,32 @@ advanced:
 antiAffinityTopologyKey: kubernetes.io/hostname
 {{- end -}}
 {{- end -}}
+
+{{/*
+Init container wait-for-mysql of mode pxc (firecell-5gc.waitForMysql): waits until an SQL
+statement is answered, not only until the port accepts. HAProxy accepts a TCP connection while
+no member is Primary and Synced behind it, so nc -z would pass with no database. Root password
+from mysql-secrets (MYSQL_PWD, not on the command line). dict: root, host, port.
+*/}}
+{{- define "firecell-5gc.waitForMysqlSql" -}}
+{{- $root := .root -}}
+- name: wait-for-mysql
+  image: {{ $root.Values.mysql.imageOverride | default (printf "%s/%s" $root.Values.global.imageRegistry $root.Values.mysql.image) }}
+  imagePullPolicy: {{ $root.Values.global.imagePullPolicy }}
+  env:
+    - name: MYSQL_PWD
+      valueFrom:
+        secretKeyRef:
+          name: mysql-secrets
+          key: root-password
+  command:
+    - /bin/sh
+    - -c
+    - |
+      echo "Waiting for an SQL answer from MySQL ({{ .host }}:{{ .port }})..."
+      until mysql -h "{{ .host }}" -P {{ .port }} -uroot -N -e "SELECT 1" >/dev/null 2>&1; do
+        echo "MySQL not answering SQL, retrying in 1s..."
+        sleep 1
+      done
+      echo "MySQL is ready!"
+{{- end -}}
