@@ -466,6 +466,23 @@ database:
       podDisruptionBudget:
         maxUnavailable: 1
       gracePeriod: 30
+  migration:
+    # -- Mode pxc: copy the single MySQL's data into the cluster on this revision (the Job
+    # <release>-db-migrate, post-install/post-upgrade, before the schema Job). Set it only on
+    # the revision that switches from single to pxc, together with holdClients true; it
+    # refuses a target that already has tables in the source schemas, and a source table
+    # without a PRIMARY KEY. A later run with the done row in firecell_meta.migration does
+    # nothing.
+    fromSingle: false
+    # -- The single StatefulSet's data claim (kept by Kubernetes after the StatefulSet is gone).
+    sourceClaim: mysql-data-mysql-0
+    # -- Seconds the Job waits for an SQL answer through mysql:3306.
+    waitSeconds: 900
+    # -- Also compare each table's CHECKSUM TABLE on the source with the members' (the members
+    # are always compared with each other, and row counts with the source). false if a
+    # checksum differs for a reason that is not the data (another row format).
+    compareSourceChecksum: true
+    timeoutSeconds: 1800
   schemaJob:
     # -- Mode pxc (with hooks.enabled): the post-install/post-upgrade Job <release>-db-schema
     # loads the init scripts into an empty database through mysql:3306, creates mysql.user,
