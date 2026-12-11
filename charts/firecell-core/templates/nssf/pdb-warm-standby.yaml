@@ -1,4 +1,4 @@
-{{- if and .Values.nssf.enabled ((.Values.nssf.warmStandby | default dict).enabled | default false) }}
+{{- if and .Values.nssf.enabled (eq (include "firecell-5gc.nfHaMode" (dict "root" $ "nf" "nssf")) "warmStandby") }}
 # AD-547 (N1-C2): the two warm-standby replicas of the NSSF are never both evicted by a
 # voluntary disruption (a node drain): the second eviction waits until a replacement is
 # Ready. With required anti-affinity over two core nodes that replacement cannot start
