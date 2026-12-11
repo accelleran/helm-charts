@@ -30,6 +30,9 @@ spec:
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
         # The EIR creates its two tables at start and fails fast when MySQL is unreachable.
+        {{- if eq (include "firecell-5gc.dbMode" .) "pxc" }}
+        {{- include "firecell-5gc.waitForMysqlSql" (dict "root" . "host" (include "firecell-5gc.dbHost" .) "port" (include "firecell-5gc.dbPort" .)) | nindent 8 }}
+        {{- else }}
         - name: wait-for-mysql
           image: {{ .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
@@ -41,6 +44,7 @@ spec:
                 echo "MySQL not ready, retrying in 1s..."
                 sleep 1
               done
+        {{- end }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.eir "indent" 6) }}
       containers:
         - name: eir

@@ -1,0 +1,130 @@
+{{- /*
+database.mode pxc: the schema Job. The cluster object is rendered by the same release, so a
+pre-install/pre-upgrade hook would run before the cluster exists (on the revision that switches
+from single to pxc, or on a first install). This Job runs post-install and post-upgrade, before
+the post-flight Job (weight -8):
+1. waits until an SQL statement is answered through mysql:3306 (HAProxy forwards only to a
+   member that is Primary and Synced), up to database.schemaJob.waitSeconds;
+2. creates mysql.database when missing; on a database without AuthenticationSubscription, loads
+   the init scripts (ConfigMap mysql-init-scripts, the files the single StatefulSet loads on an
+   empty volume) in order, stopping at the first error;
+3. creates the account mysql.user (when it is not root) with all rights on mysql.database, as
+   the single image does;
+4. runs the upgrade steps of the pre-upgrade Job (firecell-5gc.dbUpgradeSteps);
+5. with database.schemaJob.strictModeCheck: fails when a base table without a PRIMARY KEY is
+   left in any non-system schema (Galera certifies rows by key; strict mode ENFORCING refuses
+   DML on such a table).
+The NFs start in parallel: until step 2 is done the UDR answers 503 (database not ready).
+*/ -}}
+{{- $hooks := .Values.hooks | default dict }}
+{{- $sj := (.Values.database | default dict).schemaJob | default dict }}
+{{- if and (eq (include "firecell-5gc.dbMode" .) "pxc") ($hooks.enabled | default false) (eq (include "firecell-5gc.flag" (list $sj.enabled true)) "true") }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "firecell-5gc.fullname" . }}-db-schema
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-schema
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "-8"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ $sj.backoffLimit | default 1 }}
+  activeDeadlineSeconds: {{ $sj.timeoutSeconds | default 1200 }}
+  template:
+    metadata:
+      labels:
+        {{- include "firecell-5gc.labels" . | nindent 8 }}
+        app.kubernetes.io/component: db-schema
+    spec:
+      restartPolicy: Never
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: db-schema
+          image: {{ .Values.mysql.imageOverride | default (printf "%s/%s" .Values.global.imageRegistry .Values.mysql.image) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secrets
+                  key: root-password
+            - name: APP_USER
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secrets
+                  key: user
+            - name: APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secrets
+                  key: password
+            - name: MYSQL_DB
+              value: {{ .Values.mysql.database | default "oai_db" | quote }}
+            - name: WAIT_SECONDS
+              value: {{ int ($sj.waitSeconds | default 900) | quote }}
+          volumeMounts:
+            - name: init-scripts
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              echo "[db-schema] Waiting for an SQL answer through mysql:3306 (up to ${WAIT_SECONDS} s)..."
+              start=$(date +%s)
+              until mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT 1" >/dev/null 2>&1; do
+                if [ $(( $(date +%s) - start )) -ge "${WAIT_SECONDS}" ]; then
+                  echo "[db-schema] FATAL: no SQL answer through mysql:3306 within ${WAIT_SECONDS} s (no Primary, Synced member behind HAProxy)" >&2
+                  exit 1
+                fi
+                sleep 3
+              done
+              echo "[db-schema] Creating database ${MYSQL_DB} if missing"
+              mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" -e "CREATE DATABASE IF NOT EXISTS \`${MYSQL_DB}\`;"
+              AUTH_TBL_CNT=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';")
+              if [ "${AUTH_TBL_CNT}" = "0" ]; then
+                echo "[db-schema] ${MYSQL_DB} has no AuthenticationSubscription: loading the init scripts"
+                for f in /docker-entrypoint-initdb.d/*.sql; do
+                  [ -f "${f}" ] || continue
+                  echo "[db-schema]   ${f##*/}"
+                  if ! mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < "${f}"; then
+                    echo "[db-schema] FATAL: ${f##*/} failed (see the error above); the scripts after it were not loaded" >&2
+                    exit 1
+                  fi
+                done
+              else
+                echo "[db-schema] ${MYSQL_DB} has its schema: init scripts not loaded"
+              fi
+              if [ -n "${APP_USER}" ] && [ "${APP_USER}" != "root" ]; then
+                echo "[db-schema] Account ${APP_USER} with all rights on ${MYSQL_DB}"
+                # SQL string literals: a quote in the name or password is doubled.
+                U=$(printf '%s' "${APP_USER}" | sed "s/'/''/g")
+                P=$(printf '%s' "${APP_PASSWORD}" | sed "s/'/''/g")
+                mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" <<FIRECELL_DB_SCHEMA_SQL
+              CREATE USER IF NOT EXISTS '${U}'@'%' IDENTIFIED BY '${P}';
+              GRANT ALL PRIVILEGES ON \`${MYSQL_DB}\`.* TO '${U}'@'%';
+              FIRECELL_DB_SCHEMA_SQL
+              fi
+              {{- include "firecell-5gc.dbUpgradeSteps" . }}
+              {{- if eq (include "firecell-5gc.flag" (list $sj.strictModeCheck true)) "true" }}
+              echo "[db-schema] Checking that every base table has a PRIMARY KEY"
+              NOPK=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT CONCAT(t.table_schema, '.', t.table_name) FROM information_schema.tables t LEFT JOIN information_schema.table_constraints c ON c.table_schema = t.table_schema AND c.table_name = t.table_name AND c.constraint_type = 'PRIMARY KEY' WHERE t.table_type = 'BASE TABLE' AND t.table_schema NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema') AND c.constraint_name IS NULL;")
+              if [ -n "${NOPK}" ]; then
+                echo "[db-schema] FATAL: base tables without a PRIMARY KEY:" ${NOPK} >&2
+                exit 1
+              fi
+              {{- end }}
+              echo "[db-schema] OK"
+      volumes:
+        - name: init-scripts
+          configMap:
+            name: mysql-init-scripts
+{{- end }}
