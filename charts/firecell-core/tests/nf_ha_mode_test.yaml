@@ -1,0 +1,169 @@
+# AD-547 / AD-550 (D-N4-1, D-N4-4): the <nf>.ha.mode helper of the SBI NFs
+# (templates/_nf-ha.tpl): mode parsing, aliases and refusals. This suite lists only
+# ha/nf-ha-check.yaml, which runs every check, so each refusal is attributed to it.
+# The PDBs: nf_ha_pdb_test.yaml; the Deployments: nf_ha_active_active_test.yaml,
+# nssf_warm_standby_test.yaml, nrf_aa_test.yaml.
+suite: sbi nf ha.mode helper
+templates:
+  - templates/ha/nf-ha-check.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  # --- refusals ---
+  - it: "U-NFHA-9 refuses an unknown mode"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udm.ha.mode: hotStandby
+    asserts:
+      - failedTemplate:
+          errorPattern: 'udm.ha.mode "hotStandby": use none \(or off\), activeActive or warmStandby'
+  - it: "U-NFHA-10 refuses an unquoted on (YAML true)"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udm.ha.mode: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "udm.ha.mode true .*is YAML true"
+  - it: "U-NFHA-11 refuses a mode the NF does not support (UDM warmStandby)"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udm.ha.mode: warmStandby
+    asserts:
+      - failedTemplate:
+          errorPattern: "udm.ha.mode warmStandby is not supported for the UDM by this chart \\(supported: none, activeActive\\)"
+  - it: "U-NFHA-12 refuses EIR warmStandby"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      eir.ha.mode: warmStandby
+    asserts:
+      - failedTemplate:
+          errorPattern: "eir.ha.mode warmStandby is not supported"
+  - it: "U-NFHA-13 refuses UDR activeActive (per-process races, not in the list)"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udr.ha.mode: activeActive
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.ha.mode activeActive is not supported"
+  - it: "U-NFHA-14 a disabled NF is not checked"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udr.enabled: false
+      udr.ha.mode: activeActive
+    asserts:
+      - notFailedTemplate: {}
+  - it: "U-NFHA-15 refuses ha that is not a map"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      ausf.ha: activeActive
+    asserts:
+      - failedTemplate:
+          errorPattern: "ausf.ha must be a map"
+  - it: "U-NFHA-16 refuses 1 replica in activeActive"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udm.ha.mode: activeActive
+      udm.ha.replicas: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "udm.ha.replicas 1: a whole number 2-8"
+  - it: "U-NFHA-17 refuses a fraction of a replica"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udm.ha.mode: activeActive
+      udm.ha.replicas: 2.5
+    asserts:
+      - failedTemplate:
+          errorPattern: "udm.ha.replicas 2.5: a whole number 2-8"
+  - it: "U-NFHA-18 refuses an unknown spread"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      eir.ha.mode: activeActive
+      eir.ha.spread: always
+    asserts:
+      - failedTemplate:
+          errorPattern: 'eir.ha.spread "always": use required'
+  - it: "U-NFHA-19 refuses activeActive with fcaps intentMode pvc (ReadWriteOnce claim)"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udm.ha.mode: activeActive
+      udm.fcaps.enabled: true
+      udm.fcaps.intentMode: pvc
+    asserts:
+      - failedTemplate:
+          errorPattern: "udm.ha.mode activeActive with 2 replicas and udm.fcaps.intentMode pvc: the claim oai-udm-cm-state is ReadWriteOnce"
+  - it: "U-NFHA-20 accepts activeActive with fcaps intentMode configmap"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udm.ha.mode: activeActive
+      udm.fcaps.enabled: true
+      udm.fcaps.intentMode: configmap
+    asserts:
+      - notFailedTemplate: {}
+  - it: "U-NFHA-21 refuses AUSF activeActive with SBI TLS"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      ausf.ha.mode: activeActive
+      global.sbi.tls.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "ausf.ha.mode activeActive with global.sbi.tls.enabled"
+  - it: "U-NFHA-22 accepts UDM activeActive with SBI TLS"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udm.ha.mode: activeActive
+      global.sbi.tls.enabled: true
+    asserts:
+      - notFailedTemplate: {}
+  - it: "U-NFHA-23 refuses amf.ha.mode (the AMF keeps its own keys)"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      amf.ha.mode: activeActive
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.ha.mode is not read"
+  - it: "U-NFHA-24 refuses smf.ha.mode"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      smf.ha.mode: warmStandby
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.ha.mode is not read"
+  - it: "U-NFHA-25 amf.ha.nodeLossClass alone is accepted (ha.nodeLoss key)"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      amf.ha.nodeLossClass: fenced
+    asserts:
+      - notFailedTemplate: {}
+
+  # --- aliases ---
+  - it: "U-NFHA-26 nssf.warmStandby.enabled and nssf.ha.mode activeActive disagree"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udsf.enabled: true
+      nssf.enabled: true
+      nssf.warmStandby.enabled: true
+      nssf.ha.mode: activeActive
+    asserts:
+      - failedTemplate:
+          errorPattern: "nssf.warmStandby.enabled and nssf.ha.mode activeActive disagree"
+  - it: "U-NFHA-27 nssf.warmStandby.enabled with nssf.ha.mode warmStandby agrees"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udsf.enabled: true
+      nssf.enabled: true
+      nssf.warmStandby.enabled: true
+      nssf.ha.mode: warmStandby
+    asserts:
+      - notFailedTemplate: {}
+  - it: "U-NFHA-28 nrf.activeActive.enabled and nrf.ha.mode none disagree"
+    template: templates/ha/nf-ha-check.yaml
+    set:
+      udsf.enabled: true
+      nrf.activeActive.enabled: true
+      nrf.activeActive.preview: true
+      nrf.ha.mode: none
+    asserts:
+      - failedTemplate:
+          errorPattern: "nrf.activeActive.enabled and nrf.ha.mode none disagree"
