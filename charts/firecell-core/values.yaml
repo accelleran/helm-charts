@@ -337,12 +337,115 @@ database:
     # -- Name of the PerconaXtraDBCluster (mode pxc): a DNS label of at most 22 characters.
     # The operator names its pods <clusterName>-pxc-0..2 and <clusterName>-haproxy-0..1.
     clusterName: firecell-db
+    # -- crVersion of the PerconaXtraDBCluster: the Percona Operator release installed on the
+    # cluster (a platform prerequisite). The chart refuses mode pxc when the API
+    # pxc.percona.com/v1 is absent.
+    crVersion: 1.20.0
+    # -- PXC image: the 8.4 build the operator release lists as tested (operator 1.20.0:
+    # 8.4.8-8.1). A site with a registry mirror sets the full reference.
+    image: percona/percona-xtradb-cluster:8.4.8-8.1
+    # -- Number of data members: 3 or 5 (the operator's HA sizes; every member is a full copy
+    # and a vote, a majority keeps the cluster writable).
+    size: 3
+    # -- (list) kubernetes.io/hostname of each data member's node, one per member (size
+    # entries, all different): a required nodeAffinity to these nodes plus a required pod
+    # anti-affinity per hostname puts exactly one member on each. Empty: anti-affinity per
+    # hostname only, the scheduler picks the nodes.
+    nodes: []
+    # -- (list) Tolerations of the data members. The default lets a member run on the RAN /
+    # witness node (taint node-role.firecell/ran) and keeps every member bound to its node
+    # when the node is lost or marked out-of-service: its volume is node-local, so a
+    # replacement could not start anywhere else, and the Galera quorum is the fence.
+    tolerations:
+      - {key: node-role.firecell/ran, operator: Exists, effect: NoSchedule}
+      - {key: node.kubernetes.io/out-of-service, operator: Exists, effect: NoExecute}
+      - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute}
+      - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute}
+    priorityClassName: firecell-prio-crit
+    # -- Data member resources: requests = limits (Guaranteed QoS), fractional CPU so the
+    # static CPU manager keeps the member in the shared pool on a RAN node. The memory limit
+    # also disables the operator's autotuning for the keys set in configuration.
+    resources:
+      requests: {cpu: 1500m, memory: 2Gi}
+      limits: {cpu: 1500m, memory: 2Gi}
+    storage:
+      size: 6Gi
+      storageClass: ""          # Empty = the cluster default (local-path on k3s)
+    # -- Seconds a data member gets to stop (the operator's sample value).
+    gracePeriod: 600
+    # -- mysqld settings of the data members (my.cnf text, read after the operator's own).
+    # Galera timers: a lost member is suspected after 3 s (default 5 s) and evicted after
+    # 10 s (default 15 s); gcache 1G so a member that was away rejoins by IST; pc.weight=10
+    # is the operator's own value, kept because this line replaces it. Buffer pool,
+    # connections and TempTable sized for oai_db (MBs) and about 200 clients. Empty: the
+    # operator's defaults (and its autotuning).
+    configuration: |
+      [mysqld]
+      pxc_strict_mode=ENFORCING
+      wsrep_provider_options="pc.weight=10;evs.suspect_timeout=PT3S;evs.inactive_timeout=PT10S;gcache.size=1G"
+      innodb_buffer_pool_size=256M
+      max_connections=200
+      temptable_max_ram=64M
+    # -- (list) SST/IST donor order, as member ordinals: the chart appends
+    # wsrep_sst_donor=<clusterName>-pxc-<n>,... with a trailing comma (any other member when
+    # none of them can) to configuration. Default 2, 1: the member on the third node first,
+    # then the second, so the writer (member 0) is not the donor while another can be.
+    # Empty: the operator's choice.
+    sstDonors: [2, 1]
+    # -- The operator's own pod disruption budget for the data members.
+    podDisruptionBudget:
+      maxUnavailable: 1
+    # -- TLS between members (gcomm, SST) and on the client port: the operator issues the
+    # certificates (with cert-manager when present). false needs the operator's unsafeFlags.tls.
+    tls: true
     haproxy:
       # -- internalTrafficPolicy of the endpoint Service mysql in mode pxc (it selects the
       # HAProxy pods). Local: a client uses the HAProxy on its own node only, so a lost node
       # takes no client of the other node with it; a node with no HAProxy pod has no
       # database. Cluster: any HAProxy pod.
       internalTrafficPolicy: Local
+      # -- HAProxy image of the operator release (operator 1.20.0: percona/haproxy:2.8.18-1).
+      image: percona/haproxy:2.8.18-1
+      # -- Number of HAProxy pods: one on each node that runs database clients (with Local,
+      # a client node without one has no database). At least 2.
+      size: 2
+      # -- (list) kubernetes.io/hostname of each HAProxy pod's node (size entries, all
+      # different), as database.pxc.nodes. Empty: anti-affinity per hostname only.
+      nodes: []
+      # -- (list) Tolerations of the HAProxy pods: bound to their node when it is lost or
+      # marked out-of-service (with Local a HAProxy serves only its own node, so a moved one
+      # would serve nobody). No RAN taint: no database client runs on the RAN node.
+      tolerations:
+        - {key: node.kubernetes.io/out-of-service, operator: Exists, effect: NoExecute}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute}
+      priorityClassName: firecell-prio-crit
+      # -- Resources of the haproxy container (the operator's sidecar gets the operator's
+      # defaults). Start values, not measured.
+      resources:
+        requests: {cpu: 300m, memory: 256Mi}
+        limits: {memory: 512Mi}
+      # -- Health check of each data member by every HAProxy: HA_SERVER_OPTIONS of the
+      # operator's server lines (operator default: check inter 10000 rise 1 fall 2). Every 1 s,
+      # 2 failures mark a member down (its sessions are closed), 3 passes mark it up again.
+      serverOptions: resolvers kubernetes check inter 1000 rise 3 fall 2 weight 1 on-marked-down shutdown-sessions
+      # -- HA_CONNECTION_TIMEOUT: seconds one health check may take (operator default 10). A
+      # lost node answers nothing, so a member is marked down after about fall x
+      # max(inter, this timeout): 1 s keeps that near 2 s.
+      checkTimeoutSeconds: 1
+      # -- Readiness probe of the HAProxy pods: back in the Service about 1-2 s after a
+      # restart. The operator turns initialDelaySeconds 0 into 15 (CheckNSetDefaults,
+      # operator pkg/apis/pxc/v1/pxc_types.go), so the smallest delay is 1. timeoutSeconds is
+      # also the readiness script's own timeout (READINESS_CHECK_TIMEOUT).
+      readinessProbes:
+        initialDelaySeconds: 1
+        periodSeconds: 1
+        timeoutSeconds: 1
+        failureThreshold: 2
+        successThreshold: 1
+      podDisruptionBudget:
+        maxUnavailable: 1
+      gracePeriod: 30
   external:
     # -- Mode external: the site database's address. A DNS name renders the Service mysql as
     # an ExternalName (port 3306 only); an IPv4 address renders a Service mysql without a
