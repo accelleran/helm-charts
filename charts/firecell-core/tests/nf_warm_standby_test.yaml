@@ -149,36 +149,59 @@ tests:
       - equal:
           path: spec.selector["firecell.io/lease"]
           value: holder
-  - it: "U-NFWS-8 lease RBAC per NF, the ServiceAccount kept on a switch back (WS-F2)"
+  - it: "U-NFWS-8a lease ServiceAccount per NF, kept on a switch back (WS-F2)"
     template: templates/ha/nf-ws-lease-rbac.yaml
+    documentSelector:
+      path: kind
+      value: ServiceAccount
     set:
       pcf.ha.mode: warmStandby
     asserts:
-      - containsDocument:
-          kind: ServiceAccount
-          apiVersion: v1
-          name: oai-pcf-lease
-      - containsDocument:
-          kind: Role
-          apiVersion: rbac.authorization.k8s.io/v1
-          name: oai-pcf-lease
-      - containsDocument:
-          kind: ValidatingAdmissionPolicy
-          apiVersion: admissionregistration.k8s.io/v1
-          name: firecell-core-oai-pcf-lease
+      - equal:
+          path: metadata.name
+          value: oai-pcf-lease
       - equal:
           path: metadata.annotations["helm.sh/resource-policy"]
           value: keep
-        documentSelector:
-          path: kind
-          value: ServiceAccount
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+  - it: "U-NFWS-8b the Role grants pods get, list, patch"
+    template: templates/ha/nf-ws-lease-rbac.yaml
+    documentSelector:
+      path: kind
+      value: Role
+    set:
+      pcf.ha.mode: warmStandby
+    asserts:
+      - equal:
+          path: metadata.name
+          value: oai-pcf-lease
+      - equal:
+          path: rules[0].verbs
+          value: ["get", "list", "patch"]
+  - it: "U-NFWS-8c both admission policy copies (release and hook gate) narrow the patches"
+    template: templates/ha/nf-ws-lease-rbac.yaml
+    documentSelector:
+      path: kind
+      value: ValidatingAdmissionPolicy
+      matchMany: true
+    set:
+      pcf.ha.mode: warmStandby
+    asserts:
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: "request.userInfo.username == 'system:serviceaccount:firecell-core:oai-pcf-lease'"
   - it: "U-NFWS-9 pcf: POD_UID once (the template sets it in every mode)"
     template: templates/pcf/deployment.yaml
     set:
       pcf.ha.mode: warmStandby
     asserts:
-      - lengthEqual:
-          path: spec.template.spec.containers[?(@.name == "pcf")].env[?(@.name == "POD_UID")]
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content:
+            name: POD_UID
+            valueFrom: {fieldRef: {fieldPath: metadata.uid}}
           count: 1
       - contains:
           path: spec.template.spec.containers[?(@.name == "pcf")].env
@@ -269,8 +292,8 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "udr.ha.leaseTtlSeconds 2: a whole number 3-15"
-  - it: "U-NFWS-17 refuses an unknown steering"
-    template: templates/nef/deployment.yaml
+  - it: "U-NFWS-17 refuses an unknown steering (first raised by the Service selector)"
+    template: templates/nef/service.yaml
     set:
       nef.ha.mode: warmStandby
       nef.ha.steering: labeler
