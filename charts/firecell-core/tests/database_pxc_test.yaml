@@ -1,0 +1,207 @@
+# database.mode pxc: the PerconaXtraDBCluster object. Three data members on three named nodes
+# (required nodeAffinity + required anti-affinity per hostname), the RAN taint tolerated,
+# HAProxy on the two core nodes with the tuned health check, kept on uninstall.
+suite: database.mode pxc cluster object
+templates:
+- templates/database/pxc-cluster.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+  apiVersions:
+  - pxc.percona.com/v1/PerconaXtraDBCluster
+set:
+  database.mode: pxc
+  database.pxc.nodes: [fc-ha-a, fc-ha-b, fc-ha-c]
+  database.pxc.haproxy.nodes: [fc-ha-a, fc-ha-b]
+tests:
+- it: 'single (default): renders nothing'
+  set:
+    database.mode: single
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: renders the HAProxy env Secret and the cluster, kept on uninstall
+  asserts:
+  - hasDocuments:
+      count: 2
+  - isKind:
+      of: PerconaXtraDBCluster
+    documentIndex: 1
+  - equal:
+      path: metadata.annotations["helm.sh/resource-policy"]
+      value: keep
+    documentIndex: 1
+  - equal:
+      path: spec.secretsName
+      value: firecell-db-secrets
+    documentIndex: 1
+- it: three data members, one on each of fc-ha-a, fc-ha-b and fc-ha-c
+  documentIndex: 1
+  asserts:
+  - equal:
+      path: spec.pxc.size
+      value: 3
+  - equal:
+      path: spec.pxc.affinity.advanced.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0]
+      value:
+        key: kubernetes.io/hostname
+        operator: In
+        values: [fc-ha-a, fc-ha-b, fc-ha-c]
+  - equal:
+      path: spec.pxc.affinity.advanced.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0]
+      value:
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: percona-xtradb-cluster
+            app.kubernetes.io/instance: firecell-db
+            app.kubernetes.io/component: pxc
+        topologyKey: kubernetes.io/hostname
+  - contains:
+      path: spec.pxc.tolerations
+      content: {key: node-role.firecell/ran, operator: Exists, effect: NoSchedule}
+  - contains:
+      path: spec.pxc.tolerations
+      content: {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute}
+  - equal:
+      path: spec.pxc.autoRecovery
+      value: true
+  - equal:
+      path: spec.pxc.podDisruptionBudget
+      value: {maxUnavailable: 1}
+  - equal:
+      path: spec.pxc.resources.requests
+      value: {cpu: 1500m, memory: 2Gi}
+  - equal:
+      path: spec.pxc.resources.limits
+      value: {cpu: 1500m, memory: 2Gi}
+  - equal:
+      path: spec.pxc.priorityClassName
+      value: firecell-prio-crit
+- it: Galera timers, strict mode and the SST donor order in the member configuration
+  documentIndex: 1
+  asserts:
+  - matchRegex:
+      path: spec.pxc.configuration
+      pattern: (?m)^pxc_strict_mode=ENFORCING$
+  - matchRegex:
+      path: spec.pxc.configuration
+      pattern: evs.suspect_timeout=PT3S;evs.inactive_timeout=PT10S;gcache.size=1G
+  - matchRegex:
+      path: spec.pxc.configuration
+      pattern: (?m)^wsrep_sst_donor=firecell-db-pxc-2,firecell-db-pxc-1,$
+- it: no donor order and no configuration renders no configuration
+  documentIndex: 1
+  set:
+    database.pxc.configuration: ""
+    database.pxc.sstDonors: []
+  asserts:
+  - notExists:
+      path: spec.pxc.configuration
+- it: a donor order alone gets its own [mysqld] section
+  documentIndex: 1
+  set:
+    database.pxc.configuration: ""
+    database.pxc.sstDonors: [1]
+  asserts:
+  - equal:
+      path: spec.pxc.configuration
+      value: |
+        [mysqld]
+        wsrep_sst_donor=firecell-db-pxc-1,
+- it: two HAProxy pods on fc-ha-a and fc-ha-b, tuned check and readiness, no RAN taint
+  documentIndex: 1
+  asserts:
+  - equal:
+      path: spec.haproxy.size
+      value: 2
+  - equal:
+      path: spec.haproxy.affinity.advanced.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].values
+      value: [fc-ha-a, fc-ha-b]
+  - equal:
+      path: spec.haproxy.affinity.advanced.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels["app.kubernetes.io/component"]
+      value: haproxy
+  - notContains:
+      path: spec.haproxy.tolerations
+      content: {key: node-role.firecell/ran, operator: Exists, effect: NoSchedule}
+  - equal:
+      path: spec.haproxy.envVarsSecret
+      value: firecell-db-haproxy-env
+  - equal:
+      path: spec.haproxy.readinessProbes
+      value: {initialDelaySeconds: 1, periodSeconds: 1, timeoutSeconds: 1, failureThreshold: 2, successThreshold: 1}
+  - equal:
+      path: spec.proxysql.enabled
+      value: false
+  - equal:
+      path: spec.logcollector.enabled
+      value: false
+- it: the HAProxy env Secret carries the 1 s check and its 1 s timeout
+  documentIndex: 0
+  asserts:
+  - equal:
+      path: stringData
+      value:
+        HA_SERVER_OPTIONS: resolvers kubernetes check inter 1000 rise 3 fall 2 weight 1 on-marked-down shutdown-sessions
+        HA_CONNECTION_TIMEOUT: "1"
+- it: 'without node lists: the operator anti-affinity per hostname'
+  documentIndex: 1
+  set:
+    database.pxc.nodes: []
+    database.pxc.haproxy.nodes: []
+  asserts:
+  - equal:
+      path: spec.pxc.affinity
+      value: {antiAffinityTopologyKey: kubernetes.io/hostname}
+  - equal:
+      path: spec.haproxy.affinity
+      value: {antiAffinityTopologyKey: kubernetes.io/hostname}
+- it: tls false sets the operator's unsafe flag
+  documentIndex: 1
+  set:
+    database.pxc.tls: false
+  asserts:
+  - equal:
+      path: spec.tls.enabled
+      value: false
+  - equal:
+      path: spec.unsafeFlags.tls
+      value: true
+- it: refuses four data members
+  set:
+    database.pxc.size: 4
+    database.pxc.nodes: [a, b, c, d]
+  asserts:
+  - failedTemplate:
+      errorPattern: database.pxc.size 4. the Percona Operator runs 3 or 5
+- it: refuses a node list that does not match the size
+  set:
+    database.pxc.nodes: [fc-ha-a, fc-ha-b]
+  asserts:
+  - failedTemplate:
+      errorPattern: database.pxc.nodes has 2 entries for 3 pods
+- it: refuses a node named twice
+  set:
+    database.pxc.haproxy.nodes: [fc-ha-a, fc-ha-a]
+  asserts:
+  - failedTemplate:
+      errorPattern: database.pxc.haproxy.nodes names a node twice
+- it: refuses one HAProxy pod
+  set:
+    database.pxc.haproxy.size: 1
+    database.pxc.haproxy.nodes: []
+  asserts:
+  - failedTemplate:
+      errorPattern: database.pxc.haproxy.size 1. at least 2
+- it: refuses a whole-CPU limit
+  set:
+    database.pxc.resources.limits.cpu: 2
+    database.pxc.resources.requests.cpu: 2
+  asserts:
+  - failedTemplate:
+      errorPattern: database.pxc.resources.limits.cpu 2 is a whole number of CPUs
+- it: refuses a donor that is not a member
+  set:
+    database.pxc.sstDonors: [3]
+  asserts:
+  - failedTemplate:
+      errorPattern: 'database.pxc.sstDonors: 3 is not a member ordinal \(0-2\)'
