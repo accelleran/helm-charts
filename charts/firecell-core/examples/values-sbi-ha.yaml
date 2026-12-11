@@ -1,0 +1,33 @@
+# SBI NFs with a second copy on the other server (AD-547 node survival, AD-550), README
+# §3.12. An overlay on a site's values; with examples/values-ha-spread.yaml (or the
+# site's ha.placement and ha.nodeLoss values) the copies also take the core nodeAffinity
+# and the node-loss tolerations.
+#   helm template ... -f <site values> -f examples/values-sbi-ha.yaml
+global:
+  sbi:
+    # AUSF activeActive needs SBI TLS off (the 5g-aka confirmation link then names the
+    # creating pod); an NMS-managed core runs with TLS and OAuth2 off.
+    tls:
+      enabled: false
+    oauth2:
+      enabled: false
+udm:
+  ha:
+    mode: activeActive
+ausf:
+  ha:
+    mode: activeActive
+eir:
+  ha:
+    mode: activeActive
+# The NRF replicas share the registry in the UDSF (NRF-7) and the expiry owner's role
+# lease (NRF-5); the UDSF must run in mode cas-on (udsf.casOnJob or `udsf mode cas-on`).
+udsf:
+  enabled: true
+nrf:
+  ha:
+    mode: activeActive
+    spread: required
+  activeActive:
+    # AD-112 gate: needed until the chart drops it for an NRF image with NRF-5.
+    preview: true
