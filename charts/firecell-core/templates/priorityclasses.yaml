@@ -7,7 +7,7 @@
        PreemptLowerPriority a store at priority 0 could be evicted by the NFs that use it, so
        the enabled stores must have a class first. */}}
 {{- if eq $corePolicy "PreemptLowerPriority" }}
-{{- range $k, $pc := dict "udsf" (and .Values.udsf.enabled (not .Values.udsf.priorityClassName)) "udsf.redis" (and .Values.udsf.enabled (not .Values.udsf.redis.priorityClassName)) "mysql" (and .Values.mysql.enabled (not .Values.mysql.priorityClassName)) }}
+{{- range $k, $pc := dict "udsf" (and .Values.udsf.enabled (not .Values.udsf.priorityClassName)) "udsf.redis" (and .Values.udsf.enabled (not .Values.udsf.redis.priorityClassName)) "mysql" (and (eq (include "firecell-5gc.dbMode" $) "single") (not .Values.mysql.priorityClassName)) }}
 {{- if $pc }}
 {{- fail (printf "priorityClasses.corePreemptionPolicy PreemptLowerPriority needs %s.priorityClassName (at priority 0 the core NFs could preempt it)" $k) }}
 {{- end }}

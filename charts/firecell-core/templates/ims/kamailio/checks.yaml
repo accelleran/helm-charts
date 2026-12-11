@@ -8,9 +8,9 @@ look up, so there they check nothing; a missing Secret shows at pod start
 (CreateContainerConfigError).
 - ims.credentials.existingSecret: kamailio-db-password (the CSCFs) and, with the Cx
   gateway on, cx-db-password must be present and non-empty.
-- mysql.enabled false (an external MySQL): the site's Secret mysql-secrets must have a
+- database.mode external (or mysql.enabled false): the site's Secret mysql-secrets must have a
   non-empty root-password, which every IMS pod mounts (MYSQL_ROOT_PASSWORD_FILE).
-- mysql.enabled true: the root password the chart renders into mysql-secrets
+- database.mode single or pxc (mysql.enabled true): the root password the chart renders into mysql-secrets
   (mysql.rootPassword, coreConfig.database.password, or the live value kept by lookup)
   must not be empty or only newlines. Checked here, with the IMS on only, so that an
   install without the IMS keeps the old behaviour of firecell-5gc.mysqlRootPassword.
@@ -38,7 +38,7 @@ This file renders no object.
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if .Values.mysql.enabled -}}
+{{- if eq (include "firecell-5gc.dbOwned" .) "true" -}}
 {{- if eq (regexReplaceAll "[\\r\\n]+$" (include "firecell-5gc.mysqlRootPassword" .) "") "" -}}
 {{- fail "The MySQL root password is empty (mysql.rootPassword, coreConfig.database.password or the live mysql-secrets): every IMS pod mounts it as MYSQL_ROOT_PASSWORD_FILE, and an empty one stops their start" -}}
 {{- end -}}
@@ -50,7 +50,7 @@ This file renders no object.
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if not .Values.mysql.enabled -}}
+{{- if ne (include "firecell-5gc.dbOwned" .) "true" -}}
 {{- $sec := lookup "v1" "Secret" $ns "mysql-secrets" -}}
 {{- if $sec -}}
 {{- $raw := "" -}}
@@ -58,7 +58,7 @@ This file renders no object.
 {{- $raw = index $sec.data "root-password" | b64dec -}}
 {{- end -}}
 {{- if eq (regexReplaceAll "[\\r\\n]+$" $raw "") "" -}}
-{{- fail "Secret mysql-secrets (mysql.enabled false: provided by the site) has no non-empty key root-password: every IMS pod mounts it as MYSQL_ROOT_PASSWORD_FILE, and an empty one stops their start" -}}
+{{- fail "Secret mysql-secrets (database.mode external: provided by the site) has no non-empty key root-password: every IMS pod mounts it as MYSQL_ROOT_PASSWORD_FILE, and an empty one stops their start" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
