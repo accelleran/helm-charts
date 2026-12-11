@@ -1,0 +1,35 @@
+{{- /* AD-547 / AD-550: a PodDisruptionBudget per SBI NF with <nf>.ha.mode on, so a voluntary
+       disruption (a node drain) never takes all its copies at once. activeActive with 2+
+       replicas: maxUnavailable 1. warmStandby: minAvailable 1 (the holder or the standby
+       stays). Not here: the NRF (templates/nrf/pdb.yaml, NRF-7) and the NSSF warm standby
+       (templates/nssf/pdb-warm-standby.yaml). Off (mode none, the default): nothing. */ -}}
+{{- range $nf, $modes := (include "firecell-5gc.nfHaCapabilities" $ | fromJson) }}
+{{- $v := index $.Values $nf | default dict }}
+{{- if and (ne $nf "nrf") (get $v "enabled") }}
+{{- $a := dict "root" $ "nf" $nf }}
+{{- $mode := include "firecell-5gc.nfHaMode" $a }}
+{{- $aa := and (eq $mode "activeActive") (gt (int64 (include "firecell-5gc.nfHaReplicas" $a)) 1) }}
+{{- $ws := and (eq $mode "warmStandby") (ne $nf "nssf") }}
+{{- if or $aa $ws }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: oai-{{ $nf }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app: oai-{{ $nf }}
+    tier: core-network
+spec:
+  {{- if $aa }}
+  maxUnavailable: 1
+  {{- else }}
+  minAvailable: 1
+  {{- end }}
+  selector:
+    matchLabels:
+      app: oai-{{ $nf }}
+{{- end }}
+{{- end }}
+{{- end }}
