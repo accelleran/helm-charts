@@ -148,3 +148,17 @@ from mysql-secrets (MYSQL_PWD, not on the command line). dict: root, host, port.
       done
       echo "MySQL is ready!"
 {{- end -}}
+
+{{/*
+Replicas of a database client (UDR, PCF, EIR, fc-acs-agent, the Kamailio CSCFs and the Cx
+gateway): n, or 0 with database.holdClients (the revisions of a database migration: no client
+writes while the data is copied, and a later helm upgrade does not start them again before the
+values say so). dict: root, n.
+*/}}
+{{- define "firecell-5gc.dbClientReplicas" -}}
+{{- if eq (include "firecell-5gc.flag" (list ((.root.Values.database | default dict).holdClients) false)) "true" -}}
+0
+{{- else -}}
+{{- .n -}}
+{{- end -}}
+{{- end -}}
