@@ -1,5 +1,6 @@
 {{- if and .Values.ims.enabled (eq (.Values.ims.engine | default "kamailio") "kamailio") }}
 {{- $scscfIp := .Values.ims.scscf.ip }}
+{{- $coldMove := include "firecell-5gc.imsColdMove" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,10 +30,17 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.ims.scscf "parent" $.Values.ims "indent" 6) }}
       initContainers:
+        {{- if and $coldMove (eq (include "firecell-5gc.flag" (list $.Values.ims.scscf.hostNetwork true)) "true") }}
+        {{- include "firecell-5gc.imsAddrSidecar" (dict "root" $ "ip" $scscfIp) | nindent 8 }}
+        {{- end }}
         {{- if .Values.ims.cxGateway.enabled }}
         {{- include "firecell-5gc.waitForImsMysql" . | nindent 8 }}
         {{- end }}
+      {{- if $coldMove }}
+      {{- include "firecell-5gc.imsColdMovePlacement" (dict "root" $ "nf" (dig "scscf" dict $.Values.ims) "follow" true) }}
+      {{- else }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "scscf" dict $.Values.ims) "parent" $.Values.ims "nodeLossClass" (ternary "nodeBound" "stateless" (eq (include "firecell-5gc.flag" (list $.Values.ims.scscf.hostNetwork true)) "true")) "indent" 6) }}
+      {{- end }}
       containers:
         - name: scscf
           image: {{ .Values.ims.imageOverride | default (printf "%s/%s:%s" .Values.global.imageRegistry .Values.ims.image (.Values.ims.imageTag | default .Values.global.pkgVersion)) }}
@@ -64,6 +72,15 @@ spec:
             # S-CSCF default is 60 s).
             - name: PCSCF_DOWN_SECONDS
               value: {{ $pds | toString | quote }}
+            {{- end }}
+            {{- $rex := .Values.ims.scscf.registrationExpires }}
+            {{- if and (not (kindIs "invalid" $rex)) (ne (toString $rex) "") }}
+            {{- if or (not (regexMatch "^[0-9]{1,6}$" (toString $rex))) (lt (int $rex) 60) (gt (int $rex) 604800) }}
+            {{- fail (printf "ims.scscf.registrationExpires must be 60 to 604800 seconds (got %v)" $rex) }}
+            {{- end }}
+            # S-CSCF registration lifetime (default_expires / max_expires of kamailio_scscf.cfg).
+            - name: SCSCF_REGISTRATION_EXPIRES
+              value: {{ $rex | toString | quote }}
             {{- end }}
             {{- if .Values.ims.pcscf.alternative.enabled }}
             # P-CSCF restoration (cn5g-ims L4-A9-5): retry a terminating INVITE that the UE's

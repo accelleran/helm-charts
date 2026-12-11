@@ -2593,6 +2593,13 @@ ims:
     # sign of life, before the S-CSCF tries it again (TS 23.380 5.4.2.2.1; cn5g-ims L8-P-1,
     # PCSCF_DOWN_SECONDS, 1..86400). Empty: the S-CSCF default, 60.
     pcscfDownSeconds: ""
+    # S-CSCF registration lifetime in seconds (default_expires and max_expires;
+    # SCSCF_REGISTRATION_EXPIRES, 60..604800, needs cn5g-ims with the knob). The S-CSCF keeps
+    # registrations in memory only: after a restart or a move of its pod the UEs are unknown
+    # until they register again, so a shorter lifetime shortens that time at the cost of more
+    # REGISTER traffic. Empty (default): no env, the configuration's 604800 s (7 days).
+    # Not ims.registrationExpires, which has no effect on the shipped IMS configuration.
+    registrationExpires: ""
   cxGateway:
     enabled: true
     ip: ""
@@ -2623,6 +2630,88 @@ ims:
       limits:
         memory: 512Mi
         cpu: 500m
+  # Survival of the IMS when its server is lost (one strategy key; new strategies are new values).
+  ha:
+    # -- IMS server-loss strategy. none (default): the chart renders exactly as without this block;
+    # the host addresses of the CSCFs and the Cx gateway (ims.<component>.ip) must already exist on
+    # the node (put there outside the chart). coldMove: each IMS pod with a host address carries the
+    # sidecar ims-addr, which puts that address on the node the pod runs on (after an ARP probe finds
+    # no other holder), sends gratuitous ARPs, and removes it when the pod stops. The IMS pods
+    # tolerate a lost node for tolerationSeconds only, so after a server loss they start again on a
+    # surviving server with the same addresses. Registrations and calls in progress are lost (the
+    # P-CSCF and S-CSCF keep them in memory); handsets register again.
+    mode: none
+    coldMove:
+      # -- coldMove: parent NIC of the IMS host addresses, the same name on every node that can run
+      # the IMS (e.g. eno8303). Required in coldMove.
+      interface: ""
+      # -- coldMove: where the address goes on a node: parent (on interface itself, as a /32) or
+      # macvlan (on a macvlan child macvlanName of interface, created if missing and never removed).
+      # macvlan is for a node whose host network also holds the UPF N6 macvlan of the IMS DNN: the
+      # P-CSCF then reaches the local N6 router (a sibling macvlan) through its own macvlan, which the
+      # parent NIC cannot. Per node: nodes.<name>.device.
+      device: parent
+      macvlanName: ims0
+      # -- coldMove: prefix length of each address on the node.
+      prefixLength: 32
+      # -- coldMove: next hop of the P-CSCF route to ims.ueImsSubnet (the N6 side of the IMS DNN UPF),
+      # set by the P-CSCF's ims-addr sidecar as "via <gw> dev <device> onlink". Empty: ims.upfN6Gateway.
+      # In coldMove the P-CSCF container gets an empty UPF_N6_GW, so its own start does not replace
+      # this route (it logs that UPF_N6_GW is not set). Per node: nodes.<name>.upfN6Gateway.
+      upfN6Gateway: ""
+      # -- coldMove: per-node overrides, keyed by Kubernetes node name: device (parent|macvlan) and
+      # upfN6Gateway. Example for a node that also runs the IMS DNN UPF (its N6 address is local, so
+      # the route goes through the edge N6 router in a netns on that node):
+      #   fc-ha-b: {device: macvlan, upfN6Gateway: 192.168.30.165}
+      nodes: {}
+      # -- coldMove: ARP probes (DAD, 1 s each) before the address is added; any reply from another
+      # host means it is still held there, and the sidecar waits. 1 or more.
+      probeCount: 2
+      # -- coldMove: gratuitous ARPs sent after the address is added. 1 or more.
+      garpCount: 3
+      # -- coldMove: seconds between checks while the address is held (re-adds a lost address, and
+      # one ARP probe for another holder). 1-60.
+      checkIntervalS: 5
+      # -- coldMove: consecutive checks that see another host answer for the address before this pod
+      # drops it and its sidecar exits (the container restarts and probes again). 1 or more.
+      duplicateLimit: 3
+      # -- coldMove: tolerationSeconds of the node.kubernetes.io/unreachable and not-ready
+      # tolerations of every IMS pod (Kubernetes adds 300 s by default). Not added when the pod's
+      # tolerations (ims.<component>.tolerations, ims.tolerations or global.tolerations) already
+      # name that key. 0-3600.
+      tolerationSeconds: 30
+      # -- coldMove: image of ims-addr (busybox sh, ip and arping). Empty: global.busyboxImage.
+      image: ""
+      resources:
+        requests:
+          memory: 4Mi
+          cpu: 5m
+        limits:
+          memory: 16Mi
+          cpu: 50m
+      # Host network pieces of the IMS path that are not on the IMS pods. In coldMove, DaemonSet
+      # ims-host-net (privileged, hostNetwork) applies them on each node it runs on and checks them
+      # every 30 s: the macvlan child on a node whose device is macvlan, the route to
+      # ims.ueImsSubnet (via the node's upfN6Gateway, dev <device> onlink), and the pieces below.
+      hostNet:
+        # -- coldMove hostNet: nodes it runs on. Empty: ims.nodeSelector.
+        nodeSelector: {}
+        # -- coldMove hostNet: host sysctls, "key=value" (e.g. net.ipv4.conf.all.accept_redirects=0).
+        sysctls: []
+        # -- coldMove hostNet: a network namespace on the node (e.g. the edge N6 router dn-edge). The
+        # chart does not create it; on a node without /run/netns/<name> this part is skipped.
+        netns:
+          name: ""
+          # -- "ip route replace" arguments inside the netns (e.g. "14.1.1.0/25 via 192.168.30.164 dev dnedge0").
+          routes: []
+          # -- sysctls inside the netns, "key=value".
+          sysctls: []
+          # -- nft ruleset loaded inside the netns when its first table is missing (nft -f). The image
+          # must have nft (the kamailio-ims image does not); empty: no nft.
+          nftRules: ""
+        # -- coldMove hostNet image (ip with netns support, sysctl; nft when nftRules is set).
+        # Empty: the IMS image.
+        image: ""
 
 # --- External Data Network ---
 # Off by default; lab/examples enable it when a traffic generator is needed.
@@ -2960,6 +3049,21 @@ coreConfig:
     # SMF refuse its config at start. IPv6 P-CSCF sent when set (needs smf L4-11-2b); the SMF
     # reads the two addresses independently.
     pcscfIpv6: ""
+    # P-CSCF failure detection at the SMF (TS 23.380 5.8.3; SMF_PCSCF_MONITOR, needs cn5g-smf
+    # with the monitor; an older SMF ignores the variables). none (default): no env is
+    # rendered, the SMF acts only on a PCF indication. sipOptions: the SMF sends SIP OPTIONS
+    # over UDP to its configured IPv4 P-CSCF address(es); after `misses` probes in a row without
+    # an answer the P-CSCF is failed, and the SMF sends the IMS PDU sessions a P-CSCF address
+    # update or a release with reactivation (5.8.2.2 / 5.8.2.4), so that the UEs register
+    # again: at once if another P-CSCF of the list answers, else at the first answer of the
+    # failed one (restart or cold move, ims.ha.mode). Empty numbers: the SMF defaults.
+    pcscfMonitor:
+      mode: none
+      intervalMs: ""   # 1000..60000, SMF default 5000
+      misses: ""       # 1..10, SMF default 3
+      port: ""         # 1..65535; empty: ims.pcscf.bindPort, else 5060
+      timeoutMs: ""    # 100..60000 (capped to intervalMs), SMF default 1000
+      restorePerS: ""  # 1..1000 PDU sessions per second, SMF default 50
 
   # SMF configuration
   smf:

@@ -9,6 +9,7 @@
 {{- $icscfIp := .Values.ims.icscf.ip }}
 {{- $scscfIp := .Values.ims.scscf.ip }}
 {{- $cxIp := .Values.ims.cxGateway.ip }}
+{{- $coldMove := include "firecell-5gc.imsColdMove" . }}
 {{- $bindPort := $alt.bindPort | default .Values.ims.pcscf.bindPort | default 5060 }}
 {{- $ipsecS := $alt.ipsecServerPort | default .Values.ims.pcscf.ipsecServerPort | default 6100 }}
 {{- $ipsecC := $alt.ipsecClientPort | default .Values.ims.pcscf.ipsecClientPort | default 5100 }}
@@ -40,7 +41,17 @@ spec:
       hostNetwork: {{ include "firecell-5gc.flag" (list .Values.ims.pcscf.hostNetwork true) }}
       dnsPolicy: ClusterFirstWithHostNet
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.ims.pcscf.alternative "parent" $.Values.ims "indent" 6) }}
+      {{- if $coldMove }}
+      {{- include "firecell-5gc.imsColdMovePlacement" (dict "root" $ "nf" (dig "pcscf" "alternative" dict $.Values.ims) "follow" true) }}
+      {{- else }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "pcscf" "alternative" dict $.Values.ims) "parent" $.Values.ims "nodeLossClass" (ternary "nodeBound" "stateless" (eq (include "firecell-5gc.flag" (list $.Values.ims.pcscf.hostNetwork true)) "true")) "indent" 6) }}
+      {{- end }}
+      {{- if and $coldMove (eq (include "firecell-5gc.flag" (list $.Values.ims.pcscf.hostNetwork true)) "true") }}
+      initContainers:
+        {{- if and $coldMove (eq (include "firecell-5gc.flag" (list $.Values.ims.pcscf.hostNetwork true)) "true") }}
+        {{- include "firecell-5gc.imsAddrSidecar" (dict "root" $ "ip" $pcscfIp) | nindent 8 }}
+        {{- end }}
+      {{- end }}
       containers:
         - name: pcscf
           image: {{ .Values.ims.imageOverride | default (printf "%s/%s:%s" .Values.global.imageRegistry .Values.ims.image (.Values.ims.imageTag | default .Values.global.pkgVersion)) }}
@@ -70,7 +81,12 @@ spec:
             - name: SCSCF_IP
               value: {{ $scscfIp | quote }}
             - name: UPF_N6_GW
+              {{- if $coldMove }}
+              # ims.ha.mode coldMove: empty, DaemonSet ims-host-net owns the route to UE_IMS_SUBNET.
+              value: ""
+              {{- else }}
               value: {{ .Values.ims.upfN6Gateway | quote }}
+              {{- end }}
             - name: UE_IMS_SUBNET
               value: {{ .Values.ims.ueImsSubnet | quote }}
             - name: RTPENGINE_IP

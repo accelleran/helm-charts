@@ -1,0 +1,96 @@
+# IMS re-registration after a P-CSCF/S-CSCF restart or move: P-CSCF failure detection at the SMF
+# (coreConfig.ims.pcscfMonitor, SMF_PCSCF_MONITOR*) and the S-CSCF registration lifetime
+# (ims.scscf.registrationExpires, SCSCF_REGISTRATION_EXPIRES). Defaults render no env.
+suite: ims re-registration
+templates:
+  - templates/smf/deployment.yaml
+  - templates/ims/kamailio/deployment-scscf.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/sbi-security/generated.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  ims.upfN6Gateway: 192.168.30.164
+  ims.pcscf.ip: 192.168.30.167
+  ims.icscf.ip: 192.168.30.168
+  ims.scscf.ip: 192.168.30.169
+  ims.cxGateway.ip: 192.168.30.170
+tests:
+  - it: "default: the SMF has no SMF_PCSCF_MONITOR env"
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_PCSCF_MONITOR}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_PCSCF_MONITOR_PORT}
+          any: true
+  - it: "sipOptions: mode, the numbers that are set, and the P-CSCF port"
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      coreConfig.ims.pcscfMonitor.mode: sipOptions
+      coreConfig.ims.pcscfMonitor.misses: "2"
+      coreConfig.ims.pcscfMonitor.intervalMs: "2000"
+      ims.pcscf.bindPort: 5070
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_PCSCF_MONITOR, value: sipOptions}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_PCSCF_MONITOR_MISSES, value: "2"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_PCSCF_MONITOR_INTERVAL_MS, value: "2000"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_PCSCF_MONITOR_PORT, value: "5070"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_PCSCF_MONITOR_TIMEOUT_MS}
+          any: true
+  - it: "refuses an unknown mode"
+    template: templates/smf/deployment.yaml
+    set:
+      coreConfig.ims.pcscfMonitor.mode: bogus
+    asserts:
+      - failedTemplate:
+          errorPattern: "pcscfMonitor.mode must be none or sipOptions"
+  - it: "refuses an interval out of range"
+    template: templates/smf/deployment.yaml
+    set:
+      coreConfig.ims.pcscfMonitor.mode: sipOptions
+      coreConfig.ims.pcscfMonitor.intervalMs: "500"
+    asserts:
+      - failedTemplate:
+          errorPattern: "pcscfMonitor.intervalMs must be 1000 to 60000"
+  - it: "default: the S-CSCF has no SCSCF_REGISTRATION_EXPIRES"
+    template: templates/ims/kamailio/deployment-scscf.yaml
+    documentIndex: 0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SCSCF_REGISTRATION_EXPIRES}
+          any: true
+  - it: "registrationExpires: the S-CSCF gets SCSCF_REGISTRATION_EXPIRES"
+    template: templates/ims/kamailio/deployment-scscf.yaml
+    documentIndex: 0
+    set:
+      ims.scscf.registrationExpires: 600
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SCSCF_REGISTRATION_EXPIRES, value: "600"}
+  - it: "refuses a registrationExpires below 60"
+    template: templates/ims/kamailio/deployment-scscf.yaml
+    set:
+      ims.scscf.registrationExpires: 30
+    asserts:
+      - failedTemplate:
+          errorPattern: "registrationExpires must be 60 to 604800"

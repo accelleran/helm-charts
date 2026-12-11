@@ -57,3 +57,34 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: "strict: the hostNetwork IMS pods are node-bound with ims.ha.mode none"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.placement.strict: true
+      mysql.enabled: false
+      udsf.enabled: false
+      upf.enabled: false
+      ims.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "node-bound single copies remain.*ims-pcscf \\(hostNetwork"
+
+  - it: "strict: coldMove IMS pods are not node-bound (their addresses follow the pod)"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.placement.strict: true
+      mysql.enabled: false
+      udsf.enabled: false
+      upf.enabled: false
+      ims.enabled: true
+      ims.upfN6Gateway: 192.168.30.164
+      ims.pcscf.ip: 192.168.30.167
+      ims.icscf.ip: 192.168.30.168
+      ims.scscf.ip: 192.168.30.169
+      ims.cxGateway.ip: 192.168.30.170
+      ims.ha.mode: coldMove
+      ims.ha.coldMove.interface: eno8303
+    asserts:
+      - hasDocuments:
+          count: 0

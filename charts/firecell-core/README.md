@@ -386,6 +386,12 @@ The following table lists the configurable parameters of the Firecell Core chart
 | coreConfig.httpVersion | int | `1` |  |
 | coreConfig.ims.pcscfIpv4 | string | `""` |  |
 | coreConfig.ims.pcscfIpv6 | string | `""` |  |
+| coreConfig.ims.pcscfMonitor.intervalMs | string | `""` |  |
+| coreConfig.ims.pcscfMonitor.misses | string | `""` |  |
+| coreConfig.ims.pcscfMonitor.mode | string | `"none"` |  |
+| coreConfig.ims.pcscfMonitor.port | string | `""` |  |
+| coreConfig.ims.pcscfMonitor.restorePerS | string | `""` |  |
+| coreConfig.ims.pcscfMonitor.timeoutMs | string | `""` |  |
 | coreConfig.logLevel | string | `"info"` |  |
 | coreConfig.mcc | string | `"001"` |  |
 | coreConfig.mnc | string | `"01"` |  |
@@ -579,6 +585,30 @@ The following table lists the configurable parameters of the Firecell Core chart
 | ims.dbAccountHost | string | `""` |  |
 | ims.enabled | bool | `true` |  |
 | ims.engine | string | `"kamailio"` |  |
+| ims.ha.coldMove.checkIntervalS | int | `5` | coldMove: seconds between checks while the address is held (re-adds a lost address, and one ARP probe for another holder). 1-60. |
+| ims.ha.coldMove.device | string | `"parent"` | coldMove: where the address goes on a node: parent (on interface itself, as a /32) or macvlan (on a macvlan child macvlanName of interface, created if missing and never removed). macvlan is for a node whose host network also holds the UPF N6 macvlan of the IMS DNN: the P-CSCF then reaches the local N6 router (a sibling macvlan) through its own macvlan, which the parent NIC cannot. Per node: nodes.<name>.device. |
+| ims.ha.coldMove.duplicateLimit | int | `3` | coldMove: consecutive checks that see another host answer for the address before this pod drops it and its sidecar exits (the container restarts and probes again). 1 or more. |
+| ims.ha.coldMove.garpCount | int | `3` | coldMove: gratuitous ARPs sent after the address is added. 1 or more. |
+| ims.ha.coldMove.hostNet.image | string | `""` | coldMove hostNet image (ip with netns support, sysctl; nft when nftRules is set). Empty: the IMS image. |
+| ims.ha.coldMove.hostNet.netns | object | `{"name":"","nftRules":"","routes":[],"sysctls":[]}` | coldMove hostNet: a network namespace on the node (e.g. the edge N6 router dn-edge). The chart does not create it; on a node without /run/netns/<name> this part is skipped. |
+| ims.ha.coldMove.hostNet.netns.nftRules | string | `""` | nft ruleset loaded inside the netns when its first table is missing (nft -f). The image must have nft (the kamailio-ims image does not); empty: no nft. |
+| ims.ha.coldMove.hostNet.netns.routes | list | `[]` | "ip route replace" arguments inside the netns (e.g. "14.1.1.0/25 via 192.168.30.164 dev dnedge0"). |
+| ims.ha.coldMove.hostNet.netns.sysctls | list | `[]` | sysctls inside the netns, "key=value". |
+| ims.ha.coldMove.hostNet.nodeSelector | object | `{}` | coldMove hostNet: nodes it runs on. Empty: ims.nodeSelector. |
+| ims.ha.coldMove.hostNet.sysctls | list | `[]` | coldMove hostNet: host sysctls, "key=value" (e.g. net.ipv4.conf.all.accept_redirects=0). |
+| ims.ha.coldMove.image | string | `""` | coldMove: image of ims-addr (busybox sh, ip and arping). Empty: global.busyboxImage. |
+| ims.ha.coldMove.interface | string | `""` | coldMove: parent NIC of the IMS host addresses, the same name on every node that can run the IMS (e.g. eno8303). Required in coldMove. |
+| ims.ha.coldMove.macvlanName | string | `"ims0"` |  |
+| ims.ha.coldMove.nodes | object | `{}` | coldMove: per-node overrides, keyed by Kubernetes node name: device (parent|macvlan) and upfN6Gateway. Example for a node that also runs the IMS DNN UPF (its N6 address is local, so the route goes through the edge N6 router in a netns on that node):   fc-ha-b: {device: macvlan, upfN6Gateway: 192.168.30.165} |
+| ims.ha.coldMove.prefixLength | int | `32` | coldMove: prefix length of each address on the node. |
+| ims.ha.coldMove.probeCount | int | `2` | coldMove: ARP probes (DAD, 1 s each) before the address is added; any reply from another host means it is still held there, and the sidecar waits. 1 or more. |
+| ims.ha.coldMove.resources.limits.cpu | string | `"50m"` |  |
+| ims.ha.coldMove.resources.limits.memory | string | `"16Mi"` |  |
+| ims.ha.coldMove.resources.requests.cpu | string | `"5m"` |  |
+| ims.ha.coldMove.resources.requests.memory | string | `"4Mi"` |  |
+| ims.ha.coldMove.tolerationSeconds | int | `30` | coldMove: tolerationSeconds of the node.kubernetes.io/unreachable and not-ready tolerations of every IMS pod (Kubernetes adds 300 s by default). Not added when the pod's tolerations (ims.<component>.tolerations, ims.tolerations or global.tolerations) already name that key. 0-3600. |
+| ims.ha.coldMove.upfN6Gateway | string | `""` | coldMove: next hop of the P-CSCF route to ims.ueImsSubnet (the N6 side of the IMS DNN UPF), set by the P-CSCF's ims-addr sidecar as "via <gw> dev <device> onlink". Empty: ims.upfN6Gateway. In coldMove the P-CSCF container gets an empty UPF_N6_GW, so its own start does not replace this route (it logs that UPF_N6_GW is not set). Per node: nodes.<name>.upfN6Gateway. |
+| ims.ha.mode | string | `"none"` | IMS server-loss strategy. none (default): the chart renders exactly as without this block; the host addresses of the CSCFs and the Cx gateway (ims.<component>.ip) must already exist on the node (put there outside the chart). coldMove: each IMS pod with a host address carries the sidecar ims-addr, which puts that address on the node the pod runs on (after an ARP probe finds no other holder), sends gratuitous ARPs, and removes it when the pod stops. The IMS pods tolerate a lost node for tolerationSeconds only, so after a server loss they start again on a surviving server with the same addresses. Registrations and calls in progress are lost (the P-CSCF and S-CSCF keep them in memory); handsets register again. |
 | ims.icscf.bindPort | int | `4060` |  |
 | ims.icscf.hostNetwork | bool | `true` |  |
 | ims.icscf.ip | string | `""` |  |
@@ -638,6 +668,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | ims.scscf.hostNetwork | bool | `true` |  |
 | ims.scscf.ip | string | `""` |  |
 | ims.scscf.pcscfDownSeconds | string | `""` |  |
+| ims.scscf.registrationExpires | string | `""` |  |
 | ims.sidecar.enabled | bool | `false` |  |
 | ims.sidecar.image | string | `"nms-ims-sidecar"` |  |
 | ims.sidecar.imageOverride | string | `""` |  |

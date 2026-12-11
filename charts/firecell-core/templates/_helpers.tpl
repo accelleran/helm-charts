@@ -3269,7 +3269,9 @@ when they land.
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if and $v.ims.enabled (eq ($v.ims.engine | default "kamailio") "kamailio") -}}
+{{- /* ims.ha.mode coldMove: the host addresses follow the pod (ims-addr sidecar), so the
+       hostNetwork IMS pods are not node-bound. */ -}}
+{{- if and $v.ims.enabled (eq ($v.ims.engine | default "kamailio") "kamailio") (not (include "firecell-5gc.imsColdMove" .)) -}}
 {{- $ims := list (list "ims-pcscf" $v.ims.pcscf true) (list "ims-icscf" $v.ims.icscf true) (list "ims-scscf" $v.ims.scscf true) (list "ims-cx-gateway" $v.ims.cxGateway $v.ims.cxGateway.enabled) (list "ims-pcscf-alt" $v.ims.pcscf (dig "alternative" "enabled" false $v.ims.pcscf)) -}}
 {{- range $p := $ims -}}
 {{- if and (index $p 2) (eq (include "firecell-5gc.flag" (list (index $p 1).hostNetwork true)) "true") -}}
