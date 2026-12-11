@@ -943,6 +943,12 @@ metadata:
   labels:
     {{- include "firecell-5gc.labels" $root | nindent 4 }}
     app: {{ .app }}
+  {{- if .keepServiceAccount }}
+  annotations:
+    # WS-F2: kept when the NF leaves warm standby, so a Deployment that still names
+    # it (the deprecated spec.serviceAccount) can start pods; no Role is bound then
+    helm.sh/resource-policy: keep
+  {{- end }}
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
