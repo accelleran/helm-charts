@@ -46,7 +46,7 @@ the NMS), then run helm upgrade again. Without it the NMS-NG cannot reach the co
 WARNING: this release {{ if and $dbOwned (not .Release.IsUpgrade) }}creates the SIM lock table OperatorSpecificData only on an empty
 MySQL data directory (the init scripts), not on a volume kept from an earlier release
 (hooks.enabled or hooks.postFlight.enabled is false, so the post-flight Job does not run){{ else }}does not create the SIM lock table OperatorSpecificData
-({{ if not $dbOwned }}database.mode is external (mysql.enabled false){{ else }}hooks.enabled is false, or hooks.dbUpgrade.enabled and hooks.postFlight.enabled are, so neither database Job runs{{ end }}){{ end }}.
+({{ if not $dbOwned }}{{ if (.Values.database | default dict).mode }}database.mode is external{{ else }}mysql.enabled is false{{ end }}{{ else }}hooks.enabled is false, or hooks.dbUpgrade.enabled and hooks.postFlight.enabled are, so neither database Job runs{{ end }}){{ end }}.
 Without it the UDR answers 500 to the UDM's SIM lock read and no UE can register.
 Create it before the UDM starts; it keeps existing data and changes nothing if the table exists:
   sql/oai_db-sim-lock.sql in this chart (CREATE TABLE IF NOT EXISTS OperatorSpecificData).
