@@ -3,7 +3,8 @@
 #   tests/database-mode-golden.sh [BASE_REF]   (default origin/integration/v6.x-rc-03)
 # 1. With the default values, every examples/*.yaml and ci/*.yaml, and with mysql.enabled
 #    false (a site database, the old way): the render of this tree equals the render of
-#    BASE_REF (generated secrets, keys, digests and the render time masked).
+#    BASE_REF (generated secrets, keys, digests and the render time masked); also with the
+#    EIR on and a DB host and port override.
 # 2. database.mode single renders exactly as the default; database.mode external with
 #    mysql.enabled false exactly as mysql.enabled false alone.
 set -euo pipefail
@@ -28,6 +29,10 @@ for vf in "" "$chart"/examples/*.yaml "$chart"/ci/*.yaml; do
   same "$name" "$(render "$bchart" "${args[@]}")" "$(render "$chart" "${args[@]}")"
 done
 same "mysql.enabled false" "$(render "$bchart" --set mysql.enabled=false)" "$(render "$chart" --set mysql.enabled=false)"
+# The DB host and port helpers (firecell-5gc.dbHost / dbPort) render the old values.
+for sets in "eir.enabled=true" "eir.enabled=true,coreConfig.database.host=db.example,coreConfig.database.port=3307"; do
+  same "$sets" "$(render "$bchart" --set "$sets")" "$(render "$chart" --set "$sets")"
+done
 # The values digest in the release-info ConfigMap differs with a key set; it is masked.
 same "database.mode single = default" "$(render "$chart")" "$(render "$chart" --set database.mode=single)"
 same "database.mode external = mysql.enabled false" \

@@ -35,3 +35,17 @@ mysql.enabled false before. Context: root.
 {{- define "firecell-5gc.dbOwned" -}}
 {{- ternary "true" "false" (has (include "firecell-5gc.dbMode" .) (list "single" "pxc")) -}}
 {{- end -}}
+
+{{/*
+The database host and port the core NFs (UDR, PCF, EIR) connect to and wait for:
+coreConfig.database.host (default mysql, the endpoint Service of every database.mode) and
+coreConfig.database.port (default 3306). A site points them elsewhere only with a reason
+(for example a database outside the cluster reached without the Service). Context: root.
+*/}}
+{{- define "firecell-5gc.dbHost" -}}
+{{- .Values.coreConfig.database.host | default "mysql" -}}
+{{- end -}}
+
+{{- define "firecell-5gc.dbPort" -}}
+{{- .Values.coreConfig.database.port | default 3306 -}}
+{{- end -}}
