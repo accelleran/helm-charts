@@ -1,0 +1,107 @@
+# database.holdClients: the database clients render with 0 replicas (migration revisions).
+suite: database.holdClients
+templates:
+- templates/udr/deployment.yaml
+- templates/pcf/deployment.yaml
+- templates/eir/deployment.yaml
+- templates/fc-acs-agent/deployment.yaml
+- templates/ims/kamailio/deployment-icscf.yaml
+- templates/ims/kamailio/deployment-scscf.yaml
+- templates/ims/kamailio/deployment-pcscf.yaml
+- templates/ims/kamailio/deployment-cx-gateway.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+set:
+  eir.enabled: true
+  fcAcsAgent.enabled: true
+  ims.enabled: true
+  ims.engine: kamailio
+  ims.cxGateway.enabled: true
+tests:
+- it: 'default: one replica each, as before'
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 1
+    template: templates/udr/deployment.yaml
+    documentIndex: 0
+  - equal:
+      path: spec.replicas
+      value: 1
+    template: templates/pcf/deployment.yaml
+    documentIndex: 0
+  - equal:
+      path: spec.replicas
+      value: 1
+    template: templates/eir/deployment.yaml
+    documentIndex: 0
+  - equal:
+      path: spec.replicas
+      value: 1
+    template: templates/fc-acs-agent/deployment.yaml
+    documentIndex: 0
+  - equal:
+      path: spec.replicas
+      value: 1
+    template: templates/ims/kamailio/deployment-icscf.yaml
+    documentIndex: 1
+  - equal:
+      path: spec.replicas
+      value: 1
+    template: templates/ims/kamailio/deployment-scscf.yaml
+    documentIndex: 1
+  - equal:
+      path: spec.replicas
+      value: 1
+    template: templates/ims/kamailio/deployment-pcscf.yaml
+    documentIndex: 1
+  - equal:
+      path: spec.replicas
+      value: 1
+    template: templates/ims/kamailio/deployment-cx-gateway.yaml
+    documentIndex: 1
+- it: holdClients true sets every database client to 0
+  set:
+    database.holdClients: true
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 0
+    template: templates/udr/deployment.yaml
+    documentIndex: 0
+  - equal:
+      path: spec.replicas
+      value: 0
+    template: templates/pcf/deployment.yaml
+    documentIndex: 0
+  - equal:
+      path: spec.replicas
+      value: 0
+    template: templates/eir/deployment.yaml
+    documentIndex: 0
+  - equal:
+      path: spec.replicas
+      value: 0
+    template: templates/fc-acs-agent/deployment.yaml
+    documentIndex: 0
+  - equal:
+      path: spec.replicas
+      value: 0
+    template: templates/ims/kamailio/deployment-icscf.yaml
+    documentIndex: 1
+  - equal:
+      path: spec.replicas
+      value: 0
+    template: templates/ims/kamailio/deployment-scscf.yaml
+    documentIndex: 1
+  - equal:
+      path: spec.replicas
+      value: 0
+    template: templates/ims/kamailio/deployment-pcscf.yaml
+    documentIndex: 1
+  - equal:
+      path: spec.replicas
+      value: 0
+    template: templates/ims/kamailio/deployment-cx-gateway.yaml
+    documentIndex: 1
