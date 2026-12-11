@@ -1,0 +1,25 @@
+# AD-550: the refusals nrf.ha.mode reaches through firecell-5gc.nrfAa. This suite lists only
+# nrf/pdb.yaml, which includes the helper first, so each refusal is attributed to it (as
+# nrf_aa_refusals_test.yaml).
+suite: nrf ha.mode refusals
+templates:
+  - templates/nrf/pdb.yaml
+set:
+  udsf.enabled: true
+tests:
+  - it: "U-NRFHA-6 refuses nrf.ha.replicas 0"
+    template: templates/nrf/pdb.yaml
+    set:
+      nrf.ha.mode: activeActive
+      nrf.ha.replicas: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "nrf.ha.replicas 0: a whole number 1-8"
+  - it: "U-NRFHA-10 nrf.ha.mode activeActive still needs the UDSF"
+    template: templates/nrf/pdb.yaml
+    set:
+      udsf.enabled: false
+      nrf.ha.mode: activeActive
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs udsf.enabled"
