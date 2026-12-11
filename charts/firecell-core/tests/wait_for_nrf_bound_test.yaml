@@ -1,0 +1,87 @@
+# global.nrfWait.mode (firecell-5gc.waitForNrf): block (the default, the loop
+# until the NRF answers, byte-equal to before) or bounded (at most
+# timeoutSeconds, then exit 0 so the NF starts and retries its NRF
+# registration). The same helper renders every NF's init container: one case
+# per NF family (SBI NF, AMF, UPF) plus the refusals.
+suite: wait-for-nrf bound
+templates:
+  - templates/udr/deployment.yaml
+  - templates/pcf/deployment.yaml
+  - templates/nef/deployment.yaml
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default: block, no deadline in the loop"
+    template: templates/udr/deployment.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-nrf")].command[2]
+          pattern: 'echo "Waiting for NRF HTTP port \$\{NRF_PORT\}\.\.\."\n *until false; do\n *DNS='
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-nrf")].command[2]
+          pattern: 'WAIT_S|END='
+  - it: "explicit block equals the default"
+    template: templates/pcf/deployment.yaml
+    set:
+      global.nrfWait.mode: block
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-nrf")].command[2]
+          pattern: 'WAIT_S'
+  - it: "bounded: 30 s by default, checked before every attempt, exits 0"
+    template: templates/udr/deployment.yaml
+    set:
+      global.nrfWait.mode: bounded
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-nrf")].command[2]
+          pattern: 'WAIT_S="30"\n *END=\$\(\( \$\(date \+%s\) \+ WAIT_S \)\)\n'
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-nrf")].command[2]
+          pattern: 'until false; do\n *if \[ "\$\(date \+%s\)" -ge "\$\{END\}" \]; then\n *echo "NRF not reachable after \$\{WAIT_S\} s: starting anyway[^\n]*"\n *exit 0\n *fi\n *DNS='
+  - it: "bounded with a timeout, on the PCF, the NEF and the AMF"
+    set:
+      global.nrfWait.mode: bounded
+      global.nrfWait.timeoutSeconds: 45
+    templates:
+      - templates/pcf/deployment.yaml
+      - templates/nef/deployment.yaml
+      - templates/amf/deployment.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-nrf")].command[2]
+          pattern: 'WAIT_S="45"'
+  - it: "refuses an unknown mode"
+    template: templates/udr/deployment.yaml
+    set:
+      global.nrfWait.mode: forever
+    asserts:
+      - failedTemplate:
+          errorPattern: 'global.nrfWait.mode "forever": one of block, bounded'
+  - it: "refuses a timeout of 0"
+    template: templates/udr/deployment.yaml
+    set:
+      global.nrfWait.mode: bounded
+      global.nrfWait.timeoutSeconds: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'global.nrfWait.timeoutSeconds 0: a whole number of seconds, 1..600'
+  - it: "refuses a timeout above 600"
+    template: templates/udr/deployment.yaml
+    set:
+      global.nrfWait.mode: bounded
+      global.nrfWait.timeoutSeconds: 601
+    asserts:
+      - failedTemplate:
+          errorPattern: 'global.nrfWait.timeoutSeconds 601'
+  - it: "refuses a fraction or a string"
+    template: templates/udr/deployment.yaml
+    set:
+      global.nrfWait.mode: bounded
+      global.nrfWait.timeoutSeconds: "30s"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'global.nrfWait.timeoutSeconds 30s'

@@ -10,6 +10,15 @@ global:
   # The busybox used by every initContainer in this chart. Composed from
   # imageRegistry when unset; name it in full to pull it from anywhere else.
   busyboxImage: docker.io/library/busybox:1.38.0-glibc
+  # How long the wait-for-nrf init container of every NF waits for the NRF
+  # (firecell-5gc.waitForNrf). block (the default): until the NRF answers.
+  # bounded: at most timeoutSeconds (1..600), then the NF starts anyway and
+  # retries its NRF registration in its heartbeat loop, so a pod restarted
+  # or rescheduled while the NRF is down (a second copy replaced after a
+  # server loss) is not stuck in init. For sites that run NFs in HA modes.
+  # nrfWait:
+  #   mode: block        # block | bounded
+  #   timeoutSeconds: 30
   # Pod placement for every NF Deployment/StatefulSet except the UPF (not the
   # hook Jobs). Four keys: nodeSelector, tolerations, affinity,
   # topologySpreadConstraints. Each pod takes each key from the first block
