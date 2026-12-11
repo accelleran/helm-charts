@@ -1,4 +1,12 @@
 {{- if .Values.pcf.enabled }}
+{{- /* AD-550: pcf.ha.mode (templates/_nf-ha.tpl): none (default) or warmStandby (the
+       writer lease pcf-control-plane; templates/_nf-ws.tpl). With the lease the PCF puts
+       the Service host (nfs.pcf.host) in the Location it gives the SMF (cn5g-pcf
+       PCF_API_ROOT_HOST, default from PCF_UDSF_ENDPOINT), so an SMF's stored Location
+       follows the holder. */}}
+{{- $nfHa := dict "root" $ "nf" "pcf" "app" "oai-pcf" "prefix" "PCF" "podUidInTemplate" true }}
+{{- $pcfWarm := include "firecell-5gc.nfWsOn" $nfHa }}
+{{- include "firecell-5gc.nfWsCheck" $nfHa }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +17,18 @@ metadata:
     app: oai-pcf
     tier: core-network
 spec:
-  replicas: {{ include "firecell-5gc.dbClientReplicas" (dict "root" . "n" 1) }}
+  replicas: {{ include "firecell-5gc.dbClientReplicas" (dict "root" . "n" (include "firecell-5gc.nfHaReplicas" $nfHa)) }}
+  {{- with (include "firecell-5gc.nfWsMinReady" $nfHa) }}
+  {{- . | nindent 2 }}
+  {{- end }}
   selector:
     matchLabels:
       app: oai-pcf
   strategy:
     type: RollingUpdate
+    {{- with (include "firecell-5gc.nfWsRollingUpdate" $nfHa) }}
+    {{- . | nindent 4 }}
+    {{- end }}
   template:
     metadata:
       labels:
@@ -26,13 +40,24 @@ spec:
         {{- include "firecell-5gc.configChecksum" . | nindent 8 }}
     spec:
       priorityClassName: {{ .Values.pcf.priorityClassName }}
+      {{- with (include "firecell-5gc.nfWsServiceAccount" $nfHa) }}
+      {{- . | nindent 6 }}
+      {{- end }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.pcf "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
         {{- if .Values.pcf.waitForMysql }}
         {{- include "firecell-5gc.waitForMysql" . | nindent 8 }}
         {{- end }}
+        {{- with (include "firecell-5gc.nfWsInit" $nfHa) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+      {{- if $pcfWarm }}
+      {{- /* the two copies never share a node (required anti-affinity) */}}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" (include "firecell-5gc.nfHaPlacementNf" $nfHa | fromYaml) "nodeLossClass" (include "firecell-5gc.nfHaNodeLossClass" $nfHa) "indent" 6) }}
+      {{- else }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.pcf "indent" 6) }}
+      {{- end }}
       containers:
         - name: pcf
           image: {{ .Values.pcf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.pcf.image "imageTag" .Values.pcf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -56,6 +81,9 @@ spec:
             - name: FCAPS_SEED_CONFIG
               value: {{ . | quote }}
             {{- end }}
+            {{- end }}
+            {{- with (include "firecell-5gc.nfWsEnv" $nfHa) }}
+            {{- . | nindent 12 }}
             {{- end }}
           ports:
             {{- toYaml .Values.pcf.ports | nindent 12 }}
@@ -82,8 +110,15 @@ spec:
             - name: trace
               mountPath: {{ include "firecell-5gc.pcfTraceDir" . }}
             {{- end }}
+            {{- with (include "firecell-5gc.nfWsMounts" $nfHa) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml .Values.pcf.resources | nindent 12 }}
+          {{- if $pcfWarm }}
+          {{- include "firecell-5gc.nfWsProbes" $nfHa | nindent 10 }}
+        {{- include "firecell-5gc.nfWsSidecar" (merge (dict "healthPath" "/npcf-smpolicycontrol/v1/health") $nfHa) | nindent 8 }}
+          {{- else }}
           {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
             httpGet:
@@ -95,6 +130,7 @@ spec:
             timeoutSeconds: 2
           {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "pcf" "healthPath" "/npcf-smpolicycontrol/v1/health") | nindent 8 }}
+          {{- end }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "pcf")) }}
 {{ . | indent 8 }}
@@ -124,6 +160,9 @@ spec:
           emptyDir: {}
         {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- with (include "firecell-5gc.nfWsVolumes" $nfHa) }}
+        {{- . | nindent 8 }}
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
