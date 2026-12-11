@@ -3241,14 +3241,14 @@ list of "<workload>: <why>" lines. A node-bound single copy cannot move when its
 is lost (node-local data, host addresses or interfaces), so its service stops until
 the node returns. Listed by NOTES.txt with ha.placement.mode spread; with
 ha.placement.strict true a non-empty list fails the render. Context: root.
-FIXME(owner: node-survival streams): the database, UDSF store and UPF strategies
-(database.mode, udsf.store.mode, upf.ha.strategy) take their workload off this list
-when they land.
+database.mode pxc and external take MySQL off this list. FIXME(owner: node-survival
+streams): the UDSF store and UPF strategies (udsf.store.mode, upf.ha.strategy) take their
+workload off this list when they land.
 */}}
 {{- define "firecell-5gc.haNodeBoundSingles" -}}
 {{- $v := .Values -}}
 {{- $out := list -}}
-{{- if $v.mysql.enabled -}}
+{{- if eq (include "firecell-5gc.dbMode" .) "single" -}}
 {{- $out = append $out "mysql (StatefulSet mysql, one copy on a node-local volume)" -}}
 {{- end -}}
 {{- if and $v.udsf.enabled (eq ($v.udsf.redis.mode | default "standalone") "standalone") -}}

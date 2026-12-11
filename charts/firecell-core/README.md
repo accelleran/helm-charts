@@ -436,6 +436,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | coreConfig.udm.suciKeyFile | string | `"/openair-udm/etc/a.key"` |  |
 | coreConfig.udm.suciProfileId | int | `1` |  |
 | coreConfig.udm.suciScheme | int | `1` |  |
+| database.mode | string | `""` | The subscriber database strategy: single (the one-copy StatefulSet mysql above), pxc (a three-member Percona XtraDB Cluster through the Percona Operator, database.pxc) or external (a database the site runs; it provides the Secret mysql-secrets and the schema). Every DB client reaches the database as the Service mysql:3306 in every mode, so a mode switch changes no NF config. Empty: mysql.enabled decides, as before (true = single, false = external). single with mysql.enabled false is refused. |
 | eir.command[0] | string | `"/usr/local/bin/cn5g-eir"` |  |
 | eir.command[1] | string | `"--config"` |  |
 | eir.command[2] | string | `"/etc/cn5g-eir/eir.yaml"` |  |
