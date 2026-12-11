@@ -304,9 +304,36 @@ startupProbe:
 
 {{/*
 Init container that waits for NRF to be ready.
+
+How long it waits is one strategy, global.nrfWait.mode (read with dig, so the
+commented example in values.yaml keeps the default render byte-equal):
+  - block (default, today's behaviour): until the NRF answers;
+  - bounded: at most global.nrfWait.timeoutSeconds (default 30, 1..600),
+    then the init container exits 0 with a log line and the NF starts. Every
+    NF retries its NRF registration in its heartbeat loop, so a pod that is
+    restarted or rescheduled while the NRF is down (a second copy replaced
+    after a server loss, a warm standby) does not stay blocked in init.
+Any other mode, or a timeout out of range, fails the render.
 */}}
+{{- define "firecell-5gc.nrfWaitMode" -}}
+{{- $mode := dig "nrfWait" "mode" "block" (.Values.global | default dict) -}}
+{{- if not (has $mode (list "block" "bounded")) -}}
+{{- fail (printf "global.nrfWait.mode %q: one of block, bounded" $mode) -}}
+{{- end -}}
+{{- $mode -}}
+{{- end -}}
+
+{{- define "firecell-5gc.nrfWaitTimeoutSeconds" -}}
+{{- $t := dig "nrfWait" "timeoutSeconds" 30 (.Values.global | default dict) -}}
+{{- if not (and (or (kindIs "float64" $t) (kindIs "int" $t) (kindIs "int64" $t)) (ge (int $t) 1) (le (int $t) 600) (eq (float64 (int $t)) (float64 $t))) -}}
+{{- fail (printf "global.nrfWait.timeoutSeconds %v: a whole number of seconds, 1..600" $t) -}}
+{{- end -}}
+{{- int $t -}}
+{{- end -}}
+
 {{- define "firecell-5gc.waitForNrf" -}}
 {{- if .Values.nrf.enabled -}}
+{{- $bounded := eq (include "firecell-5gc.nrfWaitMode" .) "bounded" -}}
 - name: wait-for-nrf
   image: {{ .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}
   imagePullPolicy: {{ .Values.global.imagePullPolicy }}
@@ -316,8 +343,20 @@ Init container that waits for NRF to be ready.
     - |
       NRF_PORT="{{ .Values.nrf.sbiPort | default 8080 }}"
       NS="{{ .Values.global.namespace }}"
+      {{- if $bounded }}
+      WAIT_S="{{ include "firecell-5gc.nrfWaitTimeoutSeconds" . }}"
+      END=$(( $(date +%s) + WAIT_S ))
+      echo "Waiting for NRF HTTP port ${NRF_PORT} (at most ${WAIT_S} s, global.nrfWait.mode bounded)..."
+      {{- else }}
       echo "Waiting for NRF HTTP port ${NRF_PORT}..."
+      {{- end }}
       until false; do
+        {{- if $bounded }}
+        if [ "$(date +%s)" -ge "${END}" ]; then
+          echo "NRF not reachable after ${WAIT_S} s: starting anyway (the NF retries its NRF registration)"
+          exit 0
+        fi
+        {{- end }}
         DNS=$(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf 2>/dev/null || true)
         if [ -n "${DNS}" ]; then
           IP=$(nslookup "oai-nrf.${NS}.svc.cluster.local" "${DNS}" 2>/dev/null | awk '/^Address: / { print $2; exit }')
