@@ -1,0 +1,115 @@
+# The endpoint Service mysql:3306 per database.mode: the one database address of every client.
+suite: database endpoint Service mysql per database.mode
+templates:
+- templates/mysql/service.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'single (default): selects the StatefulSet pod, as before'
+  asserts:
+  - isKind:
+      of: Service
+  - equal:
+      path: spec.selector
+      value:
+        app: mysql
+  - notExists:
+      path: spec.internalTrafficPolicy
+- it: 'pxc: selects the operator HAProxy pods of the cluster, port 3306, node-local'
+  set:
+    database.mode: pxc
+  asserts:
+  - equal:
+      path: metadata.name
+      value: mysql
+  - equal:
+      path: spec.selector
+      value:
+        app.kubernetes.io/name: percona-xtradb-cluster
+        app.kubernetes.io/instance: firecell-db
+        app.kubernetes.io/component: haproxy
+  - equal:
+      path: spec.internalTrafficPolicy
+      value: Local
+  - equal:
+      path: spec.ports[0].targetPort
+      value: 3306
+- it: 'pxc: another cluster name and policy Cluster'
+  set:
+    database.mode: pxc
+    database.pxc.clusterName: core-db
+    database.pxc.haproxy.internalTrafficPolicy: Cluster
+  asserts:
+  - equal:
+      path: spec.selector["app.kubernetes.io/instance"]
+      value: core-db
+  - equal:
+      path: spec.internalTrafficPolicy
+      value: Cluster
+- it: 'pxc: refuses an unknown traffic policy'
+  set:
+    database.mode: pxc
+    database.pxc.haproxy.internalTrafficPolicy: PreferClose
+  asserts:
+  - failedTemplate:
+      errorPattern: database.pxc.haproxy.internalTrafficPolicy must be Local or Cluster
+- it: 'pxc: refuses a cluster name longer than the operator allows'
+  set:
+    database.mode: pxc
+    database.pxc.clusterName: a-very-long-cluster-name-x
+  asserts:
+  - failedTemplate:
+      errorPattern: has 26 characters. the Percona Operator allows at most 22
+- it: 'external without a host: no Service (the old mysql.enabled false render)'
+  set:
+    database.mode: external
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'external with a DNS name: ExternalName mysql'
+  set:
+    database.mode: external
+    database.external.host: db.site.example
+  asserts:
+  - equal:
+      path: spec.type
+      value: ExternalName
+  - equal:
+      path: spec.externalName
+      value: db.site.example
+- it: 'external with an IPv4 address: a Service without selector and its EndpointSlice'
+  set:
+    database.mode: external
+    database.external.host: 10.1.2.3
+    database.external.port: 3307
+  asserts:
+  - hasDocuments:
+      count: 2
+  - notExists:
+      path: spec.selector
+    documentIndex: 0
+  - equal:
+      path: spec.ports[0].targetPort
+      value: 3307
+    documentIndex: 0
+  - equal:
+      path: metadata.labels["kubernetes.io/service-name"]
+      value: mysql
+    documentIndex: 1
+  - equal:
+      path: endpoints[0].addresses[0]
+      value: 10.1.2.3
+    documentIndex: 1
+  - equal:
+      path: ports[0].port
+      value: 3307
+    documentIndex: 1
+- it: 'external: refuses another port with a DNS name'
+  set:
+    database.mode: external
+    database.external.host: db.site.example
+    database.external.port: 3307
+  asserts:
+  - failedTemplate:
+      errorPattern: database.external.port 3307 needs an IPv4 database.external.host
