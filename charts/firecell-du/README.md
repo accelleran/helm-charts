@@ -146,7 +146,7 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 | o1.netconfVerbosity | string | `"warning"` | netopeer2 log level: error, warning, info (a few [INF] lines per NMS request) or debug; 0-3 also accepted. Images built before the entrypoint read NETCONF_VERBOSITY always log at info. |
 | o1.port | int | `830` |  |
 | o1.restartOnColdCommit | bool | `false` |  |
-| o1.statePath | string | `""` | Host directory kept across restarts (O1 overlay and NETCONF host key). Empty uses /var/lib/firecell/ocudu/<name>. |
+| o1.statePath | string | `""` | Host directory kept across restarts (O1 overlay and NETCONF host key). Empty uses /var/lib/firecell/ocudu/<name>. It must be unique per DU on a node: the chart refuses a path another DU of the namespace on the same node uses, and the DU refuses to start on a directory a live DU process holds. Set it when two releases (e.g. in two namespaces) have DUs of the same name on one node. |
 | o1.ueMetrics.enabled | bool | `true` | Publish per-UE PM (/ocudu-performance gnb-du-id and ue-metrics) for the NMS UE dashboard. Needs o1.enabled. Turns on scheduler metrics (metrics.layers.enable_sched). |
 | o1.ueMetrics.historyWindows | int | `40` | Report windows kept per cell. Must cover the NMS poll interval plus timeout, in du_report_period units (1-60). |
 | o1.ueMetrics.maxUes | int | `256` | Maximum UE rows per cell and window. |
