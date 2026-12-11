@@ -14,6 +14,13 @@
 {{- $cm := $v.ims.ha.coldMove -}}
 {{- $hn := $cm.hostNet | default dict -}}
 {{- $ns := dig "netns" dict $hn -}}
+{{- /* Only the placement keys hostNet sets with a value: an empty hostNet.nodeSelector (the
+       default) must fall back to ims.nodeSelector and global.nodeSelector, and
+       firecell-5gc.placement takes a key that is present but empty as set. */ -}}
+{{- $hnPlacement := dict -}}
+{{- range $k := list "nodeSelector" "tolerations" "affinity" "topologySpreadConstraints" -}}
+{{- with (index $hn $k) }}{{- $_ := set $hnPlacement $k . -}}{{- end -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -36,7 +43,7 @@ spec:
       priorityClassName: {{ $v.ims.priorityClassName }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $hn "parent" $v.ims "indent" 6) }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $hnPlacement "parent" $v.ims "indent" 6) }}
       containers:
         - name: host-net
           image: {{ $hn.image | default $v.ims.imageOverride | default (printf "%s/%s:%s" $v.global.imageRegistry $v.ims.image ($v.ims.imageTag | default $v.global.pkgVersion)) }}

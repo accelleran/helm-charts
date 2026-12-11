@@ -112,6 +112,41 @@ tests:
           path: data.netns-routes
           value: "14.1.1.0/25 via 192.168.30.164 dev dnedge0\n"
         documentIndex: 1
+  - it: "coldMove: ims-host-net with an empty hostNet.nodeSelector runs on ims.nodeSelector"
+    template: templates/ims/kamailio/daemonset-ims-host-net.yaml
+    documentIndex: 0
+    set:
+      ims.ha.mode: coldMove
+      ims.ha.coldMove.interface: eno8303
+      ims.nodeSelector: {firecell.io/ims: "true"}
+      global.nodeSelector: {firecell.io/core: "true"}
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {firecell.io/ims: "true"}
+  - it: "coldMove: ims-host-net falls back to global.nodeSelector"
+    template: templates/ims/kamailio/daemonset-ims-host-net.yaml
+    documentIndex: 0
+    set:
+      ims.ha.mode: coldMove
+      ims.ha.coldMove.interface: eno8303
+      global.nodeSelector: {firecell.io/core: "true"}
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {firecell.io/core: "true"}
+  - it: "coldMove: a hostNet.nodeSelector wins over ims.nodeSelector"
+    template: templates/ims/kamailio/daemonset-ims-host-net.yaml
+    documentIndex: 0
+    set:
+      ims.ha.mode: coldMove
+      ims.ha.coldMove.interface: eno8303
+      ims.nodeSelector: {firecell.io/ims: "true"}
+      ims.ha.coldMove.hostNet.nodeSelector: {firecell.io/ims-host: "true"}
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {firecell.io/ims-host: "true"}
   - it: "refuses another ims.ha.mode"
     template: templates/ims/kamailio/deployment-pcscf.yaml
     set:
