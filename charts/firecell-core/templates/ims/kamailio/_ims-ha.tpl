@@ -306,15 +306,25 @@ dict keys: root, ip.
       DEV="${IMS_HA_PARENT}"
       [ "${DEV_MODE}" = macvlan ] && DEV="${IMS_HA_MACVLAN}"
       has_addr() { ip -4 addr show dev "${DEV}" 2>/dev/null | grep -qF "inet ${IMS_ADDR}/"; }
-      # other_holder: one ARP probe for the address; true when a MAC that is not on this host
-      # answers (on a macvlan child the host's own sibling interfaces answer too, as the
-      # address is local).
+      # other_holder: one ARP probe for the address. 0: a MAC that is not on this host answers
+      # (on a macvlan child the host's own sibling interfaces answer too, as the address is
+      # local); 1: no other holder; 2: no answer to go by (arping failed, or a reply without
+      # a MAC we can read), which never counts as another holder. busybox arping -D exits 0
+      # when nothing answers, 1 on a reply, 2 on an error.
       LOCAL_MACS=""
       other_holder() {
         _out=$(arping -D -c 1 -w 1 -I "${DEV}" "${IMS_ADDR}" 2>&1)
-        [ $? -ne 0 ] || return 1
+        _rc=$?
+        [ "${_rc}" -eq 0 ] && return 1
+        if [ "${_rc}" -ne 1 ]; then
+          log "ARP probe failed (arping exit ${_rc}): $(echo "${_out}" | tail -n 1)"
+          return 2
+        fi
         _mac=$(echo "${_out}" | sed -n 's/.*\[\([0-9A-Fa-f:]*\)\].*/\1/p' | head -n 1 | tr 'A-F' 'a-f')
-        [ -n "${_mac}" ] || return 0
+        if [ -z "${_mac}" ]; then
+          log "ARP probe: a reply without a readable MAC, not counted: $(echo "${_out}" | tail -n 1)"
+          return 2
+        fi
         case " ${LOCAL_MACS} " in *" ${_mac} "*) return 1 ;; esac
         log "ARP reply from ${_mac}: held by another host"
         return 0
@@ -338,15 +348,20 @@ dict keys: root, ip.
       acquire() {
         while ! has_addr; do
           [ "${_term}" = 1 ] && cleanup
-          if arping -D -q -c "${IMS_HA_PROBES}" -w "${IMS_HA_PROBES}" -I "${DEV}" "${IMS_ADDR}"; then
+          arping -D -q -c "${IMS_HA_PROBES}" -w "${IMS_HA_PROBES}" -I "${DEV}" "${IMS_ADDR}"
+          _rc=$?
+          if [ "${_rc}" -eq 0 ]; then
             if ip addr add "${IMS_ADDR}/${IMS_ADDR_PREFIX}" dev "${DEV}"; then
               log "added on ${DEV} of ${NODE_NAME}"
-              arping -U -q -c "${IMS_HA_GARPS}" -I "${DEV}" "${IMS_ADDR}"
+              # -s: the sender is the IMS address, whatever arping takes by default
+              arping -U -q -c "${IMS_HA_GARPS}" -s "${IMS_ADDR}" -I "${DEV}" "${IMS_ADDR}"
             else
               log "ip addr add on ${DEV} failed; again in 1 s"; sleep 1
             fi
-          else
+          elif [ "${_rc}" -eq 1 ]; then
             log "another host answers ARP for it; probing again in 1 s"; sleep 1
+          else
+            log "ARP probe failed (arping exit ${_rc}); again in 1 s"; sleep 1
           fi
         done
         touch "${MARK}"
@@ -358,16 +373,19 @@ dict keys: root, ip.
         if ! has_addr; then
           rm -f "${MARK}"; log "not on ${DEV} any more: acquiring again"; acquire
         fi
-        if other_holder; then
-          _dup=$(( _dup + 1 ))
-          if [ "${_dup}" -ge "${IMS_HA_DUP_LIMIT}" ]; then
-            log "${_dup} checks saw another holder: dropping the address, exit 1"
-            ip addr del "${IMS_ADDR}/${IMS_ADDR_PREFIX}" dev "${DEV}"
-            rm -f "${MARK}"; exit 1
-          fi
-        else
-          _dup=0
-        fi
+        other_holder
+        case $? in
+          0)
+            _dup=$(( _dup + 1 ))
+            if [ "${_dup}" -ge "${IMS_HA_DUP_LIMIT}" ]; then
+              log "${_dup} checks saw another holder: dropping the address, exit 1"
+              ip addr del "${IMS_ADDR}/${IMS_ADDR_PREFIX}" dev "${DEV}"
+              rm -f "${MARK}"; exit 1
+            fi
+            ;;
+          1) _dup=0 ;;
+          *) : ;;  # no answer to go by: the count stays as it is
+        esac
         sleep "${IMS_HA_CHECK_S}" &
         wait $!
       done
