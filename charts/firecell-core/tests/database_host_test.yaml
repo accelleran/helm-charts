@@ -1,0 +1,35 @@
+# firecell-5gc.dbHost / dbPort: the host and port the UDR, PCF and EIR wait for and connect to
+# (coreConfig.database.host, default mysql; coreConfig.database.port, default 3306).
+suite: database host and port helpers
+templates:
+- templates/udr/deployment.yaml
+- templates/eir/deployment.yaml
+- templates/eir/secret.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'default: the UDR waits for mysql:3306'
+  template: templates/udr/deployment.yaml
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: nc -z -w 1 "mysql" 3306
+- it: an override moves the UDR and EIR waits and the EIR DSN together
+  set:
+    eir.enabled: true
+    coreConfig.database.host: db.example
+    coreConfig.database.port: 3307
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: nc -z -w 1 "db.example" 3307
+    template: templates/udr/deployment.yaml
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: nc -z -w 1 "db.example" 3307
+    template: templates/eir/deployment.yaml
+  - matchRegex:
+      path: stringData["eir.yaml"]
+      pattern: '@db.example:3307/'
+    template: templates/eir/secret.yaml
