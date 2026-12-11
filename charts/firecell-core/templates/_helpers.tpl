@@ -1145,7 +1145,12 @@ FIXME(limitation): with ims.mysqlHost empty the wait checks coreConfig.database.
 ("mysql") while MYSQL_HOST is mysql.<ns>.svc.cluster.local (the same Service by default).
 */}}
 {{- define "firecell-5gc.waitForImsMysql" -}}
-{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "host" (.Values.ims.mysqlHost | default .Values.coreConfig.database.host | default "mysql") "port" (include "firecell-5gc.imsMysqlPort" . | default 3306)) -}}
+{{- $args := dict "root" . "host" (.Values.ims.mysqlHost | default .Values.coreConfig.database.host | default "mysql") "port" (include "firecell-5gc.imsMysqlPort" . | default 3306) -}}
+{{- if eq (include "firecell-5gc.dbMode" .) "pxc" -}}
+{{- include "firecell-5gc.waitForMysqlSql" $args -}}
+{{- else -}}
+{{- include "firecell-5gc.waitForMysqlAt" $args -}}
+{{- end -}}
 {{- end }}
 
 {{/*

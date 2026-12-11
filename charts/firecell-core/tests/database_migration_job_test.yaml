@@ -26,10 +26,13 @@ tests:
   - equal:
       path: spec.template.spec.volumes[0].persistentVolumeClaim.claimName
       value: mysql-data-mysql-0
-- it: checks every member by its own address
+- it: writes through the operator's writer Service and checks every member by its own address
   asserts:
   - equal:
       path: spec.template.spec.containers[0].env[2]
+      value: {name: DB_HOST, value: firecell-db-haproxy}
+  - equal:
+      path: spec.template.spec.containers[0].env[3]
       value:
         name: MEMBERS
         value: firecell-db-pxc-0.firecell-db-pxc.firecell-core.svc firecell-db-pxc-1.firecell-db-pxc.firecell-core.svc firecell-db-pxc-2.firecell-db-pxc.firecell-core.svc
@@ -50,6 +53,12 @@ tests:
   - matchRegex:
       path: spec.template.spec.containers[0].command[2]
       pattern: checksum differs between members
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: the source changed since
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: source_fingerprint CHAR\(64\)
 - it: refuses fromSingle without holdClients
   set:
     database.holdClients: false

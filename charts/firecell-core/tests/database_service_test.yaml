@@ -113,3 +113,38 @@ tests:
   asserts:
   - failedTemplate:
       errorPattern: database.external.port 3307 needs an IPv4 database.external.host
+- it: 'external DNS host: refused while the live Service mysql is a ClusterIP (immutable clusterIP)'
+  set:
+    database.mode: external
+    database.external.host: db.site.example
+  kubernetesProvider:
+    scheme:
+      "v1/Service":
+        gvr: {version: "v1", resource: "services"}
+        namespaced: true
+    objects:
+      - apiVersion: v1
+        kind: Service
+        metadata: {name: mysql, namespace: firecell-core}
+        spec: {type: ClusterIP, clusterIP: 10.43.0.10}
+  asserts:
+  - failedTemplate:
+      errorPattern: the live Service mysql is ClusterIP and Kubernetes cannot change it in place
+- it: 'external DNS host: renders when the live Service mysql is already an ExternalName'
+  set:
+    database.mode: external
+    database.external.host: db.site.example
+  kubernetesProvider:
+    scheme:
+      "v1/Service":
+        gvr: {version: "v1", resource: "services"}
+        namespaced: true
+    objects:
+      - apiVersion: v1
+        kind: Service
+        metadata: {name: mysql, namespace: firecell-core}
+        spec: {type: ExternalName, externalName: old.site.example}
+  asserts:
+  - equal:
+      path: spec.externalName
+      value: db.site.example
