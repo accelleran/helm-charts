@@ -35,10 +35,16 @@ tests:
   asserts:
   - matchRegex:
       path: spec.template.spec.containers[0].command[2]
-      pattern: until mysql -h mysql -uroot -p"\$\{MYSQL_ROOT_PASSWORD\}" -N -e "SELECT 1"
+      pattern: until mysql -h "\$\{DB_HOST\}" -uroot -p"\$\{MYSQL_ROOT_PASSWORD\}" -N -e "SELECT 1"
   - matchRegex:
       path: spec.template.spec.containers[0].command[2]
-      pattern: table_name='AuthenticationSubscription'
+      pattern: firecell_meta.schema_init WHERE id='init-scripts'
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: tables but no completion marker
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: -h firecell-db-haproxy -uroot
   - matchRegex:
       path: spec.template.spec.containers[0].command[2]
       pattern: Creating OperatorSpecificData \(SIM lock\) if missing
@@ -51,6 +57,9 @@ tests:
   - equal:
       path: spec.template.spec.containers[0].env[4]
       value: {name: WAIT_SECONDS, value: "900"}
+  - equal:
+      path: spec.template.spec.containers[0].env[5]
+      value: {name: DB_HOST, value: firecell-db-haproxy}
 - it: strictModeCheck false drops the key check only
   template: templates/database/schema-job.yaml
   set:

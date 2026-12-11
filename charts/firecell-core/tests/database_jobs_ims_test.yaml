@@ -1,0 +1,59 @@
+# database.mode pxc: the post-flight DB step uses the operator's writer Service (any node reaches
+# it); the IMS pods with a wait-for-mysql wait for an SQL answer.
+suite: database.mode pxc post-flight host and IMS wait
+templates:
+- templates/hooks/post-flight-verify.yaml
+- templates/ims/kamailio/deployment-cx-gateway.yaml
+- templates/ims/kamailio/deployment-scscf.yaml
+release:
+  name: t
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+  apiVersions:
+  - pxc.percona.com/v1/PerconaXtraDBCluster
+set:
+  database.mode: pxc
+  ims.enabled: true
+  ims.engine: kamailio
+  ims.cxGateway.enabled: true
+tests:
+- it: 'pxc: the post-flight schema step and the Service check use <clusterName>-haproxy'
+  template: templates/hooks/post-flight-verify.yaml
+  documentSelector: {path: metadata.name, value: t-firecell-core-postflight-verify}
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: mysqladmin ping -h firecell-db-haproxy -uroot
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: wait_tcp_service "firecell-db-haproxy" "3306"
+- it: 'single: the post-flight uses mysql, as before'
+  template: templates/hooks/post-flight-verify.yaml
+  documentSelector: {path: metadata.name, value: t-firecell-core-postflight-verify}
+  set:
+    database.mode: single
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: mysqladmin ping -h mysql -uroot
+- it: 'pxc: the Cx gateway and the S-CSCF wait for an SQL answer'
+  documentSelector: {path: kind, value: Deployment}
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: -e "SELECT 1"
+    template: templates/ims/kamailio/deployment-cx-gateway.yaml
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: -e "SELECT 1"
+    template: templates/ims/kamailio/deployment-scscf.yaml
+- it: 'single: the Cx gateway keeps the port wait'
+  template: templates/ims/kamailio/deployment-cx-gateway.yaml
+  documentSelector: {path: kind, value: Deployment}
+  set:
+    database.mode: single
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: nc -z -w 1
