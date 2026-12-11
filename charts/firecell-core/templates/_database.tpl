@@ -65,3 +65,10 @@ pkg/apis/pxc/v1/pxc_types.go). Context: root.
 {{- end -}}
 {{- $n -}}
 {{- end -}}
+
+{{/*
+The operator's users Secret of mode pxc (spec.secretsName): <clusterName>-secrets. Context: root.
+*/}}
+{{- define "firecell-5gc.pxcSecretsName" -}}
+{{- printf "%s-secrets" (include "firecell-5gc.pxcClusterName" .) -}}
+{{- end -}}
