@@ -9,7 +9,13 @@
        one that holds the UDSF writer lease nssf-control-plane serves. The steering is
        readiness (AD-510): only the holder is Ready, so the oai-nssf Service has no
        endpoint for the standby. No Kubernetes API access from the NSSF (no RBAC). */}}
-{{- $nssfWarm := ($nssf.warmStandby | default dict).enabled | default false }}
+{{- /* AD-550: nssf.ha.mode (templates/_nf-ha.tpl): none (default), warmStandby (alias
+       nssf.warmStandby.enabled) or activeActive (two or more Ready replicas, no lease, each
+       its own NF instance: no NSSF_INSTANCE_NAME). */}}
+{{- $nfHa := dict "root" $ "nf" "nssf" }}
+{{- $nssfMode := include "firecell-5gc.nfHaMode" $nfHa }}
+{{- $nssfWarm := eq $nssfMode "warmStandby" }}
+{{- $nssfWs := $nssf.warmStandby | default dict }}
 {{- if and $nssfWarm (not .Values.udsf.enabled) }}
 {{- fail "nssf.warmStandby.enabled needs the UDSF (udsf.enabled): the writer lease decides which replica serves" }}
 {{- end }}
@@ -36,11 +42,11 @@ metadata:
     app: oai-nssf
     tier: core-network
 spec:
-  replicas: {{ ternary 2 1 $nssfWarm }}
+  replicas: {{ include "firecell-5gc.nfHaReplicas" $nfHa }}
   {{- if $nssfWarm }}
   # A new pod counts as available only after it has been Ready this long (as
   # amf.warmStandby.minReadySeconds).
-  minReadySeconds: {{ int (dig "minReadySeconds" 40 $nssf.warmStandby) }}
+  minReadySeconds: {{ int (dig "minReadySeconds" 40 $nssfWs) }}
   {{- end }}
   selector:
     matchLabels:
@@ -57,6 +63,9 @@ spec:
     rollingUpdate:
       maxSurge: 0
       maxUnavailable: 1
+    {{- end }}
+    {{- with (include "firecell-5gc.nfHaRollingUpdate" $nfHa) }}
+    {{- . | nindent 4 }}
     {{- end }}
   template:
     metadata:
@@ -78,11 +87,12 @@ spec:
         {{- end }}
       {{- end }}
       {{- $nssfPlacementNf := $.Values.nssf }}
-      {{- if $nssfWarm }}
-      {{- /* WS-6: the two replicas never share a node (required anti-affinity) */}}
-      {{- $nssfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.nssf "app" "oai-nssf") | fromYaml }}
+      {{- if ne $nssfMode "none" }}
+      {{- /* WS-6 / AD-550: warm standby: the two replicas never share a node (required
+             anti-affinity); activeActive: as nssf.ha.spread says */}}
+      {{- $nssfPlacementNf = include "firecell-5gc.nfHaPlacementNf" (dict "root" $ "nf" "nssf" "app" "oai-nssf") | fromYaml }}
       {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $nssfPlacementNf "nodeLossClass" (ternary "fenced" "stateless" $nssfWarm) "indent" 6) }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $nssfPlacementNf "nodeLossClass" (include "firecell-5gc.nfHaNodeLossClass" $nfHa) "indent" 6) }}
       containers:
         - name: nssf
           image: {{ $nssf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" $nssf.image "imageTag" $nssf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -99,7 +109,7 @@ spec:
             # The writer lease (off without it): the UDSF URI root
             - name: NSSF_UDSF_ENDPOINT
               value: {{ printf "%s://%s:%v" (ternary "https" "http" $sbi.tls.enabled) .Values.udsf.host .Values.udsf.sbiPort | quote }}
-            {{- with $nssf.warmStandby.leaseTtlSeconds }}
+            {{- with $nssfWs.leaseTtlSeconds }}
             - name: NSSF_UDSF_LEASE_TTL_SECONDS
               value: {{ . | quote }}
             {{- end }}
@@ -158,7 +168,7 @@ spec:
               port: 9090
             initialDelaySeconds: 0
             periodSeconds: 1
-            {{- $rft := (dig "readinessFailureThreshold" 2 $nssf.warmStandby) | int }}
+            {{- $rft := (dig "readinessFailureThreshold" 2 $nssfWs) | int }}
             {{- if lt $rft 1 }}
             {{- fail "nssf.warmStandby.readinessFailureThreshold must be 1 or more (Kubernetes failureThreshold minimum)" }}
             {{- end }}
