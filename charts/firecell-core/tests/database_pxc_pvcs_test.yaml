@@ -1,0 +1,73 @@
+# database.mode pxc: the members' data claims, created with their node chosen, so member n runs
+# on database.pxc.nodes[n] and the writer (member 0) on the first node.
+suite: database.mode pxc pinned data claims
+templates:
+- templates/database/pxc-pvcs.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+  apiVersions:
+  - pxc.percona.com/v1/PerconaXtraDBCluster
+set:
+  database.mode: pxc
+  database.pxc.nodes: [fc-ha-a, fc-ha-b, fc-ha-c]
+tests:
+- it: one claim per member, member n on nodes[n], kept on uninstall
+  asserts:
+  - hasDocuments:
+      count: 3
+  - equal:
+      path: metadata.name
+      value: datadir-firecell-db-pxc-0
+    documentIndex: 0
+  - equal:
+      path: metadata.annotations["volume.kubernetes.io/selected-node"]
+      value: fc-ha-a
+    documentIndex: 0
+  - equal:
+      path: metadata.annotations["volume.kubernetes.io/selected-node"]
+      value: fc-ha-b
+    documentIndex: 1
+  - equal:
+      path: metadata.name
+      value: datadir-firecell-db-pxc-2
+    documentIndex: 2
+  - equal:
+      path: metadata.annotations["volume.kubernetes.io/selected-node"]
+      value: fc-ha-c
+    documentIndex: 2
+  - equal:
+      path: metadata.annotations["helm.sh/resource-policy"]
+      value: keep
+  - equal:
+      path: spec.resources.requests.storage
+      value: 6Gi
+- it: the storage class and size follow database.pxc.storage
+  set:
+    database.pxc.storage.storageClass: local-path
+    database.pxc.storage.size: 10Gi
+  asserts:
+  - equal:
+      path: spec.storageClassName
+      value: local-path
+  - equal:
+      path: spec.resources.requests.storage
+      value: 10Gi
+- it: pinOrdinals false leaves the claims to the operator
+  set:
+    database.pxc.pinOrdinals: false
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: no node list, no claims
+  set:
+    database.pxc.nodes: []
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'single (default): none'
+  set:
+    database.mode: single
+  asserts:
+  - hasDocuments:
+      count: 0
