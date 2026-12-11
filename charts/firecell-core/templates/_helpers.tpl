@@ -544,6 +544,10 @@ NF_STANDBY_FILE in the NF container, same nf-ready emptyDir). The sidecar also
 publishes /alive: /health passes OR the standby file is at most 30 s old
 (above the http_request_timeout of a blocking UDSF attempt; with warm standby the
 render refuses coreConfig.httpRequestTimeoutMs of 30000 or more).
+WS-F4: with standbyFile the sidecar reads the file's mtime before the clock and
+counts up to 5 s in the future as fresh (a throttled pass took 3-4 s on fc-ha,
+11 Dec, so the NF's touch between the two reads gave -1/-2 s and dropped /ready
+and /alive), and its CPU limit is 50m instead of 10m.
 Without standbyFile /alive mirrors /health. In warm-standby mode the startup
 and liveness probes read /alive: an active NF keeps the /health liveness, a
 standby stays alive while its wait loop polls, a hung wait loop goes stale.
@@ -655,8 +659,10 @@ Usage:
           if [ -n "${STANDBY_ANSWERED_FILE:-}" ]; then
             _ans=0
             if [ -e "${STANDBY_ANSWERED_FILE}" ]; then
-              _aa=$(( $(date +%s) - $(stat -c %Y "${STANDBY_ANSWERED_FILE}" 2>/dev/null || echo 0) ))
-              if [ "${_aa}" -ge 0 ] && [ "${_aa}" -le 30 ]; then _ans=1; fi
+              # WS-F4: mtime before the clock; up to 5 s in the future counts as fresh
+              _am=$(stat -c %Y "${STANDBY_ANSWERED_FILE}" 2>/dev/null || echo 0)
+              _aa=$(( $(date +%s) - _am ))
+              if [ "${_aa}" -ge -5 ] && [ "${_aa}" -le 30 ]; then _ans=1; fi
             fi
           fi
           if sh /scripts/check.sh >/dev/null 2>&1; then
@@ -673,9 +679,11 @@ Usage:
             # /alive: a waiting or starting NF touches STANDBY_FILE (lease polls, restore)
             _age=999
             if [ -n "${STANDBY_FILE:-}" ] && [ -e "${STANDBY_FILE}" ]; then
-              _age=$(( $(date +%s) - $(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0) ))
+              # WS-F4: mtime before the clock; up to 5 s in the future counts as fresh
+              _sm=$(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0)
+              _age=$(( $(date +%s) - _sm ))
             fi
-            if [ "${_age}" -ge 0 ] && [ "${_age}" -le 30 ]; then
+            if [ "${_age}" -ge -5 ] && [ "${_age}" -le 30 ]; then
               echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
             else
               rm -f /tmp/www/alive
@@ -703,9 +711,17 @@ Usage:
             # /alive: a waiting or starting NF touches STANDBY_FILE (lease polls, restore)
             _age=999
             if [ -n "${STANDBY_FILE:-}" ] && [ -e "${STANDBY_FILE}" ]; then
+            {{- if .standbyFile }}
+              # WS-F4: mtime before the clock; up to 5 s in the future counts as fresh
+              _sm=$(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0)
+              _age=$(( $(date +%s) - _sm ))
+            fi
+            if [ "${_age}" -ge -5 ] && [ "${_age}" -le 30 ]; then
+            {{- else }}
               _age=$(( $(date +%s) - $(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0) ))
             fi
             if [ "${_age}" -ge 0 ] && [ "${_age}" -le 30 ]; then
+            {{- end }}
               echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
             else
               rm -f /tmp/www/alive
@@ -770,7 +786,13 @@ Usage:
       cpu: 5m
     limits:
       memory: 8Mi
+      {{- if .standbyFile }}
+      # WS-F4 (fc-ha, 11 Dec): at 10m the loop was throttled in ~88 % of the
+      # CFS periods and took 3-4 s instead of 1 s; standby files need fresh ages
+      cpu: 50m
+      {{- else }}
       cpu: 10m
+      {{- end }}
 {{- end }}
 
 {{/*
