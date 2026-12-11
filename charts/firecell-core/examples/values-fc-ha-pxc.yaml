@@ -1,0 +1,29 @@
+# fc-ha HA lab: the subscriber database as a three-member Percona XtraDB Cluster
+# (database.mode pxc). DRAFT lab values, not run. Layer it on top of the site values:
+#
+#   helm upgrade firecell-core ./charts/firecell-core -n firecell-core \
+#     -f <site values> -f examples/values-fc-ha-pxc.yaml
+#
+# Needs the Percona Operator 1.20.0 watching firecell-core (galaxy firecell-6-flux stage
+# pxc-operator); the render fails without the API pxc.percona.com/v1. The switch from today's
+# single MySQL is three revisions with the control plane down in between (W1, W2, W3 in
+# docs/database-pxc.md); this file is the end state (W3).
+#
+# Placement (check the names with kubectl get nodes):
+#   fc-ha-a  member 0 (the writer: HAProxy sends writes to member 0 first), HAProxy
+#   fc-ha-b  member 1, HAProxy
+#   fc-ha-c  member 2 (RAN / witness node: the member tolerates node-role.firecell/ran), no
+#            HAProxy (no database client runs there)
+# The data claims are created with their node chosen (database.pxc.pinOrdinals), so member n
+# stays on nodes[n].
+#
+# Images: docker.io/percona/... as below. If fc-ha pulls through a registry mirror, set the
+# mirror's full references here (one crictl pull on fc-ha-a and fc-ha-c settles it).
+database:
+  mode: pxc
+  pxc:
+    image: docker.io/percona/percona-xtradb-cluster:8.4.8-8.1
+    nodes: [fc-ha-a, fc-ha-b, fc-ha-c]
+    haproxy:
+      image: docker.io/percona/haproxy:2.8.18-1
+      nodes: [fc-ha-a, fc-ha-b]
