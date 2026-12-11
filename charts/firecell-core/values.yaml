@@ -924,6 +924,18 @@ nrf:
 # --- UDR (Unified Data Repository) ---
 udr:
   enabled: true
+  # -- Second copy (AD-550, templates/_nf-ha.tpl and _nf-ws.tpl). warmStandby: two
+  # replicas on two servers, the UDSF writer-lease holder (udr-control-plane) serves;
+  # needs udsf.enabled and the UDR image with the writer lease and the holder label.
+  # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
+  # and the Services select it (lease ServiceAccount, Role and admission policy,
+  # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # ha:
+  #   mode: none                   # none | warmStandby
+  #   steering: holderLabel        # holderLabel | readiness
+  #   leaseTtlSeconds: 15          # 3..15
+  #   readinessFailureThreshold: 2
+  #   minReadySeconds: 40
   image: cn5g-udr
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
@@ -1193,6 +1205,18 @@ eir:
 # entries are read by the NEF but not used by this feature.
 nef:
   enabled: true
+  # -- Second copy (AD-550, templates/_nf-ha.tpl and _nf-ws.tpl). warmStandby: two
+  # replicas on two servers, the UDSF writer-lease holder (nef-control-plane) serves;
+  # needs udsf.enabled and the NEF image with the writer lease and the holder label.
+  # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
+  # and the Services select it (lease ServiceAccount, Role and admission policy,
+  # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # ha:
+  #   mode: none                   # none | warmStandby
+  #   steering: holderLabel        # holderLabel | readiness
+  #   leaseTtlSeconds: 15          # 3..15
+  #   readinessFailureThreshold: 2
+  #   minReadySeconds: 40
   image: cn5g-nef
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
@@ -1835,6 +1859,20 @@ smf:
 # --- PCF (Policy Control Function) ---
 pcf:
   enabled: true
+  # -- Second copy (AD-550, templates/_nf-ha.tpl and _nf-ws.tpl). warmStandby: two
+  # replicas on two servers, the UDSF writer-lease holder (pcf-control-plane) serves;
+  # needs udsf.enabled and the PCF image with the writer lease and the holder label.
+  # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
+  # and the Services select it (lease ServiceAccount, Role and admission policy,
+  # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # ha:
+  #   mode: none                   # none | warmStandby
+  #   steering: holderLabel        # holderLabel | readiness
+  #   leaseTtlSeconds: 15          # 3..15
+  #   readinessFailureThreshold: 2
+  #   minReadySeconds: 40
+  #   # The PCF then puts the Service host (nfs.pcf.host) in the Location it gives
+  #   # the SMF (cn5g-pcf PCF_API_ROOT_HOST), so a takeover keeps it valid.
   image: cn5g-pcf
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""

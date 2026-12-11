@@ -1,0 +1,304 @@
+# AD-550 (D-N4-1): <nf>.ha.mode warmStandby for the UDR, PCF and NEF (templates/_nf-ws.tpl):
+# two replicas on two servers, the UDSF writer-lease holder serves, and the Services
+# follow the holder by <nf>.ha.steering: holderLabel (default, the AMF/SMF W3H rules:
+# the holder labels its own pod, the Services select the label, both pods Ready while
+# alive) or readiness (only the holder is Ready, no Kubernetes API access).
+# The default render (mode none) is checked by tests/nf-ha-golden.sh.
+suite: sbi nf warm standby (udr, pcf, nef)
+templates:
+  - templates/udr/deployment.yaml
+  - templates/udr/service.yaml
+  - templates/pcf/deployment.yaml
+  - templates/pcf/service.yaml
+  - templates/nef/deployment.yaml
+  - templates/nef/service.yaml
+  - templates/ha/nf-ws-lease-rbac.yaml
+  - templates/configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  # --- off: as before ---
+  - it: "U-NFWS-1 off: one replica, no lease account, no holder selector"
+    templates:
+      - templates/udr/deployment.yaml
+      - templates/pcf/deployment.yaml
+      - templates/nef/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - notExists:
+          path: spec.template.spec.serviceAccountName
+      - notExists:
+          path: spec.minReadySeconds
+  - it: "U-NFWS-2 off: the Services select the app only"
+    templates:
+      - templates/udr/service.yaml
+      - templates/pcf/service.yaml
+      - templates/nef/service.yaml
+    asserts:
+      - notExists:
+          path: spec.selector["firecell.io/lease"]
+  - it: "U-NFWS-3 off: no lease RBAC"
+    template: templates/ha/nf-ws-lease-rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # --- warmStandby, holderLabel (default) ---
+  - it: "U-NFWS-4 udr: two replicas, one at a time, never a surge"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.mode: warmStandby
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.minReadySeconds
+          value: 40
+      - equal:
+          path: spec.strategy.rollingUpdate
+          value: {maxSurge: 0, maxUnavailable: 1}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+      - contains:
+          path: spec.template.spec.initContainers
+          any: true
+          content:
+            name: wait-for-udsf
+  - it: "U-NFWS-5 udr: lease env, the holder label env and the lease ServiceAccount"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.mode: warmStandby
+      udr.ha.leaseTtlSeconds: 9
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: oai-udr-lease
+      - equal:
+          path: spec.template.spec.serviceAccount
+          value: oai-udr-lease
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: true
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          content: {name: UDR_UDSF_ENDPOINT, value: "https://oai-udsf:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          content: {name: UDR_UDSF_LEASE_TTL_SECONDS, value: "9"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          content: {name: UDR_INSTANCE_NAME, value: "firecell-core/oai-udr"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          content: {name: NF_READY_FILE, value: /run/nf-ready/ready}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          content: {name: NF_LEASE_LABEL, value: firecell.io/lease}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          content: {name: NF_LEASE_SELECTOR, value: app=oai-udr}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          content:
+            name: POD_NAME
+            valueFrom: {fieldRef: {fieldPath: metadata.name}}
+  - it: "U-NFWS-6 udr: probes on the sidecar, the sidecar reads the pod labels"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.mode: warmStandby
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udr")].readinessProbe.httpGet.path
+          value: /ready
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udr")].readinessProbe.failureThreshold
+          value: 2
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udr")].startupProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udr")].livenessProbe.httpGet.path
+          value: /alive
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: LEASE_LABELS_FILE, value: /etc/podinfo/labels}
+      - contains:
+          path: spec.template.spec.volumes
+          any: true
+          content: {name: podinfo}
+      - contains:
+          path: spec.template.spec.volumes
+          any: true
+          content: {name: nf-ready}
+  - it: "U-NFWS-7 the Services select the holder label"
+    set:
+      udr.ha.mode: warmStandby
+      pcf.ha.mode: warmStandby
+      nef.ha.mode: warmStandby
+    templates:
+      - templates/udr/service.yaml
+      - templates/pcf/service.yaml
+      - templates/nef/service.yaml
+    asserts:
+      - equal:
+          path: spec.selector["firecell.io/lease"]
+          value: holder
+  - it: "U-NFWS-8 lease RBAC per NF, the ServiceAccount kept on a switch back (WS-F2)"
+    template: templates/ha/nf-ws-lease-rbac.yaml
+    set:
+      pcf.ha.mode: warmStandby
+    asserts:
+      - containsDocument:
+          kind: ServiceAccount
+          apiVersion: v1
+          name: oai-pcf-lease
+      - containsDocument:
+          kind: Role
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: oai-pcf-lease
+      - containsDocument:
+          kind: ValidatingAdmissionPolicy
+          apiVersion: admissionregistration.k8s.io/v1
+          name: firecell-core-oai-pcf-lease
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+        documentSelector:
+          path: kind
+          value: ServiceAccount
+  - it: "U-NFWS-9 pcf: POD_UID once (the template sets it in every mode)"
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.ha.mode: warmStandby
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env[?(@.name == "POD_UID")]
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: PCF_UDSF_ENDPOINT, value: "https://oai-udsf:8080"}
+      - equal:
+          path: spec.replicas
+          value: 2
+  - it: "U-NFWS-10 nef: sidecar with a port-only check, probes on the sidecar"
+    template: templates/nef/deployment.yaml
+    set:
+      nef.ha.mode: warmStandby
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: HEALTH_PATH, value: ""}
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nef")].readinessProbe.httpGet.path
+          value: /ready
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "nef")].env
+          content: {name: NEF_INSTANCE_NAME, value: "firecell-core/oai-nef"}
+      - contains:
+          path: spec.template.spec.volumes
+          any: true
+          content: {name: healthz-scripts}
+
+  # --- warmStandby, readiness ---
+  - it: "U-NFWS-11 steering readiness: no API access, no holder selector"
+    set:
+      udr.ha.mode: warmStandby
+      udr.ha.steering: readiness
+    templates:
+      - templates/udr/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - notExists:
+          path: spec.template.spec.serviceAccountName
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          any: true
+          content: {name: NF_LEASE_LABEL}
+      - notContains:
+          path: spec.template.spec.volumes
+          any: true
+          content: {name: podinfo}
+  - it: "U-NFWS-12 steering readiness: Service by readiness, no RBAC"
+    set:
+      udr.ha.mode: warmStandby
+      udr.ha.steering: readiness
+    templates:
+      - templates/udr/service.yaml
+    asserts:
+      - notExists:
+          path: spec.selector["firecell.io/lease"]
+  - it: "U-NFWS-13 steering readiness: no lease RBAC document"
+    template: templates/ha/nf-ws-lease-rbac.yaml
+    set:
+      udr.ha.mode: warmStandby
+      udr.ha.steering: readiness
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # --- refusals ---
+  - it: "U-NFWS-14 refuses warm standby without the UDSF"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.mode: warmStandby
+      udsf.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.ha.mode warmStandby needs the UDSF"
+  - it: "U-NFWS-15 refuses httpRequestTimeoutMs of 30000 or more"
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.ha.mode: warmStandby
+      coreConfig.httpRequestTimeoutMs: 30000
+    asserts:
+      - failedTemplate:
+          errorPattern: "pcf.ha.mode warmStandby needs coreConfig.httpRequestTimeoutMs below 30000"
+  - it: "U-NFWS-16 refuses a lease TTL out of 3-15"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.mode: warmStandby
+      udr.ha.leaseTtlSeconds: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.ha.leaseTtlSeconds 2: a whole number 3-15"
+  - it: "U-NFWS-17 refuses an unknown steering"
+    template: templates/nef/deployment.yaml
+    set:
+      nef.ha.mode: warmStandby
+      nef.ha.steering: labeler
+    asserts:
+      - failedTemplate:
+          errorPattern: 'nef.ha.steering "labeler": use holderLabel'
+  - it: "U-NFWS-18 refuses a readiness failure threshold of 0"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.mode: warmStandby
+      udr.ha.readinessFailureThreshold: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.ha.readinessFailureThreshold 0"
+  - it: "U-NFWS-19 nef: refuses ports the sidecar cannot check"
+    template: templates/nef/deployment.yaml
+    set:
+      nef.ha.mode: warmStandby
+      nef.config.sbiPort: 81
+      nef.config.sbiHttp2Port: 8081
+    asserts:
+      - failedTemplate:
+          errorPattern: "nef.ha.mode warmStandby needs the NEF to listen on port 8080 or 80"
+  - it: "U-NFWS-20 refuses fcaps.intentMode pvc (one ReadWriteOnce claim, two servers)"
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.ha.mode: warmStandby
+      pcf.fcaps.enabled: true
+      pcf.fcaps.intentMode: pvc
+    asserts:
+      - failedTemplate:
+          errorPattern: "pcf.ha.mode warmStandby with pcf.fcaps.intentMode pvc"
