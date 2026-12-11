@@ -1,4 +1,6 @@
 {{- if .Values.udm.enabled }}
+{{- /* AD-550: udm.ha.mode (templates/_nf-ha.tpl): none (default) or activeActive. */}}
+{{- $nfHa := dict "root" $ "nf" "udm" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +11,15 @@ metadata:
     app: oai-udm
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ include "firecell-5gc.nfHaReplicas" $nfHa }}
   selector:
     matchLabels:
       app: oai-udm
   strategy:
     type: RollingUpdate
+    {{- with (include "firecell-5gc.nfHaRollingUpdate" $nfHa) }}
+    {{- . | nindent 4 }}
+    {{- end }}
   template:
     metadata:
       labels:
@@ -29,7 +34,12 @@ spec:
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.udm "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.udm "indent" 6) }}
+      {{- $haPlacementNf := $.Values.udm }}
+      {{- if ne (include "firecell-5gc.nfHaMode" $nfHa) "none" }}
+      {{- /* AD-550: the copies spread over the core servers (udm.ha.spread) */}}
+      {{- $haPlacementNf = include "firecell-5gc.nfHaPlacementNf" (dict "root" $ "nf" "udm" "app" "oai-udm") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $haPlacementNf "nodeLossClass" (include "firecell-5gc.nfHaNodeLossClass" $nfHa) "indent" 6) }}
       containers:
         - name: udm
           image: {{ .Values.udm.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.udm.image "imageTag" .Values.udm.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
