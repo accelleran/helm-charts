@@ -729,6 +729,12 @@ nrf:
     instanceId: ""
     # -- NRF-7: other NRF_* variables of the shared store (for example NRF_HB_MISS_FACTOR, NRF_HB_GRACE_MS, NRF_CACHE_REFRESH_MS; cn5g-nrf src/nrf_app/store/nrf_store_config.hpp), name to value; empty or unset = the image default. NRF_SHARED_STORE, NRF_INSTANCE_ID, NRF_UDSF_ENDPOINT and NRF_STORE_CAS are refused here (the chart sets them).
     env: {}
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive (= activeActive.enabled above)
+  #   replicas: 2         # when set, replaces activeActive.replicas (1-8)
+  #   spread: preferred   # preferred (NRF-7, default) | required (never two on one node)
 
 # --- UDR (Unified Data Repository) ---
 udr:
@@ -842,6 +848,12 @@ udm:
       name: oai-udm-cm-intent
       optional: true
     seedConfigPath: /openair-udm/etc/config.yaml
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 
 # --- AUSF (Authentication Server Function) ---
@@ -890,6 +902,12 @@ ausf:
       name: oai-ausf-cm-intent
       optional: true
     seedConfigPath: /openair-ausf/etc/config.yaml
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive (only with global.sbi.tls.enabled false)
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 # --- EIR (5G Equipment Identity Register, cn5g-eir) ---
 # On by default (user decision, 17 Nov). The image must be pullable as imageRegistry/cn5g-eir:
@@ -973,6 +991,12 @@ eir:
     # Local policy (L3-06-5, not a TS 29.511 rule): a PEI bound to another SUPI/GPSI
     # answers BLACKLISTED (SIM lock). Seed of the FCAPS switch peiSupiBindingCheckEnabled.
     peiSupiBindingCheck: true
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 # --- NEF (Network Exposure Function, cn5g-nef) ---
 # On by default (user decision, 17 Nov). The image must be pullable as imageRegistry/cn5g-nef:
@@ -1127,6 +1151,12 @@ nssf:
   #   readinessFailureThreshold: 2
   #   # NSSF_UDSF_LEASE_TTL_SECONDS, 3..15; unset or empty: the NSSF default 15.
   #   leaseTtlSeconds: ""
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | warmStandby (= warmStandby.enabled above) | activeActive
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 # --- AMF (Access and Mobility Management Function) ---
 amf:
