@@ -1,0 +1,18 @@
+# database.mode pxc on a cluster without the Percona Operator (no API pxc.percona.com/v1).
+suite: database.mode pxc refusals without the operator
+templates:
+- templates/database/pxc-cluster.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: refuses mode pxc when the API pxc.percona.com/v1 is absent
+  set:
+    database.mode: pxc
+  asserts:
+  - failedTemplate:
+      errorPattern: database.mode pxc needs the Percona Operator
+- it: 'single (default) needs no operator'
+  asserts:
+  - hasDocuments:
+      count: 0
