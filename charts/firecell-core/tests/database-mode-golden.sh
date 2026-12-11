@@ -7,12 +7,14 @@
 #    EIR on and a DB host and port override.
 # 2. database.mode single renders exactly as the default; database.mode external with
 #    mysql.enabled false exactly as mysql.enabled false alone.
+# 3. examples/values-fc-ha-pxc.yaml (mode pxc) renders.
 set -euo pipefail
 chart="$(cd "$(dirname "$0")/.." && pwd)"
 base_ref="${1:-origin/integration/v6.x-rc-03}"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 mask() { sed -E 's/[A-Za-z0-9+/=_-]{24,}/X/g; s/renderedAt[^,]*,/renderedAt,/'; }
-render() { helm template t "$1" --namespace firecell-core "${@:2}" | mask; }
+# The operator API is offered so that mode pxc renders (an older base ignores it).
+render() { helm template t "$1" --namespace firecell-core --api-versions pxc.percona.com/v1/PerconaXtraDBCluster "${@:2}" | mask; }
 top="$(git -C "$chart" rev-parse --show-toplevel)"
 rel="${chart#"$top"/}"
 mkdir -p "$tmp/base"
@@ -37,4 +39,5 @@ done
 same "database.mode single = default" "$(render "$chart")" "$(render "$chart" --set database.mode=single)"
 same "database.mode external = mysql.enabled false" \
   "$(render "$chart" --set mysql.enabled=false)" "$(render "$chart" --set mysql.enabled=false --set database.mode=external)"
+if render "$chart" -f "$chart/examples/values-fc-ha-pxc.yaml" >/dev/null; then echo "OK    values-fc-ha-pxc.yaml renders"; else echo "FAIL  values-fc-ha-pxc.yaml"; rc=1; fi
 exit $rc
