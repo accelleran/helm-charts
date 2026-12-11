@@ -72,3 +72,50 @@ The operator's users Secret of mode pxc (spec.secretsName): <clusterName>-secret
 {{- define "firecell-5gc.pxcSecretsName" -}}
 {{- printf "%s-secrets" (include "firecell-5gc.pxcClusterName" .) -}}
 {{- end -}}
+
+{{/*
+Check a node list of mode pxc (database.pxc.nodes, database.pxc.haproxy.nodes): empty, or exactly
+`size` different names. dict: key (the values key, for the message), nodes, size. Renders nothing.
+*/}}
+{{- define "firecell-5gc.pxcCheckNodes" -}}
+{{- $nodes := .nodes -}}
+{{- if $nodes -}}
+{{- if ne (len $nodes) (int .size) -}}
+{{- fail (printf "%s has %d entries for %d pods: name one node per pod, or none" .key (len $nodes) (int .size)) -}}
+{{- end -}}
+{{- if ne (len (uniq $nodes)) (len $nodes) -}}
+{{- fail (printf "%s names a node twice (%s): one pod per node" .key (join ", " $nodes)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+affinity of a PerconaXtraDBCluster component (spec.pxc.affinity / spec.haproxy.affinity), mode
+pxc. With nodes: advanced = a required nodeAffinity to those kubernetes.io/hostname values and
+a required pod anti-affinity per hostname on the component's operator labels, so each named
+node runs exactly one pod. Without: the operator's antiAffinityTopologyKey per hostname.
+dict: name (cluster), component (pxc | haproxy), nodes.
+*/}}
+{{- define "firecell-5gc.pxcAffinity" -}}
+{{- if .nodes -}}
+advanced:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                {{- toYaml .nodes | nindent 16 }}
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: percona-xtradb-cluster
+            app.kubernetes.io/instance: {{ .name }}
+            app.kubernetes.io/component: {{ .component }}
+        topologyKey: kubernetes.io/hostname
+{{- else -}}
+antiAffinityTopologyKey: kubernetes.io/hostname
+{{- end -}}
+{{- end -}}
