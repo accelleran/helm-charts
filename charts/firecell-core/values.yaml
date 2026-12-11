@@ -1145,6 +1145,23 @@ amf:
     # worst case. 1 is faster but drops a healthy holder on a single slow check;
     # 0 is refused.
     readinessFailureThreshold: 2
+  # Holder step-down (AD-556 O1, LLD-HOLDER-STEP-DOWN), one strategy key. "off": as
+  # before. "probeAge" (needs warmStandby.enabled): the healthz sidecar records every
+  # kubelet probe; the holder gives its writer lease up when it has not been probed
+  # for probeAgeSeconds and a standby advertises itself healthy in the UDSF (k3s
+  # stopped on the holder's node while the API is up elsewhere); a standby whose
+  # kubelet is silent or that cannot reach the K8s API does not take the lease. The
+  # NF runs off (and logs why) unless advertProbeAgeSeconds + advertTtlSeconds + 2
+  # and apiFreshSeconds + advertTtlSeconds + 2 are below probeAgeSeconds. Quote "off".
+  # Unset = off (the template defaults below), so the release values stay as before.
+  # holderStepDown:
+  #   mode: "off"
+  #   probeAgeSeconds: 20
+  #   confirmChecks: 2
+  #   advertProbeAgeSeconds: 8
+  #   advertTtlSeconds: 6
+  #   # 0: no API check (probe age only)
+  #   apiFreshSeconds: 5
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -1436,6 +1453,23 @@ smf:
     # worst case. 1 is faster but drops a healthy holder on a single slow check;
     # 0 is refused.
     readinessFailureThreshold: 2
+  # Holder step-down (AD-556 O1, LLD-HOLDER-STEP-DOWN), one strategy key. "off": as
+  # before. "probeAge" (needs warmStandby.enabled): the healthz sidecar records every
+  # kubelet probe; the holder gives its writer lease up when it has not been probed
+  # for probeAgeSeconds and a standby advertises itself healthy in the UDSF (k3s
+  # stopped on the holder's node while the API is up elsewhere); a standby whose
+  # kubelet is silent or that cannot reach the K8s API does not take the lease. The
+  # NF runs off (and logs why) unless advertProbeAgeSeconds + advertTtlSeconds + 2
+  # and apiFreshSeconds + advertTtlSeconds + 2 are below probeAgeSeconds. Quote "off".
+  # Unset = off (the template defaults below), so the release values stay as before.
+  # holderStepDown:
+  #   mode: "off"
+  #   probeAgeSeconds: 20
+  #   confirmChecks: 2
+  #   advertProbeAgeSeconds: 8
+  #   advertTtlSeconds: 6
+  #   # 0: no API check (probe age only)
+  #   apiFreshSeconds: 5
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.

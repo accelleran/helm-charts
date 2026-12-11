@@ -1,0 +1,191 @@
+# Holder step-down (AD-556 O1, LLD-HOLDER-STEP-DOWN): <nf>.holderStepDown.mode.
+# off (default, unset): nothing new is rendered (the same Deployments as before the key).
+# probeAge (warm standby only): the NF gets HA_HOLDER_STEPDOWN_MODE probe-age and its
+# thresholds; the healthz sidecar runs httpd -v into a FIFO whose reader writes
+# PROBE_FILE on every request (so its mtime is the last kubelet probe) and mounts the
+# nf-ready volume read-write.
+suite: holder step-down
+templates:
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.readyMarker.enabled: true
+  amf.warmStandby.enabled: true
+  smf.readyMarker.enabled: true
+  smf.warmStandby.enabled: true
+tests:
+  - it: "off (unset), amf: no step-down env, httpd without -v, nf-ready read-only"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_HOLDER_STEPDOWN_MODE, value: probe-age}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: NF_PROBE_FILE, value: /run/nf-ready/probed}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: PROBE_FILE, value: /run/nf-ready/probed}
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\n *busybox httpd -f -p 9090 -h /tmp/www &\n *_httpd=\$!\n'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'mkfifo|_probe'
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].volumeMounts
+          content: {name: nf-ready, mountPath: /run/nf-ready, readOnly: true}
+
+  - it: "off (explicit, and a bare YAML off = false), smf: as unset"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.holderStepDown.mode: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_HOLDER_STEPDOWN_MODE, value: probe-age}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].volumeMounts
+          content: {name: nf-ready, mountPath: /run/nf-ready, readOnly: true}
+
+  - it: "probeAge, amf: NF env with the default thresholds"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.holderStepDown.mode: probeAge
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_HOLDER_STEPDOWN_MODE, value: probe-age}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: NF_PROBE_FILE, value: /run/nf-ready/probed}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "20000"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_HOLDER_STEPDOWN_CONFIRM, value: "2"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_STANDBY_ADVERT_PROBE_AGE_MS, value: "8000"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_STANDBY_ADVERT_TTL_S, value: "6"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_STANDBY_API_FRESH_MS, value: "5000"}
+
+  - it: "probeAge, amf: sidecar writes PROBE_FILE through httpd -v and a FIFO, mount read-write"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.holderStepDown.mode: probeAge
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: PROBE_FILE, value: /run/nf-ready/probed}
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'rm -f /tmp/httpd.log && mkfifo /tmp/httpd.log\n'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\( while IFS= read -r _l; do printf ''%s\\n'' "\$\{_l\}" > "\$\{PROBE_FILE\}"; done < /tmp/httpd.log \) &\n *_probe=\$!\n'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\n *busybox httpd -f -v -p 9090 -h /tmp/www 2>/tmp/httpd.log &\n *_httpd=\$!\n'
+      # TERM and httpd's own exit stop the reader too
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'kill "\$\{_httpd\}" "\$\{_loop\}" 2>/dev/null\n *kill "\$\{_probe\}" 2>/dev/null\n *exit 0\n'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'kill "\$\{_loop\}" 2>/dev/null\n *kill "\$\{_probe\}" 2>/dev/null\n *exit "\$\{_rc\}"'
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].volumeMounts
+          content: {name: nf-ready, mountPath: /run/nf-ready, readOnly: false}
+
+  - it: "probeAge, smf: NF env and sidecar probe file"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.holderStepDown.mode: probeAge
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_HOLDER_STEPDOWN_MODE, value: probe-age}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: NF_PROBE_FILE, value: /run/nf-ready/probed}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: PROBE_FILE, value: /run/nf-ready/probed}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].volumeMounts
+          content: {name: nf-ready, mountPath: /run/nf-ready, readOnly: false}
+
+  - it: "probeAge: thresholds from values (seconds to ms); apiFreshSeconds 0 = no API check"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.holderStepDown:
+        mode: probeAge
+        probeAgeSeconds: 30
+        confirmChecks: 3
+        advertProbeAgeSeconds: 10
+        advertTtlSeconds: 8
+        apiFreshSeconds: 0
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "30000"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_HOLDER_STEPDOWN_CONFIRM, value: "3"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_STANDBY_ADVERT_PROBE_AGE_MS, value: "10000"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_STANDBY_ADVERT_TTL_S, value: "8"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_STANDBY_API_FRESH_MS, value: "0"}
+
+  - it: "probeAge without warm standby: refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.warmStandby.enabled: false
+      amf.holderStepDown.mode: probeAge
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.holderStepDown.mode probeAge needs amf.warmStandby.enabled"
+
+  - it: "unknown mode: refused"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.holderStepDown.mode: probe-age
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.holderStepDown.mode must be off or probeAge"
+
+  - it: "a zero or fractional threshold: refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.holderStepDown:
+        mode: probeAge
+        probeAgeSeconds: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.holderStepDown.probeAgeSeconds must be a whole number"
+
+  - it: "a fractional threshold: refused"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.holderStepDown:
+        mode: probeAge
+        advertTtlSeconds: 6.5
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.holderStepDown.advertTtlSeconds must be a whole number"

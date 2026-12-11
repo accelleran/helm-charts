@@ -24,6 +24,7 @@
 {{- end }}
 {{- $amfUdsf := or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") }}
 {{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
+{{- $amfStepDown := eq (include "firecell-5gc.holderStepDownMode" (dict "nf" "amf" "cfg" .Values.amf.holderStepDown "warm" $amfWarm)) "probeAge" }}
 {{- /* N2D-1: the helper also fails the render on bad amf.n2Address values. */}}
 {{- $amfN2 := include "firecell-5gc.amfN2Address" . }}
 {{- /* N2D-1 I-1: the AMF binds NGAP only after it holds the lease (AM-1 (6)), and
@@ -202,6 +203,9 @@ spec:
             # (NF images with the holder-label handling); the Services select it.
             {{- include "firecell-5gc.leaseLabelEnv" (dict "app" "oai-amf") | nindent 12 }}
             {{- end }}
+            {{- if $amfStepDown }}
+            {{- include "firecell-5gc.holderStepDownEnv" (dict "nf" "amf" "cfg" .Values.amf.holderStepDown) | nindent 12 }}
+            {{- end }}
             {{- if $amfN2 }}
             # N2D-1 (CH-3): the AMF probes, adds, gARPs and removes this address on
             # net1 under the UDSF writer lease, and writes its lease deadline
@@ -331,7 +335,7 @@ spec:
             failureThreshold: {{ ternary $rft 3 $amfWarm }}
             timeoutSeconds: 1
           {{- include "firecell-5gc.nfLivenessProbe" (dict "path" (ternary "/alive" "/health" $amfAlive) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfAlive) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $amfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $amfWarm)) | nindent 8 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfAlive) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $amfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $amfWarm) "probeFile" (ternary "/run/nf-ready/probed" "" $amfStepDown)) | nindent 8 }}
         {{- if $amfN2 }}
         {{- include "firecell-5gc.amfN2Guard" . | nindent 8 }}
         {{- end }}

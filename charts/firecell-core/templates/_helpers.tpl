@@ -598,6 +598,9 @@ Usage:
 {{- define "firecell-5gc.healthzSidecar" -}}
 {{- $healthPort := .healthPort | default 9090 }}
 {{- $omitHealthzPort := .omitContainerPort | default false }}
+{{- if and .probeFile (or (not .readyFile) (ne (dir .probeFile) (dir .readyFile))) }}
+{{- fail (printf "healthzSidecar (%s): probeFile must be in the ready-marker volume (dir of readyFile)" .nfName) }}
+{{- end }}
 {{- if and .leaseLabelsFile (not .readyFile) }}
 {{- fail (printf "healthzSidecar (%s): leaseLabelsFile needs readyFile (the holder is Ready only with the ready marker)" .nfName) }}
 {{- end }}
@@ -622,6 +625,12 @@ Usage:
     # lease attempt that the UDSF answered "held by another"; a non-holder is
     # Ready only while it is at most 30 s old (the UDSF path works).
     - name: STANDBY_ANSWERED_FILE
+      value: {{ . | quote }}
+    {{- end }}
+    {{- with .probeFile }}
+    # AD-556 O1 (<nf>.holderStepDown.mode probeAge): written on every probe request,
+    # so the NF sees when its kubelet last probed it (LLD-HOLDER-STEP-DOWN 3).
+    - name: PROBE_FILE
       value: {{ . | quote }}
     {{- end }}
     {{- if .leaseLabelsFile }}
@@ -727,7 +736,18 @@ Usage:
       # the loop stop and the container exits 0. A pod being deleted needs no
       # probe answer: the kubelet then counts liveness and startup as success and
       # restarts no container in it.
+      {{- if .probeFile }}
+      # AD-556 O1 probe age: httpd -v logs one line per request on stderr; the reader
+      # writes each line to PROBE_FILE, so its mtime is the last probe. Only the
+      # kubelet calls this port. A reader that dies makes httpd exit (SIGPIPE), and
+      # the container restarts.
+      rm -f /tmp/httpd.log && mkfifo /tmp/httpd.log
+      ( while IFS= read -r _l; do printf '%s\n' "${_l}" > "${PROBE_FILE}"; done < /tmp/httpd.log ) &
+      _probe=$!
+      busybox httpd -f -v -p {{ $healthPort }} -h /tmp/www 2>/tmp/httpd.log &
+      {{- else }}
       busybox httpd -f -p {{ $healthPort }} -h /tmp/www &
+      {{- end }}
       _httpd=$!
       _term() {
         _t=0
@@ -736,6 +756,9 @@ Usage:
           _t=$((_t + 1))
         done
         kill "${_httpd}" "${_loop}" 2>/dev/null
+        {{- if .probeFile }}
+        kill "${_probe}" 2>/dev/null
+        {{- end }}
         exit 0
       }
       trap _term TERM INT
@@ -744,6 +767,9 @@ Usage:
       wait "${_httpd}"
       _rc=$?
       kill "${_loop}" 2>/dev/null
+      {{- if .probeFile }}
+      kill "${_probe}" 2>/dev/null
+      {{- end }}
       exit "${_rc}"
   {{- if not $omitHealthzPort }}
   ports:
@@ -757,7 +783,12 @@ Usage:
     {{- if or .readyFile .standbyFile }}
     - name: nf-ready
       mountPath: {{ dir (.readyFile | default .standbyFile) }}
+      {{- if .probeFile }}
+      # PROBE_FILE is in this volume (holderStepDown probeAge)
+      readOnly: false
+      {{- else }}
       readOnly: true
+      {{- end }}
     {{- end }}
     {{- with .leaseLabelsFile }}
     - name: podinfo

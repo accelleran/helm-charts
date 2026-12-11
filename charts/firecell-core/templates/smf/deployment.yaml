@@ -30,6 +30,7 @@
 {{- end }}
 {{- $smfUdsf := or .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes") }}
 {{- $smfWarm := (.Values.smf.warmStandby | default dict).enabled | default false }}
+{{- $smfStepDown := eq (include "firecell-5gc.holderStepDownMode" (dict "nf" "smf" "cfg" .Values.smf.holderStepDown "warm" $smfWarm)) "probeAge" }}
 {{- if and $smfWarm (not $smfUdsf) }}
 {{- fail "smf.warmStandby.enabled needs the UDSF (udsf.enabled or coreConfig.smf.enableUdsf yes): the writer lease decides which replica serves" }}
 {{- end }}
@@ -320,6 +321,9 @@ spec:
             # (NF images with the holder-label handling); the Services select it.
             {{- include "firecell-5gc.leaseLabelEnv" (dict "app" "oai-smf") | nindent 12 }}
             {{- end }}
+            {{- if $smfStepDown }}
+            {{- include "firecell-5gc.holderStepDownEnv" (dict "nf" "smf" "cfg" .Values.smf.holderStepDown) | nindent 12 }}
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}
@@ -476,7 +480,7 @@ spec:
             timeoutSeconds: 1
           {{- end }}
           {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $smfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $smfWarm)) | nindent 8 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $smfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $smfWarm) "probeFile" (ternary "/run/nf-ready/probed" "" $smfStepDown)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}
 {{ . | indent 8 }}
