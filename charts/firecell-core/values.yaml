@@ -194,8 +194,9 @@ ha:
     # firecell.io/role: core-nf) unless one is set, and n2front takes coreNodeLabel as
     # its nodeSelector when n2front.nodeSelector is empty. The two-copy workloads keep
     # their anti-affinity terms (warm standby: required, one per node; AMF seats and
-    # NRF active-active: preferred). Node-bound workloads (class nodeBound) keep their
-    # own pin. A global.nodeSelector still applies on top (for example site: central
+    # NRF active-active: preferred). The UDSF front needs udsf.replicas 2 or more
+    # (AD-557), one replica per node. Node-bound workloads (class nodeBound) keep
+    # their own pin. A global.nodeSelector still applies on top (for example site: central
     # pins everything back to one node); NOTES.txt warns about it.
     mode: single-site
     # -- (object) The node label of the nodes that may run core workloads (the core
@@ -326,7 +327,7 @@ mysql:
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
   enabled: true
-  # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it.
+  # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it. ha.placement.mode spread needs 2 or more (AD-557): with one replica, the loss of its node leaves no UDSF endpoint.
   replicas: 1
   pdb:
     # -- LLD-REDIS-HA §9.5: minAvailable of the UDSF PodDisruptionBudget, rendered only with udsf.replicas 2 or more.

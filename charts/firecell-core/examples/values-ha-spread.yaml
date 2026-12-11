@@ -11,7 +11,14 @@
 # Remove global.nodeSelector from the site values (for example site: central): Helm merges
 # maps across -f files, and a single-node selector keeps every core NF on that node.
 #
-# What it does NOT do: give a second copy to a single-copy workload. NOTES.txt lists the
+# The UDSF front runs two replicas, one per node (AD-557, finding L1b-F1): with one
+# replica on the lost server, an NF taking over on the other server cannot renew its UDSF
+# lease. Two replicas need udsf.cmInRedis (the replicas share the ProvMnS CM overlay in
+# Redis; CM values set through the MnS before the switch fall back to the seed unless set
+# again) and udsf.casOnJob.replicas 2 when the cas-on Job is on. The UDSF Redis behind them
+# stays one copy unless the site values use the StatefulSet layout (udsf.redis.layout).
+#
+# What it does NOT do otherwise: give a second copy to a single-copy workload. NOTES.txt lists the
 # node-bound single copies that remain (MySQL, the standalone UDSF Redis, a hostNetwork UPF
 # without HA, the hostNetwork IMS pods); strict: true turns that list into a render failure,
 # for the "any one server lost" acceptance once those have their own strategies.
@@ -51,5 +58,9 @@ global:
 mysql:
   dnsConfig: {}
 udsf:
+  replicas: 2
+  cmInRedis: true
+  casOnJob:
+    replicas: 2
   redis:
     dnsConfig: {}
