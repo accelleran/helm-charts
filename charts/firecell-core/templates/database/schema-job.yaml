@@ -3,11 +3,15 @@ database.mode pxc: the schema Job. The cluster object is rendered by the same re
 pre-install/pre-upgrade hook would run before the cluster exists (on the revision that switches
 from single to pxc, or on a first install). This Job runs post-install and post-upgrade, before
 the post-flight Job (weight -8):
-1. waits until an SQL statement is answered through mysql:3306 (HAProxy forwards only to a
-   member that is Primary and Synced), up to database.schemaJob.waitSeconds;
-2. creates mysql.database when missing; on a database without AuthenticationSubscription, loads
-   the init scripts (ConfigMap mysql-init-scripts, the files the single StatefulSet loads on an
-   empty volume) in order, stopping at the first error;
+1. waits until an SQL statement is answered through the writer Service <clusterName>-haproxy
+   (firecell-5gc.dbJobHost: reachable from any node; HAProxy forwards only to a member that is
+   Primary and Synced), up to database.schemaJob.waitSeconds;
+2. loads the init scripts (ConfigMap mysql-init-scripts, the files the single StatefulSet loads
+   on an empty volume) in order into an empty mysql.database, stopping at the first error, and
+   then writes the completion row init-scripts in firecell_meta.schema_init. With the row, or
+   after a finished copy from mode single (firecell_meta.migration), nothing is loaded. Tables
+   without the row (a load that stopped half way) fail the Job with what to drop: a partial
+   schema is never taken for a complete one;
 3. creates the account mysql.user (when it is not root) with all rights on mysql.database, as
    the single image does;
 4. runs the upgrade steps of the pre-upgrade Job (firecell-5gc.dbUpgradeSteps);
@@ -69,6 +73,8 @@ spec:
               value: {{ .Values.mysql.database | default "oai_db" | quote }}
             - name: WAIT_SECONDS
               value: {{ int ($sj.waitSeconds | default 900) | quote }}
+            - name: DB_HOST
+              value: {{ include "firecell-5gc.dbJobHost" . | quote }}
           volumeMounts:
             - name: init-scripts
               mountPath: /docker-entrypoint-initdb.d
@@ -78,45 +84,59 @@ spec:
             - -c
             - |
               set -e
-              echo "[db-schema] Waiting for an SQL answer through mysql:3306 (up to ${WAIT_SECONDS} s)..."
+              echo "[db-schema] Waiting for an SQL answer through ${DB_HOST}:3306 (up to ${WAIT_SECONDS} s)..."
               start=$(date +%s)
-              until mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT 1" >/dev/null 2>&1; do
+              until mysql -h "${DB_HOST}" -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT 1" >/dev/null 2>&1; do
                 if [ $(( $(date +%s) - start )) -ge "${WAIT_SECONDS}" ]; then
-                  echo "[db-schema] FATAL: no SQL answer through mysql:3306 within ${WAIT_SECONDS} s (no Primary, Synced member behind HAProxy)" >&2
+                  echo "[db-schema] FATAL: no SQL answer through ${DB_HOST}:3306 within ${WAIT_SECONDS} s (no Primary, Synced member behind HAProxy)" >&2
                   exit 1
                 fi
                 sleep 3
               done
-              echo "[db-schema] Creating database ${MYSQL_DB} if missing"
-              mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" -e "CREATE DATABASE IF NOT EXISTS \`${MYSQL_DB}\`;"
-              AUTH_TBL_CNT=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';")
-              if [ "${AUTH_TBL_CNT}" = "0" ]; then
-                echo "[db-schema] ${MYSQL_DB} has no AuthenticationSubscription: loading the init scripts"
+              q() { mysql -h "${DB_HOST}" -uroot -p"${MYSQL_ROOT_PASSWORD}" -N "$@"; }
+              # Completion marker: written only after every init script loaded (or after a
+              # finished copy from mode single), so a load that stopped half way is never
+              # taken for a complete schema.
+              q -e "CREATE DATABASE IF NOT EXISTS firecell_meta; CREATE TABLE IF NOT EXISTS firecell_meta.schema_init (id VARCHAR(64) NOT NULL PRIMARY KEY, done_at DATETIME NOT NULL);"
+              DONE=$(q -e "SELECT COUNT(*) FROM firecell_meta.schema_init WHERE id='init-scripts';")
+              MIGRATED=$(q -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='firecell_meta' AND table_name='migration';")
+              [ "${MIGRATED}" = "0" ] || MIGRATED=$(q -e "SELECT COUNT(*) FROM firecell_meta.migration WHERE id='single-to-pxc';")
+              TABLES=$(q -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}';")
+              if [ "${DONE}" = "1" ]; then
+                echo "[db-schema] Init scripts loaded before: not loaded again"
+              elif [ "${MIGRATED}" = "1" ]; then
+                echo "[db-schema] Schema copied from the single database: init scripts not loaded"
+                q -e "INSERT INTO firecell_meta.schema_init VALUES ('init-scripts', UTC_TIMESTAMP());"
+              elif [ "${TABLES}" = "0" ]; then
+                echo "[db-schema] ${MYSQL_DB} is empty: loading the init scripts"
+                q -e "CREATE DATABASE IF NOT EXISTS \`${MYSQL_DB}\`;"
                 for f in /docker-entrypoint-initdb.d/*.sql; do
                   [ -f "${f}" ] || continue
                   echo "[db-schema]   ${f##*/}"
-                  if ! mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < "${f}"; then
-                    echo "[db-schema] FATAL: ${f##*/} failed (see the error above); the scripts after it were not loaded" >&2
+                  if ! mysql -h "${DB_HOST}" -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < "${f}"; then
+                    echo "[db-schema] FATAL: ${f##*/} failed (see the error above); the scripts after it were not loaded and no completion marker was written. Drop the databases the scripts created (${MYSQL_DB}, firecell_nms_api, firecell_ran_tr069) on the cluster, fix the cause, then run the upgrade again" >&2
                     exit 1
                   fi
                 done
+                q -e "INSERT INTO firecell_meta.schema_init VALUES ('init-scripts', UTC_TIMESTAMP());"
               else
-                echo "[db-schema] ${MYSQL_DB} has its schema: init scripts not loaded"
+                echo "[db-schema] FATAL: ${MYSQL_DB} has ${TABLES} tables but no completion marker (firecell_meta.schema_init): an earlier load stopped half way, or the data came from elsewhere. Nothing was changed. Drop the partial databases (${MYSQL_DB}, firecell_nms_api, firecell_ran_tr069) and run the upgrade again, or, for a complete schema loaded by other means, insert the row ('init-scripts', UTC_TIMESTAMP()) into firecell_meta.schema_init" >&2
+                exit 1
               fi
               if [ -n "${APP_USER}" ] && [ "${APP_USER}" != "root" ]; then
                 echo "[db-schema] Account ${APP_USER} with all rights on ${MYSQL_DB}"
                 # SQL string literals: a quote in the name or password is doubled.
                 U=$(printf '%s' "${APP_USER}" | sed "s/'/''/g")
                 P=$(printf '%s' "${APP_PASSWORD}" | sed "s/'/''/g")
-                mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" <<FIRECELL_DB_SCHEMA_SQL
+                mysql -h "${DB_HOST}" -uroot -p"${MYSQL_ROOT_PASSWORD}" <<FIRECELL_DB_SCHEMA_SQL
               CREATE USER IF NOT EXISTS '${U}'@'%' IDENTIFIED BY '${P}';
               GRANT ALL PRIVILEGES ON \`${MYSQL_DB}\`.* TO '${U}'@'%';
               FIRECELL_DB_SCHEMA_SQL
               fi
-              {{- include "firecell-5gc.dbUpgradeSteps" . }}
+              {{- include "firecell-5gc.dbUpgradeSteps" (dict "root" . "host" (include "firecell-5gc.dbJobHost" .)) }}
               {{- if eq (include "firecell-5gc.flag" (list $sj.strictModeCheck true)) "true" }}
               echo "[db-schema] Checking that every base table has a PRIMARY KEY"
-              NOPK=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT CONCAT(t.table_schema, '.', t.table_name) FROM information_schema.tables t LEFT JOIN information_schema.table_constraints c ON c.table_schema = t.table_schema AND c.table_name = t.table_name AND c.constraint_type = 'PRIMARY KEY' WHERE t.table_type = 'BASE TABLE' AND t.table_schema NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema') AND c.constraint_name IS NULL;")
+              NOPK=$(mysql -h "${DB_HOST}" -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT CONCAT(t.table_schema, '.', t.table_name) FROM information_schema.tables t LEFT JOIN information_schema.table_constraints c ON c.table_schema = t.table_schema AND c.table_name = t.table_name AND c.constraint_type = 'PRIMARY KEY' WHERE t.table_type = 'BASE TABLE' AND t.table_schema NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema') AND c.constraint_name IS NULL;")
               if [ -n "${NOPK}" ]; then
                 echo "[db-schema] FATAL: base tables without a PRIMARY KEY:" ${NOPK} >&2
                 exit 1
