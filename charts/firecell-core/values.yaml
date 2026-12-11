@@ -342,6 +342,25 @@ database:
   # so a mode switch changes no NF config. Empty: mysql.enabled decides, as before (true =
   # single, false = external). single with mysql.enabled false is refused.
   mode: ""
+  pxc:
+    # -- Name of the PerconaXtraDBCluster (mode pxc): a DNS label of at most 22 characters.
+    # The operator names its pods <clusterName>-pxc-0..2 and <clusterName>-haproxy-0..1.
+    clusterName: firecell-db
+    haproxy:
+      # -- internalTrafficPolicy of the endpoint Service mysql in mode pxc (it selects the
+      # HAProxy pods). Local: a client uses the HAProxy on its own node only, so a lost node
+      # takes no client of the other node with it; a node with no HAProxy pod has no
+      # database. Cluster: any HAProxy pod.
+      internalTrafficPolicy: Local
+  external:
+    # -- Mode external: the site database's address. A DNS name renders the Service mysql as
+    # an ExternalName (port 3306 only); an IPv4 address renders a Service mysql without a
+    # selector and an EndpointSlice to host:port. Empty: no Service mysql (the clients use
+    # coreConfig.database.host, as with mysql.enabled false before).
+    host: ""
+    # -- Mode external: the TCP port of the site database (another port than 3306 needs an
+    # IPv4 host).
+    port: 3306
 
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
