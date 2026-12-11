@@ -1129,7 +1129,7 @@ coreConfig.database.port or 3306. ims.mysqlHost is the IMS pods' MySQL only
 (waitForImsMysql); before L3-H1 it was used here too.
 */}}
 {{- define "firecell-5gc.waitForMysql" -}}
-{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "host" (.Values.coreConfig.database.host | default "mysql") "port" (.Values.coreConfig.database.port | default 3306)) -}}
+{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "host" (include "firecell-5gc.dbHost" .) "port" (include "firecell-5gc.dbPort" .)) -}}
 {{- end }}
 
 {{/*
