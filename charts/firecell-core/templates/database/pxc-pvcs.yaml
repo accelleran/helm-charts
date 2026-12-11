@@ -1,0 +1,50 @@
+{{- /*
+database.mode pxc with database.pxc.nodes and database.pxc.pinOrdinals: the data volume of
+each member, created before the operator's StatefulSet does, with the node already chosen
+(annotation volume.kubernetes.io/selected-node = database.pxc.nodes[n] for member n). The
+StatefulSet uses a claim that exists under its name (datadir-<clusterName>-pxc-<n>), and a
+node-local provisioner (local-path) creates the volume on that node, so member n always runs on
+nodes[n]. That makes the writer's node deterministic: HAProxy sends writes to member 0 first,
+so nodes[0] is the writer's node. Anti-affinity alone lets the scheduler choose (the operator
+put member 0 on the RAN node in an earlier lab install).
+A claim that exists and is not this release's (the operator made it on an earlier install
+without pinning) is left alone: it is not rendered, so the upgrade does not fail on it.
+Kept on uninstall and on a mode switch: it holds the member's data.
+*/ -}}
+{{- if eq (include "firecell-5gc.dbMode" .) "pxc" }}
+{{- $pxc := (.Values.database | default dict).pxc | default dict }}
+{{- $nodes := $pxc.nodes | default list }}
+{{- if and $nodes (eq (include "firecell-5gc.flag" (list $pxc.pinOrdinals true)) "true") }}
+{{- $name := include "firecell-5gc.pxcClusterName" . }}
+{{- $st := $pxc.storage | default dict }}
+{{- range $i, $node := $nodes }}
+{{- $pvc := printf "datadir-%s-pxc-%d" $name $i }}
+{{- $live := lookup "v1" "PersistentVolumeClaim" $.Values.global.namespace $pvc }}
+{{- $ours := or (not $live) (eq (((($live.metadata | default dict).annotations | default dict)) | dig "meta.helm.sh/release-name" "") $.Release.Name) }}
+{{- if $ours }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $pvc }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: percona-xtradb-cluster
+    app.kubernetes.io/instance: {{ $name }}
+    app.kubernetes.io/component: pxc
+  annotations:
+    helm.sh/resource-policy: keep
+    volume.kubernetes.io/selected-node: {{ $node }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with $st.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $st.size | default "6Gi" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
