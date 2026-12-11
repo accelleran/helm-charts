@@ -1,0 +1,114 @@
+# AD-547 / AD-550: the generic PodDisruptionBudget of the SBI NFs with <nf>.ha.mode on
+# (templates/ha/nf-ha-pdb.yaml): activeActive maxUnavailable 1; none by default.
+suite: sbi nf ha.mode pod disruption budgets
+templates:
+  - templates/ha/nf-ha-pdb.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-NFHA-1 default: no PDB"
+    template: templates/ha/nf-ha-pdb.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: "U-NFHA-2 mode none, off (string) and false (unquoted off) all mean none: no PDB"
+    template: templates/ha/nf-ha-pdb.yaml
+    set:
+      udm.ha.mode: none
+      ausf.ha.mode: "off"
+      eir.ha.mode: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: "U-NFHA-3 ha.mode null is unset: no PDB"
+    template: templates/ha/nf-ha-pdb.yaml
+    set:
+      udm.ha.mode: null
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "U-NFHA-4 UDM activeActive: PDB oai-udm maxUnavailable 1 on app oai-udm"
+    template: templates/ha/nf-ha-pdb.yaml
+    set:
+      udm.ha.mode: activeActive
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: PodDisruptionBudget
+      - equal:
+          path: metadata.name
+          value: oai-udm
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+      - notExists:
+          path: spec.minAvailable
+      - equal:
+          path: spec.selector.matchLabels
+          value: {app: oai-udm}
+  - it: "U-NFHA-5 UDM, AUSF, EIR and NSSF activeActive: four PDBs"
+    template: templates/ha/nf-ha-pdb.yaml
+    set:
+      nssf.enabled: true
+      udm.ha.mode: activeActive
+      ausf.ha.mode: activeActive
+      eir.ha.mode: activeActive
+      nssf.ha.mode: activeActive
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: metadata.name
+          value: oai-ausf
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: oai-eir
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: oai-nssf
+        documentIndex: 2
+      - equal:
+          path: metadata.name
+          value: oai-udm
+        documentIndex: 3
+  - it: "U-NFHA-6 NF disabled: no PDB"
+    template: templates/ha/nf-ha-pdb.yaml
+    set:
+      eir.enabled: false
+      eir.ha.mode: activeActive
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: "U-NFHA-7 NSSF warm standby: its PDB stays in nssf/pdb-warm-standby.yaml, none here"
+    template: templates/ha/nf-ha-pdb.yaml
+    set:
+      udsf.enabled: true
+      nssf.enabled: true
+      nssf.ha.mode: warmStandby
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: "U-NFHA-8 NRF activeActive: its PDB stays in nrf/pdb.yaml, none here"
+    template: templates/ha/nf-ha-pdb.yaml
+    set:
+      udsf.enabled: true
+      nrf.ha.mode: activeActive
+      nrf.activeActive.preview: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "U-NFHA-29 nssf.warmStandby.enabled false does not set a mode"
+    template: templates/ha/nf-ha-pdb.yaml
+    set:
+      nssf.enabled: true
+      nssf.warmStandby.enabled: false
+      nssf.ha.mode: activeActive
+    asserts:
+      - hasDocuments:
+          count: 1
