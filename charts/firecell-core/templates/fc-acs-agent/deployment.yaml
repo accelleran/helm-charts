@@ -21,6 +21,10 @@ spec:
         app: fc-acs-agent
         tier: core-network
         role: active
+        {{- /* AD-547: the ha.placement.mode spread constraint of a single copy selects this label. */}}
+        {{- if eq (include "firecell-5gc.haSettings" $ | fromJson).mode "spread" }}
+        firecell.io/role: core-nf
+        {{- end }}
       annotations:
         checksum/acs-config: {{ include (print $.Template.BasePath "/fc-acs-agent/configmap.yaml") . | sha256sum }}
     spec:
