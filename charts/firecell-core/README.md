@@ -476,6 +476,11 @@ The following table lists the configurable parameters of the Firecell Core chart
 | database.pxc.storage.storageClass | string | `""` |  |
 | database.pxc.tls | bool | `true` | TLS between members (gcomm, SST) and on the client port: the operator issues the certificates (with cert-manager when present). false needs the operator's unsafeFlags.tls. |
 | database.pxc.tolerations | list | `[{"effect":"NoSchedule","key":"node-role.firecell/ran","operator":"Exists"},{"effect":"NoExecute","key":"node.kubernetes.io/out-of-service","operator":"Exists"},{"effect":"NoExecute","key":"node.kubernetes.io/not-ready","operator":"Exists"},{"effect":"NoExecute","key":"node.kubernetes.io/unreachable","operator":"Exists"}]` | Tolerations of the data members. The default lets a member run on the RAN / witness node (taint node-role.firecell/ran) and keeps every member bound to its node when the node is lost or marked out-of-service: its volume is node-local, so a replacement could not start anywhere else, and the Galera quorum is the fence. |
+| database.schemaJob.backoffLimit | int | `1` |  |
+| database.schemaJob.enabled | bool | `true` | Mode pxc (with hooks.enabled): the post-install/post-upgrade Job <release>-db-schema loads the init scripts into an empty database through mysql:3306, creates mysql.user, and runs the pre-upgrade Job's steps (hooks.dbUpgrade.pcfPrimaryKeys applies). false: nothing loads the schema into the cluster. |
+| database.schemaJob.strictModeCheck | bool | `true` | Fail the Job when a base table without a PRIMARY KEY remains in any non-system schema (strict mode ENFORCING refuses DML on it). |
+| database.schemaJob.timeoutSeconds | int | `1200` |  |
+| database.schemaJob.waitSeconds | int | `900` | Seconds the Job waits for an SQL answer through mysql:3306 (a new cluster needs a few minutes for its three members). |
 | eir.command[0] | string | `"/usr/local/bin/cn5g-eir"` |  |
 | eir.command[1] | string | `"--config"` |  |
 | eir.command[2] | string | `"/etc/cn5g-eir/eir.yaml"` |  |
