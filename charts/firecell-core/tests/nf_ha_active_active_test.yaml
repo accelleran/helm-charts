@@ -7,6 +7,7 @@ templates:
   - templates/udm/deployment.yaml
   - templates/ausf/deployment.yaml
   - templates/eir/deployment.yaml
+  - templates/nssf/deployment.yaml
   # included by the NF Deployments (config checksums)
   - templates/configmap.yaml
   - templates/healthz-configmap.yaml
@@ -218,3 +219,67 @@ tests:
       - equal:
           path: spec.replicas
           value: 4
+
+  # --- NSSF (nssf.enabled false by default) ---
+  - it: "U-NFAA-13 NSSF activeActive: 2 replicas, required anti-affinity, no lease env, no UDSF wait"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.enabled: true
+      nssf.ha.mode: activeActive
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - notExists:
+          path: spec.minReadySeconds
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0]
+          value: {labelSelector: {matchLabels: {app: oai-nssf}}, topologyKey: kubernetes.io/hostname}
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value: [{name: TZ, value: Europe/Paris}]
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 1
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: wait-for-nrf
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+  - it: "U-NFAA-14 NSSF ha.mode warmStandby = nssf.warmStandby.enabled (2 replicas, lease env, UDSF wait)"
+    template: templates/nssf/deployment.yaml
+    set:
+      udsf.enabled: true
+      nssf.enabled: true
+      nssf.ha.mode: warmStandby
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.minReadySeconds
+          value: 40
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NSSF_INSTANCE_NAME, value: firecell-core/oai-nssf}
+      - equal:
+          path: spec.template.spec.initContainers[1].name
+          value: wait-for-udsf
+  - it: "U-NFAA-15 NSSF ha.mode warmStandby without a warmStandby block: the defaults (TTL unset, threshold 2)"
+    template: templates/nssf/deployment.yaml
+    set:
+      udsf.enabled: true
+      nssf.enabled: true
+      nssf.ha.mode: warmStandby
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NSSF_UDSF_LEASE_TTL_SECONDS}
+          any: true
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.failureThreshold
+          value: 2

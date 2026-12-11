@@ -4,6 +4,8 @@
 # (The default render against integration/v6.x-rc-03: tests/ha-placement-golden.sh.)
 # 1. Every NF with ha.mode none, off or unquoted off (false) renders exactly as the
 #    default values (release.json valuesDigest and generated secrets masked).
+# 2. The legacy keys render exactly as the new key: nssf.warmStandby.enabled =
+#    nssf.ha.mode warmStandby.
 set -euo pipefail
 chart="$(cd "$(dirname "$0")/.." && pwd)"
 mask() { sed -E 's/[A-Za-z0-9+/=_-]{24,}/X/g; s/renderedAt[^,]*,/renderedAt,/'; }
@@ -19,4 +21,7 @@ for nf in $nfs; do none+=(--set "$nf.ha.mode=none"); off+=(--set-string "$nf.ha.
 same "ha.mode none on every NF = default" --set nssf.enabled=true -- "${none[@]}"
 same "ha.mode off (string) on every NF = default" --set nssf.enabled=true -- "${off[@]}"
 same "ha.mode false (unquoted off) on every NF = default" --set nssf.enabled=true -- "${boff[@]}"
+ws=(--set nssf.enabled=true --set udsf.enabled=true)
+same "nssf.warmStandby.enabled = nssf.ha.mode warmStandby" "${ws[@]}" --set nssf.warmStandby.enabled=true -- "${ws[@]}" --set nssf.ha.mode=warmStandby
+same "nssf.warmStandby.enabled + keys = nssf.ha.mode warmStandby + keys" "${ws[@]}" --set nssf.warmStandby.enabled=true --set nssf.warmStandby.leaseTtlSeconds=10 --set nssf.warmStandby.minReadySeconds=20 -- "${ws[@]}" --set nssf.ha.mode=warmStandby --set nssf.warmStandby.leaseTtlSeconds=10 --set nssf.warmStandby.minReadySeconds=20
 exit $rc
