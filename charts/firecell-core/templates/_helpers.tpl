@@ -3112,8 +3112,8 @@ the address (contract CH-7).
 {{- end -}}
 
 {{/*
-NRF-7 (LLD-NRF-AA §9): "true" when the NRF runs on the shared store (nrf.activeActive.enabled),
-else "". It checks the nrf.activeActive values and fails the render on a bad combination, so
+NRF-7 (LLD-NRF-AA §9): "true" when the NRF runs on the shared store (nrf.activeActive.enabled,
+or nrf.ha.mode activeActive, AD-550: firecell-5gc.nfHaMode), else "". It checks the nrf.activeActive values and fails the render on a bad combination, so
 every template that asks gets the same checks. Gate AD-112: the NRF image refuses nothing
 here, but before NRF-5 (the expiry owner) and the client in CAS enforced mode two replicas
 are last-writer-wins on one record, so the switch needs `preview`.
@@ -3121,17 +3121,15 @@ Usage: {{- if include "firecell-5gc.nrfAa" . }}
 */}}
 {{- define "firecell-5gc.nrfAa" -}}
 {{- $aa := (.Values.nrf.activeActive | default dict) -}}
-{{- if and .Values.nrf.enabled ($aa.enabled | default false) -}}
+{{- if and .Values.nrf.enabled (eq (include "firecell-5gc.nfHaMode" (dict "root" . "nf" "nrf")) "activeActive") -}}
 {{- if not ($aa.preview | default false) -}}
 {{- fail "nrf.activeActive.enabled needs nrf.activeActive.preview: until the NRF expiry owner (NRF-5) and the UDSF client in CAS enforced mode are in the image, two NRF replicas are last-writer-wins on every write of one record (AD-112)" -}}
 {{- end -}}
 {{- if not .Values.udsf.enabled -}}
 {{- fail "nrf.activeActive.enabled needs udsf.enabled: the NRF replicas keep the registry in the UDSF (NRF_SHARED_STORE=udsf)" -}}
 {{- end -}}
-{{- $replicas := include "firecell-5gc.wholeNumber" $aa.replicas -}}
-{{- if or (not $replicas) (lt (int64 $replicas) 1) (gt (int64 $replicas) 8) -}}
-{{- fail (printf "nrf.activeActive.replicas %v: a whole number 1-8" $aa.replicas) -}}
-{{- end -}}
+{{- /* nrf.ha.replicas when set, else nrf.activeActive.replicas; 1-8 (fails otherwise) */ -}}
+{{- $replicas := include "firecell-5gc.nfHaReplicas" (dict "root" . "nf" "nrf") -}}
 {{- if and (gt (int64 $replicas) 1) .Values.nrf.fcaps.enabled (eq .Values.nrf.fcaps.intentMode "pvc") -}}
 {{- fail "nrf.activeActive.replicas above 1 with nrf.fcaps.intentMode pvc: the claim oai-nrf-cm-state is ReadWriteOnce and holds one replica's CM; use intentMode configmap" -}}
 {{- end -}}
@@ -3151,7 +3149,7 @@ Usage: {{- if include "firecell-5gc.nrfAa" . }}
 {{- fail (printf "nrf.activeActive.storeCas %q: enforced or off (NRF_STORE_CAS)" $cas) -}}
 {{- end -}}
 {{- if and (eq $cas "off") (gt (int64 $replicas) 1) -}}
-{{- fail (printf "nrf.activeActive.storeCas off with %v replicas: without conditional writes two NRF replicas are last-writer-wins on every write of one record; more than one replica needs enforced (AD-112 gate item 3)" $aa.replicas) -}}
+{{- fail (printf "nrf.activeActive.storeCas off with %v replicas: without conditional writes two NRF replicas are last-writer-wins on every write of one record; more than one replica needs enforced (AD-112 gate item 3)" $replicas) -}}
 {{- end -}}
 {{- with $aa.instanceId -}}
 {{- if not (regexMatch "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" (toString .)) -}}
