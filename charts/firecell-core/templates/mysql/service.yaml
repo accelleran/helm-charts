@@ -1,4 +1,19 @@
-{{- if eq (include "firecell-5gc.dbMode" .) "single" }}
+{{- /*
+The endpoint Service mysql:3306, the one database address of every client, per database.mode:
+- single: the StatefulSet mysql (as before).
+- pxc: the Percona Operator's HAProxy pods of cluster database.pxc.clusterName, port 3306
+  (their writer port: the first member that passes the health check takes the writes, the
+  others are backups). internalTrafficPolicy database.pxc.haproxy.internalTrafficPolicy
+  (default Local: a client uses the HAProxy on its own node, so the loss of the other node's
+  HAProxy does not touch it; a node with no HAProxy has no database).
+- external with database.external.host: an ExternalName Service for a DNS name, or a
+  Service without selector plus an EndpointSlice for an IPv4 address (port
+  database.external.port). Without a host nothing is rendered (mysql.enabled false, as before:
+  the clients use coreConfig.database.host).
+*/ -}}
+{{- $mode := include "firecell-5gc.dbMode" . }}
+{{- $db := .Values.database | default dict }}
+{{- if eq $mode "single" }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -17,4 +32,95 @@ spec:
       protocol: TCP
   selector:
     app: mysql
+{{- else if eq $mode "pxc" }}
+{{- $pxc := $db.pxc | default dict }}
+{{- $policy := ($pxc.haproxy | default dict).internalTrafficPolicy | default "Local" }}
+{{- if not (has $policy (list "Local" "Cluster")) }}
+{{- fail (printf "database.pxc.haproxy.internalTrafficPolicy must be Local or Cluster, got %q" $policy) }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: mysql
+    tier: database
+spec:
+  type: ClusterIP
+  internalTrafficPolicy: {{ $policy }}
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: 3306
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: percona-xtradb-cluster
+    app.kubernetes.io/instance: {{ include "firecell-5gc.pxcClusterName" . }}
+    app.kubernetes.io/component: haproxy
+{{- else }}
+{{- $ext := $db.external | default dict }}
+{{- with $ext.host }}
+{{- $host := toString . }}
+{{- $port := int ($ext.port | default 3306) }}
+{{- if or (lt $port 1) (gt $port 65535) }}
+{{- fail (printf "database.external.port %v is not a TCP port (1-65535)" $ext.port) }}
+{{- end }}
+{{- if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$" $host }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app: mysql
+    tier: database
+spec:
+  type: ClusterIP
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: {{ $port }}
+      protocol: TCP
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: mysql-external
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    kubernetes.io/service-name: mysql
+    endpointslice.kubernetes.io/managed-by: firecell-core
+addressType: IPv4
+ports:
+  - name: mysql
+    port: {{ $port }}
+    protocol: TCP
+endpoints:
+  - addresses:
+      - {{ $host | quote }}
+{{- else }}
+{{- if ne $port 3306 }}
+{{- fail (printf "database.external.port %d needs an IPv4 database.external.host: an ExternalName Service (host %q) cannot change the port; use port 3306, or set coreConfig.database.port and ims.mysqlPort" $port $host) }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $host) }}
+{{- fail (printf "database.external.host %q is neither an IPv4 address nor a DNS name (lower case)" $host) }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app: mysql
+    tier: database
+spec:
+  type: ExternalName
+  externalName: {{ $host }}
+{{- end }}
+{{- end }}
 {{- end }}

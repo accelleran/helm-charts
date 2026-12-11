@@ -49,3 +49,19 @@ coreConfig.database.port (default 3306). A site points them elsewhere only with 
 {{- define "firecell-5gc.dbPort" -}}
 {{- .Values.coreConfig.database.port | default 3306 -}}
 {{- end -}}
+
+{{/*
+The PerconaXtraDBCluster name (database.pxc.clusterName, default firecell-db): a DNS label of
+at most 22 characters (the operator refuses a longer name: clusterNameMaxLen, operator
+pkg/apis/pxc/v1/pxc_types.go). Context: root.
+*/}}
+{{- define "firecell-5gc.pxcClusterName" -}}
+{{- $n := toString (((.Values.database | default dict).pxc | default dict).clusterName | default "firecell-db") -}}
+{{- if not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $n) -}}
+{{- fail (printf "database.pxc.clusterName %q must be a DNS label (lower case letters, digits and '-', starting with a letter)" $n) -}}
+{{- end -}}
+{{- if gt (len $n) 22 -}}
+{{- fail (printf "database.pxc.clusterName %q has %d characters: the Percona Operator allows at most 22" $n (len $n)) -}}
+{{- end -}}
+{{- $n -}}
+{{- end -}}
