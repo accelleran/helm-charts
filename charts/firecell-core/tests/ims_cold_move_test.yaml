@@ -147,6 +147,45 @@ tests:
       - equal:
           path: spec.template.spec.nodeSelector
           value: {firecell.io/ims-host: "true"}
+  - it: "coldMove with ha.placement.mode spread: core-node affinity, no core-nf spread"
+    template: templates/ims/kamailio/deployment-icscf.yaml
+    documentIndex: 0
+    set:
+      ims.ha.mode: coldMove
+      ims.ha.coldMove.interface: eno8303
+      ha.placement.mode: spread
+    asserts:
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key
+          value: firecell.io/core
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm.labelSelector.matchLabels.app
+          value: ims-pcscf
+  - it: "coldMove with ha.placement.mode spread: the P-CSCF gets no core-nf spread either"
+    template: templates/ims/kamailio/deployment-pcscf.yaml
+    documentIndex: 0
+    set:
+      ims.ha.mode: coldMove
+      ims.ha.coldMove.interface: eno8303
+      ha.placement.mode: spread
+    asserts:
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+  - it: "coldMove with ha.placement.mode spread: a site ims.topologySpreadConstraints is kept"
+    template: templates/ims/kamailio/deployment-icscf.yaml
+    documentIndex: 0
+    set:
+      ims.ha.mode: coldMove
+      ims.ha.coldMove.interface: eno8303
+      ha.placement.mode: spread
+      ims.topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: zone, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: ims-icscf}}}
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints[0].topologyKey
+          value: zone
   - it: "refuses another ims.ha.mode"
     template: templates/ims/kamailio/deployment-pcscf.yaml
     set:

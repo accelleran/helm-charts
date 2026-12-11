@@ -153,7 +153,8 @@ not-ready, NoExecute, ims.ha.coldMove.tolerationSeconds) added to the pod's tole
 component's own, else ims.tolerations, else global.tolerations (the order of
 firecell-5gc.placement). A key the pod already tolerates is left as it is. With follow, one
 more PREFERRED podAffinity term (weight 100, kubernetes.io/hostname, app ims-pcscf) on the
-pod's affinity (its own, else ims.affinity, else global.affinity). Output: YAML of the NF
+pod's affinity (its own, else ims.affinity, else global.affinity). No topologySpreadConstraints
+set anywhere: an empty list, so ha.placement.mode spread adds none. Output: YAML of the NF
 values, to pass to firecell-5gc.placement as nf. dict keys: root, nf, follow.
 */}}
 {{- define "firecell-5gc.imsColdMovePlacementNf" -}}
@@ -177,6 +178,15 @@ values, to pass to firecell-5gc.placement as nf. dict keys: root, nf, follow.
 {{- end -}}
 {{- end -}}
 {{- $_ := set $nf "tolerations" $out -}}
+{{- /* ha.placement.mode spread adds a soft spread over the core-nf pods to a stateless workload
+       that sets no topologySpreadConstraints (firecell-5gc.haPlacementApply). It works against
+       the affinity below and could split the IMS over both servers, so a coldMove IMS pod that
+       sets none (own, ims or global) gets an empty list: no spread. */ -}}
+{{- $tsc := false -}}
+{{- range $src := list $nf $v.ims ($v.global | default dict) -}}
+{{- if and (hasKey $src "topologySpreadConstraints") (not (kindIs "invalid" (index $src "topologySpreadConstraints"))) -}}{{- $tsc = true -}}{{- end -}}
+{{- end -}}
+{{- if not $tsc -}}{{- $_ := set $nf "topologySpreadConstraints" list -}}{{- end -}}
 {{- if .follow -}}
 {{- /* Keep the IMS on one server: every other IMS pod prefers the node of the P-CSCF, so a fresh
        install does not spread the IMS over both servers (where losing either would stop voice). */ -}}
