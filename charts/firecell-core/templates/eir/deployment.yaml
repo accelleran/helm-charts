@@ -1,4 +1,6 @@
 {{- if .Values.eir.enabled }}
+{{- /* AD-550: eir.ha.mode (templates/_nf-ha.tpl): none (default) or activeActive. */}}
+{{- $nfHa := dict "root" $ "nf" "eir" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +11,15 @@ metadata:
     app: oai-eir
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ include "firecell-5gc.nfHaReplicas" $nfHa }}
   selector:
     matchLabels:
       app: oai-eir
   strategy:
     type: RollingUpdate
+    {{- with (include "firecell-5gc.nfHaRollingUpdate" $nfHa) }}
+    {{- . | nindent 4 }}
+    {{- end }}
   template:
     metadata:
       labels:
@@ -41,7 +46,12 @@ spec:
                 echo "MySQL not ready, retrying in 1s..."
                 sleep 1
               done
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.eir "indent" 6) }}
+      {{- $haPlacementNf := $.Values.eir }}
+      {{- if ne (include "firecell-5gc.nfHaMode" $nfHa) "none" }}
+      {{- /* AD-550: the copies spread over the core servers (eir.ha.spread) */}}
+      {{- $haPlacementNf = include "firecell-5gc.nfHaPlacementNf" (dict "root" $ "nf" "eir" "app" "oai-eir") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $haPlacementNf "nodeLossClass" (include "firecell-5gc.nfHaNodeLossClass" $nfHa) "indent" 6) }}
       containers:
         - name: eir
           image: {{ .Values.eir.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.eir.image "imageTag" .Values.eir.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
