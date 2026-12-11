@@ -37,17 +37,22 @@ templates do not change.
   the operator defaults (every 10 s, 10 s timeout) that takes up to about 20 s.
 - **Node-local access.** The Service `mysql` selects the HAProxy pods with
   `internalTrafficPolicy: Local`: a client uses the HAProxy on its own node. One HAProxy runs on
-  each node with database clients (`database.pxc.haproxy.nodes`); a node without one has no
-  database.
+  each node with database clients (`database.pxc.haproxy.nodes`); a client on a node without one
+  has no database, so the clients must be placed on those nodes (NOTES says so). The chart's own
+  Jobs (schema, migration, post-flight) use the operator's writer Service `<clusterName>-haproxy`
+  (policy Cluster) instead, so they work from any node.
 - **Galera timers.** `evs.suspect_timeout` 3 s, `evs.inactive_timeout` 10 s, gcache 1G
   (`database.pxc.configuration`). SST donor order member 2, then member 1 (`sstDonors`), so the
   writer is not the donor while another member can be.
-- **Schema.** The post-install/post-upgrade Job `<release>-db-schema` waits for SQL through
-  `mysql`, loads the init scripts into an empty database, creates `mysql.user`, runs the same
-  upgrade steps as the pre-upgrade Job of mode single, and fails if a base table without a
-  PRIMARY KEY is left (`strictModeCheck`).
-- **Clients.** In mode `pxc` the wait-for-mysql init containers wait for an answer to `SELECT 1`,
-  not for an open port (HAProxy accepts connections while no member is behind it).
+- **Schema.** The post-install/post-upgrade Job `<release>-db-schema` waits for SQL, loads the
+  init scripts into an empty database and then writes the completion row `init-scripts` in
+  `firecell_meta.schema_init`, creates `mysql.user`, runs the same upgrade steps as the
+  pre-upgrade Job of mode single, and fails if a base table without a PRIMARY KEY is left
+  (`strictModeCheck`). Tables without the completion row (a load that stopped half way) fail
+  the Job with what to drop; a partial schema is never taken for a complete one.
+- **Clients.** In mode `pxc` the wait-for-mysql init containers (UDR, PCF, EIR, fc-acs-agent, the
+  Cx gateway and the S-CSCF) wait for an answer to `SELECT 1`, not for an open port (HAProxy
+  accepts connections while no member is behind it).
 - **Kept objects.** The cluster object, its users Secret and the data claims carry
   `helm.sh/resource-policy: keep`: an uninstall or a switch back to `single` does not delete them.
 
@@ -112,7 +117,15 @@ HAProxy). Run the attach probe and the write probe (section 6.1).
 **Rollback** (before or after W3): a revision with `database.mode: single` and
 `database.holdClients: false`. The StatefulSet comes back on its kept claim with the data of the
 window start. Writes made on the cluster after W3 are lost unless dumped back by hand. The
-cluster object stays (kept); delete it by hand when it is no longer wanted.
+cluster object stays (kept); delete it by hand when it is no longer wanted. The done row of the
+copy carries a fingerprint of the source (row counts and checksums): a later switch after the
+single database changed refuses until the old copy (its schemas and `firecell_meta.migration`)
+is dropped on the cluster, and never takes the old copy for the new one.
+
+**Switching to `external` with a DNS host** from `single` or `pxc`: the Service `mysql` becomes
+an `ExternalName`, which Kubernetes cannot do in place (immutable `clusterIP`). The upgrade
+refuses while the live Service is a ClusterIP; with the clients held, delete it once
+(`kubectl -n <ns> delete service mysql`) and upgrade again. An IPv4 host needs no such step.
 
 ## 6. Lab procedures (written, not run)
 
