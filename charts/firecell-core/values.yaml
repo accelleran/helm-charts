@@ -333,6 +333,16 @@ mysql:
       memory: 2Gi
       cpu: 1000m
 
+# --- Subscriber database strategy ---
+database:
+  # -- The subscriber database strategy: single (the one-copy StatefulSet mysql above), pxc
+  # (a three-member Percona XtraDB Cluster through the Percona Operator, database.pxc) or
+  # external (a database the site runs; it provides the Secret mysql-secrets and the
+  # schema). Every DB client reaches the database as the Service mysql:3306 in every mode,
+  # so a mode switch changes no NF config. Empty: mysql.enabled decides, as before (true =
+  # single, false = external). single with mysql.enabled false is refused.
+  mode: ""
+
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
   enabled: true

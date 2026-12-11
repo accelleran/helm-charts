@@ -1,0 +1,37 @@
+{{/*
+database.mode: the subscriber database strategy (single | pxc | external). Every DB client
+(UDR, PCF, EIR, IMS, fc-acs-agent, the DB hooks) reaches the database as the Service mysql on
+port 3306 in the release namespace, in every mode; a mode only changes what is behind that
+name, so a mode switch changes no NF config.
+- single: the chart's one-copy StatefulSet mysql (today's render).
+- pxc: a Percona XtraDB Cluster (three data members, HAProxy in front), rendered as a
+  PerconaXtraDBCluster object for the Percona Operator (a platform prerequisite).
+- external: a database the site runs; the chart renders no DB server.
+Empty (default): mysql.enabled decides, as before: true = single, false = external.
+Refused: an unknown mode, and mode single with mysql.enabled false.
+Context: root.
+*/}}
+{{- define "firecell-5gc.dbMode" -}}
+{{- $db := .Values.database | default dict -}}
+{{- $m := toString ($db.mode | default "") -}}
+{{- $mysqlOn := eq (include "firecell-5gc.flag" (list (.Values.mysql | default dict).enabled true)) "true" -}}
+{{- if eq $m "" -}}
+{{- ternary "single" "external" $mysqlOn -}}
+{{- else if not (has $m (list "single" "pxc" "external")) -}}
+{{- fail (printf "database.mode %q is not a database strategy (single, pxc or external; empty = from mysql.enabled)" $m) -}}
+{{- else if and (eq $m "single") (not $mysqlOn) -}}
+{{- fail "database.mode single conflicts with mysql.enabled false: single is the chart's own MySQL (set mysql.enabled true, or database.mode external for a site database)" -}}
+{{- else -}}
+{{- $m -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+"true" when the chart owns the database (mode single or pxc): it renders mysql-secrets and the
+init scripts, and its DB hooks load and upgrade the schema. "false" for external: the site
+provides the Secret mysql-secrets (root-password, user, password) and the schema, as with
+mysql.enabled false before. Context: root.
+*/}}
+{{- define "firecell-5gc.dbOwned" -}}
+{{- ternary "true" "false" (has (include "firecell-5gc.dbMode" .) (list "single" "pxc")) -}}
+{{- end -}}
