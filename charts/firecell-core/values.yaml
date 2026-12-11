@@ -933,6 +933,13 @@ upf:
       subnetPrefix: 24
       # Optional list of N3 peer IPs (e.g. ["10.3.0.4", "10.3.0.5"]) to ping from net1 in multus-datapath-init
       arpWarmIPs: []
+      # Static routes on net1, set by the NAD's static IPAM at every pod start, for gNBs
+      # on a subnet behind a router on the N3 segment (an external gNB reached via the
+      # host bridge address). Each entry {dst: <CIDR>, gw: <IP>}, e.g.
+      #   routes: [{dst: 192.168.150.0/24, gw: 10.3.0.1}]
+      # Empty renders the NAD as before. Ignored when no N3 NAD is rendered (hostNetwork,
+      # multus.enabled false, or no ip/device). No default route (/0): eth0 has it.
+      routes: []
     n6:
       nadName: upf-n6-net
       cniType: macvlan
@@ -940,6 +947,11 @@ upf:
       masterInterface: ""       # site: physical NIC (host-device/macvlan) or bridge name (bridge CNI)
       ip: ""                    # e.g. 10.10.0.101
       subnetPrefix: 24
+      # Static routes on the N6 interface, same format as n3.routes (e.g. a DN subnet
+      # behind a router other than remoteN6Gw). Empty renders the NAD as before.
+      # IPv6 entries go to the main table; with remoteN6GwIpv6 set, UE-sourced IPv6 is
+      # routed by the per-UPF policy table (n6-ipv6-init), so they don't apply to it.
+      routes: []
   # CP/UP interface separation
   # n3IP: explicit GTP-U bind/advertise IP (set to network.upfExternalIP for MetalLB UP VIP)
   n3IP: "198.51.100.101"        # Must match network.upfExternalIP
