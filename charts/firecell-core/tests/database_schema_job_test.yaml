@@ -1,0 +1,107 @@
+# database.mode pxc: the post-install/post-upgrade schema Job (the cluster object comes up in the
+# same release, so no pre-upgrade hook can reach it), and the SQL wait of the DB clients.
+suite: database.mode pxc schema Job and client wait
+templates:
+- templates/database/schema-job.yaml
+- templates/udr/deployment.yaml
+- templates/eir/deployment.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+  apiVersions:
+  - pxc.percona.com/v1/PerconaXtraDBCluster
+set:
+  database.mode: pxc
+tests:
+- it: a post-install/post-upgrade Job before the post-flight Job, with the init scripts
+  template: templates/database/schema-job.yaml
+  asserts:
+  - isKind:
+      of: Job
+  - equal:
+      path: metadata.annotations["helm.sh/hook"]
+      value: post-install,post-upgrade
+  - equal:
+      path: metadata.annotations["helm.sh/hook-weight"]
+      value: "-8"
+  - equal:
+      path: spec.template.spec.volumes[0].configMap.name
+      value: mysql-init-scripts
+- it: waits for an SQL answer, loads the init scripts into an empty database, runs the upgrade steps and the key check
+  template: templates/database/schema-job.yaml
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: until mysql -h mysql -uroot -p"\$\{MYSQL_ROOT_PASSWORD\}" -N -e "SELECT 1"
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: table_name='AuthenticationSubscription'
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: Creating OperatorSpecificData \(SIM lock\) if missing
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: Checking the primary keys of the PCF ODB container tables
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: base tables without a PRIMARY KEY
+  - equal:
+      path: spec.template.spec.containers[0].env[4]
+      value: {name: WAIT_SECONDS, value: "900"}
+- it: strictModeCheck false drops the key check only
+  template: templates/database/schema-job.yaml
+  set:
+    database.schemaJob.strictModeCheck: false
+  asserts:
+  - notMatchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: base tables without a PRIMARY KEY
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: Creating MbsSubscriptionData if missing
+- it: none with schemaJob.enabled false, hooks.enabled false or mode single
+  template: templates/database/schema-job.yaml
+  set:
+    database.schemaJob.enabled: false
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: none with hooks.enabled false
+  template: templates/database/schema-job.yaml
+  set:
+    hooks.enabled: false
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'none with mode single (the pre-upgrade Job and the init scripts do it)'
+  template: templates/database/schema-job.yaml
+  set:
+    database.mode: single
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'pxc: the UDR waits for an SQL answer, not only an open port'
+  template: templates/udr/deployment.yaml
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: until mysql -h "mysql" -P 3306 -uroot -N -e "SELECT 1"
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].env[0].valueFrom.secretKeyRef
+      value: {name: mysql-secrets, key: root-password}
+- it: 'pxc: the EIR waits for an SQL answer'
+  template: templates/eir/deployment.yaml
+  set:
+    eir.enabled: true
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: -e "SELECT 1"
+- it: 'single: the UDR keeps the port wait'
+  template: templates/udr/deployment.yaml
+  set:
+    database.mode: single
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: nc -z -w 1 "mysql" 3306

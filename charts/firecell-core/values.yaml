@@ -461,6 +461,20 @@ database:
       podDisruptionBudget:
         maxUnavailable: 1
       gracePeriod: 30
+  schemaJob:
+    # -- Mode pxc (with hooks.enabled): the post-install/post-upgrade Job <release>-db-schema
+    # loads the init scripts into an empty database through mysql:3306, creates mysql.user,
+    # and runs the pre-upgrade Job's steps (hooks.dbUpgrade.pcfPrimaryKeys applies). false:
+    # nothing loads the schema into the cluster.
+    enabled: true
+    # -- Seconds the Job waits for an SQL answer through mysql:3306 (a new cluster needs a few
+    # minutes for its three members).
+    waitSeconds: 900
+    # -- Fail the Job when a base table without a PRIMARY KEY remains in any non-system
+    # schema (strict mode ENFORCING refuses DML on it).
+    strictModeCheck: true
+    timeoutSeconds: 1200
+    backoffLimit: 1
   external:
     # -- Mode external: the site database's address. A DNS name renders the Service mysql as
     # an ExternalName (port 3306 only); an IPv4 address renders a Service mysql without a
