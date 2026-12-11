@@ -3114,17 +3114,16 @@ the address (contract CH-7).
 {{/*
 NRF-7 (LLD-NRF-AA §9): "true" when the NRF runs on the shared store (nrf.activeActive.enabled,
 or nrf.ha.mode activeActive, AD-550: firecell-5gc.nfHaMode), else "". It checks the nrf.activeActive values and fails the render on a bad combination, so
-every template that asks gets the same checks. Gate AD-112: the NRF image refuses nothing
-here, but before NRF-5 (the expiry owner) and the client in CAS enforced mode two replicas
-are last-writer-wins on one record, so the switch needs `preview`.
+every template that asks gets the same checks. Gate AD-112: before NRF-5 (the expiry owner,
+cn5g-nrf#80) and the client in CAS enforced mode two replicas were last-writer-wins on one
+record, so the switch needed `preview`. With NRF-5 in the image (AD-550 D-N4-3) preview is
+no longer required; the key is still accepted and ignored. An NRF image without NRF-5 sends
+no SUSPENDED or NF_DEREGISTERED for a lost NF on the shared store.
 Usage: {{- if include "firecell-5gc.nrfAa" . }}
 */}}
 {{- define "firecell-5gc.nrfAa" -}}
 {{- $aa := (.Values.nrf.activeActive | default dict) -}}
 {{- if and .Values.nrf.enabled (eq (include "firecell-5gc.nfHaMode" (dict "root" . "nf" "nrf")) "activeActive") -}}
-{{- if not ($aa.preview | default false) -}}
-{{- fail "nrf.activeActive.enabled needs nrf.activeActive.preview: until the NRF expiry owner (NRF-5) and the UDSF client in CAS enforced mode are in the image, two NRF replicas are last-writer-wins on every write of one record (AD-112)" -}}
-{{- end -}}
 {{- if not .Values.udsf.enabled -}}
 {{- fail "nrf.activeActive.enabled needs udsf.enabled: the NRF replicas keep the registry in the UDSF (NRF_SHARED_STORE=udsf)" -}}
 {{- end -}}
