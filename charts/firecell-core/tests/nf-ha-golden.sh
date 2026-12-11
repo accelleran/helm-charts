@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Golden check for <nf>.ha.mode (AD-547 / AD-550, templates/_nf-ha.tpl). Needs helm.
+#   tests/nf-ha-golden.sh
+# (The default render against integration/v6.x-rc-03: tests/ha-placement-golden.sh.)
+# 1. Every NF with ha.mode none, off or unquoted off (false) renders exactly as the
+#    default values (release.json valuesDigest and generated secrets masked).
+set -euo pipefail
+chart="$(cd "$(dirname "$0")/.." && pwd)"
+mask() { sed -E 's/[A-Za-z0-9+/=_-]{24,}/X/g; s/renderedAt[^,]*,/renderedAt,/'; }
+render() { helm template t "$chart" --namespace firecell-core "$@" | mask; }
+rc=0
+same() { # name, then: args-a -- args-b
+  local name=$1; shift; local a=() b=(); while [ "$1" != "--" ]; do a+=("$1"); shift; done; shift; b=("$@")
+  if diff -q <(render "${a[@]}") <(render "${b[@]}") >/dev/null; then echo "SAME  $name"; else echo "DIFF  $name"; rc=1; fi
+}
+nfs="udm ausf eir nssf nrf udr pcf nef"
+none=(--set nssf.enabled=true); off=(--set nssf.enabled=true); boff=(--set nssf.enabled=true)
+for nf in $nfs; do none+=(--set "$nf.ha.mode=none"); off+=(--set-string "$nf.ha.mode=off"); boff+=(--set "$nf.ha.mode=false"); done
+same "ha.mode none on every NF = default" --set nssf.enabled=true -- "${none[@]}"
+same "ha.mode off (string) on every NF = default" --set nssf.enabled=true -- "${off[@]}"
+same "ha.mode false (unquoted off) on every NF = default" --set nssf.enabled=true -- "${boff[@]}"
+exit $rc
