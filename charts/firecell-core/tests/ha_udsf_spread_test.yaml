@@ -1,0 +1,83 @@
+# Node survival (AD-557, finding L1b-F1): with ha.placement.mode spread the UDSF front runs
+# 2 or more replicas. With the only UDSF replica on the lost node, an NF taking over on the
+# other node cannot renew its UDSF lease. The refusal lives in firecell-5gc.udsfReplicas
+# (udsf/deployment.yaml and udsf/pdb.yaml include it); the refusals are asserted on
+# udsf/pdb.yaml, as in udsf_replicas_test.yaml.
+suite: ha spread udsf replicas
+templates:
+  - templates/udsf/deployment.yaml
+  - templates/udsf/pdb.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "spread: the default single UDSF replica is refused"
+    template: templates/udsf/pdb.yaml
+    set:
+      ha.placement.mode: spread
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.replicas 1 with ha.placement.mode spread: set 2 or more"
+
+  - it: "spread: an explicit udsf.replicas 1 is refused too"
+    template: templates/udsf/pdb.yaml
+    set:
+      ha.placement.mode: spread
+      udsf.replicas: 1
+      udsf.cmInRedis: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.replicas 1 with ha.placement.mode spread"
+
+  - it: "spread: two replicas render, with the core nodeAffinity"
+    template: templates/udsf/deployment.yaml
+    set:
+      ha.placement.mode: spread
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions
+          value:
+            - {key: firecell.io/core, operator: In, values: ["true"]}
+
+  - it: "spread: two replicas render the UDSF PDB"
+    template: templates/udsf/pdb.yaml
+    set:
+      ha.placement.mode: spread
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+    asserts:
+      - equal:
+          path: spec.minAvailable
+          value: 1
+
+  - it: "spread: two replicas still need cmInRedis"
+    template: templates/udsf/pdb.yaml
+    set:
+      ha.placement.mode: spread
+      udsf.replicas: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.replicas 2 needs udsf.cmInRedis: true"
+
+  - it: "spread: the casOnJob replica check still applies"
+    template: templates/udsf/pdb.yaml
+    set:
+      ha.placement.mode: spread
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      udsf.casOnJob.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.casOnJob.replicas 1 is below udsf.replicas 2"
+
+  - it: "default (single-site): one replica renders, as before"
+    template: templates/udsf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
