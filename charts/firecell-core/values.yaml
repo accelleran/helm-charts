@@ -361,6 +361,12 @@ database:
     # anti-affinity per hostname puts exactly one member on each. Empty: anti-affinity per
     # hostname only, the scheduler picks the nodes.
     nodes: []
+    # -- With nodes set: create each member's data claim (datadir-<clusterName>-pxc-<n>)
+    # before the operator does, with its node chosen (nodes[n]), so member n always runs on
+    # nodes[n] and member 0, the one HAProxy writes to first, on nodes[0]. Needs a node-local
+    # provisioner that honours volume.kubernetes.io/selected-node (local-path does). false:
+    # the scheduler picks which node gets which member.
+    pinOrdinals: true
     # -- (list) Tolerations of the data members. The default lets a member run on the RAN /
     # witness node (taint node-role.firecell/ran) and keeps every member bound to its node
     # when the node is lost or marked out-of-service: its volume is node-local, so a
