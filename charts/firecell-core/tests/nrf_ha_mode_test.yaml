@@ -1,0 +1,134 @@
+# AD-550 (D-N4-3, D-N4-4): nrf.ha.mode activeActive is the same switch as
+# nrf.activeActive.enabled (NRF-7 shared store, NRF-5 expiry owner); nrf.ha.replicas wins
+# over nrf.activeActive.replicas; nrf.ha.spread required gives one replica per node. The
+# legacy key keeps its suite (nrf_aa_test.yaml); tests/nf-ha-golden.sh compares the two
+# keys' full renders.
+suite: nrf ha.mode
+templates:
+  - templates/nrf/deployment.yaml
+  - templates/nrf/instance-configmap.yaml
+  - templates/nrf/pdb.yaml
+  - templates/udsf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.enabled: true
+  nrf.activeActive.preview: true
+tests:
+  - it: "U-NRFHA-1 nrf.ha.mode activeActive: shared store, 2 replicas (nrf.activeActive.replicas), NRF-7 preferred term"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.ha.mode: activeActive
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_SHARED_STORE, value: udsf}
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm.labelSelector.matchLabels.app
+          value: oai-nrf
+  - it: "U-NRFHA-2 nrf.ha.mode activeActive: the instance ConfigMap and PDB oai-nrf"
+    template: templates/nrf/pdb.yaml
+    set:
+      nrf.ha.mode: activeActive
+    asserts:
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+  - it: "U-NRFHA-3 nrf.ha.mode activeActive renders the instance ConfigMap"
+    template: templates/nrf/instance-configmap.yaml
+    set:
+      nrf.ha.mode: activeActive
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: "U-NRFHA-4 nrf.ha.replicas wins over nrf.activeActive.replicas"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.ha.mode: activeActive
+      nrf.ha.replicas: 3
+      nrf.activeActive.replicas: 2
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+  - it: "U-NRFHA-5 nrf.ha.replicas 1: one replica on the shared store, no PDB"
+    template: templates/nrf/pdb.yaml
+    set:
+      nrf.ha.mode: activeActive
+      nrf.ha.replicas: 1
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: "U-NRFHA-6 refuses nrf.ha.replicas 0"
+    template: templates/nrf/pdb.yaml
+    set:
+      nrf.ha.mode: activeActive
+      nrf.ha.replicas: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "nrf.ha.replicas 0: a whole number 1-8"
+  - it: "U-NRFHA-7 nrf.ha.spread required: required anti-affinity, maxSurge 0, no preferred term"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.ha.mode: activeActive
+      nrf.ha.spread: required
+    asserts:
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector: {matchLabels: {app: oai-nrf}}
+                  topologyKey: kubernetes.io/hostname
+  - it: "U-NRFHA-8 nrf.ha.spread required with ha.placement spread: core nodeAffinity and the required term, fenced"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.ha.mode: activeActive
+      nrf.ha.spread: required
+      ha.placement.mode: spread
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      ha.nodeLoss.tolerationSeconds.fenced: 30
+      ha.nodeLoss.tolerationSeconds.stateless: 10
+    asserts:
+      - exists:
+          path: spec.template.spec.affinity.nodeAffinity
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+      - notExists:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+  - it: "U-NRFHA-9 nrf.ha.mode none: one replica, memory store"
+    template: templates/nrf/deployment.yaml
+    set:
+      nrf.ha.mode: none
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NRF_SHARED_STORE, value: udsf}
+  - it: "U-NRFHA-10 nrf.ha.mode activeActive still needs the UDSF"
+    template: templates/nrf/deployment.yaml
+    set:
+      udsf.enabled: false
+      nrf.ha.mode: activeActive
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs udsf.enabled"
