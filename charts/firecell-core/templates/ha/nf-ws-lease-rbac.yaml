@@ -1,0 +1,11 @@
+{{- /* Holder label (templates/_nf-ws.tpl, <nf>.ha.steering holderLabel): the lease
+       ServiceAccount, Role, RoleBinding and admission policy of each warm-standby SBI NF
+       (firecell-5gc.leaseLabelRbac, the AMF/SMF rules). The ServiceAccount is kept when
+       the NF leaves warm standby (WS-F2). */}}
+{{- range $nf := list "udr" "pcf" "nef" }}
+{{- $v := index $.Values $nf | default dict }}
+{{- if and (get $v "enabled") (include "firecell-5gc.nfWsHolderLabel" (dict "root" $ "nf" $nf)) }}
+---
+{{ include "firecell-5gc.leaseLabelRbac" (dict "root" $ "app" (printf "oai-%s" $nf) "keepServiceAccount" true) }}
+{{- end }}
+{{- end }}
