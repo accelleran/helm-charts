@@ -333,6 +333,11 @@ database:
   # so a mode switch changes no NF config. Empty: mysql.enabled decides, as before (true =
   # single, false = external). single with mysql.enabled false is refused.
   mode: ""
+  # -- true: every database client (UDR, PCF, EIR, fc-acs-agent, the Kamailio CSCFs and the
+  # Cx gateway) renders with 0 replicas. For the revisions of a database migration (single to
+  # pxc): no client writes while the data is copied. Scaling with kubectl alone would be
+  # undone by the next helm upgrade.
+  holdClients: false
   pxc:
     # -- Name of the PerconaXtraDBCluster (mode pxc): a DNS label of at most 22 characters.
     # The operator names its pods <clusterName>-pxc-0..2 and <clusterName>-haproxy-0..1.
