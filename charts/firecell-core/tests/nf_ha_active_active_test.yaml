@@ -6,9 +6,11 @@ suite: sbi nf activeActive deployments
 templates:
   - templates/udm/deployment.yaml
   - templates/ausf/deployment.yaml
+  - templates/eir/deployment.yaml
   # included by the NF Deployments (config checksums)
   - templates/configmap.yaml
   - templates/healthz-configmap.yaml
+  - templates/eir/secret.yaml
 capabilities:
   majorVersion: "1"
   minorVersion: "35"
@@ -173,3 +175,46 @@ tests:
       - equal:
           path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
           value: oai-ausf
+
+  # --- EIR ---
+  - it: "U-NFAA-10 EIR default: one replica (as the rc-03 replicas: 1), no affinity"
+    template: templates/eir/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate}
+      - notExists:
+          path: spec.template.spec.affinity
+  - it: "U-NFAA-11 EIR activeActive: 2 replicas, required anti-affinity, MySQL wait kept"
+    template: templates/eir/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      eir.ha.mode: activeActive
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.strategy.rollingUpdate
+          value: {maxSurge: 0, maxUnavailable: 1}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0]
+          value: {labelSelector: {matchLabels: {app: oai-eir}}, topologyKey: kubernetes.io/hostname}
+      - equal:
+          path: spec.template.spec.initContainers[1].name
+          value: wait-for-mysql
+  - it: "U-NFAA-12 EIR activeActive 4 replicas"
+    template: templates/eir/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      eir.ha.mode: activeActive
+      eir.ha.replicas: 4
+      eir.ha.spread: preferred
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 4
