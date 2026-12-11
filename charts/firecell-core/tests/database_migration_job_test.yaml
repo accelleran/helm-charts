@@ -1,0 +1,70 @@
+# database.migration.fromSingle: the one-time copy from the single MySQL's kept volume into the
+# cluster, on the switch revision, before the schema Job.
+suite: database.mode pxc migration Job from single
+templates:
+- templates/database/migration-job.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+  apiVersions:
+  - pxc.percona.com/v1/PerconaXtraDBCluster
+set:
+  database.mode: pxc
+  database.holdClients: true
+  database.migration.fromSingle: true
+tests:
+- it: a post-install/post-upgrade Job before the schema Job, on the kept single claim
+  asserts:
+  - isKind:
+      of: Job
+  - equal:
+      path: metadata.annotations["helm.sh/hook-weight"]
+      value: "-9"
+  - equal:
+      path: spec.backoffLimit
+      value: 0
+  - equal:
+      path: spec.template.spec.volumes[0].persistentVolumeClaim.claimName
+      value: mysql-data-mysql-0
+- it: checks every member by its own address
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].env[2]
+      value:
+        name: MEMBERS
+        value: firecell-db-pxc-0.firecell-db-pxc.firecell-core.svc firecell-db-pxc-1.firecell-db-pxc.firecell-core.svc firecell-db-pxc-2.firecell-db-pxc.firecell-core.svc
+- it: never skips a schema that has tables, refuses no-key tables, dumps without table locks, verifies
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: the target already has tables in the source schemas
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: source tables without a PRIMARY KEY
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: --skip-add-locks --set-gtid-purged=OFF
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: print_identified_with_as_hex=ON
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: checksum differs between members
+- it: refuses fromSingle without holdClients
+  set:
+    database.holdClients: false
+  asserts:
+  - failedTemplate:
+      errorPattern: database.migration.fromSingle needs database.holdClients true
+- it: 'off by default, and never in mode single'
+  set:
+    database.migration.fromSingle: false
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: none in mode single
+  set:
+    database.mode: single
+  asserts:
+  - hasDocuments:
+      count: 0

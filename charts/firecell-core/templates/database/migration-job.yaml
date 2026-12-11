@@ -1,0 +1,178 @@
+{{- /*
+database.mode pxc with database.migration.fromSingle: the one-time copy of the single MySQL's data
+into the cluster, on the revision that switches from single to pxc (post-install/post-upgrade,
+weight -9: before the schema Job, which then finds the schema and loads nothing). Needs
+database.holdClients true on this revision, so no client writes during the copy.
+The StatefulSet mysql is no longer rendered, but its volume claim is kept (Helm never deletes
+the claims of a StatefulSet). This Job mounts that claim (database.migration.sourceClaim) and
+starts its own mysqld on it, without networking: the source is read through a local socket,
+the target only through mysql:3306 (the writer), never through a member pod.
+1. Waits for an SQL answer through mysql:3306 (database.migration.waitSeconds).
+2. Done before (row single-to-pxc in firecell_meta.migration on the target): exits 0.
+3. Starts mysqld on the source volume (it retries while the old mysql-0 pod still holds the
+   InnoDB files: same volume, same node).
+4. Source schemas: every database except mysql, sys, information_schema, performance_schema.
+5. Refuses, with the list, when any of them already has a table on the target: it never skips
+   a schema because tables exist there (a partial copy would be taken for a full one).
+6. Refuses, with the list, a source base table without a PRIMARY KEY (strict mode ENFORCING
+   refuses its rows).
+7. Copies the accounts (CREATE USER with the password hash, then the grants), except root, the
+   MySQL system accounts and the operator's own users (their passwords stay the operator's).
+8. mysqldump --single-transaction --routines --triggers --events --skip-add-locks (the
+   cluster refuses LOCK TABLES) --set-gtid-purged=OFF into a file, then loads it through
+   mysql:3306.
+9. Verifies every table: the same row count on the source and the target, the same CHECKSUM
+   TABLE on every member (read on each member's own address), and with
+   database.migration.compareSourceChecksum the same checksum as the source.
+10. Writes the done row and stops the source mysqld. The source volume is not changed beyond a
+   normal start and stop of its server, so a rollback to mode single finds it as it was.
+*/ -}}
+{{- $mig := (.Values.database | default dict).migration | default dict }}
+{{- if and (eq (include "firecell-5gc.dbMode" .) "pxc") (eq (include "firecell-5gc.flag" (list $mig.fromSingle false)) "true") }}
+{{- if ne (include "firecell-5gc.flag" (list ((.Values.database | default dict).holdClients) false)) "true" }}
+{{- fail "database.migration.fromSingle needs database.holdClients true on the same revision: no database client may write while the data is copied" }}
+{{- end }}
+{{- $name := include "firecell-5gc.pxcClusterName" . }}
+{{- $size := int (((.Values.database | default dict).pxc | default dict).size | default 3) }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "firecell-5gc.fullname" . }}-db-migrate
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-migrate
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "-9"
+    # A failed Job is kept, so its log shows why.
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ int ($mig.timeoutSeconds | default 1800) }}
+  template:
+    metadata:
+      labels:
+        {{- include "firecell-5gc.labels" . | nindent 8 }}
+        app.kubernetes.io/component: db-migrate
+    spec:
+      restartPolicy: Never
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: db-migrate
+          image: {{ .Values.mysql.imageOverride | default (printf "%s/%s" .Values.global.imageRegistry .Values.mysql.image) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          env:
+            - name: MYSQL_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secrets
+                  key: root-password
+            - name: WAIT_SECONDS
+              value: {{ int ($mig.waitSeconds | default 900) | quote }}
+            - name: MEMBERS
+              value: {{ $members := list }}{{ range $i := until $size }}{{ $members = append $members (printf "%s-pxc-%d.%s-pxc.%s.svc" $name $i $name $.Values.global.namespace) }}{{ end }}{{ join " " $members | quote }}
+            - name: COMPARE_SOURCE_CHECKSUM
+              value: {{ include "firecell-5gc.flag" (list $mig.compareSourceChecksum true) | quote }}
+          volumeMounts:
+            - name: source
+              mountPath: /var/lib/mysql
+            - name: work
+              mountPath: /work
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              SYS="'mysql','sys','information_schema','performance_schema'"
+              src() { mysql --socket=/work/src.sock -uroot -N -B "$@"; }
+              dst() { mysql -h mysql -uroot -N -B "$@"; }
+              log() { echo "[db-migrate] $*"; }
+              die() { echo "[db-migrate] FATAL: $*" >&2; exit 1; }
+              log "Waiting for an SQL answer through mysql:3306 (up to ${WAIT_SECONDS} s)"
+              start=$(date +%s)
+              until dst -e "SELECT 1" >/dev/null 2>&1; do
+                [ $(( $(date +%s) - start )) -lt "${WAIT_SECONDS}" ] || die "no SQL answer through mysql:3306 within ${WAIT_SECONDS} s"
+                sleep 3
+              done
+              if [ "$(dst -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='firecell_meta' AND table_name='migration'")" = "1" ] \
+                 && [ "$(dst -e "SELECT COUNT(*) FROM firecell_meta.migration WHERE id='single-to-pxc'")" = "1" ]; then
+                log "Already done (firecell_meta.migration single-to-pxc): nothing to copy"
+                exit 0
+              fi
+              log "Starting mysqld on the source volume (no networking)"
+              tries=0
+              while :; do
+                mysqld --user=mysql --datadir=/var/lib/mysql --socket=/work/src.sock --pid-file=/work/src.pid \
+                  --skip-networking --skip-log-bin --skip-replica-start --event-scheduler=OFF --mysqlx=OFF \
+                  >/work/src.log 2>&1 &
+                pid=$!
+                for _ in $(seq 1 120); do
+                  if mysqladmin --socket=/work/src.sock -uroot ping --silent >/dev/null 2>&1; then break 2; fi
+                  kill -0 "${pid}" 2>/dev/null || break
+                  sleep 1
+                done
+                kill "${pid}" 2>/dev/null || true; wait "${pid}" 2>/dev/null || true
+                tries=$((tries + 1))
+                tail -5 /work/src.log >&2 || true
+                [ "${tries}" -lt 10 ] || die "mysqld did not start on the source volume (log above; is the old mysql-0 pod still running?)"
+                log "mysqld not up yet (the old mysql-0 may still hold the files), retry ${tries}"
+                sleep 10
+              done
+              DBS=$(src -e "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN (${SYS}) ORDER BY schema_name")
+              [ -n "${DBS}" ] || die "the source has no database to copy"
+              log "Source schemas: $(echo ${DBS})"
+              INLIST=$(for d in ${DBS}; do printf "'%s'," "${d}"; done | sed 's/,$//')
+              BUSY=$(dst -e "SELECT CONCAT(table_schema,'.',table_name) FROM information_schema.tables WHERE table_schema IN (${INLIST})")
+              [ -z "${BUSY}" ] || die "the target already has tables in the source schemas: $(echo ${BUSY}). Nothing was copied. Drop those schemas on the target (the source is unchanged), then run the upgrade again"
+              NOPK=$(src -e "SELECT CONCAT(t.table_schema,'.',t.table_name) FROM information_schema.tables t LEFT JOIN information_schema.table_constraints c ON c.table_schema=t.table_schema AND c.table_name=t.table_name AND c.constraint_type='PRIMARY KEY' WHERE t.table_type='BASE TABLE' AND t.table_schema IN (${INLIST}) AND c.constraint_name IS NULL")
+              [ -z "${NOPK}" ] || die "source tables without a PRIMARY KEY (the cluster refuses their rows): $(echo ${NOPK}). Nothing was copied. Add the keys on the single database first (sql/upgrade/pcf-odb-primary-keys.sql for the PCF tables)"
+              log "Copying the accounts"
+              : > /work/users.sql
+              src -e "SELECT CONCAT(QUOTE(user),'@',QUOTE(host)) FROM mysql.user WHERE user NOT IN ('root','mysql.sys','mysql.session','mysql.infoschema','monitor','operator','xtrabackup','replication','proxyadmin','')" > /work/accounts
+              while read -r acct; do
+                [ -n "${acct}" ] || continue
+                src -e "SET SESSION print_identified_with_as_hex=ON; SHOW CREATE USER ${acct}" | sed 's/^CREATE USER /CREATE USER IF NOT EXISTS /; s/$/;/' >> /work/users.sql
+                src -e "SHOW GRANTS FOR ${acct}" | sed 's/$/;/' >> /work/users.sql
+                log "  ${acct}"
+              done < /work/accounts
+              dst < /work/users.sql
+              log "Dumping the source schemas"
+              mysqldump --socket=/work/src.sock -uroot --single-transaction --routines --triggers --events \
+                --skip-add-locks --set-gtid-purged=OFF --no-tablespaces --databases ${DBS} > /work/dump.sql
+              log "Loading $(wc -c < /work/dump.sql) bytes through mysql:3306"
+              dst < /work/dump.sql
+              log "Verifying row counts and checksums"
+              TABLES=$(src -e "SELECT CONCAT('\`',table_schema,'\`.\`',table_name,'\`') FROM information_schema.tables WHERE table_type='BASE TABLE' AND table_schema IN (${INLIST}) ORDER BY 1")
+              bad=0; n=0
+              for t in ${TABLES}; do
+                n=$((n + 1))
+                sc=$(src -e "SELECT COUNT(*) FROM ${t}"); dc=$(dst -e "SELECT COUNT(*) FROM ${t}")
+                if [ "${sc}" != "${dc}" ]; then echo "[db-migrate] ERROR: ${t} rows: source ${sc}, target ${dc}" >&2; bad=1; continue; fi
+                sk=$(src -e "CHECKSUM TABLE ${t}" | cut -f2)
+                first=""
+                for m in ${MEMBERS}; do
+                  mk=$(mysql -h "${m}" -uroot -N -B -e "CHECKSUM TABLE ${t}" | cut -f2)
+                  [ -n "${first}" ] || first="${mk}"
+                  if [ "${mk}" != "${first}" ]; then echo "[db-migrate] ERROR: ${t} checksum differs between members (${m}: ${mk}, first: ${first})" >&2; bad=1; fi
+                done
+                if [ "${COMPARE_SOURCE_CHECKSUM}" = "true" ] && [ "${sk}" != "${first}" ]; then
+                  echo "[db-migrate] ERROR: ${t} checksum: source ${sk}, members ${first}" >&2; bad=1
+                fi
+              done
+              [ "${bad}" = "0" ] || die "verification failed (above). The copy stays on the target for inspection; the done row is not written. Fix, drop the copied schemas on the target and run the upgrade again, or roll back to database.mode single"
+              log "${n} tables: row counts equal, checksums equal on every member"
+              dst -e "CREATE DATABASE IF NOT EXISTS firecell_meta; CREATE TABLE IF NOT EXISTS firecell_meta.migration (id VARCHAR(64) NOT NULL PRIMARY KEY, done_at DATETIME NOT NULL, tables_copied INT NOT NULL); INSERT INTO firecell_meta.migration VALUES ('single-to-pxc', UTC_TIMESTAMP(), ${n});"
+              mysqladmin --socket=/work/src.sock -uroot shutdown
+              wait || true
+              log "OK"
+      volumes:
+        - name: source
+          persistentVolumeClaim:
+            claimName: {{ $mig.sourceClaim | default "mysql-data-mysql-0" }}
+        - name: work
+          emptyDir: {}
+{{- end }}
