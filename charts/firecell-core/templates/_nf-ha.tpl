@@ -33,7 +33,7 @@ The modes each NF template supports, as JSON (nf -> list). An NF missing here ha
 (amf.warmStandby, amf.activeActive seats, smf.*).
 */}}
 {{- define "firecell-5gc.nfHaCapabilities" -}}
-{{- toJson (dict "udm" (list "none" "activeActive") "ausf" (list "none" "activeActive") "eir" (list "none" "activeActive") "nssf" (list "none" "warmStandby" "activeActive") "nrf" (list "none" "activeActive") "udr" (list "none") "pcf" (list "none") "nef" (list "none")) -}}
+{{- toJson (dict "udm" (list "none" "activeActive") "ausf" (list "none" "activeActive") "eir" (list "none" "activeActive") "nssf" (list "none" "warmStandby" "activeActive") "nrf" (list "none" "activeActive") "udr" (list "none" "warmStandby") "pcf" (list "none" "warmStandby") "nef" (list "none" "warmStandby")) -}}
 {{- end -}}
 
 {{/*

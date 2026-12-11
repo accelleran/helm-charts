@@ -9,6 +9,20 @@
 {{- if and $sbi.oauth2.enabled (not $cfg.nrf.register) }}
 {{- fail "global.sbi.oauth2.enabled needs nef.config.nrf.register true: the NEF gets its access tokens from the NRF only when it is registered there, else its requests to the AMF, SMF and UDM carry no token and are refused" }}
 {{- end }}
+{{- /* AD-550: nef.ha.mode (templates/_nf-ha.tpl): none (default) or warmStandby (the
+       writer lease nef-control-plane; templates/_nf-ws.tpl). With the lease the NEF puts
+       the Service host in its callback and subscription URIs (cn5g-nef). Warm standby
+       probes read the healthz sidecar; its check is a TCP connect to the NEF's port 8080
+       or 80 (healthPath ""), never an HTTP request (TLS to sbiPort crashes the NEF). */}}
+{{- $nfHa := dict "root" $ "nf" "nef" "app" "oai-nef" "prefix" "NEF" }}
+{{- $nefWarm := include "firecell-5gc.nfWsOn" $nfHa }}
+{{- include "firecell-5gc.nfWsCheck" $nfHa }}
+{{- if $nefWarm }}
+{{- $listens := list (toString $cfg.sbiPort) (toString $cfg.sbiHttp2Port) }}
+{{- if not (or (has "8080" $listens) (has "80" $listens)) }}
+{{- fail (printf "nef.ha.mode warmStandby needs the NEF to listen on port 8080 or 80 (the healthz sidecar's check); it listens on %s (nef.config.sbiPort, sbiHttp2Port)" (join ", " $listens)) }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,12 +33,18 @@ metadata:
     app: oai-nef
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ include "firecell-5gc.nfHaReplicas" $nfHa }}
+  {{- with (include "firecell-5gc.nfWsMinReady" $nfHa) }}
+  {{- . | nindent 2 }}
+  {{- end }}
   selector:
     matchLabels:
       app: oai-nef
   strategy:
     type: RollingUpdate
+    {{- with (include "firecell-5gc.nfWsRollingUpdate" $nfHa) }}
+    {{- . | nindent 4 }}
+    {{- end }}
   template:
     metadata:
       labels:
@@ -34,12 +54,25 @@ spec:
         role: active
     spec:
       priorityClassName: {{ $nef.priorityClassName }}
-      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.nef "indent" 6) }}
-      {{- if $nrfOn }}
-      initContainers:
-        {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
+      {{- with (include "firecell-5gc.nfWsServiceAccount" $nfHa) }}
+      {{- . | nindent 6 }}
       {{- end }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.nef "indent" 6) }}
+      {{- if or $nrfOn $nefWarm }}
+      initContainers:
+        {{- if $nrfOn }}
+        {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
+        {{- end }}
+        {{- with (include "firecell-5gc.nfWsInit" $nfHa) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      {{- if $nefWarm }}
+      {{- /* the two copies never share a node (required anti-affinity) */}}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" (include "firecell-5gc.nfHaPlacementNf" $nfHa | fromYaml) "nodeLossClass" (include "firecell-5gc.nfHaNodeLossClass" $nfHa) "indent" 6) }}
+      {{- else }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nef "indent" 6) }}
+      {{- end }}
       containers:
         - name: nef
           image: {{ $nef.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" $nef.image "imageTag" $nef.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -54,6 +87,9 @@ spec:
               value: {{ $cfg.sbiPort | quote }}
             - name: NEF_INTERFACE_HTTP2_PORT_FOR_SBI
               value: {{ $cfg.sbiHttp2Port | quote }}
+            {{- with (include "firecell-5gc.nfWsEnv" $nfHa) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             # Peers, resolved by the entrypoint when the NEF starts (AMF: Namf_EventExposure).
             {{- range $peer := list "amf" "smf" "udm" }}
             {{- $p := get $cfg.peers $peer }}
@@ -133,8 +169,15 @@ spec:
             {{- with (include "firecell-5gc.sbiSecurityMounts" (dict "ctx" . "nf" "nef")) }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- with (include "firecell-5gc.nfWsMounts" $nfHa) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml $nef.resources | nindent 12 }}
+          {{- if $nefWarm }}
+          {{- include "firecell-5gc.nfWsProbes" $nfHa | nindent 10 }}
+        {{- include "firecell-5gc.nfWsSidecar" (merge (dict "healthPath" "") $nfHa) | nindent 8 }}
+          {{- else }}
           # The image HEALTHCHECK script.
           # fast-recovery R2: startup probe every 1 s (exec only until it passes),
           # readiness from 0 s every 2 s; liveness starts after startup.
@@ -158,6 +201,7 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 5
+          {{- end }}
       volumes:
         - name: cm-state
           {{- if not .Values.nef.fcaps.enabled }}
@@ -175,6 +219,12 @@ spec:
           {{- end }}
         {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "nef")) }}
         {{- . | nindent 8 }}
+        {{- end }}
+        {{- if $nefWarm }}
+        {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- with (include "firecell-5gc.nfWsVolumes" $nfHa) }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
