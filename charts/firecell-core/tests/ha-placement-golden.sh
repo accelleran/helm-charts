@@ -3,8 +3,9 @@
 #   tests/ha-placement-golden.sh [BASE_REF]   (default origin/integration/v6.x-rc-03)
 # 1. With the default values, every examples/*.yaml and ci/*.yaml: the render of this tree
 #    equals the render of BASE_REF (generated secrets, keys and the render time masked).
-# 2. With ha.placement.mode spread and every ha.nodeLoss class set: MySQL and the UDSF Redis
-#    (standalone and StatefulSet layouts) render exactly as without them.
+# 2. With ha.placement.mode spread (and the 2 UDSF replicas it needs) and every ha.nodeLoss
+#    class set: MySQL and the UDSF Redis (standalone and StatefulSet layouts) render
+#    exactly as without them.
 # 3. See the last block.
 set -euo pipefail
 chart="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,7 +31,8 @@ for vf in "" "$chart"/examples/*.yaml "$chart"/ci/*.yaml; do
   fi
 done
 spread=(--set ha.placement.mode=spread --set ha.nodeLoss.tolerationSeconds.fenced=30
-        --set ha.nodeLoss.tolerationSeconds.stateless=10 --set ha.nodeLoss.tolerationSeconds.nodeBound=never)
+        --set ha.nodeLoss.tolerationSeconds.stateless=10 --set ha.nodeLoss.tolerationSeconds.nodeBound=never
+        --set udsf.replicas=2 --set udsf.cmInRedis=true)
 for layout in "" "$chart/examples/values-redis-w4-u1.yaml"; do
   largs=(--set udsf.enabled=true); [ -n "$layout" ] && largs+=(-f "$layout")
   for t in templates/mysql/statefulset.yaml templates/udsf/redis-deployment.yaml templates/udsf/redis-statefulset.yaml; do
