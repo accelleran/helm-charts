@@ -1,0 +1,175 @@
+# AD-547 / AD-550 (D-N4-1): <nf>.ha.mode activeActive on the stateless SBI NFs: two or
+# more Ready replicas behind the NF's Service, no lease, each replica its own NF
+# instance. Default (none): the rc-03 Deployment (one replica, the NF's placement). The
+# full-render byte comparison: tests/nf-ha-golden.sh and tests/ha-placement-golden.sh.
+suite: sbi nf activeActive deployments
+templates:
+  - templates/udm/deployment.yaml
+  - templates/ausf/deployment.yaml
+  # included by the NF Deployments (config checksums)
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  global.sbi.tls.enabled: false
+  global.sbi.oauth2.enabled: false
+tests:
+  # --- UDM ---
+  - it: "U-NFAA-1 UDM default: one replica, RollingUpdate only, no affinity"
+    template: templates/udm/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate}
+      - notExists:
+          path: spec.template.spec.affinity
+      - notExists:
+          path: spec.template.spec.tolerations
+  - it: "U-NFAA-2 UDM activeActive: 2 replicas, one per node (required anti-affinity), maxSurge 0"
+    template: templates/udm/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      udm.ha.mode: activeActive
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector: {matchLabels: {app: oai-udm}}
+                  topologyKey: kubernetes.io/hostname
+      - equal:
+          path: spec.selector.matchLabels
+          value: {app: oai-udm}
+  - it: "U-NFAA-3 UDM activeActive 3 replicas preferred: preferred term, default rollout"
+    template: templates/udm/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      udm.ha.mode: activeActive
+      udm.ha.replicas: 3
+      udm.ha.spread: preferred
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate}
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    labelSelector: {matchLabels: {app: oai-udm}}
+                    topologyKey: kubernetes.io/hostname
+  - it: "U-NFAA-4 UDM activeActive keeps its own nodeAffinity and adds the anti-affinity"
+    template: templates/udm/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      udm.ha.mode: activeActive
+      udm.affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: site, operator: In, values: [central]}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key
+          value: site
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+  - it: "U-NFAA-5 UDM activeActive with ha.placement spread: core nodeAffinity, anti-affinity, stateless tolerations"
+    template: templates/udm/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      udm.ha.mode: activeActive
+      ha.placement.mode: spread
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      ha.nodeLoss.tolerationSeconds.stateless: 10
+      ha.nodeLoss.tolerationSeconds.fenced: 30
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0]
+          value: {key: firecell.io/core, operator: In, values: ["true"]}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
+          value: oai-udm
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+  - it: "U-NFAA-6 UDM activeActive: env unchanged (no lease, no fixed instance name)"
+    template: templates/udm/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      udm.ha.mode: activeActive
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: POD_UID, valueFrom: {fieldRef: {fieldPath: metadata.uid}}}
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 2
+
+  # --- AUSF ---
+  - it: "U-NFAA-7 AUSF default: one replica, no affinity"
+    template: templates/ausf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate}
+      - notExists:
+          path: spec.template.spec.affinity
+  - it: "U-NFAA-8 AUSF activeActive (TLS off): 2 replicas, required anti-affinity on app oai-ausf"
+    template: templates/ausf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ausf.ha.mode: activeActive
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.strategy.rollingUpdate
+          value: {maxSurge: 0, maxUnavailable: 1}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0]
+          value: {labelSelector: {matchLabels: {app: oai-ausf}}, topologyKey: kubernetes.io/hostname}
+  - it: "U-NFAA-9 AUSF activeActive with global.affinity: the anti-affinity joins it"
+    template: templates/ausf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ausf.ha.mode: activeActive
+      global.affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 1
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector: {matchLabels: {app: oai-amf}}
+    asserts:
+      - exists:
+          path: spec.template.spec.affinity.podAffinity
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
+          value: oai-ausf
