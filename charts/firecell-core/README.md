@@ -445,7 +445,11 @@ The following table lists the configurable parameters of the Firecell Core chart
 | coreConfig.udm.suciKeyFile | string | `"/openair-udm/etc/a.key"` |  |
 | coreConfig.udm.suciProfileId | int | `1` |  |
 | coreConfig.udm.suciScheme | int | `1` |  |
+| database.external.host | string | `""` | Mode external: the site database's address. A DNS name renders the Service mysql as an ExternalName (port 3306 only); an IPv4 address renders a Service mysql without a selector and an EndpointSlice to host:port. Empty: no Service mysql (the clients use coreConfig.database.host, as with mysql.enabled false before). |
+| database.external.port | int | `3306` | Mode external: the TCP port of the site database (another port than 3306 needs an IPv4 host). |
 | database.mode | string | `""` | The subscriber database strategy: single (the one-copy StatefulSet mysql above), pxc (a three-member Percona XtraDB Cluster through the Percona Operator, database.pxc) or external (a database the site runs; it provides the Secret mysql-secrets and the schema). Every DB client reaches the database as the Service mysql:3306 in every mode, so a mode switch changes no NF config. Empty: mysql.enabled decides, as before (true = single, false = external). single with mysql.enabled false is refused. |
+| database.pxc.clusterName | string | `"firecell-db"` | Name of the PerconaXtraDBCluster (mode pxc): a DNS label of at most 22 characters. The operator names its pods <clusterName>-pxc-0..2 and <clusterName>-haproxy-0..1. |
+| database.pxc.haproxy.internalTrafficPolicy | string | `"Local"` | internalTrafficPolicy of the endpoint Service mysql in mode pxc (it selects the HAProxy pods). Local: a client uses the HAProxy on its own node only, so a lost node takes no client of the other node with it; a node with no HAProxy pod has no database. Cluster: any HAProxy pod. |
 | eir.command[0] | string | `"/usr/local/bin/cn5g-eir"` |  |
 | eir.command[1] | string | `"--config"` |  |
 | eir.command[2] | string | `"/etc/cn5g-eir/eir.yaml"` |  |
