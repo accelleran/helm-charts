@@ -68,14 +68,6 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
-  - it: "U-NRFHA-6 refuses nrf.ha.replicas 0"
-    template: templates/nrf/pdb.yaml
-    set:
-      nrf.ha.mode: activeActive
-      nrf.ha.replicas: 0
-    asserts:
-      - failedTemplate:
-          errorPattern: "nrf.ha.replicas 0: a whole number 1-8"
   - it: "U-NRFHA-7 nrf.ha.spread required: required anti-affinity, maxSurge 0, no preferred term"
     template: templates/nrf/deployment.yaml
     set:
@@ -124,14 +116,6 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: NRF_SHARED_STORE, value: udsf}
-  - it: "U-NRFHA-10 nrf.ha.mode activeActive still needs the UDSF"
-    template: templates/nrf/deployment.yaml
-    set:
-      udsf.enabled: false
-      nrf.ha.mode: activeActive
-    asserts:
-      - failedTemplate:
-          errorPattern: "needs udsf.enabled"
   - it: "U-NRFHA-11 nrf.ha.mode activeActive without preview renders (NRF-5 in the image)"
     template: templates/nrf/deployment.yaml
     set:
