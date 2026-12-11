@@ -162,3 +162,18 @@ values say so). dict: root, n.
 {{- .n -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+The database address of the chart's own Jobs (schema, migration, post-flight): mysql in mode
+single; in mode pxc the operator's writer Service <clusterName>-haproxy (port 3306 = the
+writer, internalTrafficPolicy Cluster), so a Job reaches the database from any node. The
+endpoint Service mysql is node-local in mode pxc, and a Job has no HAProxy on its node when it
+lands on the RAN node or (the migration Job) follows the old volume. Context: root.
+*/}}
+{{- define "firecell-5gc.dbJobHost" -}}
+{{- if eq (include "firecell-5gc.dbMode" .) "pxc" -}}
+{{- printf "%s-haproxy" (include "firecell-5gc.pxcClusterName" .) -}}
+{{- else -}}
+mysql
+{{- end -}}
+{{- end -}}
