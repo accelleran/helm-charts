@@ -3223,6 +3223,12 @@ LLD-REDIS-HA §9.5 (RH-24): the UDSF replica count (udsf.replicas), validated. P
 {{- fail (printf "udsf.replicas %v with udsf.fcaps.intentMode pvc: the claim oai-udsf-cm-state is ReadWriteOnce and cannot serve two pods; use intentMode configmap (LLD-REDIS-HA §9.5)" $u.replicas) -}}
 {{- end -}}
 {{- end -}}
+{{- /* AD-557 (L1b-F1): with ha.placement.mode spread the UDSF front runs 2 or more replicas.
+       With one replica on the lost node, its endpoint goes and an NF taking over on the other
+       node cannot renew its UDSF lease until the pod restarts elsewhere. */ -}}
+{{- if and (eq (include "firecell-5gc.haSettings" . | fromJson).mode "spread") (lt (int64 $n) 2) -}}
+{{- fail (printf "udsf.replicas %v with ha.placement.mode spread: set 2 or more (with udsf.cmInRedis: true), one per core node; with a single UDSF replica the loss of its node leaves no UDSF endpoint, so an NF taking over on the other node cannot renew its UDSF lease (AD-557)" $u.replicas) -}}
+{{- end -}}
 {{- if and ($u.casOnJob | default dict).enabled (lt (int64 (($u.casOnJob).replicas | default 1)) (int64 $n)) -}}
 {{- fail (printf "udsf.casOnJob.replicas %v is below udsf.replicas %v: cas-on would pass with fewer CAS-allowed replicas than this chart runs" ($u.casOnJob).replicas $u.replicas) -}}
 {{- end -}}
