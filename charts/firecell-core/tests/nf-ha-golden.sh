@@ -5,7 +5,7 @@
 # 1. Every NF with ha.mode none, off or unquoted off (false) renders exactly as the
 #    default values (release.json valuesDigest and generated secrets masked).
 # 2. The legacy keys render exactly as the new key: nssf.warmStandby.enabled =
-#    nssf.ha.mode warmStandby.
+#    nssf.ha.mode warmStandby; nrf.activeActive.enabled = nrf.ha.mode activeActive.
 set -euo pipefail
 chart="$(cd "$(dirname "$0")/.." && pwd)"
 mask() { sed -E 's/[A-Za-z0-9+/=_-]{24,}/X/g; s/renderedAt[^,]*,/renderedAt,/'; }
@@ -24,4 +24,7 @@ same "ha.mode false (unquoted off) on every NF = default" --set nssf.enabled=tru
 ws=(--set nssf.enabled=true --set udsf.enabled=true)
 same "nssf.warmStandby.enabled = nssf.ha.mode warmStandby" "${ws[@]}" --set nssf.warmStandby.enabled=true -- "${ws[@]}" --set nssf.ha.mode=warmStandby
 same "nssf.warmStandby.enabled + keys = nssf.ha.mode warmStandby + keys" "${ws[@]}" --set nssf.warmStandby.enabled=true --set nssf.warmStandby.leaseTtlSeconds=10 --set nssf.warmStandby.minReadySeconds=20 -- "${ws[@]}" --set nssf.ha.mode=warmStandby --set nssf.warmStandby.leaseTtlSeconds=10 --set nssf.warmStandby.minReadySeconds=20
+aa=(--set udsf.enabled=true --set nrf.activeActive.preview=true)
+same "nrf.activeActive.enabled = nrf.ha.mode activeActive" "${aa[@]}" --set nrf.activeActive.enabled=true -- "${aa[@]}" --set nrf.ha.mode=activeActive
+same "nrf.activeActive.replicas 3 = nrf.ha.mode activeActive + nrf.ha.replicas 3" "${aa[@]}" --set nrf.activeActive.enabled=true --set nrf.activeActive.replicas=3 -- "${aa[@]}" --set nrf.ha.mode=activeActive --set nrf.ha.replicas=3
 exit $rc
