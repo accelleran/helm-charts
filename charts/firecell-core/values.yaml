@@ -502,6 +502,22 @@ udsf:
     # PriorityClass of the UDSF Redis pod (the AMF/SMF lease and context store). Empty
     # (default): no priorityClassName, priority 0, as before. Suggested firecell-prio-crit (R14).
     priorityClassName: ""
+    # Placement of the UDSF Redis pods, from these keys only (never global.*, never
+    # ha.placement): nodeSelector, tolerations, affinity (unset by default: the
+    # scheduler decides, as before). Layout statefulset: nodeSelector and tolerations
+    # as written (tolerations after the chart's own NoExecute not-ready, unreachable
+    # and out-of-service ones), from affinity only affinity.nodeAffinity; the required
+    # one-copy-per-node pod anti-affinity on kubernetes.io/hostname is always kept.
+    # instances 3 needs three nodes the copies may run on: on a site whose third
+    # node is the RAN host, tolerate its taint (examples/fc-ha-store/u1-statefulset.yaml).
+    # Set the placement in U1: a change later rolls every copy, so it is its own
+    # release, never inside a W-4 step (the render refuses a step that also changes
+    # the live pod template, and an instances raise with fewer schedulable nodes).
+    # nodeSelector: {}
+    # tolerations:
+    #   - {key: node-role.firecell/ran, operator: Equal, value: "true", effect: NoSchedule}
+    # affinity:
+    #   nodeAffinity: {}
     # The port the UDSF dials (DB_PORT). standalone: the udsf-redis port;
     # external: the port of external.host; sentinel-sidecar: the sidecar's
     # listen port on 127.0.0.1.
