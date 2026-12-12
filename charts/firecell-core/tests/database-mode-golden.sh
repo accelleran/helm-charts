@@ -22,12 +22,14 @@ git -C "$top" archive "$base_ref" "$rel" | tar -x -C "$tmp/base"
 bchart="$tmp/base/$rel"
 rc=0
 same() { # name, then the two renders
-  if [ "$2" = "$3" ]; then echo "SAME  $1"; else echo "DIFF  $1"; diff <(echo "$2") <(echo "$3") | head -20; rc=1; fi
+  if [ "$2" = "$3" ]; then echo "SAME  $1"; else echo "DIFF  $1"; diff <(echo "$2") <(echo "$3") | head -20 || true; rc=1; fi
 }
 for vf in "" "$chart"/examples/*.yaml "$chart"/ci/*.yaml; do
   args=(); name=default
   if [ -n "$vf" ]; then args=(-f "$vf"); name="$(basename "$vf")"; fi
   if [ -n "$vf" ] && [ ! -e "$bchart/${vf#"$chart"/}" ]; then echo "SKIP  $name (not in $base_ref)"; continue; fi
+  # A pxc example follows the pxc templates; it is checked to render (step 3), not to equal the base.
+  if [ -n "$vf" ] && grep -qE '^[[:space:]]+mode:[[:space:]]*pxc' "$vf"; then echo "SKIP  $name (database.mode pxc)"; continue; fi
   same "$name" "$(render "$bchart" "${args[@]}")" "$(render "$chart" "${args[@]}")"
 done
 same "mysql.enabled false" "$(render "$bchart" --set mysql.enabled=false)" "$(render "$chart" --set mysql.enabled=false)"
