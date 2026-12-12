@@ -634,11 +634,27 @@ lands, whichever is first (about 1-2 s). If that PATCH also fails (API server
 unreachable), it lasts until the next holder strips the label (about one lease
 TTL plus a poll), the NF removes its own label at restart, or the file catches
 up.
+Optional dict key takeoverReadyGraceS (WS1-F1, with leaseLabelsFile; whole seconds
+0..30, 0 or absent = the loop above, rendered unchanged): a standby that is Ready
+when the labels file first shows its holder line, and whose NF has published the
+ready marker, keeps /ready for at most that many seconds while check.sh still
+fails (a just-promoted NF needs a moment before its health check answers, and one
+pass of this loop takes up to a few seconds). Without the marker the holder is not
+Ready at once, as above; a pod that was not Ready before it became the holder gets
+no grace.
 
 Usage:
   {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health") | nindent 8 }}
 */}}
 {{- define "firecell-5gc.healthzSidecar" -}}
+{{- $graceS := 0 -}}
+{{- with .takeoverReadyGraceS -}}
+{{- $graceS = include "firecell-5gc.wholeNumber" . -}}
+{{- if or (eq (toString $graceS) "") (lt (int64 $graceS) 0) (gt (int64 $graceS) 30) -}}
+{{- fail (printf "healthzSidecar (%s): takeoverReadyGraceS must be whole seconds 0..30 (got %v)" $.nfName .) -}}
+{{- end -}}
+{{- $graceS = int64 $graceS -}}
+{{- end -}}
 {{- $healthPort := .healthPort | default 9090 }}
 {{- $omitHealthzPort := .omitContainerPort | default false }}
 {{- if and .leaseLabelsFile (not .readyFile) }}
@@ -684,6 +700,12 @@ Usage:
       # the second one, and phase-aligned probes then failed liveness every time).
       mkdir -p /tmp/www
       (
+        {{- if and .leaseLabelsFile $graceS }}
+        # WS1-F1 takeover grace: when the holder line first shows, the time, if
+        # this pod was Ready (as the standby) in the pass before; 0 = no grace.
+        _pnh=1
+        _hsince=0
+        {{- end }}
         while true; do
           {{- if .leaseLabelsFile }}
           # W3H: _nh=1 when the labels file is readable and has no holder line.
@@ -692,6 +714,13 @@ Usage:
           if [ -r "${LEASE_LABELS_FILE}" ] && ! grep -Fqx "${LEASE_HOLDER_LINE}" "${LEASE_LABELS_FILE}"; then
             _nh=1
           fi
+          {{- if $graceS }}
+          if [ "${_nh}" = 0 ] && [ "${_pnh}" = 1 ]; then
+            _hsince=0
+            if [ -e /tmp/www/ready ]; then _hsince=$(date +%s); fi
+          fi
+          _pnh=${_nh}
+          {{- end }}
           # _ans=1: no answered file configured (as before), or it is at most 30 s
           # old (the last lease attempt was answered "held by another").
           _ans=1
@@ -731,6 +760,13 @@ Usage:
             # and while its last lease attempt was answered (standby answered file)
             if [ "${_nh}" = 1 ] && [ "${_ans}" = 1 ] && [ -e /tmp/www/alive ]; then
               echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
+            {{- if $graceS }}
+            # WS1-F1: a standby that was Ready and just became the holder, with the
+            # ready marker published, stays Ready for at most {{ $graceS }} s while
+            # check.sh catches up; without the marker it is not Ready at once
+            elif [ "${_nh}" = 0 ] && [ -e "${READY_FILE}" ] && [ "${_hsince}" -gt 0 ] && [ $(( $(date +%s) - _hsince )) -le {{ $graceS }} ]; then
+              echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
+            {{- end }}
             else
               rm -f /tmp/www/ready
             fi
