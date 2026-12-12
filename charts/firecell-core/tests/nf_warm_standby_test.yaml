@@ -326,3 +326,13 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "pcf.ha.mode warmStandby with pcf.fcaps.intentMode pvc"
+  - it: "U-NFWS-21 an explicit minReadySeconds 0 stays 0 (40 only when unset)"
+    template: templates/pcf/deployment.yaml
+    set:
+      udsf.enabled: true
+      pcf.ha.mode: warmStandby
+      pcf.ha.minReadySeconds: 0
+    asserts:
+      - equal:
+          path: spec.minReadySeconds
+          value: 0
