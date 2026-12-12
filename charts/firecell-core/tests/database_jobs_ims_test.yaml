@@ -28,13 +28,16 @@ tests:
   - matchRegex:
       path: spec.template.spec.containers[0].command[2]
       pattern: wait_tcp_service "firecell-db-haproxy" "3306"
-- it: "pxc: the post-flight waits for the schema Job's completion row and never loads the init scripts first"
+- it: "pxc: the post-flight waits for the row of its revision's schema Job and never loads the init scripts first"
   template: templates/hooks/post-flight-verify.yaml
   documentSelector: {path: metadata.name, value: t-firecell-core-postflight-verify}
+  release:
+    name: t
+    revision: 4
   asserts:
   - matchRegex:
       path: spec.template.spec.initContainers[0].command[2]
-      pattern: 'until \[ "\$\(mysql -h firecell-db-haproxy -uroot -p"\$\{MYSQL_ROOT_PASSWORD\}" -N -e "SELECT COUNT\(\*\) FROM firecell_meta.schema_init WHERE id=''init-scripts''" 2>/dev/null\)" = "1" \]; do\s+sleep 3\s+done\s+echo "\[post-flight:mysql\] MySQL is reachable'
+      pattern: 'until \[ "\$\(mysql -h firecell-db-haproxy -uroot -p"\$\{MYSQL_ROOT_PASSWORD\}" -N -e "SELECT COUNT\(\*\) FROM firecell_meta.schema_init WHERE id=''r4''" 2>/dev/null\)" = "1" \]; do\s+sleep 3\s+done\s+echo "\[post-flight:mysql\] MySQL is reachable'
 - it: 'single: no completion row wait in the post-flight'
   template: templates/hooks/post-flight-verify.yaml
   documentSelector: {path: metadata.name, value: t-firecell-core-postflight-verify}

@@ -122,8 +122,11 @@ spec:
               {{- if eq (include "firecell-5gc.dbSchemaJobOn" .) "true" }}
               # database.mode pxc: the schema Job loads the init scripts; this check never loads
               # them itself (a load here would leave tables without the Job's completion row).
-              echo "[post-flight:mysql] Waiting for the schema Job's completion row (firecell_meta.schema_init)..."
-              until [ "$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT COUNT(*) FROM firecell_meta.schema_init WHERE id='init-scripts'" 2>/dev/null)" = "1" ]; do
+              # The row of this revision: written only when every step of this revision's schema
+              # Job passed, so a failed schema Job fails the release (Helm does not wait for a
+              # plain Job unless asked to).
+              echo "[post-flight:mysql] Waiting for the schema Job of revision {{ .Release.Revision }} (row r{{ .Release.Revision }} in firecell_meta.schema_init)..."
+              until [ "$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT COUNT(*) FROM firecell_meta.schema_init WHERE id='r{{ .Release.Revision }}'" 2>/dev/null)" = "1" ]; do
                 sleep 3
               done
               {{- end }}

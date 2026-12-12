@@ -18,8 +18,10 @@ from single to pxc, or on a first install). This Job runs with or after the rele
 5. with database.schemaJob.strictModeCheck: fails when a base table without a PRIMARY KEY is
    left in any non-system schema (Galera certifies rows by key; strict mode ENFORCING refuses
    DML on such a table).
-Every DB client (and the post-flight check) waits for the completion row of step 2 before it
-touches the database (firecell-5gc.waitForMysqlSql): the EIR and the PCF create tables at start,
+6. after every step: writes the rows complete and r<revision> into firecell_meta.schema_init.
+Every DB client waits for the row complete of step 6 (written once on a database, after the
+first run in which every step passed) and the post-flight check for the row of its own
+revision, before they touch the database (firecell-5gc.waitForMysqlSql): the EIR and the PCF create tables at start,
 and tables before the load would fail this Job as a partial load. So that this wait cannot block
 Helm's wait for the clients, the Job is a plain object of the release, <fullname>-db-schema-r<n>
 (one per revision: a Job's pod template cannot be changed, and each revision runs the steps
@@ -152,6 +154,10 @@ spec:
                 exit 1
               fi
               {{- end }}
+              # Every step done: the row the clients wait for (complete) and the row of this
+              # revision the post-flight Job waits for (r<revision>). A failed step writes
+              # neither, so on a first install the clients stay waiting and the release fails.
+              q -e "REPLACE INTO firecell_meta.schema_init VALUES ('complete', UTC_TIMESTAMP()), ('r{{ .Release.Revision }}', UTC_TIMESTAMP());"
               echo "[db-schema] OK"
       volumes:
         - name: init-scripts

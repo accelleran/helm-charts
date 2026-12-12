@@ -91,6 +91,14 @@ tests:
   - equal:
       path: spec.template.spec.containers[0].env[5]
       value: {name: DB_HOST, value: firecell-db-haproxy}
+- it: the rows complete and r<revision> are written last, after the key check
+  template: templates/database/schema-job.yaml
+  release:
+    revision: 7
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: 'PRIMARY KEY:[^\n]*\n\s+exit 1\s+fi\s+(#[^\n]*\n\s*)+q -e "REPLACE INTO firecell_meta.schema_init VALUES \(''complete'', UTC_TIMESTAMP\(\)\), \(''r7'', UTC_TIMESTAMP\(\)\);"\s+echo "\[db-schema\] OK"\s*$'
 - it: strictModeCheck false drops the key check only
   template: templates/database/schema-job.yaml
   set:
@@ -142,13 +150,13 @@ tests:
       pattern: -e "SELECT 1"
   - matchRegex:
       path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
-      pattern: 'until \[ "\$\(mysql -h "mysql" -P 3306 -uroot -N -e "SELECT COUNT\(\*\) FROM firecell_meta.schema_init WHERE id=''init-scripts''" 2>/dev/null\)" = "1" \]'
+      pattern: 'until \[ "\$\(mysql -h "mysql" -P 3306 -uroot -N -e "SELECT COUNT\(\*\) FROM firecell_meta.schema_init WHERE id=''complete''" 2>/dev/null\)" = "1" \]'
 - it: 'pxc: the UDR waits for the completion row too'
   template: templates/udr/deployment.yaml
   asserts:
   - matchRegex:
       path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
-      pattern: FROM firecell_meta.schema_init WHERE id='init-scripts'
+      pattern: FROM firecell_meta.schema_init WHERE id='complete'
 - it: 'pxc without the schema Job (schemaJob.enabled false): SQL answer only, no completion row wait'
   template: templates/udr/deployment.yaml
   set:

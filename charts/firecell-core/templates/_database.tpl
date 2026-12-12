@@ -166,9 +166,11 @@ Init container wait-for-mysql of mode pxc (firecell-5gc.waitForMysql): waits unt
 statement is answered, not only until the port accepts. HAProxy accepts a TCP connection while
 no member is Primary and Synced behind it, so nc -z would pass with no database. Root password
 from mysql-secrets (MYSQL_PWD, not on the command line). With the schema Job
-(firecell-5gc.dbSchemaJobOn) it then waits for the Job's completion row init-scripts in
-firecell_meta.schema_init: a client that creates tables at start (EIR, PCF) never does so
-before the init scripts are loaded, which the Job would take for a partial load.
+(firecell-5gc.dbSchemaJobOn) it then waits for the Job's row complete in
+firecell_meta.schema_init (every step of a run passed: schema, account, upgrade steps, key
+check): a client that creates tables at start (EIR, PCF) never does so before the init scripts
+are loaded, which the Job would take for a partial load, and on a first install a failed step
+keeps the clients waiting, so Helm's wait fails the release.
 dict: root, host, port.
 */}}
 {{- define "firecell-5gc.waitForMysqlSql" -}}
@@ -192,8 +194,8 @@ dict: root, host, port.
         sleep 1
       done
       {{- if eq (include "firecell-5gc.dbSchemaJobOn" $root) "true" }}
-      echo "Waiting for the schema Job to load the schema (row init-scripts in firecell_meta.schema_init)..."
-      until [ "$(mysql -h "{{ .host }}" -P {{ .port }} -uroot -N -e "SELECT COUNT(*) FROM firecell_meta.schema_init WHERE id='init-scripts'" 2>/dev/null)" = "1" ]; do
+      echo "Waiting for the schema Job (row complete in firecell_meta.schema_init)..."
+      until [ "$(mysql -h "{{ .host }}" -P {{ .port }} -uroot -N -e "SELECT COUNT(*) FROM firecell_meta.schema_init WHERE id='complete'" 2>/dev/null)" = "1" ]; do
         echo "Schema not loaded yet, retrying in 2s..."
         sleep 2
       done

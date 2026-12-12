@@ -50,9 +50,12 @@ templates do not change.
   pre-upgrade Job of mode single, and fails if a base table without a PRIMARY KEY is left
   (`strictModeCheck`). Tables without the completion row (a load that stopped half way) fail
   the Job with what to drop; a partial schema is never taken for a complete one.
-  Every client with a wait-for-mysql init container (see Clients) and the post-flight check
-  wait for that completion row before they touch the database: the EIR and the PCF create
-  tables at start, which before the load the Job would take for a partial load.
+  After every step it writes the rows `complete` and `r<revision>`. Every client with a
+  wait-for-mysql init container (see Clients) waits for `complete` before it touches the
+  database (the EIR and the PCF create tables at start, which before the load the Job would take
+  for a partial load; on a first install a failed step keeps them waiting, so Helm's wait fails
+  the release), and the post-flight check waits for the row of its own revision (a failed
+  schema Job fails the release even where Helm does not wait for Jobs).
   So that this wait cannot block Helm's wait for the clients (`helm --wait`, Flux), the Job is a
   plain object of the release, one per revision (Helm deletes the previous one), created with
   the cluster object; only on the copy revision (`database.migration.fromSingle`, clients held
@@ -60,7 +63,7 @@ templates do not change.
 - **Clients.** In mode `pxc` the wait-for-mysql init containers (UDR, PCF, EIR, fc-acs-agent, the
   Cx gateway and the S-CSCF) wait for an answer to `SELECT 1`, not for an open port (HAProxy
   accepts connections while no member is behind it), and then, with the schema Job, for its
-  completion row.
+  row `complete`.
 - **Kept objects.** The cluster object, its users Secret and the data claims carry
   `helm.sh/resource-policy: keep`: an uninstall or a switch back to `single` does not delete them.
   Helm leaves a kept object as it is, with its label `app.kubernetes.io/managed-by: Helm` and its
