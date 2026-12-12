@@ -38,6 +38,31 @@ tests:
   - matchRegex:
       path: spec.template.spec.initContainers[0].command[2]
       pattern: 'until \[ "\$\(mysql -h firecell-db-haproxy -uroot -p"\$\{MYSQL_ROOT_PASSWORD\}" -N -e "SELECT COUNT\(\*\) FROM firecell_meta.schema_init WHERE id=''r4''" 2>/dev/null\)" = "1" \]; do\s+sleep 3\s+done\s+echo "\[post-flight:mysql\] MySQL is reachable'
+- it: "pxc: the post-flight MySQL step waits as long as the schema Job may run (no 90 s ping limit), and its deadline grows by that time"
+  template: templates/hooks/post-flight-verify.yaml
+  documentSelector: {path: metadata.name, value: t-firecell-core-postflight-verify}
+  asserts:
+  - equal:
+      path: spec.activeDeadlineSeconds
+      value: 1500
+  - matchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: 'if \[ "\$\{tries\}" -ge 400 \]'
+  - matchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: 'if \[ "\$\{waited\}" -ge 1200 \]; then\s+echo "\[post-flight:mysql\] FATAL: the schema Job of revision'
+- it: "single: the post-flight keeps its 300 s deadline and 30 ping tries"
+  template: templates/hooks/post-flight-verify.yaml
+  documentSelector: {path: metadata.name, value: t-firecell-core-postflight-verify}
+  set:
+    database.mode: single
+  asserts:
+  - equal:
+      path: spec.activeDeadlineSeconds
+      value: 300
+  - matchRegex:
+      path: spec.template.spec.initContainers[0].command[2]
+      pattern: 'if \[ "\$\{tries\}" -ge 30 \]'
 - it: 'single: no completion row wait in the post-flight'
   template: templates/hooks/post-flight-verify.yaml
   documentSelector: {path: metadata.name, value: t-firecell-core-postflight-verify}
