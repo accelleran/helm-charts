@@ -1,0 +1,284 @@
+# UDSF Redis placement (layout statefulset) and the W-4 step guards against the live
+# cluster (lookup mocked): the fc-ha copies tolerate the RAN taint of fc-ha-c and keep
+# the required one-copy-per-node anti-affinity; a step that also changes the live pod
+# template is refused; an instances raise with fewer schedulable nodes is refused.
+suite: udsf redis W-4 placement and step guards
+templates:
+- templates/udsf/redis-statefulset.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+release:
+  upgrade: true
+tests:
+- it: 'fc-ha U2: three copies, ran taint tolerated, one copy per node, no node pin; renders with a, b and tainted c'
+  values:
+  - ../examples/fc-ha-store/u2-three-copies.yaml
+  kubernetesProvider:
+    scheme: &scheme
+      v1/ConfigMap:
+        gvr: {version: v1, resource: configmaps}
+        namespaced: true
+      apps/v1/Deployment:
+        gvr: {group: apps, version: v1, resource: deployments}
+        namespaced: true
+      apps/v1/StatefulSet:
+        gvr: {group: apps, version: v1, resource: statefulsets}
+        namespaced: true
+      v1/Node:
+        gvr: {version: v1, resource: nodes}
+        namespaced: false
+    objects: &u1live
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+      data: {layout: statefulset, instances: '1', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: udsf-redis
+        namespace: firecell-core
+        annotations: {firecell.io/pod-template-sha256: bea034db04fa681146926f770e1afab40f8c13e1cfac42ebd9ee60dd0ee25c87}
+      spec: {}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-a, labels: {kubernetes.io/hostname: fc-ha-a}}
+      spec: {}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-b, labels: {kubernetes.io/hostname: fc-ha-b}}
+      spec: {}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-c, labels: {kubernetes.io/hostname: fc-ha-c, site: ran}}
+      spec:
+        taints:
+        - {key: node-role.firecell/ran, value: 'true', effect: NoSchedule}
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 3
+  - notExists:
+      path: spec.template.spec.nodeSelector
+  - contains:
+      path: spec.template.spec.tolerations
+      content: {key: node-role.firecell/ran, operator: Equal, value: 'true', effect: NoSchedule}
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+      value:
+      - topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels: {app: udsf-redis, firecell.io/redis-layout: statefulset}
+  - equal:
+      path: spec.template.spec.initContainers[0].name
+      value: sentinel
+- it: 'nodeAffinity from values is added, the required anti-affinity is kept'
+  values:
+  - ../examples/fc-ha-store/u1-statefulset.yaml
+  set:
+    udsf.redis.affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+          - matchExpressions:
+            - {key: kubernetes.io/hostname, operator: In, values: [fc-ha-a, fc-ha-b, fc-ha-c]}
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution: []
+  asserts:
+  - equal:
+      path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key
+      value: kubernetes.io/hostname
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+      value: kubernetes.io/hostname
+  - notExists:
+      path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution
+- it: 'U1 again on a U1 that went in without the placement (live template differs): renders, no step, one planned roll'
+  values:
+  - ../examples/fc-ha-store/u1-statefulset.yaml
+  kubernetesProvider:
+    scheme: *scheme
+    objects: &u1noplace
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+      data: {layout: statefulset, instances: '1', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: udsf-redis
+        namespace: firecell-core
+        annotations: {firecell.io/pod-template-sha256: 0000000000000000000000000000000000000000000000000000000000000000}
+      spec: {}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-c}
+      spec:
+        taints:
+        - {key: node-role.firecell/ran, value: 'true', effect: NoSchedule}
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 1
+  - equal:
+      path: metadata.annotations["firecell.io/pod-template-sha256"]
+      value: bea034db04fa681146926f770e1afab40f8c13e1cfac42ebd9ee60dd0ee25c87
+- it: 'U2 on a U1 that went in without the placement is refused (the step would roll every copy)'
+  values:
+  - ../examples/fc-ha-store/u2-three-copies.yaml
+  kubernetesProvider:
+    scheme: *scheme
+    objects: *u1noplace
+  asserts:
+  - failedTemplate:
+      errorPattern: is the W-4 step instances and also changes the udsf-redis pod template
+- it: 'U3 (durability step) with a changed pod template is refused too'
+  values:
+  - ../examples/fc-ha-store/u3-replica-fence.yaml
+  kubernetesProvider:
+    scheme: *scheme
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+      data: {layout: statefulset, instances: '3', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: udsf-redis
+        namespace: firecell-core
+        annotations: {firecell.io/pod-template-sha256: 1111111111111111111111111111111111111111111111111111111111111111}
+      spec: {}
+  asserts:
+  - failedTemplate:
+      errorPattern: is the W-4 step durability and also changes the udsf-redis pod template
+- it: 'U2 without the ran toleration on a, b and tainted c is refused, naming fc-ha-c'
+  values:
+  - ../examples/fc-ha-store/u2-three-copies.yaml
+  set:
+    udsf.redis.tolerations: []
+  kubernetesProvider:
+    scheme: *scheme
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+      data: {layout: statefulset, instances: '1', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-a}
+      spec: {}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-b}
+      spec: {}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-c}
+      spec:
+        taints:
+        - {key: node-role.firecell/ran, value: 'true', effect: NoSchedule}
+  asserts:
+  - failedTemplate:
+      errorPattern: 'needs 3 nodes the copies can run on \(one copy per node\), this cluster has 2; left out: fc-ha-c: taint node-role.firecell/ran=true:NoSchedule not tolerated'
+- it: 'U2 with a cordoned node and a node without the nodeSelector label is refused'
+  values:
+  - ../examples/fc-ha-store/u2-three-copies.yaml
+  set:
+    udsf.redis.nodeSelector: {firecell.io/core: 'true'}
+  kubernetesProvider:
+    scheme: *scheme
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+      data: {layout: statefulset, instances: '1', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-a, labels: {firecell.io/core: 'true'}}
+      spec: {}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-b, labels: {firecell.io/core: 'true'}}
+      spec: {unschedulable: true}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-c}
+      spec: {}
+  asserts:
+  - failedTemplate:
+      errorPattern: 'this cluster has 1; left out: fc-ha-b: cordoned; fc-ha-c: no label firecell.io/core=true \(nodeSelector\)'
+- it: 'a NotReady node (not-ready NoSchedule taint, only the NoExecute one is tolerated) does not count'
+  values:
+  - ../examples/fc-ha-store/u2-three-copies.yaml
+  kubernetesProvider:
+    scheme: *scheme
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+      data: {layout: statefulset, instances: '1', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-a}
+      spec: {}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-b}
+      spec:
+        taints:
+        - {key: node.kubernetes.io/not-ready, effect: NoSchedule}
+        - {key: node.kubernetes.io/not-ready, effect: NoExecute}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: fc-ha-c}
+      spec:
+        taints:
+        - {key: node-role.firecell/ran, value: 'true', effect: NoSchedule}
+  asserts:
+  - failedTemplate:
+      errorPattern: 'left out: fc-ha-b: taint node.kubernetes.io/not-ready=:NoSchedule not tolerated'
+- it: 'an Exists toleration without a key tolerates every taint; PreferNoSchedule is ignored'
+  values:
+  - ../examples/fc-ha-store/u2-three-copies.yaml
+  set:
+    udsf.redis.tolerations:
+    - {operator: Exists}
+  kubernetesProvider:
+    scheme: *scheme
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
+      data: {layout: statefulset, instances: '1', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: n1}
+      spec:
+        taints:
+        - {key: x, value: y, effect: NoExecute}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: n2}
+      spec:
+        taints:
+        - {key: p, effect: PreferNoSchedule}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: n3}
+      spec:
+        taints:
+        - {key: node-role.firecell/ran, value: 'true', effect: NoSchedule}
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 3
+- it: 'helm template (no cluster objects): the guards render nothing'
+  values:
+  - ../examples/fc-ha-store/u2-three-copies.yaml
+  set:
+    udsf.redis.tolerations: []
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 3
