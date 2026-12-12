@@ -101,7 +101,7 @@ available only after it has been Ready this long (as amf.warmStandby.minReadySec
 {{- define "firecell-5gc.nfWsMinReady" -}}
 {{- if include "firecell-5gc.nfWsOn" . -}}
 {{- $ha := include "firecell-5gc.nfWsHa" . | fromJson -}}
-minReadySeconds: {{ int (get $ha "minReadySeconds" | default 40) }}
+minReadySeconds: {{ int (dig "minReadySeconds" 40 $ha) }}
 {{- end -}}
 {{- end -}}
 
