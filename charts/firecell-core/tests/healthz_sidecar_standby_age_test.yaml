@@ -1,0 +1,94 @@
+# WS-F4 (fc-ha, 11 Dec): the warm-standby AMF and SMF pods flapped 2/2 <-> 1/2 with
+# "Readiness probe failed: 404" (and SMF standby liveness 404s). The healthz sidecar ran at
+# its 10m CPU limit (throttled in ~88 % of the CFS periods), so one loop pass took 3-4 s;
+# it read the clock before the file's mtime, the NF touched the file in between (every
+# 500 ms), the age came out -1 or -2 s and the "age -ge 0" check dropped /ready (and
+# /alive). Sidecars with standby files (AMF/SMF/NSSF warm standby, AMF n2Address) now read
+# the mtime first, count up to 5 s in the future as fresh and get a 50m CPU limit. Sidecars
+# without standby files render as before.
+suite: healthz sidecar standby file age (ws-f4)
+templates:
+  - templates/nrf/deployment.yaml
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/nssf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "no standby files (nrf): cpu limit 10m, the old age check"
+    template: templates/nrf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "healthz")].resources.limits.cpu
+          value: 10m
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "healthz")].resources.requests.cpu
+          value: 5m
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '_age=\$\(\( \$\(date \+%s\) - \$\(stat -c %Y "\$\{STANDBY_FILE\}" 2>/dev/null \|\| echo 0\) \)\)\n *fi\n *if \[ "\$\{_age\}" -ge 0 \] && \[ "\$\{_age\}" -le 30 \]; then'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'WS-F4'
+  - it: "amf without warm standby: cpu limit 10m"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "healthz")].resources.limits.cpu
+          value: 10m
+  - it: "amf warm standby: cpu limit 50m, mtime read before the clock, -5 s tolerance on both files"
+    template: templates/amf/deployment.yaml
+    set:
+      udsf.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "healthz")].resources.limits.cpu
+          value: 50m
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "healthz")].resources.requests.cpu
+          value: 5m
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '_am=\$\(stat -c %Y "\$\{STANDBY_ANSWERED_FILE\}" 2>/dev/null \|\| echo 0\)\n *_aa=\$\(\( \$\(date \+%s\) - _am \)\)\n *if \[ "\$\{_aa\}" -ge -5 \] && \[ "\$\{_aa\}" -le 30 \]; then _ans=1; fi'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '_sm=\$\(stat -c %Y "\$\{STANDBY_FILE\}" 2>/dev/null \|\| echo 0\)\n *_age=\$\(\( \$\(date \+%s\) - _sm \)\)\n *fi\n *if \[ "\$\{_age\}" -ge -5 \] && \[ "\$\{_age\}" -le 30 \]; then'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '-ge 0 \]'
+  - it: "smf warm standby: cpu limit 50m, -5 s tolerance on both files"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.enabled: true
+      smf.readyMarker.enabled: true
+      smf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "healthz")].resources.limits.cpu
+          value: 50m
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'if \[ "\$\{_aa\}" -ge -5 \] && \[ "\$\{_aa\}" -le 30 \]; then _ans=1; fi'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '-ge 0 \]'
+  - it: "nssf warm standby (standby file, no holder label): cpu limit 50m, mtime read before the clock"
+    template: templates/nssf/deployment.yaml
+    set:
+      nssf.enabled: true
+      nssf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "healthz")].resources.limits.cpu
+          value: 50m
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '_sm=\$\(stat -c %Y "\$\{STANDBY_FILE\}" 2>/dev/null \|\| echo 0\)\n *_age=\$\(\( \$\(date \+%s\) - _sm \)\)\n *fi\n *if \[ "\$\{_age\}" -ge -5 \] && \[ "\$\{_age\}" -le 30 \]; then'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '-ge 0 \]'
