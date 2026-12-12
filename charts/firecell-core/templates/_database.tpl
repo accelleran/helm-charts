@@ -121,10 +121,42 @@ antiAffinityTopologyKey: kubernetes.io/hostname
 {{- end -}}
 
 {{/*
+database.mode pxc: "true" when the schema Job renders (hooks.enabled and
+database.schemaJob.enabled, as before). Then every DB client and the post-flight check wait for
+its completion row before they touch the database (firecell-5gc.waitForMysqlSql). Context: root.
+*/}}
+{{- define "firecell-5gc.dbSchemaJobOn" -}}
+{{- $hooks := .Values.hooks | default dict -}}
+{{- $sj := (.Values.database | default dict).schemaJob | default dict -}}
+{{- if and (eq (include "firecell-5gc.dbMode" .) "pxc") ($hooks.enabled | default false) (eq (include "firecell-5gc.flag" (list $sj.enabled true)) "true") -}}
+true
+{{- else -}}
+false
+{{- end -}}
+{{- end -}}
+
+{{/*
+"true" when the schema Job runs as a post-install/post-upgrade hook: only on the revision that
+copies from mode single (database.migration.fromSingle; the clients are held at 0, so nothing
+races the load, and the Job must run after the copy hook). On every other revision it is a
+plain Job of the release, <fullname>-db-schema-r<revision>, created with the release objects:
+the clients wait for its completion row, and a hook would only run after Helm's wait for those
+clients (helm --wait, Flux), so they would never become Ready. Context: root.
+*/}}
+{{- define "firecell-5gc.dbSchemaJobHook" -}}
+{{- $mig := (.Values.database | default dict).migration | default dict -}}
+{{- include "firecell-5gc.flag" (list $mig.fromSingle false) -}}
+{{- end -}}
+
+{{/*
 Init container wait-for-mysql of mode pxc (firecell-5gc.waitForMysql): waits until an SQL
 statement is answered, not only until the port accepts. HAProxy accepts a TCP connection while
 no member is Primary and Synced behind it, so nc -z would pass with no database. Root password
-from mysql-secrets (MYSQL_PWD, not on the command line). dict: root, host, port.
+from mysql-secrets (MYSQL_PWD, not on the command line). With the schema Job
+(firecell-5gc.dbSchemaJobOn) it then waits for the Job's completion row init-scripts in
+firecell_meta.schema_init: a client that creates tables at start (EIR, PCF) never does so
+before the init scripts are loaded, which the Job would take for a partial load.
+dict: root, host, port.
 */}}
 {{- define "firecell-5gc.waitForMysqlSql" -}}
 {{- $root := .root -}}
@@ -146,6 +178,13 @@ from mysql-secrets (MYSQL_PWD, not on the command line). dict: root, host, port.
         echo "MySQL not answering SQL, retrying in 1s..."
         sleep 1
       done
+      {{- if eq (include "firecell-5gc.dbSchemaJobOn" $root) "true" }}
+      echo "Waiting for the schema Job to load the schema (row init-scripts in firecell_meta.schema_init)..."
+      until [ "$(mysql -h "{{ .host }}" -P {{ .port }} -uroot -N -e "SELECT COUNT(*) FROM firecell_meta.schema_init WHERE id='init-scripts'" 2>/dev/null)" = "1" ]; do
+        echo "Schema not loaded yet, retrying in 2s..."
+        sleep 2
+      done
+      {{- end }}
       echo "MySQL is ready!"
 {{- end -}}
 

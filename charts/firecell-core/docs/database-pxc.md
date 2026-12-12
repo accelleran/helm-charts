@@ -44,15 +44,23 @@ templates do not change.
 - **Galera timers.** `evs.suspect_timeout` 3 s, `evs.inactive_timeout` 10 s, gcache 1G
   (`database.pxc.configuration`). SST donor order member 2, then member 1 (`sstDonors`), so the
   writer is not the donor while another member can be.
-- **Schema.** The post-install/post-upgrade Job `<release>-db-schema` waits for SQL, loads the
+- **Schema.** The Job `<release>-db-schema-r<revision>` waits for SQL, loads the
   init scripts into an empty database and then writes the completion row `init-scripts` in
   `firecell_meta.schema_init`, creates `mysql.user`, runs the same upgrade steps as the
   pre-upgrade Job of mode single, and fails if a base table without a PRIMARY KEY is left
   (`strictModeCheck`). Tables without the completion row (a load that stopped half way) fail
   the Job with what to drop; a partial schema is never taken for a complete one.
+  Every client with a wait-for-mysql init container (see Clients) and the post-flight check
+  wait for that completion row before they touch the database: the EIR and the PCF create
+  tables at start, which before the load the Job would take for a partial load.
+  So that this wait cannot block Helm's wait for the clients (`helm --wait`, Flux), the Job is a
+  plain object of the release, one per revision (Helm deletes the previous one), created with
+  the cluster object; only on the copy revision (`database.migration.fromSingle`, clients held
+  at 0) is it the post-install/post-upgrade hook `<release>-db-schema`, after the copy hook.
 - **Clients.** In mode `pxc` the wait-for-mysql init containers (UDR, PCF, EIR, fc-acs-agent, the
   Cx gateway and the S-CSCF) wait for an answer to `SELECT 1`, not for an open port (HAProxy
-  accepts connections while no member is behind it).
+  accepts connections while no member is behind it), and then, with the schema Job, for its
+  completion row.
 - **Kept objects.** The cluster object, its users Secret and the data claims carry
   `helm.sh/resource-policy: keep`: an uninstall or a switch back to `single` does not delete them.
 
@@ -106,7 +114,7 @@ to 0. mysql-0 keeps running. Check: no UDR, PCF, EIR, fc-acs-agent, CSCF or Cx g
 - `<release>-db-migrate` copies every schema and account from the kept volume and verifies row
   counts and checksums on every member, each read after a causal read (`wsrep_sync_wait=1`) so a
   member still applying the load is not read in its older state (its log ends with `[db-migrate] OK`);
-- `<release>-db-schema` finds the schema, runs the upgrade steps and the key check.
+- the hook `<release>-db-schema` finds the schema, runs the upgrade steps and the key check.
 Check: `kubectl get pxc` ready, members `datadir-...-pxc-0/1/2` bound on fc-ha-a/b/c, HAProxy on
 fc-ha-a and fc-ha-b, the two Jobs succeeded. A failed Job is kept: read its log. The upgrade
 fails with it, and nothing has written to the cluster except the Job.
