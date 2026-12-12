@@ -57,3 +57,17 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: "strict with upf.instances[] and upf.ha.strategy none: the UPF item is named (no chart bug)"
+    template: templates/ha/placement-check.yaml
+    values:
+      - values/upf-ha-strategy-takeover.yaml
+    set:
+      ha.placement.strict: true
+      upf.ha.strategy: none
+      mysql.enabled: false
+      udsf.enabled: false
+      ims.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "node-bound single copies remain, so the loss of their node stops their service: oai-upf-central \\(hostNetwork, its interfaces on one node; ha off\\)"
