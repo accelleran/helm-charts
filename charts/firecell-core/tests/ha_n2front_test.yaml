@@ -8,6 +8,9 @@ capabilities:
   majorVersion: "1"
   minorVersion: "35"
 set:
+  # The label strategy of ha.placement.coreNodes (the default any and notLabel are in
+  # tests/ha_spread_core_nodes_test.yaml).
+  ha.placement.coreNodes: label
   amf.activeActive.enabled: true
   amf.activeActive.preview: true
   amf.activeActive.seats:
@@ -51,3 +54,40 @@ tests:
       - equal:
           path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
           value: n2-front
+  - it: "spread, coreNodes any (the default): no nodeSelector, no nodeAffinity, the hard anti-affinity stays"
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodes: any
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+      - notExists:
+          path: spec.template.spec.affinity.nodeAffinity
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+  - it: "spread, coreNodes notLabel: a NotIn nodeAffinity on ranNodeLabel, no nodeSelector"
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodes: notLabel
+      ha.placement.ranNodeLabel: {site: ran}
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+          value:
+            - matchExpressions:
+                - {key: site, operator: NotIn, values: [ran]}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
+          value: n2-front
+  - it: "single-site with coreNodes notLabel: nothing changes"
+    set:
+      ha.placement.coreNodes: notLabel
+      ha.placement.ranNodeLabel: {site: ran}
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+      - notExists:
+          path: spec.template.spec.affinity.nodeAffinity

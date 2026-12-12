@@ -180,8 +180,25 @@ is not limited to the NMS. Run the SMF on the pod network, or limit 9091 on that
 {{- $haS := include "firecell-5gc.haSettings" . | fromJson }}
 {{- if eq $haS.mode "spread" }}
 
+{{- if eq $haS.coreNodes "label" }}
 ha.placement.mode spread (AD-547): core workloads run on the nodes labelled
 {{ range $k, $val := $haS.coreNodeLabel }}{{ $k }}={{ $val }} {{ end }}(label the core servers, not the RAN/witness node).
+{{- else if eq $haS.coreNodes "notLabel" }}
+ha.placement.mode spread (AD-547): core workloads run on every node without the label
+{{ range $k, $val := $haS.ranNodeLabel }}{{ $k }}={{ $val }} {{ end }}(label the RAN/witness node with it).
+{{- else }}
+ha.placement.mode spread (AD-547), ha.placement.coreNodes any: the chart selects no nodes;
+the RAN/witness node's NoSchedule taint (node-role.firecell/ran) keeps every core pod
+that does not tolerate it off that node.
+{{- range (.Values.global.tolerations | default list) }}
+{{- if and (kindIs "map" .) (or (eq (toString (.key | default "")) "node-role.firecell/ran") (and (not .key) (eq (toString (.operator | default "")) "Exists"))) }}
+WARNING: global.tolerations {{ toJson . }} tolerates the RAN node taint, so core NF pods
+may be placed on the RAN/witness node. Remove it, or set ha.placement.coreNodes label
+(ha.placement.coreNodeLabel on the core servers) or notLabel (ha.placement.ranNodeLabel
+on the RAN node).
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $haSingles := include "firecell-5gc.haNodeBoundSingles" . | fromJsonArray }}
 {{- if $haSingles }}
 Node-bound single copies (the loss of their node stops their service until it
@@ -194,7 +211,7 @@ No node-bound single copy remains.
 {{- end }}
 {{- with .Values.global.nodeSelector }}
 WARNING: global.nodeSelector {{ toJson . }} still applies to every core NF pod on top of
-ha.placement.coreNodeLabel; a single-node value (for example site: central) keeps
+ha.placement.coreNodes; a single-node value (for example site: central) keeps
 them all on one node. Clear it for spread.
 {{- end }}
 {{- end }}

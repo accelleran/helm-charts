@@ -4,9 +4,13 @@
 #   helm template firecell-core ./charts/firecell-core -n firecell-core \
 #     -f <site values> -f examples/values-ha-spread.yaml
 #
-# Node labels it expects (add firecell.io/core first, or every core NF pod stays Pending):
+# Core nodes (ha.placement.coreNodes): this file uses label, which needs the node labels
+# below first (or every core NF pod stays Pending):
 #   core servers (fc-ha-a, fc-ha-b)   firecell.io/core=true
 #   RAN / witness node (fc-ha-c)      no core label (quorum and data members only)
+# Without node labels use coreNodes any (the chart default: no node selection; the RAN
+# node's NoSchedule taint node-role.firecell/ran keeps the core off it), or notLabel with
+# ranNodeLabel set to a label only the RAN node carries (for example site: ran).
 #
 # Remove global.nodeSelector from the site values (for example site: central): Helm merges
 # maps across -f files, and a single-node selector keeps every core NF on that node.
@@ -34,6 +38,7 @@
 ha:
   placement:
     mode: spread
+    coreNodes: label
     coreNodeLabel:
       firecell.io/core: "true"
     strict: false
