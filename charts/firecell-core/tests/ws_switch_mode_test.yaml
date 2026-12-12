@@ -115,6 +115,19 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'exit 1'
 
+  - it: "holderFirst: a lone pod with the NF lease ServiceAccount (a warm standby pod) is never labelled holder"
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.switchMode: holderFirst
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -q "\\"serviceAccountName\\":\\"\$app-lease\\""; then\s+log "[^"]*nothing done"\s+continue\s+fi\s+if api -X PATCH'
+
   - it: "holderFirst: the Role may get, list and patch pods only"
     set:
       amf.warmStandby.enabled: true
