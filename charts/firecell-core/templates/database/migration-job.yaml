@@ -26,7 +26,8 @@ Job runs on the old volume's node, which need not have a HAProxy), never through
    cluster refuses LOCK TABLES) --set-gtid-purged=OFF into a file, then loads it through
    the writer.
 8. Verifies every table: the same row count on the source and the target, the same CHECKSUM
-   TABLE on every member (read on each member's own address), and with
+   TABLE on every member (read on each member's own address after a causal read,
+   wsrep_sync_wait=1, so a member still applying the load is not read in its older state), and with
    database.migration.compareSourceChecksum the same checksum as the source.
 9. Writes the done row (with the fingerprint) and stops the source mysqld. The source volume
    sees only a normal start and stop of its server, so a rollback to mode single finds it as
@@ -170,7 +171,10 @@ spec:
                 sk=$(src -e "CHECKSUM TABLE ${t}" | cut -f2)
                 first=""
                 for m in ${MEMBERS}; do
-                  mk=$(mysql -h "${m}" -uroot -N -B -e "CHECKSUM TABLE ${t}" | cut -f2)
+                  # Causal read (wsrep_sync_wait=1: a SELECT waits until the member has applied
+                  # every write set committed before it), then the checksum in the same session:
+                  # a member that is still applying the load is never read in its older state.
+                  mk=$(mysql -h "${m}" -uroot -N -B -e "SET SESSION wsrep_sync_wait=1; SELECT COUNT(*) FROM ${t}; CHECKSUM TABLE ${t};" | tail -n 1 | cut -f2)
                   [ -n "${first}" ] || first="${mk}"
                   if [ "${mk}" != "${first}" ]; then echo "[db-migrate] ERROR: ${t} checksum differs between members (${m}: ${mk}, first: ${first})" >&2; bad=1; fi
                 done

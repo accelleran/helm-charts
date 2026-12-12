@@ -59,6 +59,14 @@ tests:
   - matchRegex:
       path: spec.template.spec.containers[0].command[2]
       pattern: source_fingerprint CHAR\(64\)
+- it: reads each member's checksum after a causal read, in the same session
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: 'mysql -h "\$\{m\}" -uroot -N -B -e "SET SESSION wsrep_sync_wait=1; SELECT COUNT\(\*\) FROM \$\{t\}; CHECKSUM TABLE \$\{t\};" \| tail -n 1 \| cut -f2'
+  - notMatchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '-B -e "CHECKSUM TABLE'
 - it: refuses fromSingle without holdClients
   set:
     database.holdClients: false
