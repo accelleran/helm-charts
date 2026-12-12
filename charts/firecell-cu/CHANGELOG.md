@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/accelleran/helm-charts/compare/firecell-cu-0.2.1...firecell-cu-0.2.2) (2026-12-12)
+
+
+### Features
+
+* **firecell-cu:** Render the CU-UP supported PLMNs and slices for its E1 Setup ([a6e74f5](https://github.com/accelleran/helm-charts/commit/a6e74f541492c9a30ca4c49f5c36044f33ca7193))
+
 ## [0.2.1](https://github.com/accelleran/helm-charts/compare/firecell-cu-0.2.0...firecell-cu-0.2.1) (2026-11-25)
 
 
