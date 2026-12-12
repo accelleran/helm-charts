@@ -1,6 +1,6 @@
 # firecell-nms
 
-![Version: 0.2.1](https://img.shields.io/badge/Version-0.2.1-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 6.0.0](https://img.shields.io/badge/AppVersion-6.0.0-informational?style=flat-square)
+![Version: 0.2.2](https://img.shields.io/badge/Version-0.2.2-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 6.0.1](https://img.shields.io/badge/AppVersion-6.0.1-informational?style=flat-square)
 
 Firecell NMS — frontend, backend and VictoriaMetrics
 
@@ -100,6 +100,9 @@ subjects:
   - kind: ServiceAccount
     name: nms
     namespace: <nms-namespace>
+  - kind: ServiceAccount
+    name: nms-control-plane
+    namespace: <nms-namespace>
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -124,9 +127,14 @@ subjects:
   - kind: ServiceAccount
     name: nms
     namespace: <nms-namespace>
+  - kind: ServiceAccount
+    name: nms-control-plane
+    namespace: <nms-namespace>
 ```
 
 Until a chart carries these, the NMS sees no pods in that namespace (element readiness is unknown), and its CM writes, support bundles and lifecycle operations there fail with Forbidden.
+
+The control plane runs as its own ServiceAccount, `nms-control-plane`; nms-api and nms-worker run as `nms`. Both accounts are bound in the core and RAN namespaces. In the NMS namespace only `nms-control-plane` has a Role: it can create Secrets (Kubernetes cannot narrow `create` by name) and read the one Secret `nms-snmp-keys`. The control plane creates that Secret, immutable, the first time the SNMP northbound module is switched on: the private sealing keys and the SNMP engine ID suffix. nms-api seals the SNMP credentials with the public key in the database, and cannot read the private key.
 
 ## 3. Installation
 
@@ -173,8 +181,24 @@ File names, sizes and checks: nms-frontend `docs/LOGO_CUSTOMIZATION.md`.
 
   A downgrade can drop data that the newer schema added. Back up `nms-db-data` first.
 - **Keep Flux upgrade remediation off** (`spec.upgrade.remediation`, off by default). An automatic rollback after a failed upgrade that migrated would hit exactly this case. This holds until the backend adopts expand/contract migrations and a compatibility check, instead of exact-head equality.
+- **Taking over a release that Flux installed needs `--force-conflicts` with Helm 4.** Helm 4 applies server-side, and Flux's `helm-controller` owns the fields of the objects it installed (labels, the release-info ConfigMap, NetworkPolicy rules). A `helm upgrade --install` from the CLI then fails with `conflict occurred while applying object ... conflicts with "helm-controller"`. Suspend the HelmRelease (and the Kustomization that applies it) first, then run the upgrade with `--force-conflicts`. Objects created by hand in the release's namespace need the Helm ownership annotations (`meta.helm.sh/release-name`, `meta.helm.sh/release-namespace`) and the label `app.kubernetes.io/managed-by: Helm` before Helm can adopt them.
 
 ## 5. Gateway Identity
+
+### JWT mode (`backend.auth`)
+
+With `backend.auth.enabled=true` the API validates the Zitadel access token itself: oauth2-proxy forwards it as `X-Forwarded-Access-Token` (`pass_access_token`), machine callers send `Authorization: Bearer`. The API checks the signature against Zitadel's keys, the issuer, the project audience (`project-id`) and the client (`client-ids-json`, the `azp` claim), then introspects the token with its own API app (`introspection`) for the current roles. A forged `X-Forwarded-User` is ignored in this mode, so it cannot be combined with `backend.config.trustGatewayHeaders` (the render fails).
+
+The oauth2-proxy app in Zitadel must issue JWT access tokens (token type JWT). Zitadel's default is an opaque Bearer token, which the API rejects with 401. The Flux recipe sets this.
+
+- The ids Zitadel only knows at runtime come from the ConfigMap `backend.auth.configMap.name` (default `nms-oidc`), keys `project-id` and `client-ids-json` (a JSON list). The Flux recipe's OIDC ensure loop writes it. The API reads it as files and picks up changes without a restart. Until both keys are there, the API's readiness probe (`/readyz` in JWT mode) fails, so the pod gets no traffic and a rollout keeps the old pods; the log says which key is missing. Liveness stays on `/healthz`, so a missing ConfigMap never restarts the pod.
+- Without the recipe (tests, small installs) set `backend.auth.configMap.create=true` with `backend.auth.configMap.projectId` and `backend.auth.configMap.clientIds`, and the chart renders the ConfigMap. Never combine this with the recipe's ensure loop: both write the same ConfigMap, and Helm reverts the loop's writes on every upgrade.
+- `backend.auth.introspection.existingSecret` holds the introspection app's Zitadel JSON key under `key.json` (the API reads the app's client id from it). `backend.auth.caBundle.existingSecret` holds the CA of Zitadel's certificate under `caBundle.key`, when it is not in the system trust store. The signing keys are always read from `<issuer>/oauth/v2/keys`.
+- `backend.auth.userManagement` turns on `/api/admin/users`: the API manages Users-organisation accounts with the service account key in `userManagement.existingSecret` (under `key.json`, at `userManagement.apiUrl`, default the issuer). It finds the Users organisation, the project's owner and the project grant from that service account, which needs `project.read` (`ORG_USER_MANAGER` has it).
+- Only the `nms-api` pods get these settings and keys.
+- Roles are the five NMS roles (`basic_viewer`, `ot_manager`, `it_manager`, `si`, `super_admin`); each includes the ones below it. The installed `operator` key ranks as `si`, `viewer` as `basic_viewer`. See the backend's `docs/identity-and-preferences.md`.
+
+### Header mode (`backend.config.trustGatewayHeaders`)
 
 Behind oauth2-proxy, set `backend.config.trustGatewayHeaders=true` and `networkPolicy.enabled=true` (the first without the second fails the render). The backend then believes `X-Forwarded-User` / `-Groups` without checking a token, so the NetworkPolicies decide who can send them:
 
@@ -185,9 +209,30 @@ Anything else that connects to `nms-front` or `nms-api` directly, such as a read
 
 Roles come only from `X-Forwarded-Groups`. The backend reads it as a JSON object whose keys are the role names, which is the shape of Zitadel's project roles claim (`urn:zitadel:iam:org:project:roles`), for example `{"operator": {"<org-id>": "<domain>"}}`:
 
-- Reads need only an authenticated user. Writes need the `operator` role.
-- A missing, empty or malformed header means no roles, so every write answers 403 `this action needs the 'operator' role`, even for a Zitadel admin.
+- Reads need only an authenticated user. Each write needs its lowest NMS role (as in JWT mode); the installed `operator` key ranks as `si`.
+- A missing, empty or malformed header means no roles, so every write answers 403, even for a Zitadel admin.
 - For the header to carry roles, users need a grant of the project's roles in Zitadel, Zitadel has to put the roles claim into the token (assert roles on authentication), and oauth2-proxy has to read that claim as its groups (`oidc_groups_claim`).
+
+### 5.1 Alarm ingest and the webhook token
+
+`nms-front` answers 404 for `/api/alarms/webhook` and `/api/fcaps/`: Grafana and the NFs post to the `nms-api` Service directly, and a browser has no reason to reach them, so a signed-in user cannot inject an alarm through the gateway.
+
+`/metrics-api/` forwards only `/metrics-api/query` and `/metrics-api/query_range` (the Device Performance charts) to VictoriaMetrics; every other path under it is 404. VictoriaMetrics has no authentication of its own, and the rest of its `/api/v1/` writes and deletes: a written `nms_alarm_active` series would raise an alarm through Grafana, and `admin/tsdb/delete_series` would erase PM history.
+
+The alarm webhook token Secret (`backend.alarmWebhookToken.secretName`, default `nms-alarm-webhook-token`, key `token`) is created by the installer, never by the chart. It is mounted into nms-api only, at `/var/run/secrets/nms/alarm-webhook/token` (mode 0440 with the pod's fsGroup), with `optional: true`, so a release without it starts unchanged and the webhook takes posts without a token. Once the file exists every webhook post needs `Authorization: Bearer <token>` (one token per line, for rotation); the backend reads it again without a restart. Grafana's contact point must send the same token.
+
+### SBI security towards the core
+
+firecell-core (0.3.0 on) serves its SBI over mutual TLS and HTTP/2 and checks OAuth2 tokens by default. With `nms.sbiClientCert` on and `tls.source: helm` (its defaults), it writes the NMS's client certificate into this namespace as Secret `sbi-tls-nms` (`ca.crt`, `tls.crt`, `tls.key`, signed by the core's CA). The chart mounts that Secret, with `optional: true` and mode 0440, at `/etc/firecell/sbi-tls` in nms-api, the worker and the control plane (`backend.sbi.clientCertSecret`). The backend always follows it, so there is nothing to set for either kind of core:
+
+- **Secret present:** HTTP/2 over mutual TLS to the UDR, UDM, PCF, AMF and NRF, with every core URL on https. OAuth2 tokens come from the NRF when the core issues them; the NMS registers there as an AF under an id it keeps in its database.
+- **Secret absent:** cleartext HTTP/1.1, as before.
+
+To refuse a core without TLS or OAuth2 tokens, set the NMS setting `FIRECELL_NMS_NG_SBI_POLICY` to `require-secure` in nms-cm Settings (SI, audited). The NMS then sends that core nothing, raises `nms-sbi-policy-blocked` and says why in `GET /api/sbi/status`; it still starts.
+
+The core can write the Secret only into a namespace that already exists (it uses a lookup, which `helm template` never runs). Install in this order: the namespace (the platform recipe's `namespaces` stage), then the core, then the NMS. If the core was installed first, run `helm upgrade` on it once the namespace exists. With `tls.source: certManager` the core makes no NMS certificate: create `sbi-tls-nms` from its CA yourself.
+
+The backend picks up changes while it runs. A renewed certificate is loaded without a restart. A new CA, the Secret appearing or going away (still missing about 150 s after a check first found it gone, so a Secret the core deletes and writes again is not a change), or a new SBI policy makes each backend process restart within about two minutes, one at a time (alarm `nms-sbi-trust-changed`). Certificate expiry and token failures raise `nms-sbi-cert-expiring` and `nms-sbi-auth-failed`. `GET /api/sbi/status` (SI) shows the state. Details: nms-backend `docs/sbi-security.md`.
 
 ## 6. Support Logs
 
@@ -218,7 +263,7 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 | `northbound-token` | Token of the northbound API (32 random characters), mounted at `/etc/fc-acs/secrets/northbound-token` (`FC_ACS_NORTHBOUND_TOKEN_FILE`). |
 | `credential-key` | Key that encrypts device credentials and the TLS private key at rest in the ACS database. Losing it means re-bootstrapping every device's credentials. 48 random characters, mounted at `/etc/fc-acs/secrets/credential-key` (`FC_ACS_CREDENTIAL_KEY_FILE`). |
 
-- **Environment.** Besides the three above, `FC_ACS_LOG_LEVEL` (`acs.logLevel`), `FC_ACS_SOUTHBOUND_HTTP_PORT` (7548, or 0 when `acs.southbound.plainHttp` is false) and `FC_ACS_NMS_URL` (the `nms-api` Service, where fc-acs posts faults to the FCAPS ingest).
+- **Environment.** Besides the three above, `FC_ACS_LOG_LEVEL` (`acs.logLevel`), `FC_ACS_PM_UPLOAD_BASE_URL` (`acs.pmUploadBaseUrl`, only when set), `FC_ACS_SOUTHBOUND_HTTP_PORT` (7548, or 0 when `acs.southbound.plainHttp` is false) and `FC_ACS_NMS_URL` (the `nms-api` Service, where fc-acs posts faults to the FCAPS ingest).
 - **Ports and probes.** `southbound` 7547 (CWMP), `southbound-http` 7548 (plain HTTP for CPE that cannot do TLS, each one allowed in the ACS itself; only with `acs.southbound.plainHttp`) and `northbound` 8080 (API; liveness `GET /api/v1/health`, readiness `GET /api/v1/ready`). One replica, replaced with `Recreate`.
 - **NMS side.** With `acs.enabled`, nms-api, nms-worker and nms-control-plane (TR-069 supervision, PM collection and sync) get `FIRECELL_NMS_NG_ACS_URL` (`http://fc-acs:8080`) and `FIRECELL_NMS_NG_ACS_TOKEN_FILE`, the northbound token mounted read-only from Secret `fc-acs` (that key only).
 - **Southbound Service.** `fc-acs-southbound` is a NodePort on `acs.southbound.nodePort` (30547) and, for plain HTTP, `acs.southbound.httpNodePort` (30548) with `externalTrafficPolicy: Local`, so fc-acs sees the CPE address. With `acs.southbound.loadBalancerIP` set it is a LoadBalancer on that address (`loadBalancerIP` and the Cilium LB-IPAM annotation `lbipam.cilium.io/ips`) with `externalTrafficPolicy: Local` too: on the single-node appliance the announcing node holds the pod, and the ACS rate-limits by source address, so the CPE address must not be rewritten to the node address.
@@ -231,12 +276,13 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | acs.enabled | bool | `false` | Deploy fc-acs (Deployment, Services fc-acs and fc-acs-southbound, Secret fc-acs). |
-| acs.image | object | `{"digest":"","registry":"docker.io","repository":"accelleran/nms-fc-acs","tag":"6.0.0"}` | fc-acs image. |
+| acs.image | object | `{"digest":"","registry":"docker.io","repository":"accelleran/nms-fc-acs","tag":"v6.0.1"}` | fc-acs image. |
 | acs.image.digest | string | `""` | Optional. When set, used as registry/repository@digest instead of :tag. |
 | acs.image.registry | string | `"docker.io"` | Image registry host. Replaced by global.imageRegistry when set. |
 | acs.image.repository | string | `"accelleran/nms-fc-acs"` | Image repository path, including the org (kept when the registry is rewritten). |
-| acs.image.tag | string | `"6.0.0"` | Image tag. |
+| acs.image.tag | string | `"v6.0.1"` | Image tag. |
 | acs.logLevel | string | `"info"` | Log level of fc-acs (FC_ACS_LOG_LEVEL). |
+| acs.pmUploadBaseUrl | string | `""` | Base URL CPEs upload PM files to (FC_ACS_PM_UPLOAD_BASE_URL), the CPE-facing address of the plain-HTTP or CWMP listener, e.g. http://<node-ip>:<NodePort>. Empty: fc-acs builds it from each CPE's Host header, which lacks the port on some CPEs (the Askey) behind a non-default port. |
 | acs.resources.limits.cpu | string | `"1"` |  |
 | acs.resources.limits.memory | string | `"512Mi"` |  |
 | acs.resources.requests.cpu | string | `"100m"` |  |
@@ -245,11 +291,25 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | acs.southbound.loadBalancerIP | string | `""` | When set, fc-acs-southbound is a LoadBalancer on this address (loadBalancerIP and the Cilium LB-IPAM annotation) instead of a NodePort. |
 | acs.southbound.nodePort | int | `30547` | NodePort of fc-acs-southbound when loadBalancerIP is empty. |
 | acs.southbound.plainHttp | bool | `true` | Open the plain-HTTP listener (port 7548) for CPE that cannot do TLS; each device must still be allowed to use it in the ACS. False sets FC_ACS_SOUTHBOUND_HTTP_PORT to 0 and exposes no port 7548. |
+| backend.alarmWebhookToken.secretName | string | `"nms-alarm-webhook-token"` | Secret with key `token` (one token per line, for rotation). |
 | backend.api.replicas | int | `2` | API replicas (at least 2). |
 | backend.api.resources.limits.cpu | string | `"1"` |  |
 | backend.api.resources.limits.memory | string | `"1Gi"` |  |
 | backend.api.resources.requests.cpu | string | `"100m"` |  |
 | backend.api.resources.requests.memory | string | `"256Mi"` |  |
+| backend.auth.caBundle | object | `{"existingSecret":"","key":"ca.crt"}` | Secret with the CA that signs Zitadel's certificate (the Gateway's), key `caBundle.key`. Empty: the system trust store. |
+| backend.auth.configMap.clientIds | list | `[]` | Client ids (`client-ids-json`). Required when create. |
+| backend.auth.configMap.create | bool | `false` | Render the ConfigMap from the two values below, for tests or installs without the Flux recipe. Never together with the recipe's ensure loop: both write the same ConfigMap and Helm reverts the loop's writes on upgrade. |
+| backend.auth.configMap.name | string | `"nms-oidc"` | ConfigMap with the keys `project-id` (the project id the token audience must contain) and `client-ids-json` (JSON list of the client ids, azp, whose tokens are accepted). The Flux recipe's OIDC ensure loop writes it. |
+| backend.auth.configMap.projectId | string | `""` | Project id (`project-id`). Required when create. |
+| backend.auth.enabled | bool | `false` | Turn JWT mode on. Cannot be combined with backend.config.trustGatewayHeaders. |
+| backend.auth.introspection.cacheSeconds | int | `15` | Seconds one token's introspection answer is reused. |
+| backend.auth.introspection.existingSecret | string | `""` | Secret with the API app's Zitadel JSON key under `key.json`, the key it introspects tokens with. It carries the app's client id. Required when enabled. |
+| backend.auth.issuer | string | `""` | Zitadel issuer, e.g. `https://auth.<domain>`. Required when enabled. |
+| backend.auth.opRevealMaxAuthAgeSeconds | int | `0` | Revealing the OP needs a sign-in at most this many seconds old. 0: no check. |
+| backend.auth.userManagement.apiUrl | string | `""` | Zitadel API base URL. Empty: the issuer. |
+| backend.auth.userManagement.enabled | bool | `false` | Turn the user screens on. Needs auth.enabled. |
+| backend.auth.userManagement.existingSecret | string | `""` | Secret with the service account's Zitadel JSON key under `key.json`. Required when enabled. |
 | backend.branding.configMap | string | `"nms-branding"` | ConfigMap where the NMS keeps the site's logos and colours (CM console Branding, /api/branding); the console's sidebar reads them through the API, and the Flux recipe's OIDC ensure loop copies them to Zitadel's sign-in pages. The chart never creates it, so upgrades keep it. nms-api may get, update and delete it, and create ConfigMaps in the namespace (Kubernetes cannot narrow create by name). Empty turns the feature off. |
 | backend.config.allowedWsOriginsJson | string | `"[]"` | JSON string array of allowed WebSocket origins. |
 | backend.config.cmConfigMapKey | string | `"cm.json"` |  |
@@ -264,7 +324,7 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.config.seedDnnsJson | string | `"[{\"dnn\":\"oai\",\"ipv4Subnet\":\"12.1.1.0/25\",\"pduSessionType\":\"IPV4\"},{\"dnn\":\"ims\",\"ipv4Subnet\":\"14.1.1.0/25\",\"pduSessionType\":\"IPV4V6\"}]"` | Level-1 "Data network" instances the bootstrap seeds on an EMPTY catalogue, in the order of firecell-core `coreConfig.dnns` (the order numbers the instances, and the SMF and UPF number their DNNs the same way). The default is firecell-core's default. Change both together. Empty keeps the backend's built-in seed (a DNN called "default"). |
 | backend.config.seedSliceJson | string | `"{\"sst\":1,\"sd\":\"000001\"}"` | The first slice the bootstrap seeds: firecell-core's default `coreConfig.nssai[0]` and the RAN charts' `gnb.slices[0]`. |
 | backend.config.southboundTimeoutSeconds | int | `6` |  |
-| backend.config.trustGatewayHeaders | bool | `false` | Believe X-Forwarded-User / -Groups from oauth2-proxy. Requires networkPolicy.enabled: the backend does not check tokens on this path. |
+| backend.config.trustGatewayHeaders | bool | `false` | Believe X-Forwarded-User / -Groups from oauth2-proxy. Requires networkPolicy.enabled: the backend does not check tokens on this path. Superseded by backend.auth (JWT mode); the two cannot both be on. |
 | backend.controlPlane.minReadySeconds | int | `20` | Seconds the control plane must stay up before it counts as available (its probes only check that the process lives). |
 | backend.controlPlane.resources.limits.cpu | string | `"1"` |  |
 | backend.controlPlane.resources.limits.memory | string | `"1Gi"` |  |
@@ -285,17 +345,19 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.endpoints.extdnProbe | string | `""` | ext-dn probe sidecar for device ping (enable extDn.sidecar in firecell-5gc first), e.g. `http://oai-ext-dn.firecell-core.svc.cluster.local:8080`. Empty: the ping routes answer 503. |
 | backend.endpoints.ims | string | `""` | IMS API. Empty: `http://ims.<rbac.coreNamespace>.svc.cluster.local:8080`. |
 | backend.endpoints.pcf | string | `""` | PCF API. Empty: `http://oai-pcf.<rbac.coreNamespace>.svc.cluster.local:8080`. |
+| backend.endpoints.udm | string | `""` | UDM API (Nudm_UECM dereg-amf: a locked or deleted SIM is deregistered from the AMF). Empty: `http://oai-udm.<rbac.coreNamespace>.svc.cluster.local:8080`. |
 | backend.endpoints.udr | string | `""` | UDR provisioning API. Empty: `http://oai-udr.<rbac.coreNamespace>.svc.cluster.local:8080`. |
 | backend.endpoints.victoria | string | `""` | Where PM reports and alarm gauges are written. Empty: the in-chart VictoriaMetrics. Grafana alert rules read core_alarm_active from here and post to /api/alarms/webhook, so without it no alarm arrives. |
 | backend.existingSecret | string | `"nms-secrets"` | Secret with the backend credentials, created before install; the chart never creates it. Required keys: `database-root-password`, `database-password`, `database-url`, `network-name`, `op`, `api-tokens-json`, `default-admin-user`, `default-admin-password` (see README). |
 | backend.extraEnv | list | `[]` | Extra environment (EnvVar list) for the API, worker and control plane, e.g. FIRECELL_NMS_NG_ALARM_REASSERT_INTERVAL. |
-| backend.image | object | `{"digest":"","registry":"docker.io","repository":"accelleran/nms-backend","tag":"6.0.0"}` | Backend image (API, worker, control plane, migration and bootstrap). |
+| backend.image | object | `{"digest":"","registry":"docker.io","repository":"accelleran/nms-backend","tag":"6.0.1"}` | Backend image (API, worker, control plane, migration and bootstrap). |
 | backend.image.digest | string | `""` | Optional. When set, used as registry/repository@digest instead of :tag. |
 | backend.image.registry | string | `"docker.io"` | Image registry host. Replaced by global.imageRegistry when set. |
 | backend.image.repository | string | `"accelleran/nms-backend"` | Image repository path, including the org (kept when the registry is rewritten). |
-| backend.image.tag | string | `"6.0.0"` | Image tag. |
+| backend.image.tag | string | `"6.0.1"` | Image tag. |
 | backend.initResources | object | `{"limits":{"cpu":"500m","memory":"512Mi"},"requests":{"cpu":"50m","memory":"128Mi"}}` | Resources of the check-schema, migrate, bootstrap and wait-for-schema init containers. |
 | backend.progressDeadlineSeconds | int | `1200` | Rollout deadline of the API and worker Deployments. New pods wait for the old control plane to stop and the migration to finish, so it must exceed terminationGracePeriodSeconds plus the migration time. Keep the Helm / HelmRelease timeout above it. |
+| backend.sbi.clientCertSecret | string | `"sbi-tls-nms"` | The Secret firecell-core writes (its nms.sbiClientCert.secretName). |
 | backend.terminationGracePeriodSeconds | int | `660` | Longer than the backend's slowest lifecycle operation (600s), so workers and the control plane can finish in-flight work after SIGTERM. On an image change the new control plane, and so the migration, starts only after the old one has stopped: up to this long. |
 | backend.worker.minReadySeconds | int | `20` | Seconds a new worker must stay up before it counts as available (its probes only check that the process lives). |
 | backend.worker.replicas | int | `1` | Worker replicas (at least 1). |
@@ -307,12 +369,12 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | front.backendUrl | string | `""` | Where nginx sends /api/. Empty: the in-chart nms-api Service. |
 | front.cmUrl | string | `""` | Where nginx sends /nms-cm/ (the CM console). Empty: the backend's built-in console, `<nms-api>/ui`. |
 | front.grafanaUrl | string | `""` | External Grafana base URL (the chart has no Grafana of its own). The UI links to <origin>/grafana/...; /grafana/ redirects there, path and query intact. Empty leaves the location out. |
-| front.image | object | `{"digest":"","registry":"docker.io","repository":"accelleran/nms-frontend","tag":"6.0.0"}` | NMS frontend (nginx) image. Needs a CM-enabled build that talks to the new backend. |
+| front.image | object | `{"digest":"","registry":"docker.io","repository":"accelleran/nms-frontend","tag":"6.0.1"}` | NMS frontend (nginx) image. Needs a CM-enabled build that talks to the new backend. |
 | front.image.digest | string | `""` | Optional. When set, used as registry/repository@digest instead of :tag. |
 | front.image.registry | string | `"docker.io"` | Image registry host. Replaced by global.imageRegistry when set. |
 | front.image.repository | string | `"accelleran/nms-frontend"` | Image repository path, including the org (kept when the registry is rewritten). |
-| front.image.tag | string | `"6.0.0"` | Image tag. |
-| front.metricsUrl | string | `""` | VictoriaMetrics base URL for the Device Performance charts (/metrics-api/ -> <metricsUrl>/api/v1/). Empty: the in-chart VictoriaMetrics. |
+| front.image.tag | string | `"6.0.1"` | Image tag. |
+| front.metricsUrl | string | `""` | VictoriaMetrics base URL for the Device Performance charts (/metrics-api/query and /metrics-api/query_range -> <metricsUrl>/api/v1/query(_range); every other /metrics-api/ path is 404). Empty: the in-chart VictoriaMetrics. |
 | front.resources.limits.cpu | string | `"200m"` |  |
 | front.resources.limits.memory | string | `"128Mi"` |  |
 | front.resources.requests.cpu | string | `"50m"` |  |
@@ -347,11 +409,10 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | victoriaMetrics.resources.requests.cpu | string | `"100m"` |  |
 | victoriaMetrics.resources.requests.memory | string | `"256Mi"` |  |
 | victoriaMetrics.retentionPeriod | string | `"7d"` |  |
+| victoriaMetrics.searchLatencyOffset | string | `""` | How far back from now a query stops (VictoriaMetrics -search.latencyOffset). Empty: VictoriaMetrics' default, 30s, which hides the newest 30 s of samples from every query, so every Grafana alarm rule sees a change about 30 s late. The NMS writes its samples directly (no scrape delay), so a few seconds are enough; the installer sets it (for example "5s"). |
 | victoriaMetrics.storage | string | `"20Gi"` | Size of PVC nms-vm-data. |
 
 ## 9. Upgrading from 0.1.x
 
 There is no in-place upgrade from 0.1.x: uninstall the 0.1.x release and install this chart fresh. Nothing is migrated from the 0.1.x database.
 
-----------------------------------------------
-Autogenerated from chart metadata using [helm-docs v1.14.2](https://github.com/norwoodj/helm-docs/releases/v1.14.2)

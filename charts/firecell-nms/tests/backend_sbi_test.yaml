@@ -1,0 +1,106 @@
+suite: backend SBI client certificate (TLS and OAuth2 towards the core)
+release:
+  name: t
+  namespace: firecell-nms
+templates:
+  - templates/backend/api.yaml
+  - templates/backend/worker.yaml
+  - templates/backend/control-plane.yaml
+  - templates/backend/configmap.yaml
+set:
+  backend.existingSecret: backend-secret-under-test
+tests:
+  - it: mounts the core's Secret sbi-tls-nms optional in the API
+    template: templates/backend/api.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: sbi-tls
+            secret:
+              secretName: sbi-tls-nms
+              optional: true
+              defaultMode: 0440
+              items:
+                - {key: ca.crt, path: ca.crt}
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+
+  - it: mounts it in the worker
+    template: templates/backend/worker.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: sbi-tls}
+          any: true
+
+  - it: mounts it in the control plane, not in its migrate and bootstrap init containers
+    template: templates/backend/control-plane.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+      # By name, not by index: a check-schema init container comes first in some releases.
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "migrate")].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "bootstrap")].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+      - lengthEqual:
+          path: spec.template.spec.initContainers[?(@.name == "migrate")].volumeMounts
+          count: 1
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: sbi-tls}
+          any: true
+
+  - it: sets no SBI mode in the backend's config (the backend always follows the mount)
+    template: templates/backend/configmap.yaml
+    documentSelector: {path: metadata.name, value: nms-config}
+    asserts:
+      - notExists:
+          path: data.FIRECELL_NMS_NG_SBI_MODE
+      - notExists:
+          path: data.FIRECELL_NMS_NG_SBI_POLICY
+      - equal:
+          path: data.FIRECELL_NMS_NG_UDR_URL
+          value: http://oai-udr.firecell-core.svc.cluster.local:8080
+
+  - it: a left-over backend.sbi.mode changes nothing (the mount stays)
+    template: templates/backend/api.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      backend.sbi.mode: "off"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+
+  - it: takes another Secret name (firecell-core nms.sbiClientCert.secretName)
+    template: templates/backend/worker.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      backend.sbi.clientCertSecret: my-sbi-client
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: sbi-tls
+            secret:
+              secretName: my-sbi-client
+              optional: true
+              defaultMode: 0440
+              items:
+                - {key: ca.crt, path: ca.crt}
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
