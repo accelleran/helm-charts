@@ -176,7 +176,7 @@ template, a new install). Param: dict root, step, prev (live state), w (new).
    differs from this release's pod template (placement, priority, image,
    resources, pull secrets, or another chart's template). The template change
    goes first as its own release, with the W-4 keys as live.
-2. An instances raise needs as many nodes the copies can be scheduled on
+2. With a live StatefulSet, an instances raise needs as many nodes the copies can be scheduled on
    (required one copy per node): nodes not cordoned, carrying every label of
    the pod's nodeSelector, with every NoSchedule/NoExecute taint tolerated by
    the pod's tolerations. affinity.nodeAffinity is not evaluated (it can only
@@ -191,7 +191,7 @@ template, a new install). Param: dict root, step, prev (live state), w (new).
 {{- if and $liveSha (ne $liveSha ($ptText | sha256sum)) -}}
 {{- fail (printf "udsf.redis: this release is the W-4 step %s and also changes the udsf-redis pod template (placement, priority, image, resources, pull secrets or this chart's template: a roll of every copy). Release the pod-template change on its own first, with layout, instances, durability, failover, appendfsync and templateRevision as live, then the step (LLD-REDIS-HA §9.7)" .step) -}}
 {{- end -}}
-{{- if and (eq .step "instances") (gt (int .w.instances) (int (index .prev "instances" | default "1"))) -}}
+{{- if and $sts (eq .step "instances") (gt (int .w.instances) (int (index .prev "instances" | default "1"))) -}}
 {{- $items := (lookup "v1" "Node" "" "" | default dict).items | default list -}}
 {{- if $items -}}
 {{- $spec := (fromYaml $ptText).spec | default dict -}}
