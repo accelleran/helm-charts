@@ -52,7 +52,26 @@ spec:
       {{- /* R12 (rc-03 port of #1970): the front looks up the UDSF (N2F_UDSF_URI) for its
              endpoint and seat leases, so it takes the same pod dnsConfig as the NFs. */}}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" .Values.n2front "indent" 6) }}
+      {{- /* Keep the fronts off the RAN witness node (LLD-N2-FRONT §10.2; AD-548: no 5GC NF
+             workload on it): n2front.nodeSelector, else with ha.placement.mode spread the
+             ha.placement.coreNodes strategy: label = ha.placement.coreNodeLabel as the
+             nodeSelector (AD-547 N1-C3), notLabel = the NotIn nodeAffinity on
+             ha.placement.ranNodeLabel, any = none (the RAN node's NoSchedule taint). */}}
+      {{- $n2fSel := $n.nodeSelector }}
+      {{- $n2fAff := dict }}
+      {{- $haS := include "firecell-5gc.haSettings" $ | fromJson }}
+      {{- if and (not $n2fSel) (eq $haS.mode "spread") }}
+      {{- if eq $haS.coreNodes "label" }}
+      {{- $n2fSel = $haS.coreNodeLabel }}
+      {{- else }}
+      {{- $n2fAff = include "firecell-5gc.haCoreNodeAffinity" $haS | fromYaml }}
+      {{- end }}
+      {{- end }}
       affinity:
+        {{- with $n2fAff }}
+        nodeAffinity:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         podAntiAffinity:
           # Hard: two endpoints on one node would fail together.
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -60,13 +79,10 @@ spec:
                 matchLabels:
                   app: n2-front
               topologyKey: kubernetes.io/hostname
-      {{- with $n.nodeSelector }}
+      {{- with $n2fSel }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- /* FIXME(owner: lane8): keep the fronts off the RAN witness node (LLD-N2-FRONT
-             §10.2). The chart has no witness node label convention; until one exists,
-             use n2front.nodeSelector. */}}
       containers:
         {{- range $c := list (dict "name" "sctp-holder" "bin" "/usr/local/bin/n2f-sctp-holder") (dict "name" "n2f" "bin" "/usr/local/bin/n2f") }}
         - name: {{ $c.name }}

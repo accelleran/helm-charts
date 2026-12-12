@@ -161,7 +161,7 @@ spec:
              FIXME(owner: lane1): hard anti-affinity and a PDB for the seats are to be decided. */}}
       {{- $amfPlacementNf = include "firecell-5gc.seatSpreadPlacementNf" (dict "root" $ "nf" $.Values.amf "app" "oai-amf") | fromYaml }}
       {{- end }}
-      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $amfPlacementNf "indent" 6) }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $amfPlacementNf "nodeLossClass" (ternary "fenced" "stateless" (or $amfWarm (not (empty $aaOn)))) "indent" 6) }}
       {{- $readyMarker := (.Values.amf.readyMarker | default dict).enabled | default false }}
       containers:
         - name: amf
@@ -179,6 +179,9 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.uid
+            {{- with (include "firecell-5gc.amfN2StallEnv" .) }}
+{{ . | indent 12 }}
+            {{- end }}
             {{- if $readyMarker }}
             # Q2 ready marker (accelleran/cn5g-amf#239): the AMF publishes this file only
             # while it serves; the readiness probe reads the sidecar's /ready.

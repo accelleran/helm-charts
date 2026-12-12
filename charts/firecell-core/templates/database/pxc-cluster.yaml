@@ -1,0 +1,166 @@
+{{- /*
+database.mode pxc: the PerconaXtraDBCluster object (database.pxc) for the Percona Operator, a
+platform prerequisite that must already watch this namespace. Three (or five) data members,
+each a full copy and a vote; HAProxy pods in front, whose port 3306 sends every write to one
+member (member 0 first, the others as backups) and only to a member that is Primary and
+Synced (the operator's health check). The endpoint Service mysql (templates/mysql/service.yaml)
+selects these HAProxy pods.
+- Placement: database.pxc.nodes / database.pxc.haproxy.nodes give a required nodeAffinity to
+  the named nodes and a required anti-affinity per hostname (one pod per node).
+- Kept on uninstall and on a mode switch (helm.sh/resource-policy keep): its data members hold
+  the subscriber database.
+- Refused when the API pxc.percona.com/v1 is absent (no operator, so nothing would run it).
+*/ -}}
+{{- if eq (include "firecell-5gc.dbMode" .) "pxc" }}
+{{- if not (.Capabilities.APIVersions.Has "pxc.percona.com/v1/PerconaXtraDBCluster") }}
+{{- fail "database.mode pxc needs the Percona Operator: the API pxc.percona.com/v1 (PerconaXtraDBCluster) is not served by this cluster. Install the operator first (platform stage), or render with --api-versions pxc.percona.com/v1/PerconaXtraDBCluster" }}
+{{- end }}
+{{- $pxc := (.Values.database | default dict).pxc | default dict }}
+{{- $hap := $pxc.haproxy | default dict }}
+{{- $name := include "firecell-5gc.pxcClusterName" . }}
+{{- $size := int ($pxc.size | default 3) }}
+{{- if not (has $size (list 3 5)) }}
+{{- fail (printf "database.pxc.size %d: the Percona Operator runs 3 or 5 data members for HA (an even count cannot keep a majority after a split)" $size) }}
+{{- end }}
+{{- $hsize := int ($hap.size | default 2) }}
+{{- if lt $hsize 2 }}
+{{- fail (printf "database.pxc.haproxy.size %d: at least 2 (one per node that runs database clients)" $hsize) }}
+{{- end }}
+{{- include "firecell-5gc.pxcCheckNodes" (dict "key" "database.pxc.nodes" "nodes" ($pxc.nodes | default list) "size" $size) }}
+{{- include "firecell-5gc.pxcCheckNodes" (dict "key" "database.pxc.haproxy.nodes" "nodes" ($hap.nodes | default list) "size" $hsize) }}
+{{- $cpu := toString (((($pxc.resources | default dict).limits | default dict).cpu) | default "") }}
+{{- if regexMatch "^[0-9]+$|^[0-9]+000m$" $cpu }}
+{{- fail (printf "database.pxc.resources.limits.cpu %s is a whole number of CPUs: under the static CPU manager a Guaranteed member with whole CPUs takes exclusive CPUs (on the RAN node, out of the DU's range); use a fractional value such as 1500m" $cpu) }}
+{{- end }}
+{{- $tls := eq (include "firecell-5gc.flag" (list $pxc.tls true)) "true" }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-haproxy-env
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  # Server line options of every data member in each HAProxy (operator haproxy_add_pxc_nodes.sh)
+  # and the timeout of one health check (operator haproxy_check_pxc.sh).
+  HA_SERVER_OPTIONS: {{ $hap.serverOptions | default "resolvers kubernetes check inter 1000 rise 3 fall 2 weight 1 on-marked-down shutdown-sessions" | quote }}
+  HA_CONNECTION_TIMEOUT: {{ toString ($hap.checkTimeoutSeconds | default 1) | quote }}
+---
+apiVersion: pxc.percona.com/v1
+kind: PerconaXtraDBCluster
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+  finalizers:
+    - percona.com/delete-pxc-pods-in-order
+spec:
+  crVersion: {{ $pxc.crVersion | default "1.20.0" | quote }}
+  secretsName: {{ include "firecell-5gc.pxcSecretsName" . }}
+  {{- if $tls }}
+  tls:
+    enabled: true
+  {{- else }}
+  tls:
+    enabled: false
+  unsafeFlags:
+    tls: true
+  {{- end }}
+  updateStrategy: SmartUpdate
+  upgradeOptions:
+    # No version-service calls (air-gapped sites); images change only through these values.
+    apply: disabled
+  pxc:
+    size: {{ $size }}
+    image: {{ $pxc.image | default "percona/percona-xtradb-cluster:8.4.8-8.1" }}
+    autoRecovery: true
+    {{- with .Values.global.imagePullSecrets }}
+    imagePullSecrets:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $pxc.priorityClassName }}
+    priorityClassName: {{ . }}
+    {{- end }}
+    {{- $cnf := $pxc.configuration | default "" }}
+    {{- $donors := $pxc.sstDonors | default list }}
+    {{- if or $cnf $donors }}
+    configuration: |
+      {{- with $cnf }}
+      {{- . | trimSuffix "\n" | nindent 6 }}
+      {{- end }}
+      {{- if $donors }}
+      {{- if not (contains "[mysqld]" $cnf) }}
+      [mysqld]
+      {{- end }}
+      {{- $ds := list }}
+      {{- range $donors }}
+      {{- $n := int . }}
+      {{- if or (lt $n 0) (ge $n $size) }}
+      {{- fail (printf "database.pxc.sstDonors: %v is not a member ordinal (0-%d)" . (sub $size 1)) }}
+      {{- end }}
+      {{- $ds = append $ds (printf "%s-pxc-%d" $name $n) }}
+      {{- end }}
+      wsrep_sst_donor={{ join "," $ds }},
+      {{- end }}
+    {{- end }}
+    resources:
+      {{- toYaml ($pxc.resources | default dict) | nindent 6 }}
+    affinity:
+      {{- include "firecell-5gc.pxcAffinity" (dict "name" $name "component" "pxc" "nodes" ($pxc.nodes | default list)) | nindent 6 }}
+    {{- with $pxc.tolerations }}
+    tolerations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    podDisruptionBudget:
+      {{- toYaml ($pxc.podDisruptionBudget | default (dict "maxUnavailable" 1)) | nindent 6 }}
+    volumeSpec:
+      persistentVolumeClaim:
+        {{- with ($pxc.storage | default dict).storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ ($pxc.storage | default dict).size | default "6Gi" }}
+    gracePeriod: {{ int ($pxc.gracePeriod | default 600) }}
+  haproxy:
+    enabled: true
+    size: {{ $hsize }}
+    image: {{ $hap.image | default "percona/haproxy:2.8.18-1" }}
+    {{- with .Values.global.imagePullSecrets }}
+    imagePullSecrets:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $hap.priorityClassName }}
+    priorityClassName: {{ . }}
+    {{- end }}
+    envVarsSecret: {{ $name }}-haproxy-env
+    {{- with $hap.resources }}
+    resources:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $hap.readinessProbes }}
+    readinessProbes:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    affinity:
+      {{- include "firecell-5gc.pxcAffinity" (dict "name" $name "component" "haproxy" "nodes" ($hap.nodes | default list)) | nindent 6 }}
+    {{- with $hap.tolerations }}
+    tolerations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    podDisruptionBudget:
+      {{- toYaml ($hap.podDisruptionBudget | default (dict "maxUnavailable" 1)) | nindent 6 }}
+    gracePeriod: {{ int ($hap.gracePeriod | default 30) }}
+  proxysql:
+    enabled: false
+  logcollector:
+    # Off: mysqld logs to stderr (the pod log), which the platform log agent ships.
+    enabled: false
+  pmm:
+    enabled: false
+{{- end }}

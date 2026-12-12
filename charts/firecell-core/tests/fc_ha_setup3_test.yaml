@@ -1,0 +1,126 @@
+# Setup 3 on fc-ha (examples/fc-ha-setup3.yaml): 2 AMF seats, 2 SMF seats, the N2 front in
+# compatibility mode (one shared N2 address under the role lease) and the UDSF cas-on Job.
+# The example renders on the chart defaults; each case checks one object of the setup.
+suite: fc-ha setup 3 example
+templates:
+  - templates/amf/deployment.yaml
+  - templates/amf/service.yaml
+  - templates/amf/pdb-seats.yaml
+  - templates/smf/deployment.yaml
+  - templates/smf/pdb-seats.yaml
+  - templates/n2front/statefulset.yaml
+  - templates/udsf/deployment.yaml
+  - templates/udsf/cas-on-job.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "AMF: StatefulSet oai-amf-aa with 2 seats, spread over the nodes when possible"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-amf-aa
+      - equal:
+          path: spec.replicas
+          value: 2
+      - contains:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution
+          content:
+            weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app: oai-amf
+
+  - it: "AMF: Service oai-amf is ClusterIP with the front on (the front holds the N2 address)"
+    template: templates/amf/service.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-amf
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+
+  - it: "AMF: PodDisruptionBudget oai-amf-aa, at most one seat down"
+    template: templates/amf/pdb-seats.yaml
+    asserts:
+      - isKind:
+          of: PodDisruptionBudget
+      - equal:
+          path: metadata.name
+          value: oai-amf-aa
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+      - equal:
+          path: spec.selector.matchLabels.app
+          value: oai-amf
+
+  - it: "SMF: StatefulSet oai-smf-aa with 2 seats, spread over the nodes when possible"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-smf-aa
+      - equal:
+          path: spec.replicas
+          value: 2
+      - contains:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution
+          content:
+            weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app: oai-smf
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SMF_AA_NODE_ID_DOMAIN
+            value: oai-smf-aa.firecell-core.svc.cluster.local
+
+  - it: "N2 front: 2 endpoints, compatibility address .158 on net1, site0"
+    template: templates/n2front/statefulset.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.replicas
+          value: 2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_COMPAT_ADDRS, value: "192.168.30.158/24"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_COMPAT_IFACES, value: "net1"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_SITE, value: "site0"}
+
+  - it: "UDSF: every replica may take part in cas-on (forced by the seats)"
+    template: templates/udsf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_CAS_ALLOWED, value: "true"}
+
+  - it: "UDSF: the one-shot cas-on Job for 1 replica"
+    template: templates/udsf/cas-on-job.yaml
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: metadata.name
+          value: udsf-mode-cas-on

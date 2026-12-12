@@ -10,6 +10,15 @@ global:
   # The busybox used by every initContainer in this chart. Composed from
   # imageRegistry when unset; name it in full to pull it from anywhere else.
   busyboxImage: docker.io/library/busybox:1.38.0-glibc
+  # How long the wait-for-nrf init container of every NF waits for the NRF
+  # (firecell-5gc.waitForNrf). block (the default): until the NRF answers.
+  # bounded: at most timeoutSeconds (1..600), then the NF starts anyway and
+  # retries its NRF registration in its heartbeat loop, so a pod restarted
+  # or rescheduled while the NRF is down (a second copy replaced after a
+  # server loss) is not stuck in init. For sites that run NFs in HA modes.
+  # nrfWait:
+  #   mode: block        # block | bounded
+  #   timeoutSeconds: 30
   # Pod placement for every NF Deployment/StatefulSet except the UPF (not the
   # hook Jobs). Four keys: nodeSelector, tolerations, affinity,
   # topologySpreadConstraints. Each pod takes each key from the first block
@@ -180,6 +189,71 @@ global:
   #         value: "2"
   dnsConfig: {}
 
+# --- Node survival: placement across servers and node-loss eviction (AD-547) ---
+# Two strategy keys; the defaults render exactly what the chart rendered before.
+# They act through the placement helper (the global.* comment above), on every NF
+# Deployment/StatefulSet that uses it. Never on MySQL, the UDSF Redis (both
+# layouts) or the UPF (its own placement keys); n2front only through ha.placement.
+ha:
+  placement:
+    # -- single-site: the values decide (global.*, <nf>.*), as before. spread: every
+    # core workload gets the core-node nodeAffinity of coreNodes (unless its affinity
+    # already has a nodeAffinity), single-copy workloads (class stateless) also a
+    # topologySpreadConstraints (maxSkew 1 per hostname, ScheduleAnyway, on
+    # firecell.io/role: core-nf) unless one is set, and n2front takes the same node choice
+    # when n2front.nodeSelector is empty. The two-copy workloads keep
+    # their anti-affinity terms (warm standby: required, one per node; AMF seats and
+    # NRF active-active: preferred). The UDSF front needs udsf.replicas 2 or more
+    # (AD-557), one replica per node. Node-bound workloads (class nodeBound) keep
+    # their own pin. A global.nodeSelector still applies on top (for example site: central
+    # pins everything back to one node); NOTES.txt warns about it.
+    mode: single-site
+    # -- Which nodes take core workloads with mode spread (AD-563; one key, three
+    # strategies):
+    #   any       (default) the chart selects no nodes. The RAN/witness node's NoSchedule
+    #             taint (node-role.firecell/ran, set by the platform install) keeps every
+    #             pod that does not tolerate it off that node; no node label is needed, so
+    #             no pod waits for a label. NOTES.txt warns when global.tolerations
+    #             tolerates that taint.
+    #   label     only the nodes with every coreNodeLabel pair (a required nodeAffinity;
+    #             n2front takes it as its nodeSelector). Label the core servers first:
+    #             without the label every core pod stays Pending.
+    #   notLabel  every node that does not carry a ranNodeLabel pair (NotIn; a node
+    #             without the key passes, so an unlabelled node is never excluded).
+    coreNodes: any
+    # -- (object) The node label of the nodes that may run core workloads (the core
+    # servers, not the RAN/witness node), one or more key: value pairs (all must
+    # match). Used only with mode spread and coreNodes label.
+    coreNodeLabel:
+      firecell.io/core: "true"
+    # -- (object) The node label of the RAN/witness node that core workloads avoid, one
+    # or more key: value pairs (a node with any of them is avoided), for example
+    # site: ran. Used only with mode spread and coreNodes notLabel.
+    ranNodeLabel: {}
+    # -- true: the render fails while a node-bound single copy remains (the list
+    # NOTES.txt prints with mode spread: MySQL, the standalone UDSF Redis, a
+    # hostNetwork UPF without HA, the hostNetwork IMS pods, a one-endpoint n2front).
+    # The acceptance gate for "the loss of any one server keeps the service up".
+    strict: false
+  nodeLoss:
+    # -- NoExecute tolerations for node.kubernetes.io/not-ready and unreachable, per
+    # node-loss class: how long a pod stays bound to a lost node before it is evicted
+    # and rescheduled. Each class: null (default) adds nothing (Kubernetes adds 300 s),
+    # a whole number of seconds, or never (no seconds: never evicted). Appended to
+    # global.tolerations (a key already there is left alone) unless the workload sets
+    # tolerations itself (<nf>.tolerations, even []). Classes: fenced = lease-fenced
+    # two-copy workloads (AMF, SMF and NSSF warm standby, AMF/SMF seats, NRF with 2 or
+    # more active-active replicas); stateless = single copies without a fence (AUSF,
+    # UDM, UDR, PCF, NEF, EIR, UDSF front, single NRF/NSSF/AMF/SMF, ext-dn, ACS agent);
+    # nodeBound = tied to one node (the hostNetwork IMS pods). A workload's own class:
+    # <nf>.ha.nodeLossClass (fenced, stateless or nodeBound; for the IMS pods also
+    # ims.ha.nodeLossClass). Suggested with R7 node timings: fenced 30, stateless 10,
+    # nodeBound never (examples/values-ha-spread.yaml).
+    tolerationSeconds:
+      fenced: null
+      stateless: null
+      nodeBound: null
+
 # --- Namespace Management ---
 # Set create: false when using `helm upgrade --install --create-namespace` or when
 # the namespace is pre-created externally (e.g., to hold registry pull secrets).
@@ -276,10 +350,186 @@ mysql:
       memory: 2Gi
       cpu: 1000m
 
+# --- Subscriber database strategy ---
+database:
+  # -- The subscriber database strategy: single (the one-copy StatefulSet mysql above), pxc
+  # (a three-member Percona XtraDB Cluster through the Percona Operator, database.pxc) or
+  # external (a database the site runs; it provides the Secret mysql-secrets and the
+  # schema). Every DB client reaches the database as the Service mysql:3306 in every mode,
+  # so a mode switch changes no NF config. Empty: mysql.enabled decides, as before (true =
+  # single, false = external). single with mysql.enabled false is refused.
+  mode: ""
+  # -- true: every database client (UDR, PCF, EIR, fc-acs-agent, the Kamailio CSCFs and the
+  # Cx gateway) renders with 0 replicas. For the revisions of a database migration (single to
+  # pxc): no client writes while the data is copied. Scaling with kubectl alone would be
+  # undone by the next helm upgrade.
+  holdClients: false
+  pxc:
+    # -- Name of the PerconaXtraDBCluster (mode pxc): a DNS label of at most 22 characters.
+    # The operator names its pods <clusterName>-pxc-0..2 and <clusterName>-haproxy-0..1.
+    clusterName: firecell-db
+    # -- crVersion of the PerconaXtraDBCluster: the Percona Operator release installed on the
+    # cluster (a platform prerequisite). The chart refuses mode pxc when the API
+    # pxc.percona.com/v1 is absent.
+    crVersion: 1.20.0
+    # -- PXC image: the 8.4 build the operator release lists as tested (operator 1.20.0:
+    # 8.4.8-8.1). A site with a registry mirror sets the full reference.
+    image: percona/percona-xtradb-cluster:8.4.8-8.1
+    # -- Number of data members: 3 or 5 (the operator's HA sizes; every member is a full copy
+    # and a vote, a majority keeps the cluster writable).
+    size: 3
+    # -- (list) kubernetes.io/hostname of each data member's node, one per member (size
+    # entries, all different): a required nodeAffinity to these nodes plus a required pod
+    # anti-affinity per hostname puts exactly one member on each. Empty: anti-affinity per
+    # hostname only, the scheduler picks the nodes.
+    nodes: []
+    # -- With nodes set: create each member's data claim (datadir-<clusterName>-pxc-<n>)
+    # before the operator does, with its node chosen (nodes[n]), so member n always runs on
+    # nodes[n] and member 0, the one HAProxy writes to first, on nodes[0]. Needs a node-local
+    # provisioner that honours volume.kubernetes.io/selected-node (local-path does). false:
+    # the scheduler picks which node gets which member.
+    pinOrdinals: true
+    # -- (list) Tolerations of the data members. The default lets a member run on the RAN /
+    # witness node (taint node-role.firecell/ran) and keeps every member bound to its node
+    # when the node is lost or marked out-of-service: its volume is node-local, so a
+    # replacement could not start anywhere else, and the Galera quorum is the fence.
+    tolerations:
+      - {key: node-role.firecell/ran, operator: Exists, effect: NoSchedule}
+      - {key: node.kubernetes.io/out-of-service, operator: Exists, effect: NoExecute}
+      - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute}
+      - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute}
+    priorityClassName: firecell-prio-crit
+    # -- Data member resources: requests = limits (Guaranteed QoS), fractional CPU so the
+    # static CPU manager keeps the member in the shared pool on a RAN node. The memory limit
+    # also disables the operator's autotuning for the keys set in configuration.
+    resources:
+      requests: {cpu: 1500m, memory: 2Gi}
+      limits: {cpu: 1500m, memory: 2Gi}
+    storage:
+      size: 6Gi
+      storageClass: ""          # Empty = the cluster default (local-path on k3s)
+    # -- Seconds a data member gets to stop (the operator's sample value).
+    gracePeriod: 600
+    # -- mysqld settings of the data members (my.cnf text, read after the operator's own).
+    # Galera timers: a lost member is suspected after 3 s (default 5 s) and evicted after
+    # 10 s (default 15 s); gcache 1G so a member that was away rejoins by IST; pc.weight=10
+    # is the operator's own value, kept because this line replaces it. Buffer pool,
+    # connections and TempTable sized for oai_db (MBs) and about 200 clients. Empty: the
+    # operator's defaults (and its autotuning).
+    configuration: |
+      [mysqld]
+      pxc_strict_mode=ENFORCING
+      wsrep_provider_options="pc.weight=10;evs.suspect_timeout=PT3S;evs.inactive_timeout=PT10S;gcache.size=1G"
+      innodb_buffer_pool_size=256M
+      max_connections=200
+      temptable_max_ram=64M
+    # -- (list) SST/IST donor order, as member ordinals: the chart appends
+    # wsrep_sst_donor=<clusterName>-pxc-<n>,... with a trailing comma (any other member when
+    # none of them can) to configuration. Default 2, 1: the member on the third node first,
+    # then the second, so the writer (member 0) is not the donor while another can be.
+    # Empty: the operator's choice.
+    sstDonors: [2, 1]
+    # -- The operator's own pod disruption budget for the data members.
+    podDisruptionBudget:
+      maxUnavailable: 1
+    # -- TLS between members (gcomm, SST) and on the client port: the operator issues the
+    # certificates (with cert-manager when present). false needs the operator's unsafeFlags.tls.
+    tls: true
+    haproxy:
+      # -- internalTrafficPolicy of the endpoint Service mysql in mode pxc (it selects the
+      # HAProxy pods). Local: a client uses the HAProxy on its own node only, so a lost node
+      # takes no client of the other node with it; a node with no HAProxy pod has no
+      # database. Cluster: any HAProxy pod.
+      internalTrafficPolicy: Local
+      # -- HAProxy image of the operator release (operator 1.20.0: percona/haproxy:2.8.18-1).
+      image: percona/haproxy:2.8.18-1
+      # -- Number of HAProxy pods: one on each node that runs database clients (with Local,
+      # a client node without one has no database). At least 2.
+      size: 2
+      # -- (list) kubernetes.io/hostname of each HAProxy pod's node (size entries, all
+      # different), as database.pxc.nodes. Empty: anti-affinity per hostname only.
+      nodes: []
+      # -- (list) Tolerations of the HAProxy pods: bound to their node when it is lost or
+      # marked out-of-service (with Local a HAProxy serves only its own node, so a moved one
+      # would serve nobody). No RAN taint: no database client runs on the RAN node.
+      tolerations:
+        - {key: node.kubernetes.io/out-of-service, operator: Exists, effect: NoExecute}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute}
+      priorityClassName: firecell-prio-crit
+      # -- Resources of the haproxy container (the operator's sidecar gets the operator's
+      # defaults). Start values, not measured.
+      resources:
+        requests: {cpu: 300m, memory: 256Mi}
+        limits: {memory: 512Mi}
+      # -- Health check of each data member by every HAProxy: HA_SERVER_OPTIONS of the
+      # operator's server lines (operator default: check inter 10000 rise 1 fall 2). Every 1 s,
+      # 2 failures mark a member down (its sessions are closed), 3 passes mark it up again.
+      serverOptions: resolvers kubernetes check inter 1000 rise 3 fall 2 weight 1 on-marked-down shutdown-sessions
+      # -- HA_CONNECTION_TIMEOUT: seconds one health check may take (operator default 10). A
+      # lost node answers nothing, so a member is marked down after about fall x
+      # max(inter, this timeout): 1 s keeps that near 2 s.
+      checkTimeoutSeconds: 1
+      # -- Readiness probe of the HAProxy pods: back in the Service about 1-2 s after a
+      # restart. The operator turns initialDelaySeconds 0 into 15 (CheckNSetDefaults,
+      # operator pkg/apis/pxc/v1/pxc_types.go), so the smallest delay is 1. timeoutSeconds is
+      # also the readiness script's own timeout (READINESS_CHECK_TIMEOUT).
+      readinessProbes:
+        initialDelaySeconds: 1
+        periodSeconds: 1
+        timeoutSeconds: 1
+        failureThreshold: 2
+        successThreshold: 1
+      podDisruptionBudget:
+        maxUnavailable: 1
+      gracePeriod: 30
+  migration:
+    # -- Mode pxc: copy the single MySQL's data into the cluster on this revision (the Job
+    # <release>-db-migrate, post-install/post-upgrade, before the schema Job). Set it only on
+    # the revision that switches from single to pxc, together with holdClients true; it
+    # refuses a target that already has tables in the source schemas, and a source table
+    # without a PRIMARY KEY. A later run with the done row in firecell_meta.migration does
+    # nothing.
+    fromSingle: false
+    # -- The single StatefulSet's data claim (kept by Kubernetes after the StatefulSet is gone).
+    sourceClaim: mysql-data-mysql-0
+    # -- Seconds the Job waits for an SQL answer through mysql:3306.
+    waitSeconds: 900
+    # -- Also compare each table's CHECKSUM TABLE on the source with the members' (the members
+    # are always compared with each other, and row counts with the source). false if a
+    # checksum differs for a reason that is not the data (another row format).
+    compareSourceChecksum: true
+    timeoutSeconds: 1800
+  schemaJob:
+    # -- Mode pxc (with hooks.enabled): the Job <release>-db-schema-r<revision> (a plain Job of
+    # each revision; the post-install/post-upgrade hook <release>-db-schema only on the copy
+    # revision, migration.fromSingle) loads the init scripts into an empty database through
+    # mysql:3306, creates mysql.user, and runs the pre-upgrade Job's steps
+    # (hooks.dbUpgrade.pcfPrimaryKeys applies); the DB clients wait for its completion row.
+    # false: nothing loads the schema into the cluster and the clients wait for SQL only.
+    enabled: true
+    # -- Seconds the Job waits for an SQL answer through mysql:3306 (a new cluster needs a few
+    # minutes for its three members).
+    waitSeconds: 900
+    # -- Fail the Job when a base table without a PRIMARY KEY remains in any non-system
+    # schema (strict mode ENFORCING refuses DML on it).
+    strictModeCheck: true
+    timeoutSeconds: 1200
+    backoffLimit: 1
+  external:
+    # -- Mode external: the site database's address. A DNS name renders the Service mysql as
+    # an ExternalName (port 3306 only); an IPv4 address renders a Service mysql without a
+    # selector and an EndpointSlice to host:port. Empty: no Service mysql (the clients use
+    # coreConfig.database.host, as with mysql.enabled false before).
+    host: ""
+    # -- Mode external: the TCP port of the site database (another port than 3306 needs an
+    # IPv4 host).
+    port: 3306
+
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
   enabled: true
-  # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it.
+  # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it. ha.placement.mode spread needs 2 or more (AD-557): with one replica, the loss of its node leaves no UDSF endpoint.
   replicas: 1
   pdb:
     # -- LLD-REDIS-HA §9.5: minAvailable of the UDSF PodDisruptionBudget, rendered only with udsf.replicas 2 or more.
@@ -445,6 +695,22 @@ udsf:
     # PriorityClass of the UDSF Redis pod (the AMF/SMF lease and context store). Empty
     # (default): no priorityClassName, priority 0, as before. Suggested firecell-prio-crit (R14).
     priorityClassName: ""
+    # Placement of the UDSF Redis pods, from these keys only (never global.*, never
+    # ha.placement): nodeSelector, tolerations, affinity (unset by default: the
+    # scheduler decides, as before). Layout statefulset: nodeSelector and tolerations
+    # as written (tolerations after the chart's own NoExecute not-ready, unreachable
+    # and out-of-service ones), from affinity only affinity.nodeAffinity; the required
+    # one-copy-per-node pod anti-affinity on kubernetes.io/hostname is always kept.
+    # instances 3 needs three nodes the copies may run on: on a site whose third
+    # node is the RAN host, tolerate its taint (examples/fc-ha-store/u1-statefulset.yaml).
+    # Set the placement in U1: a change later rolls every copy, so it is its own
+    # release, never inside a W-4 step (the render refuses a step that also changes
+    # the live pod template, and an instances raise with fewer schedulable nodes).
+    # nodeSelector: {}
+    # tolerations:
+    #   - {key: node-role.firecell/ran, operator: Equal, value: "true", effect: NoSchedule}
+    # affinity:
+    #   nodeAffinity: {}
     # The port the UDSF dials (DB_PORT). standalone: the udsf-redis port;
     # external: the port of external.host; sentinel-sidecar: the sidecar's
     # listen port on 127.0.0.1.
@@ -669,9 +935,9 @@ nrf:
       optional: true
     seedConfigPath: /openair-nrf/etc/config.yaml
   activeActive:
-    # -- NRF-7 (LLD-NRF-AA §9): run `replicas` NRF pods as one NRF instance on the shared store: NRF_SHARED_STORE=udsf (registry, heartbeat markers and subscriptions in the UDSF), one NRF_INSTANCE_ID (ConfigMap oai-nrf-instance, kept on uninstall), NRF_UDSF_ENDPOINT from udsf.host and udsf.sbiPort, NF_SITE (firecell-5gc.nfSite) and POD_UID for the NRF-5 role lease nrf.<site>.role-leader. It also forces UDSF_CAS_ALLOWED on the UDSF. More than one replica adds a preferred pod anti-affinity (unless nrf.affinity or global.affinity is set) and PodDisruptionBudget oai-nrf (maxUnavailable 1). The OAuth2 signing key is already one Secret for every replica (global.sbi.oauth2). Needs udsf.enabled and `preview`; more than one replica is refused with nrf.fcaps.intentMode pvc (one ReadWriteOnce claim). Off: the NRF renders as before (one replica, memory store).
+    # -- NRF-7 (LLD-NRF-AA §9): run `replicas` NRF pods as one NRF instance on the shared store: NRF_SHARED_STORE=udsf (registry, heartbeat markers and subscriptions in the UDSF), one NRF_INSTANCE_ID (ConfigMap oai-nrf-instance, kept on uninstall), NRF_UDSF_ENDPOINT from udsf.host and udsf.sbiPort, NF_SITE (firecell-5gc.nfSite) and POD_UID for the NRF-5 role lease nrf.<site>.role-leader. It also forces UDSF_CAS_ALLOWED on the UDSF. More than one replica adds a preferred pod anti-affinity (unless nrf.affinity or global.affinity is set) and PodDisruptionBudget oai-nrf (maxUnavailable 1). The OAuth2 signing key is already one Secret for every replica (global.sbi.oauth2). Needs udsf.enabled and an NRF image with the expiry owner NRF-5 (cn5g-nrf#80); more than one replica is refused with nrf.fcaps.intentMode pvc (one ReadWriteOnce claim). Off: the NRF renders as before (one replica, memory store).
     enabled: false
-    # -- NRF-7, gate AD-112: required with `enabled`. Until the NRF image has the expiry owner (NRF-5) and its UDSF client in CAS enforced mode, two replicas are last-writer-wins on every write of one record and nobody sends SUSPENDED or NF_DEREGISTERED for a lost NF.
+    # -- NRF-7, gate AD-112: no longer required (AD-550 D-N4-3: the NRF image has the expiry owner NRF-5, cn5g-nrf#80, and the UDSF client in CAS enforced mode); accepted and ignored, so older values files still render. An NRF image without NRF-5 sends no SUSPENDED or NF_DEREGISTERED for a lost NF on the shared store.
     preview: false
     # -- NRF-7: the number of NRF replicas, 1-8. The heartbeat values of LLD-NRF-AA §8 (NRF-D3: heartbeat 2 s, miss factor 2, grace 4 s, the image defaults) need coreConfig.nrf.heartbeat 2; the chart keeps 50 unless it is set.
     replicas: 2
@@ -681,10 +947,28 @@ nrf:
     instanceId: ""
     # -- NRF-7: other NRF_* variables of the shared store (for example NRF_HB_MISS_FACTOR, NRF_HB_GRACE_MS, NRF_CACHE_REFRESH_MS; cn5g-nrf src/nrf_app/store/nrf_store_config.hpp), name to value; empty or unset = the image default. NRF_SHARED_STORE, NRF_INSTANCE_ID, NRF_UDSF_ENDPOINT and NRF_STORE_CAS are refused here (the chart sets them).
     env: {}
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive (= activeActive.enabled above)
+  #   replicas: 2         # when set, replaces activeActive.replicas (1-8)
+  #   spread: preferred   # preferred (NRF-7, default) | required (never two on one node)
 
 # --- UDR (Unified Data Repository) ---
 udr:
   enabled: true
+  # Second copy (AD-550, templates/_nf-ha.tpl and _nf-ws.tpl). warmStandby: two
+  # replicas on two servers, the UDSF writer-lease holder (udr-control-plane) serves;
+  # needs udsf.enabled and the UDR image with the writer lease and the holder label.
+  # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
+  # and the Services select it (lease ServiceAccount, Role and admission policy,
+  # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # ha:
+  #   mode: none                   # none | warmStandby
+  #   steering: holderLabel        # holderLabel | readiness
+  #   leaseTtlSeconds: 15          # 3..15
+  #   readinessFailureThreshold: 2
+  #   minReadySeconds: 40
   image: cn5g-udr
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
@@ -794,6 +1078,12 @@ udm:
       name: oai-udm-cm-intent
       optional: true
     seedConfigPath: /openair-udm/etc/config.yaml
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 
 # --- AUSF (Authentication Server Function) ---
@@ -842,6 +1132,12 @@ ausf:
       name: oai-ausf-cm-intent
       optional: true
     seedConfigPath: /openair-ausf/etc/config.yaml
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive (only with global.sbi.tls.enabled false)
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 # --- EIR (5G Equipment Identity Register, cn5g-eir) ---
 # On by default (user decision, 17 Nov). The image must be pullable as imageRegistry/cn5g-eir:
@@ -925,6 +1221,12 @@ eir:
     # Local policy (L3-06-5, not a TS 29.511 rule): a PEI bound to another SUPI/GPSI
     # answers BLACKLISTED (SIM lock). Seed of the FCAPS switch peiSupiBindingCheckEnabled.
     peiSupiBindingCheck: true
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 # --- NEF (Network Exposure Function, cn5g-nef) ---
 # On by default (user decision, 17 Nov). The image must be pullable as imageRegistry/cn5g-nef:
@@ -936,6 +1238,18 @@ eir:
 # entries are read by the NEF but not used by this feature.
 nef:
   enabled: true
+  # Second copy (AD-550, templates/_nf-ha.tpl and _nf-ws.tpl). warmStandby: two
+  # replicas on two servers, the UDSF writer-lease holder (nef-control-plane) serves;
+  # needs udsf.enabled and the NEF image with the writer lease and the holder label.
+  # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
+  # and the Services select it (lease ServiceAccount, Role and admission policy,
+  # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # ha:
+  #   mode: none                   # none | warmStandby
+  #   steering: holderLabel        # holderLabel | readiness
+  #   leaseTtlSeconds: 15          # 3..15
+  #   readinessFailureThreshold: 2
+  #   minReadySeconds: 40
   image: cn5g-nef
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
@@ -1079,6 +1393,12 @@ nssf:
   #   readinessFailureThreshold: 2
   #   # NSSF_UDSF_LEASE_TTL_SECONDS, 3..15; unset or empty: the NSSF default 15.
   #   leaseTtlSeconds: ""
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | warmStandby (= warmStandby.enabled above) | activeActive
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 # --- AMF (Access and Mobility Management Function) ---
 amf:
@@ -1094,6 +1414,17 @@ amf:
   # writes the marker and the pod never turns Ready. Default off.
   readyMarker:
     enabled: false
+  # N2 receive stall detection (accelleran/cn5g-amf#336, AMF_N2_STALL_ACTION): an N2
+  # SCTP association that stays up but delivers nothing (a TSN hole from the gNB that no
+  # retransmission fills, e.g. a 1500-byte bundle the path MTU drops without ICMP).
+  # - off (default): nothing rendered, today's AMF.
+  # - log: one error line per stall.
+  # - abort: also aborts that association, so the gNB sets N2 up again.
+  # timeoutS: how long the hole must stay, whole seconds 5..600. Images without #336
+  # ignore both.
+  n2Stall:
+    action: "off"
+    timeoutS: 30
   # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md),
   # rollout design W3H (CONTRACT-N2-ADDRESS-LEASE-GATED.md 5.2):
   # two replicas on different nodes (required pod anti-affinity); the one that
@@ -1145,6 +1476,8 @@ amf:
     # worst case. 1 is faster but drops a healthy holder on a single slow check;
     # 0 is refused.
     readinessFailureThreshold: 2
+    # -- WS-F3 (HLD W-12): how the Services move to the holder label when warm standby is switched on. immediate: at this apply (entering from one instance, the old pod holds the lease without the label until the rollout stops it: no endpoint meanwhile, fc-ha 10 Dec AMF ~2 min). holderFirst: a pre-upgrade hook Job labels the single Ready pod firecell.io/lease=holder when no pod carries the label, so it serves until a standby takes the lease (templates/hooks/warm-standby-switch.yaml; image hooks.postFlight.apiImage, else the MySQL image). Needs hooks.enabled: with hooks.enabled false holderFirst acts as immediate.
+    switchMode: immediate
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -1172,7 +1505,7 @@ amf:
   activeActive:
     # -- AD-152: run the AMF as StatefulSet `statefulSetName`, one pod per seat (replicas = number of seats, podManagementPolicy Parallel), with headless Service `headlessServiceName`, instead of Deployment `oai-amf`; Service `oai-amf` stays over all seats. Needs `seats`. Refused with `amf.warmStandby.enabled`, `amf.n2Address.enabled`, `amf.fcaps.intentMode` pvc, and with the UDSF on unless `preview`. Every seat gets AMF_ACTIVE_ACTIVE, AMF_AA_SEAT_POINTERS (ConfigMap oai-amf-aa-seats), STATEFULSET_NAME and AMF_INSTANCE_NAME (the pod name). The shared AMF config keeps one served GUAMI with `coreConfig.amf.amfPointer` (= seat 0).
     enabled: false
-    # -- AD-152: render the per-seat AMF with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes). Until the AMF seat-lease PR (cs C4) the seats compete for the one NF-wide UDSF writer lease, so active-active is not functional; without preview the render fails.
+    # -- AD-152: render the per-seat AMF with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes). The AMF has the seat leases (amf.<site>.seat-<n>) and lazy and bulk adoption; the seats are not lab-tested and the new GUTI after an adoption (A-G4) is not built, so seat mode is not for production. Without preview the render fails.
     preview: false
     # -- AD-337b: the site of the AMF and SMF seat leases (amf.<site>.seat-<n>, smf.<site>.seat-<n>), NF_SITE on the seats, 1-32 characters a-z, 0-9 and -. Empty: site0, the NFs' default. With the N2 front on, n2front.site must equal it. Changing it renames the seat leases, and nothing adopts the old lease's records yet: a renamed AMF seat restores none of them; a renamed SMF seat keeps its sessions in memory but cannot write their records until the old lease's expiry plus the adoption grace, after which only a write carrying the record's generation (If-Match) takes a record over (any other write gets 428), and an SMF that restores only its own records skips them. Drain the AMF and SMF seats first. Upgrade: a release with the front on and n2front.site other than site0 but no amf.activeActive.site now fails to render (that config never worked: the front looked for seat leases the AMF never took, n2f-seat-leases-missing); drain the seats, then set both keys to the same value.
     site: ""
@@ -1365,7 +1698,7 @@ n2front:
     mode: bridge
     # -- AD-152: name prefix of the N2 NetworkAttachmentDefinitions.
     nadNamePrefix: n2-front-path
-  # -- AD-152: nodeSelector of the front pods. Keep them off the RAN witness node (LLD-N2-FRONT §10.2); the chart has no witness label convention yet (FIXME).
+  # -- AD-152: nodeSelector of the front pods. Keep them off the RAN witness node (LLD-N2-FRONT §10.2). Empty: with ha.placement.mode spread the node choice of ha.placement.coreNodes (AD-547, AD-563: label = ha.placement.coreNodeLabel as the nodeSelector, notLabel = a NotIn nodeAffinity on ha.placement.ranNodeLabel, any = none), else none.
   nodeSelector: {}
   # -- AD-152: resources of each front container (sctp-holder and n2f). Empty: none set (no sizing measured yet).
   resources: {}
@@ -1436,6 +1769,8 @@ smf:
     # worst case. 1 is faster but drops a healthy holder on a single slow check;
     # 0 is refused.
     readinessFailureThreshold: 2
+    # -- WS-F3 (HLD W-12): how the Services move to the holder label when warm standby is switched on. immediate: at this apply (entering from one instance, the old pod holds the lease without the label until the rollout stops it: no endpoint meanwhile, fc-ha 10 Dec SMF ~1.5 min). holderFirst: a pre-upgrade hook Job labels the single Ready pod firecell.io/lease=holder when no pod carries the label, so it serves until a standby takes the lease (templates/hooks/warm-standby-switch.yaml; image hooks.postFlight.apiImage, else the MySQL image). Needs hooks.enabled: with hooks.enabled false holderFirst acts as immediate.
+    switchMode: immediate
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -1509,9 +1844,9 @@ smf:
   activeActive:
     # -- AD-214 (LLD-SMF-SEATS-DELTA §4, S-D1): run the SMF as StatefulSet `statefulSetName`, one pod per seat (`replicas`, podManagementPolicy Parallel, RollingUpdate one seat at a time), with the headless governing Service `headlessServiceName` (publishNotReadyAddresses true: each seat's FQDN `<pod>.<headlessServiceName>.<namespace>.svc.<clusterDomain>` keeps resolving while it starts or drains; PFCP Node ID of seats 1 and up, the seat channel, MnS 9091) instead of Deployment `oai-smf`. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. Needs the UDSF and `preview`; refused with `smf.hostNetwork`, `smf.fcaps.intentMode` pvc, and with more than one seat on the Multus static N4 address. Default off: the default render keeps the Deployment (the non-HA 1-seat profile is a separate change, PLAN-HA-SWITCH §8).
     enabled: false
-    # -- AD-214, AD-287: render the seats although cn5g-smf has only P1 (seat identity and lease, 2470c135 / db007880) of P1-P7: P2 (per-SUPI owner), P3 (associations and N4 per seat), P4 (UE IP), P5 (drain), P6 and P7 are pending, so seat mode is not active-active complete and not for production. Without it the render fails.
+    # -- AD-214, AD-287: render the seats. cn5g-smf has the seat lease and record, per-SUPI owner and restore by owner, SCID partitions, lookup and forward of a miss, adoption with re-key on N4, UE IP reservations and the associations per seat; the seat drain (S-5) is not built and seat mode is not lab-tested, so it is not for production. Without it the render fails.
     preview: false
-    # -- AD-214, AD-287: the number of SMF seats. 1 until cn5g-smf P2 (per-SUPI owner): before it every seat restores every record, so more than 1 is refused (FIXME(P2)). After P2: 1-32; more than 1 on the pod network needs `n4NoMasquerade`, more than 1 with the Multus static N4 address is refused.
+    # -- AD-214, AD-287: the number of SMF seats, 1-32. More than 1 on the pod network needs `n4NoMasquerade`; more than 1 with the Multus static N4 address is refused. More than one seat needs a cn5g-smf image that gates seat >= 1 on the UDSF ownerMarker (accelleran/cn5g-smf#281); an older image keeps seats >= 1 not Ready.
     replicas: 1
     # -- AD-214: the StatefulSet name (a DNS label of at most 52 characters) and its STATEFULSET_NAME env; the SMF takes its seat from the hostname <statefulSetName>-<n>.
     statefulSetName: oai-smf-aa
@@ -1525,6 +1860,8 @@ smf:
     advertiseNfSet: false
     # -- AD-220: SMF_AA_MPAS, "Multiple PFCP Associations to the same SMF Set" (the CP Function Features MPAS bit and the SMF Set ID IE in PFCP Association Setup, TS 29.244 5.22.3); acts only with the seats and SMF_SET_ID. Not supported before cn5g-smf P3 (TS 29.244 V18.10.0 5.22.3 items 1, 5, 6 and 8); keep false.
     mpas: false
+    # -- AD-490 (1): SMF_AA_UPF_HOLD_S, the UPF hold duration in seconds (0-86400) for a lost SMF's sessions (matching upf.support_features.smf_unreachable_hold_s). Unset/null: not set (SMF uses its default).
+    upfHoldS: null
     # -- AD-214: SMF_AA_DRAIN_TIMEOUT_S, the bound of a seat's drain (S-D6), 1-3600 s. The preStop hook waits at most this + 5 s.
     drainTimeoutS: 120
     # -- AD-214; accelleran/cn5g-smf#198: terminationGracePeriodSeconds of the seats (also SMF_TERMINATION_GRACE_SECONDS); empty = drainTimeoutS + 5 (preStop wait) + ceil(smf.shutdownDrainBudgetMs / 1000) + 5, 150 s at the defaults, and a smaller value is refused (§3.3).
@@ -1566,6 +1903,20 @@ smf:
 # --- PCF (Policy Control Function) ---
 pcf:
   enabled: true
+  # Second copy (AD-550, templates/_nf-ha.tpl and _nf-ws.tpl). warmStandby: two
+  # replicas on two servers, the UDSF writer-lease holder (pcf-control-plane) serves;
+  # needs udsf.enabled and the PCF image with the writer lease and the holder label.
+  # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
+  # and the Services select it (lease ServiceAccount, Role and admission policy,
+  # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # ha:
+  #   mode: none                   # none | warmStandby
+  #   steering: holderLabel        # holderLabel | readiness
+  #   leaseTtlSeconds: 15          # 3..15
+  #   readinessFailureThreshold: 2
+  #   minReadySeconds: 40
+  #   # The PCF then puts the Service host (nfs.pcf.host) in the Location it gives
+  #   # the SMF (cn5g-pcf PCF_API_ROOT_HOST), so a takeover keeps it valid.
   image: cn5g-pcf
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
