@@ -72,9 +72,12 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 {{- fail (printf "amf.n2Stall.action must be one of %v (got %q)" $ok $a) -}}
 {{- end -}}
 {{- if ne $a "off" -}}
-{{- $t := include "firecell-5gc.wholeNumber" (get $c "timeoutS" | default 30) -}}
+{{- $raw := get $c "timeoutS" -}}
+{{- /* only an absent or null key takes the default: 0 or "" is refused below */ -}}
+{{- if kindIs "invalid" $raw -}}{{- $raw = 30 -}}{{- end -}}
+{{- $t := include "firecell-5gc.wholeNumber" $raw -}}
 {{- if or (eq $t "") (lt (int64 $t) 5) (gt (int64 $t) 600) -}}
-{{- fail (printf "amf.n2Stall.timeoutS must be whole seconds 5..600 (got %v)" (get $c "timeoutS")) -}}
+{{- fail (printf "amf.n2Stall.timeoutS must be whole seconds 5..600 (got %v)" $raw) -}}
 {{- end -}}
 - name: AMF_N2_STALL_ACTION
   value: {{ $a | quote }}
