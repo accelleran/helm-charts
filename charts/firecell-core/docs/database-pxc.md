@@ -104,7 +104,8 @@ to 0. mysql-0 keeps running. Check: no UDR, PCF, EIR, fc-acs-agent, CSCF or Cx g
 `database.migration.fromSingle: true`, `hooks.postFlight.enabled: false`): the StatefulSet
 `mysql` is deleted (its claim `mysql-data-mysql-0` stays), the cluster starts, then:
 - `<release>-db-migrate` copies every schema and account from the kept volume and verifies row
-  counts and checksums on every member (its log ends with `[db-migrate] OK`);
+  counts and checksums on every member, each read after a causal read (`wsrep_sync_wait=1`) so a
+  member still applying the load is not read in its older state (its log ends with `[db-migrate] OK`);
 - `<release>-db-schema` finds the schema, runs the upgrade steps and the key check.
 Check: `kubectl get pxc` ready, members `datadir-...-pxc-0/1/2` bound on fc-ha-a/b/c, HAProxy on
 fc-ha-a and fc-ha-b, the two Jobs succeeded. A failed Job is kept: read its log. The upgrade
