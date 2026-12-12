@@ -1,0 +1,73 @@
+# WS-F3: the release record (release-info ConfigMap, release.json) lists the image of the
+# holderFirst switch hook Job, as of every other template that renders a pod. The suite
+# lists every template release-info.yaml renders and the ones they include.
+suite: warm standby switch hook in the release record
+templates:
+  - templates/release-info.yaml
+  - templates/amf/deployment.yaml
+  - templates/ausf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/eir/deployment.yaml
+  - templates/eir/secret.yaml
+  - templates/ext-dn/deployment.yaml
+  - templates/fc-acs-agent/configmap.yaml
+  - templates/fc-acs-agent/deployment.yaml
+  - templates/healthz-configmap.yaml
+  - templates/hooks/post-delete-cleanup.yaml
+  - templates/hooks/post-flight-verify.yaml
+  - templates/hooks/pre-flight-check.yaml
+  - templates/hooks/pre-upgrade-db.yaml
+  - templates/hooks/warm-standby-switch.yaml
+  - templates/ims/deployment.yaml
+  - templates/ims/kamailio/deployment-cx-gateway.yaml
+  - templates/ims/kamailio/deployment-icscf.yaml
+  - templates/ims/kamailio/deployment-pcscf-alternative.yaml
+  - templates/ims/kamailio/deployment-pcscf.yaml
+  - templates/ims/kamailio/deployment-rx-n5-iwf.yaml
+  - templates/ims/kamailio/deployment-scscf.yaml
+  - templates/mysql/statefulset.yaml
+  - templates/n2front/statefulset.yaml
+  - templates/nef/deployment.yaml
+  - templates/nrf/deployment.yaml
+  - templates/nssf/deployment.yaml
+  - templates/pcf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/udm/deployment.yaml
+  - templates/udr/deployment.yaml
+  - templates/udsf/deployment.yaml
+  - templates/udsf/redis-deployment.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/upf/deployment-oai.yaml
+release:
+  name: fc
+tests:
+  - it: "default (immediate): the record has no switch hook image"
+    template: templates/release-info.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["release.json"]
+          pattern: 'ws-switch'
+
+  - it: "holderFirst: the record has the switch hook Job image"
+    template: templates/release-info.yaml
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.switchMode: holderFirst
+      hooks.postFlight.apiImage: registry.example/curl:1
+    asserts:
+      - matchRegex:
+          path: data["release.json"]
+          pattern: '"fc-firecell-core-ws-switch/ws-switch":"registry\.example/curl:1"'
+
+  - it: "holderFirst with hooks.enabled false: no switch hook image (no Job)"
+    template: templates/release-info.yaml
+    set:
+      hooks.enabled: false
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.switchMode: holderFirst
+    asserts:
+      - notMatchRegex:
+          path: data["release.json"]
+          pattern: 'ws-switch'
