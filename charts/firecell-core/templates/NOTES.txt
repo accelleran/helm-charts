@@ -39,7 +39,7 @@ the NMS), then run helm upgrade again. Without it the NMS-NG cannot reach the co
 {{- /* An install over a kept MySQL volume skips the init scripts, and the pre-upgrade Job runs
        on upgrades only: on an install, only the post-flight Job reaches such a database. */}}
 {{- $dbOwned := eq (include "firecell-5gc.dbOwned" .) "true" }}
-{{- /* database.mode pxc: the schema Job (post-install and post-upgrade) creates the table. */}}
+{{- /* database.mode pxc: the schema Job (a Job of each revision, the hook on the copy revision) creates the table. */}}
 {{- $pxcSchemaJob := and (eq (include "firecell-5gc.dbMode" .) "pxc") ($hooks.enabled | default false) (eq (include "firecell-5gc.flag" (list (((.Values.database | default dict).schemaJob | default dict).enabled) true)) "true") }}
 {{- if and (not $pxcSchemaJob) (or (not $dbOwned) (and .Release.IsUpgrade (not $dbUpgradeJob) (not $postFlightJob)) (and (not .Release.IsUpgrade) (not $postFlightJob))) }}
 
