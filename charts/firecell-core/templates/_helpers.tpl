@@ -3299,7 +3299,7 @@ when they land.
 {{- $out = append $out "oai-upf (hostNetwork, its N3/N4/N6 interfaces on one node; no upf.instances[].ha)" -}}
 {{- else -}}
 {{- range $inst := $v.upf.instances -}}
-{{- if not (include "firecell-5gc.upfHaOn" $inst) -}}
+{{- if not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst)) -}}
 {{- $out = append $out (printf "oai-upf%s (hostNetwork, its interfaces on one node; ha off)" ($inst.suffix | default "" | toString)) -}}
 {{- end -}}
 {{- end -}}
