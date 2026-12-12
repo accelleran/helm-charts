@@ -227,3 +227,35 @@ readinessProbe:
 firecell.io/lease: holder
 {{- end -}}
 {{- end -}}
+
+{{/*
+WS-F2 follow-up: the lease ServiceAccount "<app>-lease" kept (helm.sh/resource-policy keep)
+after the NF left holderLabel warm standby. Rendered (the same object as in
+firecell-5gc.leaseLabelRbac) only while the live account exists and belongs to this
+release (meta.helm.sh/release-name and -namespace), so it stays in the manifest: Helm's
+rollback updates only objects of the current release and fails on a live one outside it.
+lookup gives nothing in helm template, lint and dry runs, so the default render is unchanged.
+Input: dict root, app. Renders nothing otherwise.
+*/}}
+{{- define "firecell-5gc.nfWsKeptServiceAccount" -}}
+{{- $root := .root -}}
+{{- $ns := $root.Values.global.namespace -}}
+{{- $sa := printf "%s-lease" .app -}}
+{{- $live := lookup "v1" "ServiceAccount" $ns $sa -}}
+{{- $ann := (($live | default dict).metadata | default dict).annotations | default dict -}}
+{{- if and $live (eq (get $ann "meta.helm.sh/release-name" | toString) $root.Release.Name) (eq (get $ann "meta.helm.sh/release-namespace" | toString) $root.Release.Namespace) -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" $root | nindent 4 }}
+    app: {{ .app }}
+  annotations:
+    # WS-F2: kept when the NF leaves warm standby, so a Deployment that still names
+    # it (the deprecated spec.serviceAccount) can start pods; no Role is bound then
+    helm.sh/resource-policy: keep
+automountServiceAccountToken: false
+{{- end -}}
+{{- end -}}

@@ -7,5 +7,15 @@
 {{- if and (get $v "enabled") (include "firecell-5gc.nfWsHolderLabel" (dict "root" $ "nf" $nf)) }}
 ---
 {{ include "firecell-5gc.leaseLabelRbac" (dict "root" $ "app" (printf "oai-%s" $nf) "keepServiceAccount" true) }}
+{{- else if get $v "enabled" }}
+{{- /* Left warm standby (or holderLabel): the kept ServiceAccount of this release stays
+       in the manifest while it exists, so a rollback (or a Flux remediation) to a
+       revision with warm standby finds it in the current release and updates it; one
+       outside the manifest would fail that rollback ("no ServiceAccount ... found").
+       Offline renders (helm template) and installs without it render nothing. */}}
+{{- with (include "firecell-5gc.nfWsKeptServiceAccount" (dict "root" $ "app" (printf "oai-%s" $nf))) }}
+---
+{{ . }}
+{{- end }}
 {{- end }}
 {{- end }}
