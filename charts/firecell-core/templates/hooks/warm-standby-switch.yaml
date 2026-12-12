@@ -14,10 +14,13 @@ WS-F3 (HLD W-12): the switch strategy into warm standby, per NF: <nf>.warmStandb
     and labels itself. The gap is the release-to-label time (about 1-2 s in the fc-ha warm
     standby cases) instead of the whole rollout.
     The Job does nothing when a holder label exists (every upgrade in warm standby), when
-    the NF has no pod or more than one pod (a lease holder is not known), or when the pod is
-    not Ready or terminating. It never fails the upgrade on an API answer: every error is
-    logged and the Job exits 0 (a failed pre-upgrade hook fails the upgrade, WS-F2). It
-    fails only when its pod cannot run, so its image must be one the nodes can pull:
+    the NF has no pod or more than one pod (a lease holder is not known), when the pod is
+    not Ready or terminating, or when the pod already runs the warm standby label code
+    (ServiceAccount oai-<nf>-lease, as every warm standby pod): such a pod labels itself
+    when it holds the lease, so a lone standby (holder pod absent) is never labelled holder.
+    It never fails the upgrade on an API answer: every error is logged and the Job exits 0
+    (a failed pre-upgrade hook fails the upgrade, WS-F2). It fails only when its pod cannot
+    run, so its image must be one the nodes can pull:
     hooks.postFlight.apiImage, else the chart's MySQL image (curl), as the post-flight
     API checks. Like the other lifecycle hooks it renders only with hooks.enabled; with
     hooks.enabled false holderFirst acts as immediate (no object).
@@ -183,6 +186,13 @@ spec:
                 fi
                 if ! printf '%s' "$pods" | grep -q '"type":"Ready","status":"True"'; then
                   log "$app: pod $p is not Ready: nothing done"
+                  continue
+                fi
+                # A pod with the NF's lease ServiceAccount runs the warm standby label code: a
+                # holder labels itself, so a lone unlabelled one is a standby (or a holder that
+                # is about to label itself) and is never labelled here.
+                if printf '%s' "$pods" | grep -q "\"serviceAccountName\":\"$app-lease\""; then
+                  log "$app: pod $p runs with ServiceAccount $app-lease (warm standby label code): nothing done"
                   continue
                 fi
                 if api -X PATCH -H "Content-Type: application/merge-patch+json" \
