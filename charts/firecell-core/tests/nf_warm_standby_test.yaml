@@ -393,3 +393,39 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+  - it: "U-NFWS-24 the udr disabled after warm standby: its kept lease account stays in the manifest"
+    template: templates/ha/nf-ws-lease-rbac.yaml
+    set:
+      udr.enabled: false
+    release:
+      name: t
+      namespace: firecell-core
+    kubernetesProvider:
+      scheme:
+        "v1/ServiceAccount":
+          gvr: {version: "v1", resource: "serviceaccounts"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: oai-udr-lease
+            namespace: firecell-core
+            annotations:
+              meta.helm.sh/release-name: t
+              meta.helm.sh/release-namespace: firecell-core
+              helm.sh/resource-policy: keep
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ServiceAccount
+      - equal:
+          path: metadata.name
+          value: oai-udr-lease
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+      - equal:
+          path: automountServiceAccountToken
+          value: false
