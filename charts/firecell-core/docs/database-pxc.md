@@ -63,6 +63,15 @@ templates do not change.
   completion row.
 - **Kept objects.** The cluster object, its users Secret and the data claims carry
   `helm.sh/resource-policy: keep`: an uninstall or a switch back to `single` does not delete them.
+  Helm leaves a kept object as it is, with its label `app.kubernetes.io/managed-by: Helm` and its
+  annotations `meta.helm.sh/release-name` / `meta.helm.sh/release-namespace`, and on install
+  and upgrade it takes over an existing object whose label and annotations name the same
+  release and namespace (Helm `pkg/action/validate.go`, `existingResourceConflict` /
+  `checkOwnership`). So a switch back to `pxc`, or a new install under the same release name in
+  the same namespace, finds the cluster, its users and its data again. A release under another
+  name is refused ("exists and cannot be imported into the current release"): this guards the
+  data; to hand them over, change those annotations on the objects, or delete them (the data
+  claims hold the data) on purpose.
 
 ## 3. Platform prerequisite
 
