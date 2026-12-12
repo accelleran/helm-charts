@@ -319,6 +319,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | amf.warmStandby.minReadySeconds | int | `40` |  |
 | amf.warmStandby.readinessFailureThreshold | int | `2` |  |
 | amf.warmStandby.switchMode | string | `"immediate"` | WS-F3 (HLD W-12): how the Services move to the holder label when warm standby is switched on. immediate: at this apply (entering from one instance, the old pod holds the lease without the label until the rollout stops it: no endpoint meanwhile, fc-ha 10 Dec AMF ~2 min). holderFirst: a pre-upgrade hook Job labels the single Ready pod firecell.io/lease=holder when no pod carries the label, so it serves until a standby takes the lease (templates/hooks/warm-standby-switch.yaml; image hooks.postFlight.apiImage, else the MySQL image). Needs hooks.enabled: with hooks.enabled false holderFirst acts as immediate. |
+| amf.warmStandby.takeoverReadyGraceS | int | `0` | WS1-F1: seconds (0..30) a standby that was Ready and has just become the lease holder stays Ready, with its ready marker published, while the sidecar's check.sh still fails (fc-ha 12 Dec: the new holder dropped out of the endpoints for ~3 s right after takeover, so SBI calls to it failed). 0 (default): no grace, the sidecar renders as before. A holder without the marker is never kept Ready. |
 | ausf.command[0] | string | `"/openair-ausf/bin/oai_ausf"` |  |
 | ausf.command[1] | string | `"-c"` |  |
 | ausf.command[2] | string | `"/openair-ausf/etc/config.yaml"` |  |
@@ -969,6 +970,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | smf.warmStandby.minReadySeconds | int | `40` |  |
 | smf.warmStandby.readinessFailureThreshold | int | `2` |  |
 | smf.warmStandby.switchMode | string | `"immediate"` | WS-F3 (HLD W-12): how the Services move to the holder label when warm standby is switched on. immediate: at this apply (entering from one instance, the old pod holds the lease without the label until the rollout stops it: no endpoint meanwhile, fc-ha 10 Dec SMF ~1.5 min). holderFirst: a pre-upgrade hook Job labels the single Ready pod firecell.io/lease=holder when no pod carries the label, so it serves until a standby takes the lease (templates/hooks/warm-standby-switch.yaml; image hooks.postFlight.apiImage, else the MySQL image). Needs hooks.enabled: with hooks.enabled false holderFirst acts as immediate. |
+| smf.warmStandby.takeoverReadyGraceS | int | `0` | WS1-F1: seconds (0..30) a standby that was Ready and has just become the lease holder stays Ready, with its ready marker published, while the sidecar's check.sh still fails (fc-ha 12 Dec: the new holder dropped out of the endpoints for ~3 s right after takeover, so SBI calls to it failed). 0 (default): no grace, the sidecar renders as before. A holder without the marker is never kept Ready. |
 | udm.command[0] | string | `"/openair-udm/bin/oai_udm"` |  |
 | udm.command[1] | string | `"-c"` |  |
 | udm.command[2] | string | `"/openair-udm/etc/config.yaml"` |  |
