@@ -1,5 +1,6 @@
-# database.mode pxc: the post-install/post-upgrade schema Job (the cluster object comes up in the
-# same release, so no pre-upgrade hook can reach it), and the SQL wait of the DB clients.
+# database.mode pxc: the schema Job (the cluster object comes up in the same release, so no
+# pre-upgrade hook can reach it; a plain Job per revision, a hook only on the copy revision),
+# and the wait of the DB clients for an SQL answer and the Job's completion row.
 suite: database.mode pxc schema Job and client wait
 templates:
 - templates/database/schema-job.yaml
@@ -16,20 +17,40 @@ capabilities:
 set:
   database.mode: pxc
 tests:
-- it: a post-install/post-upgrade Job before the post-flight Job, with the init scripts
+- it: a plain Job of the release, one per revision (no hook, so Helm's wait for the clients cannot block it), with the init scripts
   template: templates/database/schema-job.yaml
+  release:
+    name: fc
+    revision: 3
   asserts:
   - isKind:
       of: Job
+  - equal:
+      path: metadata.name
+      value: fc-firecell-core-db-schema-r3
+  - notExists:
+      path: metadata.annotations
+  - equal:
+      path: spec.template.spec.volumes[0].configMap.name
+      value: mysql-init-scripts
+- it: on the copy revision (migration.fromSingle) the post-install/post-upgrade hook after the copy, before the post-flight Job
+  template: templates/database/schema-job.yaml
+  release:
+    name: fc
+    revision: 3
+  set:
+    database.holdClients: true
+    database.migration.fromSingle: true
+  asserts:
+  - equal:
+      path: metadata.name
+      value: fc-firecell-core-db-schema
   - equal:
       path: metadata.annotations["helm.sh/hook"]
       value: post-install,post-upgrade
   - equal:
       path: metadata.annotations["helm.sh/hook-weight"]
       value: "-8"
-  - equal:
-      path: spec.template.spec.volumes[0].configMap.name
-      value: mysql-init-scripts
 - it: waits for an SQL answer, loads the init scripts into an empty database, runs the upgrade steps and the key check
   template: templates/database/schema-job.yaml
   asserts:
@@ -101,7 +122,7 @@ tests:
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].env[0].valueFrom.secretKeyRef
       value: {name: mysql-secrets, key: root-password}
-- it: 'pxc: the EIR waits for an SQL answer'
+- it: "pxc: the EIR waits for an SQL answer, then for the schema Job's completion row (it creates tables at start)"
   template: templates/eir/deployment.yaml
   set:
     eir.enabled: true
@@ -109,6 +130,26 @@ tests:
   - matchRegex:
       path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
       pattern: -e "SELECT 1"
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: 'until \[ "\$\(mysql -h "mysql" -P 3306 -uroot -N -e "SELECT COUNT\(\*\) FROM firecell_meta.schema_init WHERE id=''init-scripts''" 2>/dev/null\)" = "1" \]'
+- it: 'pxc: the UDR waits for the completion row too'
+  template: templates/udr/deployment.yaml
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: FROM firecell_meta.schema_init WHERE id='init-scripts'
+- it: 'pxc without the schema Job (schemaJob.enabled false): SQL answer only, no completion row wait'
+  template: templates/udr/deployment.yaml
+  set:
+    database.schemaJob.enabled: false
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: -e "SELECT 1"
+  - notMatchRegex:
+      path: spec.template.spec.initContainers[?(@.name == "wait-for-mysql")].command[2]
+      pattern: schema_init
 - it: 'single: the UDR keeps the port wait'
   template: templates/udr/deployment.yaml
   set:
