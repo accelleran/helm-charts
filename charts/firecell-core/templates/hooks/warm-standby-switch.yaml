@@ -19,10 +19,12 @@ WS-F3 (HLD W-12): the switch strategy into warm standby, per NF: <nf>.warmStandb
     logged and the Job exits 0 (a failed pre-upgrade hook fails the upgrade, WS-F2). It
     fails only when its pod cannot run, so its image must be one the nodes can pull:
     hooks.postFlight.apiImage, else the chart's MySQL image (curl), as the post-flight
-    API checks.
+    API checks. Like the other lifecycle hooks it renders only with hooks.enabled; with
+    hooks.enabled false holderFirst acts as immediate (no object).
 
 New strategies are new switchMode values here; the Services and the NF pods do not change.
 */ -}}
+{{- $hooks := .Values.hooks | default dict }}
 {{- $apps := list }}
 {{- range $nf := list "amf" "smf" }}
 {{- $v := get $.Values $nf | default dict }}
@@ -35,7 +37,7 @@ New strategies are new switchMode values here; the Services and the NF pods do n
 {{- $apps = append $apps (printf "oai-%s" $nf) }}
 {{- end }}
 {{- end }}
-{{- if $apps }}
+{{- if and $apps ($hooks.enabled | default false) }}
 {{- $post := (.Values.hooks | default dict).postFlight | default dict }}
 {{- $name := printf "%s-ws-switch" (include "firecell-5gc.fullname" .) }}
 apiVersion: v1
