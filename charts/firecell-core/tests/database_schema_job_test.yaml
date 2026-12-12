@@ -33,6 +33,16 @@ tests:
   - equal:
       path: spec.template.spec.volumes[0].configMap.name
       value: mysql-init-scripts
+- it: the Job name stays within 63 characters with a 63-character fullname
+  template: templates/database/schema-job.yaml
+  release:
+    revision: 12345
+  set:
+    fullnameOverride: abcdefghij-abcdefghij-abcdefghij-abcdefghij-abcdefghij-abcdefgh
+  asserts:
+  - equal:
+      path: metadata.name
+      value: abcdefghij-abcdefghij-abcdefghij-abcdefghij-ab-db-schema-r12345
 - it: on the copy revision (migration.fromSingle) the post-install/post-upgrade hook after the copy, before the post-flight Job
   template: templates/database/schema-job.yaml
   release:

@@ -136,6 +136,19 @@ false
 {{- end -}}
 
 {{/*
+Name of the schema Job: <fullname>-db-schema (hook) or <fullname>-db-schema-r<revision> (plain
+Job), with fullname cut so that the name stays within 63 characters (the job-name label of its
+pod). Context: root.
+*/}}
+{{- define "firecell-5gc.dbSchemaJobName" -}}
+{{- $suffix := "-db-schema" -}}
+{{- if ne (include "firecell-5gc.dbSchemaJobHook" .) "true" -}}
+{{- $suffix = printf "-db-schema-r%d" (int .Release.Revision) -}}
+{{- end -}}
+{{- printf "%s%s" (include "firecell-5gc.fullname" . | trunc (int (sub 63 (len $suffix))) | trimSuffix "-") $suffix -}}
+{{- end -}}
+
+{{/*
 "true" when the schema Job runs as a post-install/post-upgrade hook: only on the revision that
 copies from mode single (database.migration.fromSingle; the clients are held at 0, so nothing
 races the load, and the Job must run after the copy hook). On every other revision it is a
