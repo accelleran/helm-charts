@@ -28,6 +28,27 @@ tests:
       - hasDocuments:
           count: 0
 
+  - it: "holderFirst with hooks.enabled false: no hook object (acts as immediate, as the other hooks)"
+    set:
+      hooks.enabled: false
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.switchMode: holderFirst
+      smf.warmStandby.enabled: true
+      smf.readyMarker.enabled: true
+      smf.warmStandby.switchMode: holderFirst
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "hooks.enabled false still refuses an unknown switchMode"
+    set:
+      hooks.enabled: false
+      amf.warmStandby.switchMode: later
+    asserts:
+      - failedTemplate:
+          errorMessage: 'amf.warmStandby.switchMode "later": immediate or holderFirst (WS-F3)'
+
   - it: "holderFirst on the AMF: ServiceAccount, Role, RoleBinding and Job, pre-upgrade only"
     set:
       amf.warmStandby.enabled: true
