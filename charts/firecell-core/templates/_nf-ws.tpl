@@ -231,7 +231,7 @@ firecell.io/lease: holder
 {{/*
 WS-F2 follow-up: the lease ServiceAccount "<app>-lease" kept (helm.sh/resource-policy keep)
 after the NF left holderLabel warm standby. Rendered (the same object as in
-firecell-5gc.leaseLabelRbac) only while the live account exists and belongs to this
+firecell-5gc.leaseLabelRbac), also for a disabled NF, only while the live account exists and belongs to this
 release (meta.helm.sh/release-name and -namespace), so it stays in the manifest: Helm's
 rollback updates only objects of the current release and fails on a live one outside it.
 lookup gives nothing in helm template, lint and dry runs, so the default render is unchanged.
