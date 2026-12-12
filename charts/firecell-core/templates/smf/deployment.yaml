@@ -491,7 +491,7 @@ spec:
             timeoutSeconds: 1
           {{- end }}
           {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $smfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $smfWarm)) | nindent 8 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $smfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $smfWarm) "takeoverReadyGraceS" (ternary (.Values.smf.warmStandby.takeoverReadyGraceS | default 0) 0 $smfWarm)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}
 {{ . | indent 8 }}
