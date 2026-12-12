@@ -1,0 +1,49 @@
+# Node survival (AD-547): NOTES.txt with ha.placement.mode spread lists the node-bound single
+# copies, the hostNetwork UPF items by upf.ha.strategy (none, takeover, pair, an opted-out
+# item). The list called firecell-5gc.upfHaOn without its (dict ctx inst) parameter, so every
+# spread render with upf.instances[] failed; ha.placement.strict used the same list.
+suite: ha spread NOTES
+templates:
+  - templates/NOTES.txt
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  ha.placement.mode: spread
+  udsf.replicas: 2
+  udsf.cmInRedis: true
+tests:
+  - it: "spread, no upf.instances[]: the legacy hostNetwork UPF is listed"
+    asserts:
+      - matchRegexRaw:
+          pattern: '(?m)^  - oai-upf \(hostNetwork, its N3/N4/N6 interfaces on one node; no upf.instances\[\].ha\)$'
+  - it: "spread, upf.ha.strategy takeover: renders, the HA item is not listed"
+    values:
+      - values/upf-ha-strategy-takeover.yaml
+    asserts:
+      - matchRegexRaw:
+          pattern: 'Node-bound single copies'
+      - notMatchRegexRaw:
+          pattern: '(?m)^  - oai-upf\S* \(hostNetwork'
+  - it: "spread, upf.ha.strategy pair: renders, the HA item is not listed"
+    values:
+      - values/upf-ha-strategy-pair.yaml
+    asserts:
+      - matchRegexRaw:
+          pattern: 'Node-bound single copies'
+      - notMatchRegexRaw:
+          pattern: '(?m)^  - oai-upf\S* \(hostNetwork'
+  - it: "spread, an item opted out of the strategy: listed as ha off"
+    values:
+      - values/upf-ha-strategy-optout.yaml
+    asserts:
+      - matchRegexRaw:
+          pattern: '(?m)^  - oai-upf-edge \(hostNetwork, its interfaces on one node; ha off\)$'
+  - it: "spread, upf.ha.strategy none with upf.instances[]: every item listed as ha off"
+    values:
+      - values/upf-ha-strategy-takeover.yaml
+    set:
+      upf.ha.strategy: none
+    asserts:
+      - matchRegexRaw:
+          pattern: '(?m)^  - oai-upf-central \(hostNetwork, its interfaces on one node; ha off\)$'
