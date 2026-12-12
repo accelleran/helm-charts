@@ -72,9 +72,13 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 {{- fail (printf "amf.n2Stall.action must be one of %v (got %q)" $ok $a) -}}
 {{- end -}}
 {{- if ne $a "off" -}}
-{{- $raw := get $c "timeoutS" -}}
-{{- /* only an absent or null key takes the default: 0 or "" is refused below */ -}}
-{{- if kindIs "invalid" $raw -}}{{- $raw = 30 -}}{{- end -}}
+{{- /* Only an absent or null key takes the default; 0 or "" is refused below. A null
+       override deletes the key, and get returns "" for a missing key, so the key is
+       tested with hasKey. */ -}}
+{{- $raw := 30 -}}
+{{- if and (hasKey $c "timeoutS") (not (kindIs "invalid" (index $c "timeoutS"))) -}}
+{{- $raw = index $c "timeoutS" -}}
+{{- end -}}
 {{- $t := include "firecell-5gc.wholeNumber" $raw -}}
 {{- if or (eq $t "") (lt (int64 $t) 5) (gt (int64 $t) 600) -}}
 {{- fail (printf "amf.n2Stall.timeoutS must be whole seconds 5..600 (got %v)" $raw) -}}
