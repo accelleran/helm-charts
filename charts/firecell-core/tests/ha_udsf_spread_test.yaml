@@ -10,6 +10,10 @@ templates:
 capabilities:
   majorVersion: "1"
   minorVersion: "35"
+# The label strategy of ha.placement.coreNodes (spread tests here assert its nodeAffinity;
+# the default any is in tests/ha_spread_core_nodes_test.yaml).
+set:
+  ha.placement.coreNodes: label
 tests:
   - it: "spread: the default single UDSF replica is refused"
     template: templates/udsf/pdb.yaml
@@ -81,3 +85,98 @@ tests:
       - equal:
           path: spec.replicas
           value: 1
+
+  # Two UDSF replicas must never share a node (helm-charts#2052 review: a soft spread
+  # constraint alone lets both land on one node, whose loss leaves no UDSF endpoint).
+  # The required term must select the pods' own app label on kubernetes.io/hostname.
+  - it: "spread: two replicas carry a required one-per-node anti-affinity on their own app label"
+    template: templates/udsf/deployment.yaml
+    set:
+      ha.placement.mode: spread
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app: oai-udsf}
+      - equal:
+          path: spec.template.metadata.labels.app
+          value: oai-udsf
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 0
+
+  - it: "spread, coreNodes any: three replicas, the required anti-affinity stays"
+    template: templates/udsf/deployment.yaml
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodes: any
+      udsf.replicas: 3
+      udsf.cmInRedis: true
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0]
+          value:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels: {app: oai-udsf}
+      - notExists:
+          path: spec.template.spec.affinity.nodeAffinity
+
+  - it: "spread: a renamed UDSF keeps the anti-affinity on its own (renamed) app label"
+    template: templates/udsf/deployment.yaml
+    set:
+      ha.placement.mode: spread
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      udsf.serviceName: site-udsf
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
+          value: site-udsf
+      - equal:
+          path: spec.template.metadata.labels.app
+          value: site-udsf
+
+  - it: "spread: an own udsf.affinity (preferred terms) keeps the required term next to it"
+    template: templates/udsf/deployment.yaml
+    set:
+      ha.placement.mode: spread
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      udsf.affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector: {matchLabels: {app: oai-udsf}}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].weight
+          value: 50
+
+  - it: "spread: a global.affinity is the base, the required term is added"
+    template: templates/udsf/deployment.yaml
+    set:
+      ha.placement.mode: spread
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      global.affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector: {matchLabels: {app: other}}
+    asserts:
+      - contains:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          content:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels: {app: oai-udsf}

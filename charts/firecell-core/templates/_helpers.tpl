@@ -2788,7 +2788,8 @@ nf, app. Output: YAML of the NF values, to pass to firecell-5gc.placement as nf.
 
 {{/*
 Node survival (AD-547, N1): the ha.placement and ha.nodeLoss values, checked, as JSON:
-mode, coreNodeLabel (map), strict (bool), tolerationSeconds (class -> null, a whole
+mode, coreNodes (any, label or notLabel), coreNodeLabel (map), ranNodeLabel (map),
+strict (bool), tolerationSeconds (class -> null, a whole
 number of seconds or "never"). Context: root. Fails the render on a bad value.
 */}}
 {{- define "firecell-5gc.haSettings" -}}
@@ -2810,8 +2811,24 @@ number of seconds or "never"). Context: root. Fails the render on a bad value.
 {{- end -}}
 {{- $_ := set $lblOut $k (toString $v) -}}
 {{- end -}}
-{{- if and (eq $mode "spread") (not $lblOut) -}}
-{{- fail "ha.placement.mode spread needs ha.placement.coreNodeLabel (the label of the nodes that may run core workloads, for example firecell.io/core: \"true\")" -}}
+{{- $cn := get $pl "coreNodes" | default "any" | toString -}}
+{{- if not (has $cn (list "any" "label" "notLabel")) -}}
+{{- fail (printf "ha.placement.coreNodes is %q: use any (no node selection; the RAN node's NoSchedule taint keeps the core off it), label (only nodes with ha.placement.coreNodeLabel) or notLabel (every node without ha.placement.ranNodeLabel)" $cn) -}}
+{{- end -}}
+{{- $ran := get $pl "ranNodeLabel" | default dict -}}
+{{- if not (kindIs "map" $ran) -}}{{- fail "ha.placement.ranNodeLabel must be a map of node label key: value" -}}{{- end -}}
+{{- $ranOut := dict -}}
+{{- range $k, $v := $ran -}}
+{{- if or (kindIs "map" $v) (kindIs "slice" $v) (kindIs "invalid" $v) (eq (toString $v) "") -}}
+{{- fail (printf "ha.placement.ranNodeLabel.%s must be a non-empty label value" $k) -}}
+{{- end -}}
+{{- $_ := set $ranOut $k (toString $v) -}}
+{{- end -}}
+{{- if and (eq $mode "spread") (eq $cn "label") (not $lblOut) -}}
+{{- fail "ha.placement.coreNodes label needs ha.placement.coreNodeLabel (the label of the nodes that may run core workloads, for example firecell.io/core: \"true\")" -}}
+{{- end -}}
+{{- if and (eq $mode "spread") (eq $cn "notLabel") (not $ranOut) -}}
+{{- fail "ha.placement.coreNodes notLabel needs ha.placement.ranNodeLabel (the label of the RAN/witness node that core workloads must avoid, for example site: ran)" -}}
 {{- end -}}
 {{- $strict := get $pl "strict" | default false -}}
 {{- if not (kindIs "bool" $strict) -}}{{- fail (printf "ha.placement.strict must be true or false (got %v)" $strict) -}}{{- end -}}
@@ -2831,7 +2848,7 @@ number of seconds or "never"). Context: root. Fails the render on a bad value.
 {{- fail (printf "ha.nodeLoss.tolerationSeconds.%s is %v: use null (the Kubernetes default, nothing added), a whole number of seconds (0 or more) or never (never evicted)" $k $v) -}}
 {{- end -}}
 {{- end -}}
-{{- toJson (dict "mode" $mode "coreNodeLabel" $lblOut "strict" $strict "tolerationSeconds" $tsOut) -}}
+{{- toJson (dict "mode" $mode "coreNodes" $cn "coreNodeLabel" $lblOut "ranNodeLabel" $ranOut "strict" $strict "tolerationSeconds" $tsOut) -}}
 {{- end -}}
 
 {{/*
@@ -2855,6 +2872,35 @@ Context: the firecell-5gc.placement dict.
 {{- end -}}
 
 {{/*
+Node survival (AD-547, AD-563): the required nodeAffinity that keeps core workloads
+on the core nodes under ha.placement.mode spread, as YAML (empty: none), by
+ha.placement.coreNodes. Context: the firecell-5gc.haSettings result.
+  any       none: no node selection. The RAN/witness node's NoSchedule taint
+            (node-role.firecell/ran, set by the platform install) keeps every pod
+            that does not tolerate it off that node, so no label is needed.
+  label     only nodes with every ha.placement.coreNodeLabel pair (In); a node
+            without the label takes no core pod.
+  notLabel  every node that does not carry an ha.placement.ranNodeLabel pair
+            (NotIn: a node without the key passes), so an unlabelled node is
+            never excluded.
+*/}}
+{{- define "firecell-5gc.haCoreNodeAffinity" -}}
+{{- $exprs := list -}}
+{{- if eq .coreNodes "label" -}}
+{{- range $k := keys .coreNodeLabel | sortAlpha -}}
+{{- $exprs = append $exprs (dict "key" $k "operator" "In" "values" (list (index $.coreNodeLabel $k))) -}}
+{{- end -}}
+{{- else if eq .coreNodes "notLabel" -}}
+{{- range $k := keys .ranNodeLabel | sortAlpha -}}
+{{- $exprs = append $exprs (dict "key" $k "operator" "NotIn" "values" (list (index $.ranNodeLabel $k))) -}}
+{{- end -}}
+{{- end -}}
+{{- if $exprs -}}
+{{- toYaml (dict "requiredDuringSchedulingIgnoredDuringExecution" (dict "nodeSelectorTerms" (list (dict "matchExpressions" $exprs)))) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Node survival (AD-547, N1-C1) on one pod's placement. dict keys: ctx (the
 firecell-5gc.placement dict), out (its result, changed in place), from (key ->
 "own" when the NF or parent block sets it, "global" when global.* does).
@@ -2864,8 +2910,9 @@ firecell-5gc.placement dict), out (its result, changed in place), from (key ->
   already covers is left alone); "never" renders them with no seconds (never
   evicted); null adds nothing (Kubernetes adds 300 s).
 - ha.placement.mode spread, for every class but nodeBound (node-bound workloads
-  keep their own pin): a required nodeAffinity on ha.placement.coreNodeLabel
-  unless the affinity already has a nodeAffinity; for stateless (single-copy)
+  keep their own pin): the core-node nodeAffinity of ha.placement.coreNodes
+  (firecell-5gc.haCoreNodeAffinity; none with any) unless the affinity already
+  has a nodeAffinity; for stateless (single-copy)
   workloads also a topologySpreadConstraints (maxSkew 1, hostname,
   ScheduleAnyway, firecell.io/role: core-nf) unless one is set anywhere. The
   two-copy workloads keep their own anti-affinity terms.
@@ -2900,12 +2947,9 @@ firecell-5gc.placement dict), out (its result, changed in place), from (key ->
 {{- end -}}
 {{- if and (eq $s.mode "spread") (ne $class "nodeBound") -}}
 {{- $aff := deepCopy (get .out "affinity" | default dict) -}}
-{{- if not (hasKey $aff "nodeAffinity") -}}
-{{- $exprs := list -}}
-{{- range $k := keys $s.coreNodeLabel | sortAlpha -}}
-{{- $exprs = append $exprs (dict "key" $k "operator" "In" "values" (list (index $s.coreNodeLabel $k))) -}}
-{{- end -}}
-{{- $_ := set $aff "nodeAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (dict "nodeSelectorTerms" (list (dict "matchExpressions" $exprs)))) -}}
+{{- $na := include "firecell-5gc.haCoreNodeAffinity" $s | fromYaml -}}
+{{- if and $na (not (hasKey $aff "nodeAffinity")) -}}
+{{- $_ := set $aff "nodeAffinity" $na -}}
 {{- $_ := set .out "affinity" $aff -}}
 {{- end -}}
 {{- if and (eq $class "stateless") (not (hasKey .from "topologySpreadConstraints")) -}}
@@ -3308,7 +3352,7 @@ workload off this list when they land.
 {{- $out = append $out "oai-upf (hostNetwork, its N3/N4/N6 interfaces on one node; no upf.instances[].ha)" -}}
 {{- else -}}
 {{- range $inst := $v.upf.instances -}}
-{{- if not (include "firecell-5gc.upfHaOn" $inst) -}}
+{{- if not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst)) -}}
 {{- $out = append $out (printf "oai-upf%s (hostNetwork, its interfaces on one node; ha off)" ($inst.suffix | default "" | toString)) -}}
 {{- end -}}
 {{- end -}}

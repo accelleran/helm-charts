@@ -13,14 +13,44 @@ tests:
       - failedTemplate:
           errorPattern: "ha.placement.mode is \"spred\""
 
-  - it: "refuses spread without coreNodeLabel"
+  - it: "refuses coreNodes label without coreNodeLabel"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodes: label
+      ha.placement.coreNodeLabel: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "coreNodes label needs ha.placement.coreNodeLabel"
+
+  - it: "refuses coreNodes notLabel without ranNodeLabel"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodes: notLabel
+    asserts:
+      - failedTemplate:
+          errorPattern: "coreNodes notLabel needs ha.placement.ranNodeLabel"
+
+  - it: "refuses an unknown coreNodes strategy"
+    template: templates/ha/placement-check.yaml
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodes: core
+    asserts:
+      - failedTemplate:
+          errorPattern: "ha.placement.coreNodes is \"core\""
+
+  - it: "spread with coreNodeLabel null and the default coreNodes any renders"
     template: templates/ha/placement-check.yaml
     set:
       ha.placement.mode: spread
       ha.placement.coreNodeLabel: null
+      udsf.replicas: 2
+      udsf.cmInRedis: true
     asserts:
-      - failedTemplate:
-          errorPattern: "spread needs ha.placement.coreNodeLabel"
+      - hasDocuments:
+          count: 0
 
   - it: "refuses negative seconds"
     template: templates/ha/placement-check.yaml
@@ -57,3 +87,17 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: "strict with upf.instances[] and upf.ha.strategy none: the UPF item is named (no chart bug)"
+    template: templates/ha/placement-check.yaml
+    values:
+      - values/upf-ha-strategy-takeover.yaml
+    set:
+      ha.placement.strict: true
+      upf.ha.strategy: none
+      mysql.enabled: false
+      udsf.enabled: false
+      ims.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "node-bound single copies remain, so the loss of their node stops their service: oai-upf-central \\(hostNetwork, its interfaces on one node; ha off\\)"

@@ -1,0 +1,139 @@
+# Node survival (AD-547, AD-563): ha.placement.coreNodes, which nodes take core workloads
+# with ha.placement.mode spread. any (default): no node selection, so no pod waits for a
+# node label (the RAN node's NoSchedule taint keeps the core off it); label: only nodes with
+# ha.placement.coreNodeLabel (tests/ha_placement_test.yaml); notLabel: every node without
+# ha.placement.ranNodeLabel. single-site: nothing changes whatever coreNodes says.
+suite: ha spread core nodes
+templates:
+  - templates/udr/deployment.yaml
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/NOTES.txt
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.replicas: 2
+  udsf.cmInRedis: true
+tests:
+  - it: "spread, coreNodes any (default): a single copy has no nodeAffinity, keeps the spread constraint"
+    template: templates/udr/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ha.placement.mode: spread
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity.nodeAffinity
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints[0].topologyKey
+          value: kubernetes.io/hostname
+  - it: "spread, coreNodes any: the warm-standby AMF keeps only its required anti-affinity"
+    template: templates/amf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ha.placement.mode: spread
+      udsf.enabled: true
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity.nodeAffinity
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+  - it: "spread, coreNodes any with coreNodeLabel null: renders (the label is not needed)"
+    template: templates/udr/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodeLabel: null
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity.nodeAffinity
+  - it: "spread, coreNodes notLabel: NotIn on every ranNodeLabel pair, in one term"
+    template: templates/udr/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodes: notLabel
+      ha.placement.ranNodeLabel: {site: ran, node-role.firecell/ran: "true"}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+          value:
+            - matchExpressions:
+                - {key: node-role.firecell/ran, operator: NotIn, values: ["true"]}
+                - {key: site, operator: NotIn, values: [ran]}
+  - it: "spread, coreNodes notLabel: an own nodeAffinity is kept as written"
+    template: templates/udr/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodes: notLabel
+      ha.placement.ranNodeLabel: {site: ran}
+      udr.affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: zone, operator: In, values: [a]}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key
+          value: zone
+  - it: "single-site with coreNodes label or notLabel: no nodeAffinity, no spread constraint (as before)"
+    template: templates/udr/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ha.placement.coreNodes: notLabel
+      ha.placement.ranNodeLabel: {site: ran}
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+  - it: "NOTES, coreNodes any: no node selection, the RAN taint keeps the core off; no warning"
+    template: templates/NOTES.txt
+    set:
+      ha.placement.mode: spread
+    asserts:
+      - matchRegexRaw:
+          pattern: 'ha.placement.coreNodes any: the chart selects no nodes;'
+      - notMatchRegexRaw:
+          pattern: 'tolerates the RAN node taint'
+  - it: "NOTES, coreNodes any with global.tolerations on the RAN taint: warning"
+    template: templates/NOTES.txt
+    set:
+      ha.placement.mode: spread
+      global.tolerations:
+        - {key: node-role.firecell/ran, operator: Equal, value: "true", effect: NoSchedule}
+    asserts:
+      - matchRegexRaw:
+          pattern: 'WARNING: global.tolerations .* tolerates the RAN node taint'
+  - it: "NOTES, coreNodes any with an Exists toleration without a key: warning"
+    template: templates/NOTES.txt
+    set:
+      ha.placement.mode: spread
+      global.tolerations:
+        - {operator: Exists}
+    asserts:
+      - matchRegexRaw:
+          pattern: 'tolerates the RAN node taint'
+  - it: "NOTES, coreNodes label: the core node label line"
+    template: templates/NOTES.txt
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodes: label
+    asserts:
+      - matchRegexRaw:
+          pattern: 'core workloads run on the nodes labelled\nfirecell.io/core=true \(label the core servers'
+  - it: "NOTES, coreNodes notLabel: the RAN node label line"
+    template: templates/NOTES.txt
+    set:
+      ha.placement.mode: spread
+      ha.placement.coreNodes: notLabel
+      ha.placement.ranNodeLabel: {site: ran}
+    asserts:
+      - matchRegexRaw:
+          pattern: 'core workloads run on every node without the label\nsite=ran \(label the RAN/witness node with it\)'
