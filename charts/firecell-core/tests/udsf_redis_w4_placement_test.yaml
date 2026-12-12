@@ -1,7 +1,8 @@
 # UDSF Redis placement (layout statefulset) and the W-4 step guards against the live
 # cluster (lookup mocked): the fc-ha copies tolerate the RAN taint of fc-ha-c and keep
 # the required one-copy-per-node anti-affinity; a step that also changes the live pod
-# template is refused; an instances raise with fewer schedulable nodes is refused.
+# template is refused; with a live StatefulSet (the node cases use one without the
+# template annotation), an instances raise with fewer schedulable nodes is refused.
 suite: udsf redis W-4 placement and step guards
 templates:
 - templates/udsf/redis-statefulset.yaml
@@ -108,7 +109,7 @@ tests:
       metadata:
         name: udsf-redis
         namespace: firecell-core
-        annotations: {firecell.io/pod-template-sha256: 0000000000000000000000000000000000000000000000000000000000000000}
+        annotations: {firecell.io/pod-template-sha256: '0000000000000000000000000000000000000000000000000000000000000000'}
       spec: {}
     - apiVersion: v1
       kind: Node
@@ -147,7 +148,7 @@ tests:
       metadata:
         name: udsf-redis
         namespace: firecell-core
-        annotations: {firecell.io/pod-template-sha256: 1111111111111111111111111111111111111111111111111111111111111111}
+        annotations: {firecell.io/pod-template-sha256: '1111111111111111111111111111111111111111111111111111111111111111'}
       spec: {}
   asserts:
   - failedTemplate:
@@ -164,6 +165,10 @@ tests:
       kind: ConfigMap
       metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
       data: {layout: statefulset, instances: '1', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: udsf-redis, namespace: firecell-core}
+      spec: {}
     - apiVersion: v1
       kind: Node
       metadata: {name: fc-ha-a}
@@ -193,6 +198,10 @@ tests:
       kind: ConfigMap
       metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
       data: {layout: statefulset, instances: '1', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: udsf-redis, namespace: firecell-core}
+      spec: {}
     - apiVersion: v1
       kind: Node
       metadata: {name: fc-ha-a, labels: {firecell.io/core: 'true'}}
@@ -218,6 +227,10 @@ tests:
       kind: ConfigMap
       metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
       data: {layout: statefulset, instances: '1', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: udsf-redis, namespace: firecell-core}
+      spec: {}
     - apiVersion: v1
       kind: Node
       metadata: {name: fc-ha-a}
@@ -251,6 +264,10 @@ tests:
       kind: ConfigMap
       metadata: {name: udsf-redis-w4-state, namespace: firecell-core}
       data: {layout: statefulset, instances: '1', durability: a, failover: 'false', appendfsync: always, templateRevision: '2'}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: udsf-redis, namespace: firecell-core}
+      spec: {}
     - apiVersion: v1
       kind: Node
       metadata: {name: n1}
