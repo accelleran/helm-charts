@@ -484,10 +484,12 @@ database:
     compareSourceChecksum: true
     timeoutSeconds: 1800
   schemaJob:
-    # -- Mode pxc (with hooks.enabled): the post-install/post-upgrade Job <release>-db-schema
-    # loads the init scripts into an empty database through mysql:3306, creates mysql.user,
-    # and runs the pre-upgrade Job's steps (hooks.dbUpgrade.pcfPrimaryKeys applies). false:
-    # nothing loads the schema into the cluster.
+    # -- Mode pxc (with hooks.enabled): the Job <release>-db-schema-r<revision> (a plain Job of
+    # each revision; the post-install/post-upgrade hook <release>-db-schema only on the copy
+    # revision, migration.fromSingle) loads the init scripts into an empty database through
+    # mysql:3306, creates mysql.user, and runs the pre-upgrade Job's steps
+    # (hooks.dbUpgrade.pcfPrimaryKeys applies); the DB clients wait for its completion row.
+    # false: nothing loads the schema into the cluster and the clients wait for SQL only.
     enabled: true
     # -- Seconds the Job waits for an SQL answer through mysql:3306 (a new cluster needs a few
     # minutes for its three members).

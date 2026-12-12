@@ -1,8 +1,8 @@
 {{- /*
 database.mode pxc: the schema Job. The cluster object is rendered by the same release, so a
 pre-install/pre-upgrade hook would run before the cluster exists (on the revision that switches
-from single to pxc, or on a first install). This Job runs post-install and post-upgrade, before
-the post-flight Job (weight -8):
+from single to pxc, or on a first install). This Job runs with or after the release objects
+(see the end of this comment for when it is a hook):
 1. waits until an SQL statement is answered through the writer Service <clusterName>-haproxy
    (firecell-5gc.dbJobHost: reachable from any node; HAProxy forwards only to a member that is
    Primary and Synced), up to database.schemaJob.waitSeconds;
@@ -18,23 +18,33 @@ the post-flight Job (weight -8):
 5. with database.schemaJob.strictModeCheck: fails when a base table without a PRIMARY KEY is
    left in any non-system schema (Galera certifies rows by key; strict mode ENFORCING refuses
    DML on such a table).
-The NFs start in parallel: until step 2 is done the UDR answers 503 (database not ready).
+Every DB client (and the post-flight check) waits for the completion row of step 2 before it
+touches the database (firecell-5gc.waitForMysqlSql): the EIR and the PCF create tables at start,
+and tables before the load would fail this Job as a partial load. So that this wait cannot block
+Helm's wait for the clients, the Job is a plain object of the release, <fullname>-db-schema-r<n>
+(one per revision: a Job's pod template cannot be changed, and each revision runs the steps
+again; Helm deletes the previous revision's Job), created with the cluster object. Only on the
+revision that copies from mode single (database.migration.fromSingle, clients held at 0) is it
+the post-install/post-upgrade hook <fullname>-db-schema at weight -8, after the copy hook (-9)
+and before the post-flight Job (firecell-5gc.dbSchemaJobHook).
 */ -}}
-{{- $hooks := .Values.hooks | default dict }}
 {{- $sj := (.Values.database | default dict).schemaJob | default dict }}
-{{- if and (eq (include "firecell-5gc.dbMode" .) "pxc") ($hooks.enabled | default false) (eq (include "firecell-5gc.flag" (list $sj.enabled true)) "true") }}
+{{- if eq (include "firecell-5gc.dbSchemaJobOn" .) "true" }}
+{{- $asHook := eq (include "firecell-5gc.dbSchemaJobHook" .) "true" }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "firecell-5gc.fullname" . }}-db-schema
+  name: {{ include "firecell-5gc.fullname" . }}-db-schema{{ if not $asHook }}-r{{ .Release.Revision }}{{ end }}
   namespace: {{ .Values.global.namespace }}
   labels:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
     app.kubernetes.io/component: db-schema
+  {{- if $asHook }}
   annotations:
     "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-weight": "-8"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+  {{- end }}
 spec:
   backoffLimit: {{ $sj.backoffLimit | default 1 }}
   activeDeadlineSeconds: {{ $sj.timeoutSeconds | default 1200 }}
