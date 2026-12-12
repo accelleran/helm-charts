@@ -54,3 +54,31 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 {{- end -}}
 {{- dict "grace" $grace "needMs" $need | toJson -}}
 {{- end }}
+
+{{- /*
+  amf.n2Stall (cn5g-amf#336, src/sctp/sctp_n2_stall.hpp): N2 receive stall detection.
+  action off (default) renders nothing, as before the key existed; log or abort renders
+  AMF_N2_STALL_ACTION and AMF_N2_STALL_TIMEOUT_S (whole seconds 5..600). An AMF image
+  without #336 ignores both. YAML reads a bare off as false: that is off too.
+  Context: root. Returns the env items as YAML, or "".
+*/ -}}
+{{- define "firecell-5gc.amfN2StallEnv" -}}
+{{- $c := .Values.amf.n2Stall | default dict -}}
+{{- $a := get $c "action" -}}
+{{- if or (kindIs "invalid" $a) (and (kindIs "bool" $a) (not $a)) -}}{{- $a = "off" -}}{{- end -}}
+{{- $a = toString $a -}}
+{{- $ok := list "off" "log" "abort" -}}
+{{- if not (has $a $ok) -}}
+{{- fail (printf "amf.n2Stall.action must be one of %v (got %q)" $ok $a) -}}
+{{- end -}}
+{{- if ne $a "off" -}}
+{{- $t := include "firecell-5gc.wholeNumber" (get $c "timeoutS" | default 30) -}}
+{{- if or (eq $t "") (lt (int64 $t) 5) (gt (int64 $t) 600) -}}
+{{- fail (printf "amf.n2Stall.timeoutS must be whole seconds 5..600 (got %v)" (get $c "timeoutS")) -}}
+{{- end -}}
+- name: AMF_N2_STALL_ACTION
+  value: {{ $a | quote }}
+- name: AMF_N2_STALL_TIMEOUT_S
+  value: {{ $t | quote }}
+{{- end -}}
+{{- end -}}
