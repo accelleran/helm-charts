@@ -92,3 +92,33 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "amf.n2Stall.timeoutS must be whole seconds 5..600"
+
+  - it: "timeoutS 0 fails the render (not taken as the default)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: abort
+      amf.n2Stall.timeoutS: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.n2Stall.timeoutS must be whole seconds 5..600"
+
+  - it: "an empty timeoutS fails the render (not taken as the default)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: abort
+      amf.n2Stall.timeoutS: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.n2Stall.timeoutS must be whole seconds 5..600"
+
+  - it: "a null timeoutS takes the default 30"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: abort
+      amf.n2Stall.timeoutS: null
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_TIMEOUT_S
+            value: "30"
