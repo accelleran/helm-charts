@@ -128,6 +128,32 @@ subjects:
 
 Until a chart carries these, the NMS sees no pods in that namespace (element readiness is unknown), and its CM writes, support bundles and lifecycle operations there fail with Forbidden.
 
+### 2.2 O1 NETCONF Login
+
+The backend logs in to the NETCONF (O1) server of every DU, CU-CP and CU-UP as `O1_NETCONF_USER` / `O1_NETCONF_PASSWORD`, by default the lab login `netconf`/`netconf`. When the RAN elements take their login from a Secret (firecell-du / firecell-cu `o1.netconf.existingSecret`, KI-026; recommended: one Secret per RAN namespace, one site-wide credential), give the NMS the same credential with `backend.o1.netconf.existingSecret`. The API, worker and control plane then get both variables from that Secret (`secretKeyRef`, keys `username` and `password`, as in the RAN Secret).
+
+```sh
+pw="$(openssl rand -base64 24)"
+# every namespace with RAN elements (e.g. firecell-oran firecell-oran2), plus the NMS namespace
+for ns in <ran-namespace> [<ran-namespace-2> ...] firecell-nms; do
+  kubectl -n "$ns" create secret generic o1-netconf \
+    --from-literal=username=nms --from-literal=password="$pw"
+done
+# then: --set backend.o1.netconf.existingSecret=o1-netconf
+```
+
+- **Backend before nms-backend#286 (6.0.1 and older).** It has one password login and nothing else: no previous password, no lab-login fallback, no key login, host-key pins in each pod's `/tmp`. Set this value on such a backend only when every element moves to the Secret in the same maintenance window.
+- **The Secret must exist.** Both keys are required by default (`backend.o1.netconf.optional: false`): a missing or mistyped Secret, or a missing key, stops the API, worker and control plane pods with `CreateContainerConfigError`, rather than leaving a Ready NMS on the lab login `netconf`/`netconf`. Helm itself does not check the Secret.
+- **One credential, a copy per namespace.** The NMS has one login for every element of the site, so every RAN namespace and the NMS release namespace hold a copy of the same Secret, with the same `username` and `password` (Secrets are namespaced). The chart reads none of them and cannot compare them; a mismatch shows as failed NETCONF logins on the elements of that namespace.
+- **Encrypt Secrets at rest.** These Secrets hold the O1 login of every element: enable etcd encryption at rest for Secrets on the cluster (SRCS SEC-CTL-PASS-4), and limit who may read Secrets in these namespaces.
+- **`optional: true`** lets the pods start without the Secret or a key, so core, subscriber and alarm management keep running. The backend then uses `netconf`/`netconf`, which elements with an accelleran/ocudu#724 image and a Secret refuse: they show UNREACHABLE with an authentication failure. Use it only if the NMS must come up before the Secret exists.
+- **Enable it only with the RAN side in place.** Set this value only when the RAN charts and images that read the element Secret (firecell-du / firecell-cu `o1.netconf.existingSecret`, helm-charts#1948, and an accelleran/ocudu#724 image) are on the cluster. Against elements that ignore their Secret, the NMS would use the site login while they keep `netconf`/`netconf`.
+- **Password login only.** The shared Secret must hold the clear password, not a `$6$`/`$5$` crypt hash (the element accepts one; the backend would send the hash itself as the password), and no `authorized_keys`: an element given keys too uses only the keys.
+- **One login for every element.** An element on an image without accelleran/ocudu#724 (RC2 or older) ignores its Secret and keeps `netconf`/`netconf`, which the NMS no longer uses. Move every element first.
+- **Not in `extraEnv` too.** With `backend.o1.netconf.existingSecret` set, the chart refuses `O1_NETCONF_USER` or `O1_NETCONF_PASSWORD` in `backend.extraEnv`.
+- **Restart after a change.** The chart puts no checksum on this Secret, so a change rolls no pod. The elements read theirs at start only too: change both Secrets in one maintenance window, restart the elements, then the backend (`kubectl -n firecell-nms rollout restart deployment/nms-api deployment/nms-worker statefulset/nms-control-plane`).
+- **Host keys.** The backend pins each element's SSH host key on first contact (OpenSSH `accept-new`, in `/tmp/netconf_known_hosts`, an emptyDir of each backend pod) and refuses a changed one. On its first start on an image with accelleran/ocudu#724 (RC3 or later), an element replaces the RSA host key shared by the image with its own ECDSA key (unless `o1.netconf.keepRsaHostKey`). After the RAN elements move to such an image, restart the backend so it pins the new keys: the control plane, a StatefulSet of one, with `kubectl -n firecell-nms rollout restart statefulset/nms-control-plane`, and the API and worker too, which open NETCONF sessions with pins of their own (`deployment/nms-api deployment/nms-worker`). Until then their NETCONF calls fail with `SSH host key of <host>:<port> changed since it was first seen`.
+
 ## 3. Installation
 
 ```sh
@@ -295,6 +321,8 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.image.repository | string | `"accelleran/nms-backend"` | Image repository path, including the org (kept when the registry is rewritten). |
 | backend.image.tag | string | `"6.0.0"` | Image tag. |
 | backend.initResources | object | `{"limits":{"cpu":"500m","memory":"512Mi"},"requests":{"cpu":"50m","memory":"128Mi"}}` | Resources of the check-schema, migrate, bootstrap and wait-for-schema init containers. |
+| backend.o1.netconf.existingSecret | string | `""` | Existing Secret in the NMS namespace (a quoted string) with keys `username` and `password`, the same values as the RAN namespace's Secret (Secrets are namespaced, so it is a copy). Both keys are required unless `optional` is true: a missing Secret or key stops the backend pods (CreateContainerConfigError) rather than leaving the NMS on the lab login. Rendered as O1_NETCONF_USER and O1_NETCONF_PASSWORD into the API, worker and control plane; do not also set those in extraEnv. Read at start only: restart the backend after changing the Secret. Empty: what extraEnv sets, else the backend default netconf/netconf. |
+| backend.o1.netconf.optional | bool | `false` | Whether the backend pods may start without the `existingSecret` Secret or its keys (true or false). false (the default): they do not start, so a typo is seen at once. true: they start (core, subscriber and alarm management keep running) and the backend falls back to netconf/netconf, which elements with the Secret refuse. |
 | backend.progressDeadlineSeconds | int | `1200` | Rollout deadline of the API and worker Deployments. New pods wait for the old control plane to stop and the migration to finish, so it must exceed terminationGracePeriodSeconds plus the migration time. Keep the Helm / HelmRelease timeout above it. |
 | backend.terminationGracePeriodSeconds | int | `660` | Longer than the backend's slowest lifecycle operation (600s), so workers and the control plane can finish in-flight work after SIGTERM. On an image change the new control plane, and so the migration, starts only after the old one has stopped: up to this long. |
 | backend.worker.minReadySeconds | int | `20` | Seconds a new worker must stay up before it counts as available (its probes only check that the process lives). |
