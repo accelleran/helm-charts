@@ -119,6 +119,14 @@ spec:
                 fi
                 sleep 3
               done
+              {{- if eq (include "firecell-5gc.dbSchemaJobOn" .) "true" }}
+              # database.mode pxc: the schema Job loads the init scripts; this check never loads
+              # them itself (a load here would leave tables without the Job's completion row).
+              echo "[post-flight:mysql] Waiting for the schema Job's completion row (firecell_meta.schema_init)..."
+              until [ "$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT COUNT(*) FROM firecell_meta.schema_init WHERE id='init-scripts'" 2>/dev/null)" = "1" ]; do
+                sleep 3
+              done
+              {{- end }}
               echo "[post-flight:mysql] MySQL is reachable. Checking ${MYSQL_DB} schema..."
               AUTH_TBL_CNT=$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';" 2>/dev/null || echo 0)
               if [ "${AUTH_TBL_CNT}" = "0" ]; then
