@@ -73,3 +73,13 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "takeoverReadyGraceS must be whole seconds 0..30"
+
+  - it: "null warmStandby maps still render (warm standby off)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.warmStandby: null
+      smf.warmStandby: null
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: "_hsince"
