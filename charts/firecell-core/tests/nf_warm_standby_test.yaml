@@ -336,3 +336,60 @@ tests:
       - equal:
           path: spec.minReadySeconds
           value: 0
+  - it: "U-NFWS-22 left warm standby: the kept lease account of this release stays in the manifest (a rollback to warm standby updates it)"
+    template: templates/ha/nf-ws-lease-rbac.yaml
+    release:
+      name: t
+      namespace: firecell-core
+    kubernetesProvider:
+      scheme:
+        "v1/ServiceAccount":
+          gvr: {version: "v1", resource: "serviceaccounts"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: oai-udr-lease
+            namespace: firecell-core
+            annotations:
+              meta.helm.sh/release-name: t
+              meta.helm.sh/release-namespace: firecell-core
+              helm.sh/resource-policy: keep
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ServiceAccount
+      - equal:
+          path: metadata.name
+          value: oai-udr-lease
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+  - it: "U-NFWS-23 a lease account of another release is not taken into the manifest"
+    template: templates/ha/nf-ws-lease-rbac.yaml
+    release:
+      name: t
+      namespace: firecell-core
+    kubernetesProvider:
+      scheme:
+        "v1/ServiceAccount":
+          gvr: {version: "v1", resource: "serviceaccounts"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: oai-udr-lease
+            namespace: firecell-core
+            annotations:
+              meta.helm.sh/release-name: other
+              meta.helm.sh/release-namespace: firecell-core
+              helm.sh/resource-policy: keep
+    asserts:
+      - hasDocuments:
+          count: 0
