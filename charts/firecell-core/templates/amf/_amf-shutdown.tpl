@@ -95,6 +95,8 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
   Service Request's UP activation. mode inline (default) renders nothing, as before the
   key existed (the Service Request runs on TASK_AMF_N1); lane renders
   AMF_SR_UP_ACTIVATION=lane and AMF_SR_LANE_WORKERS (whole number 1..64, default 8).
+  AMF_SR_LANE_WORKERS is also rendered (without AMF_SR_UP_ACTIVATION) when
+  amf.n1UeLanes.mode is uplink: the UE lanes are the same workers.
   An AMF image without #337 ignores both.
   Context: root. Returns the env items as YAML, or "".
 */ -}}
@@ -108,7 +110,8 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 {{- if not (has $m $ok) -}}
 {{- fail (printf "amf.srUpActivation.mode must be one of %v (got %q)" $ok $m) -}}
 {{- end -}}
-{{- if eq $m "lane" -}}
+{{- $ue := eq (include "firecell-5gc.amfN1UeLanesMode" .) "uplink" -}}
+{{- if or (eq $m "lane") $ue -}}
 {{- /* Only an absent or null key takes the default; 0 or "" is refused below (a null
        override deletes the key, so it is tested with hasKey). */ -}}
 {{- $raw := 8 -}}
@@ -119,9 +122,40 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 {{- if or (eq $w "") (lt (int64 $w) 1) (gt (int64 $w) 64) -}}
 {{- fail (printf "amf.srUpActivation.workers must be a whole number 1..64 (got %v)" $raw) -}}
 {{- end -}}
+{{- if eq $m "lane" }}
 - name: AMF_SR_UP_ACTIVATION
   value: "lane"
+{{- end }}
 - name: AMF_SR_LANE_WORKERS
   value: {{ $w | quote }}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+  amf.n1UeLanes (cn5g-amf#339, AMF_N1_UE_LANES): the registration legs on the per-UE
+  lanes. mode off (default) renders nothing, as before the key existed; uplink renders
+  AMF_N1_UE_LANES=uplink (the workers: amf.srUpActivation.workers). The AMF refuses
+  uplink, with a warning, when it computes the authentication vectors itself. An AMF
+  image without #339 ignores it. YAML reads a bare off as false: that is off too.
+  amfN1UeLanesMode returns the checked mode; amfN1UeLanesEnv the env items, or "".
+  Context: root.
+*/ -}}
+{{- define "firecell-5gc.amfN1UeLanesMode" -}}
+{{- $c := .Values.amf.n1UeLanes | default dict -}}
+{{- $m := get $c "mode" -}}
+{{- if or (kindIs "invalid" $m) (and (kindIs "bool" $m) (not $m)) -}}{{- $m = "off" -}}{{- end -}}
+{{- $m = toString $m -}}
+{{- if eq $m "" -}}{{- $m = "off" -}}{{- end -}}
+{{- $ok := list "off" "uplink" -}}
+{{- if not (has $m $ok) -}}
+{{- fail (printf "amf.n1UeLanes.mode must be one of %v (got %q)" $ok $m) -}}
+{{- end -}}
+{{- $m -}}
+{{- end -}}
+
+{{- define "firecell-5gc.amfN1UeLanesEnv" -}}
+{{- if eq (include "firecell-5gc.amfN1UeLanesMode" .) "uplink" -}}
+- name: AMF_N1_UE_LANES
+  value: "uplink"
 {{- end -}}
 {{- end -}}
