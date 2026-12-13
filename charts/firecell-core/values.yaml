@@ -1436,6 +1436,15 @@ amf:
   srUpActivation:
     mode: "inline"
     workers: 8
+  # Registration legs on the per-UE lanes (accelleran/cn5g-amf#339, AMF_N1_UE_LANES): a
+  # registration burst queues every UE's legs behind the SBI answers of the UEs before.
+  # - off (default): nothing rendered, today's AMF.
+  # - uplink: the uplink NAS messages of each UE run on its lane (the workers are
+  #   srUpActivation.workers above; Service Requests take the lanes too). The AMF refuses
+  #   it, with a warning, when it computes the authentication vectors itself.
+  # Images without #339 ignore it.
+  n1UeLanes:
+    mode: "off"
   # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md),
   # rollout design W3H (CONTRACT-N2-ADDRESS-LEASE-GATED.md 5.2):
   # two replicas on different nodes (required pod anti-affinity); the one that
