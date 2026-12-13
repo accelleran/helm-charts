@@ -89,3 +89,39 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
   value: {{ $t | quote }}
 {{- end -}}
 {{- end -}}
+
+{{- /*
+  amf.srUpActivation (cn5g-amf#337, src/amf-app/amf_sr_lane.hpp): where the AMF runs a
+  Service Request's UP activation. mode inline (default) renders nothing, as before the
+  key existed (the Service Request runs on TASK_AMF_N1); lane renders
+  AMF_SR_UP_ACTIVATION=lane and AMF_SR_LANE_WORKERS (whole number 1..64, default 8).
+  An AMF image without #337 ignores both.
+  Context: root. Returns the env items as YAML, or "".
+*/ -}}
+{{- define "firecell-5gc.amfSrUpActivationEnv" -}}
+{{- $c := .Values.amf.srUpActivation | default dict -}}
+{{- $m := get $c "mode" -}}
+{{- if kindIs "invalid" $m -}}{{- $m = "inline" -}}{{- end -}}
+{{- $m = toString $m -}}
+{{- if eq $m "" -}}{{- $m = "inline" -}}{{- end -}}
+{{- $ok := list "inline" "lane" -}}
+{{- if not (has $m $ok) -}}
+{{- fail (printf "amf.srUpActivation.mode must be one of %v (got %q)" $ok $m) -}}
+{{- end -}}
+{{- if eq $m "lane" -}}
+{{- /* Only an absent or null key takes the default; 0 or "" is refused below (a null
+       override deletes the key, so it is tested with hasKey). */ -}}
+{{- $raw := 8 -}}
+{{- if and (hasKey $c "workers") (not (kindIs "invalid" (index $c "workers"))) -}}
+{{- $raw = index $c "workers" -}}
+{{- end -}}
+{{- $w := include "firecell-5gc.wholeNumber" $raw -}}
+{{- if or (eq $w "") (lt (int64 $w) 1) (gt (int64 $w) 64) -}}
+{{- fail (printf "amf.srUpActivation.workers must be a whole number 1..64 (got %v)" $raw) -}}
+{{- end -}}
+- name: AMF_SR_UP_ACTIVATION
+  value: "lane"
+- name: AMF_SR_LANE_WORKERS
+  value: {{ $w | quote }}
+{{- end -}}
+{{- end -}}

@@ -1425,6 +1425,17 @@ amf:
   n2Stall:
     action: "off"
     timeoutS: 30
+  # Service Request UP activation (accelleran/cn5g-amf#337, AMF_SR_UP_ACTIVATION): the
+  # Service Request waits for the SMF's answers to the UP activation (about 2.1 s at
+  # most). A mass return from idle then queues every UE behind the UEs before it.
+  # - inline (default): nothing rendered, today's AMF (the Service Request runs on the
+  #   one NAS thread).
+  # - lane: Service Requests run on per-UE lanes (workers threads, whole number 1..64),
+  #   and the UE's later NAS messages wait behind its own; other UEs go on.
+  # Images without #337 ignore both.
+  srUpActivation:
+    mode: "inline"
+    workers: 8
   # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md),
   # rollout design W3H (CONTRACT-N2-ADDRESS-LEASE-GATED.md 5.2):
   # two replicas on different nodes (required pod anti-affinity); the one that
