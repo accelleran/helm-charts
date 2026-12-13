@@ -12,6 +12,10 @@ metadata:
     {{- include "firecell-du.labels" . | nindent 4 }}
 spec:
   type: ClusterIP
+  # The readiness probe tracks service (F1 up and a cell in service). O1 must
+  # stay reachable while the DU is not ready: at start-up, and when the last
+  # cell is down and O1 is the way to bring it back.
+  publishNotReadyAddresses: true
   selector:
     app: {{ $i.name }}
   ports:
