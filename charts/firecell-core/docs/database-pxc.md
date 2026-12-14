@@ -126,8 +126,8 @@ to 0. mysql-0 keeps running. Check: no UDR, PCF, EIR, fc-acs-agent, CSCF or Cx g
   It creates the accounts before the dump (the definers of views and routines exist) and applies
   their grants after the load (a table or routine grant needs its object). An account already on
   the cluster from a failed earlier run is kept, so a retry works while the cluster has no table of
-  the source schemas. A grant on a table or routine that no longer exists on the source stops the
-  Job before anything is copied: REVOKE it on mysql-0 first;
+  the source schemas. A grant on a table, column or routine that no longer exists on the source
+  stops the Job before anything is copied: REVOKE it on mysql-0 first;
 - the hook `<release>-db-schema` finds the schema, runs the upgrade steps and the key check.
 Check: `kubectl get pxc` ready, members `datadir-...-pxc-0/1/2` bound on fc-ha-a/b/c, HAProxy on
 fc-ha-a and fc-ha-b, the two Jobs succeeded. A failed Job is kept: read its log. The upgrade
