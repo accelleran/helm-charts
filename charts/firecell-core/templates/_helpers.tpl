@@ -661,7 +661,11 @@ Usage:
 {{- end -}}
 {{- $graceS = int64 $graceS -}}
 {{- end -}}
-{{- $holderReady := (.Values.global | default dict).healthzHolderReady | default "labels" }}
+{{- $hrGlobal := .Values.global | default dict }}
+{{- $holderReady := "labels" }}
+{{- if not (kindIs "invalid" (index $hrGlobal "healthzHolderReady")) }}
+{{- $holderReady = index $hrGlobal "healthzHolderReady" }}
+{{- end }}
 {{- if not (has $holderReady (list "labels" "marker")) }}
 {{- fail (printf "global.healthzHolderReady must be labels or marker (got %v)" $holderReady) }}
 {{- end }}
