@@ -304,9 +304,36 @@ startupProbe:
 
 {{/*
 Init container that waits for NRF to be ready.
+
+How long it waits is one strategy, global.nrfWait.mode (read with dig, so the
+commented example in values.yaml keeps the default render byte-equal):
+  - block (default, today's behaviour): until the NRF answers;
+  - bounded: at most global.nrfWait.timeoutSeconds (default 30, 1..600),
+    then the init container exits 0 with a log line and the NF starts. Every
+    NF retries its NRF registration in its heartbeat loop, so a pod that is
+    restarted or rescheduled while the NRF is down (a second copy replaced
+    after a server loss, a warm standby) does not stay blocked in init.
+Any other mode, or a timeout out of range, fails the render.
 */}}
+{{- define "firecell-5gc.nrfWaitMode" -}}
+{{- $mode := dig "nrfWait" "mode" "block" (.Values.global | default dict) -}}
+{{- if not (has $mode (list "block" "bounded")) -}}
+{{- fail (printf "global.nrfWait.mode %q: one of block, bounded" $mode) -}}
+{{- end -}}
+{{- $mode -}}
+{{- end -}}
+
+{{- define "firecell-5gc.nrfWaitTimeoutSeconds" -}}
+{{- $t := dig "nrfWait" "timeoutSeconds" 30 (.Values.global | default dict) -}}
+{{- if not (and (or (kindIs "float64" $t) (kindIs "int" $t) (kindIs "int64" $t)) (ge (int $t) 1) (le (int $t) 600) (eq (float64 (int $t)) (float64 $t))) -}}
+{{- fail (printf "global.nrfWait.timeoutSeconds %v: a whole number of seconds, 1..600" $t) -}}
+{{- end -}}
+{{- int $t -}}
+{{- end -}}
+
 {{- define "firecell-5gc.waitForNrf" -}}
 {{- if .Values.nrf.enabled -}}
+{{- $bounded := eq (include "firecell-5gc.nrfWaitMode" .) "bounded" -}}
 - name: wait-for-nrf
   image: {{ .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}
   imagePullPolicy: {{ .Values.global.imagePullPolicy }}
@@ -316,8 +343,20 @@ Init container that waits for NRF to be ready.
     - |
       NRF_PORT="{{ .Values.nrf.sbiPort | default 8080 }}"
       NS="{{ .Values.global.namespace }}"
+      {{- if $bounded }}
+      WAIT_S="{{ include "firecell-5gc.nrfWaitTimeoutSeconds" . }}"
+      END=$(( $(date +%s) + WAIT_S ))
+      echo "Waiting for NRF HTTP port ${NRF_PORT} (at most ${WAIT_S} s, global.nrfWait.mode bounded)..."
+      {{- else }}
       echo "Waiting for NRF HTTP port ${NRF_PORT}..."
+      {{- end }}
       until false; do
+        {{- if $bounded }}
+        if [ "$(date +%s)" -ge "${END}" ]; then
+          echo "NRF not reachable after ${WAIT_S} s: starting anyway (the NF retries its NRF registration)"
+          exit 0
+        fi
+        {{- end }}
         DNS=$(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf 2>/dev/null || true)
         if [ -n "${DNS}" ]; then
           IP=$(nslookup "oai-nrf.${NS}.svc.cluster.local" "${DNS}" 2>/dev/null | awk '/^Address: / { print $2; exit }')
@@ -544,6 +583,10 @@ NF_STANDBY_FILE in the NF container, same nf-ready emptyDir). The sidecar also
 publishes /alive: /health passes OR the standby file is at most 30 s old
 (above the http_request_timeout of a blocking UDSF attempt; with warm standby the
 render refuses coreConfig.httpRequestTimeoutMs of 30000 or more).
+WS-F4: with standbyFile the sidecar reads the file's mtime before the clock and
+counts up to 5 s in the future as fresh (a throttled pass took 3-4 s on fc-ha,
+11 Dec, so the NF's touch between the two reads gave -1/-2 s and dropped /ready
+and /alive), and its CPU limit is 50m instead of 10m.
 Without standbyFile /alive mirrors /health. In warm-standby mode the startup
 and liveness probes read /alive: an active NF keeps the /health liveness, a
 standby stays alive while its wait loop polls, a hung wait loop goes stale.
@@ -591,11 +634,27 @@ lands, whichever is first (about 1-2 s). If that PATCH also fails (API server
 unreachable), it lasts until the next holder strips the label (about one lease
 TTL plus a poll), the NF removes its own label at restart, or the file catches
 up.
+Optional dict key takeoverReadyGraceS (WS1-F1, with leaseLabelsFile; whole seconds
+0..30, 0 or absent = the loop above, rendered unchanged): a standby that is Ready
+when the labels file first shows its holder line, and whose NF has published the
+ready marker, keeps /ready for at most that many seconds while check.sh still
+fails (a just-promoted NF needs a moment before its health check answers, and one
+pass of this loop takes up to a few seconds). Without the marker the holder is not
+Ready at once, as above; a pod that was not Ready before it became the holder gets
+no grace.
 
 Usage:
   {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health") | nindent 8 }}
 */}}
 {{- define "firecell-5gc.healthzSidecar" -}}
+{{- $graceS := 0 -}}
+{{- with .takeoverReadyGraceS -}}
+{{- $graceS = include "firecell-5gc.wholeNumber" . -}}
+{{- if or (eq (toString $graceS) "") (lt (int64 $graceS) 0) (gt (int64 $graceS) 30) -}}
+{{- fail (printf "healthzSidecar (%s): takeoverReadyGraceS must be whole seconds 0..30 (got %v)" $.nfName .) -}}
+{{- end -}}
+{{- $graceS = int64 $graceS -}}
+{{- end -}}
 {{- $healthPort := .healthPort | default 9090 }}
 {{- $omitHealthzPort := .omitContainerPort | default false }}
 {{- if and .probeFile (or (not .readyFile) (ne (dir .probeFile) (dir .readyFile))) }}
@@ -650,6 +709,12 @@ Usage:
       # the second one, and phase-aligned probes then failed liveness every time).
       mkdir -p /tmp/www
       (
+        {{- if and .leaseLabelsFile $graceS }}
+        # WS1-F1 takeover grace: when the holder line first shows, the time, if
+        # this pod was Ready (as the standby) in the pass before; 0 = no grace.
+        _pnh=1
+        _hsince=0
+        {{- end }}
         while true; do
           {{- if .leaseLabelsFile }}
           # W3H: _nh=1 when the labels file is readable and has no holder line.
@@ -658,14 +723,23 @@ Usage:
           if [ -r "${LEASE_LABELS_FILE}" ] && ! grep -Fqx "${LEASE_HOLDER_LINE}" "${LEASE_LABELS_FILE}"; then
             _nh=1
           fi
+          {{- if $graceS }}
+          if [ "${_nh}" = 0 ] && [ "${_pnh}" = 1 ]; then
+            _hsince=0
+            if [ -e /tmp/www/ready ]; then _hsince=$(date +%s); fi
+          fi
+          _pnh=${_nh}
+          {{- end }}
           # _ans=1: no answered file configured (as before), or it is at most 30 s
           # old (the last lease attempt was answered "held by another").
           _ans=1
           if [ -n "${STANDBY_ANSWERED_FILE:-}" ]; then
             _ans=0
             if [ -e "${STANDBY_ANSWERED_FILE}" ]; then
-              _aa=$(( $(date +%s) - $(stat -c %Y "${STANDBY_ANSWERED_FILE}" 2>/dev/null || echo 0) ))
-              if [ "${_aa}" -ge 0 ] && [ "${_aa}" -le 30 ]; then _ans=1; fi
+              # WS-F4: mtime before the clock; up to 5 s in the future counts as fresh
+              _am=$(stat -c %Y "${STANDBY_ANSWERED_FILE}" 2>/dev/null || echo 0)
+              _aa=$(( $(date +%s) - _am ))
+              if [ "${_aa}" -ge -5 ] && [ "${_aa}" -le 30 ]; then _ans=1; fi
             fi
           fi
           if sh /scripts/check.sh >/dev/null 2>&1; then
@@ -682,9 +756,11 @@ Usage:
             # /alive: a waiting or starting NF touches STANDBY_FILE (lease polls, restore)
             _age=999
             if [ -n "${STANDBY_FILE:-}" ] && [ -e "${STANDBY_FILE}" ]; then
-              _age=$(( $(date +%s) - $(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0) ))
+              # WS-F4: mtime before the clock; up to 5 s in the future counts as fresh
+              _sm=$(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0)
+              _age=$(( $(date +%s) - _sm ))
             fi
-            if [ "${_age}" -ge 0 ] && [ "${_age}" -le 30 ]; then
+            if [ "${_age}" -ge -5 ] && [ "${_age}" -le 30 ]; then
               echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
             else
               rm -f /tmp/www/alive
@@ -693,6 +769,13 @@ Usage:
             # and while its last lease attempt was answered (standby answered file)
             if [ "${_nh}" = 1 ] && [ "${_ans}" = 1 ] && [ -e /tmp/www/alive ]; then
               echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
+            {{- if $graceS }}
+            # WS1-F1: a standby that was Ready and just became the holder, with the
+            # ready marker published, stays Ready for at most {{ $graceS }} s while
+            # check.sh catches up; without the marker it is not Ready at once
+            elif [ "${_nh}" = 0 ] && [ -e "${READY_FILE}" ] && [ "${_hsince}" -gt 0 ] && [ $(( $(date +%s) - _hsince )) -le {{ $graceS }} ]; then
+              echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
+            {{- end }}
             else
               rm -f /tmp/www/ready
             fi
@@ -712,9 +795,17 @@ Usage:
             # /alive: a waiting or starting NF touches STANDBY_FILE (lease polls, restore)
             _age=999
             if [ -n "${STANDBY_FILE:-}" ] && [ -e "${STANDBY_FILE}" ]; then
+            {{- if .standbyFile }}
+              # WS-F4: mtime before the clock; up to 5 s in the future counts as fresh
+              _sm=$(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0)
+              _age=$(( $(date +%s) - _sm ))
+            fi
+            if [ "${_age}" -ge -5 ] && [ "${_age}" -le 30 ]; then
+            {{- else }}
               _age=$(( $(date +%s) - $(stat -c %Y "${STANDBY_FILE}" 2>/dev/null || echo 0) ))
             fi
             if [ "${_age}" -ge 0 ] && [ "${_age}" -le 30 ]; then
+            {{- end }}
               echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
             else
               rm -f /tmp/www/alive
@@ -801,7 +892,13 @@ Usage:
       cpu: 5m
     limits:
       memory: 8Mi
+      {{- if .standbyFile }}
+      # WS-F4 (fc-ha, 11 Dec): at 10m the loop was throttled in ~88 % of the
+      # CFS periods and took 3-4 s instead of 1 s; standby files need fresh ages
+      cpu: 50m
+      {{- else }}
       cpu: 10m
+      {{- end }}
 {{- end }}
 
 {{/*
@@ -935,6 +1032,12 @@ metadata:
   labels:
     {{- include "firecell-5gc.labels" $root | nindent 4 }}
     app: {{ .app }}
+  {{- if .keepServiceAccount }}
+  annotations:
+    # WS-F2: kept when the NF leaves warm standby, so a Deployment that still names
+    # it (the deprecated spec.serviceAccount) can start pods; no Role is bound then
+    helm.sh/resource-policy: keep
+  {{- end }}
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1121,7 +1224,11 @@ coreConfig.database.port or 3306. ims.mysqlHost is the IMS pods' MySQL only
 (waitForImsMysql); before L3-H1 it was used here too.
 */}}
 {{- define "firecell-5gc.waitForMysql" -}}
-{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "host" (.Values.coreConfig.database.host | default "mysql") "port" (.Values.coreConfig.database.port | default 3306)) -}}
+{{- if eq (include "firecell-5gc.dbMode" .) "pxc" -}}
+{{- include "firecell-5gc.waitForMysqlSql" (dict "root" . "host" (include "firecell-5gc.dbHost" .) "port" (include "firecell-5gc.dbPort" .)) -}}
+{{- else -}}
+{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "host" (include "firecell-5gc.dbHost" .) "port" (include "firecell-5gc.dbPort" .)) -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -1133,7 +1240,12 @@ FIXME(limitation): with ims.mysqlHost empty the wait checks coreConfig.database.
 ("mysql") while MYSQL_HOST is mysql.<ns>.svc.cluster.local (the same Service by default).
 */}}
 {{- define "firecell-5gc.waitForImsMysql" -}}
-{{- include "firecell-5gc.waitForMysqlAt" (dict "root" . "host" (.Values.ims.mysqlHost | default .Values.coreConfig.database.host | default "mysql") "port" (include "firecell-5gc.imsMysqlPort" . | default 3306)) -}}
+{{- $args := dict "root" . "host" (.Values.ims.mysqlHost | default .Values.coreConfig.database.host | default "mysql") "port" (include "firecell-5gc.imsMysqlPort" . | default 3306) -}}
+{{- if eq (include "firecell-5gc.dbMode" .) "pxc" -}}
+{{- include "firecell-5gc.waitForMysqlSql" $args -}}
+{{- else -}}
+{{- include "firecell-5gc.waitForMysqlAt" $args -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -1379,7 +1491,7 @@ conditions of the NF Deployment templates.
 {{- range (.Values.upf.instances | default (list (dict))) -}}
 {{- $names = append $names (printf "oai-upf%s" (.suffix | default "" | toString)) -}}
 {{- /* UPF HA takeover: the second Deployment of the item (templates/upf/deployment-oai.yaml). */ -}}
-{{- if and (include "firecell-5gc.upfHaOn" .) (eq (toString (dig "ha" "mode" "" .)) "takeover") -}}
+{{- if eq (include "firecell-5gc.upfHaModeOf" (dict "ctx" $ "inst" .)) "takeover" -}}
 {{- $names = append $names (printf "oai-upf%s-takeover" (.suffix | default "" | toString)) -}}
 {{- end -}}
 {{- end -}}
@@ -2059,7 +2171,7 @@ amf.activeActive.headlessServiceName, instead of Deployment oai-amf.
 {{- fail "amf.activeActive.enabled while Deployment oai-amf still exists: the move from the single-AMF Deployment to the seats is not supported yet (AD-202). In one apply the old AMF pod would run its grace period next to the starting seats, all of them matching the AMF Services, and a make-before-break migration (R-1) needs the AMF migration rule and a chart step that do not exist yet. Until then: a maintenance window (amf.enabled false first; this stops the AMF service and does not meet R-1), or amf.activeActive.allowDirectSwitch (preview; the old pod and the seats overlap for its grace period). Until accelleran/ocudu#1090 lands the gNB re-runs NG Setup towards the N2 front anyway, so this one-time move is the short-window R-1 exception of AD-186(c)" -}}
 {{- end -}}
 {{- if and (or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes")) (not $aa.preview) -}}
-{{- fail "amf.activeActive.enabled with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes): the seats compete for the one NF-wide writer lease until the AMF seat-lease PR (cs C4), so active-active is not functional; set amf.activeActive.preview to render anyway (AD-152)" -}}
+{{- fail "amf.activeActive.enabled with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes) needs amf.activeActive.preview: the seats (seat leases, lazy and bulk adoption) are not lab-tested and the new GUTI after an adoption (A-G4) is not built, so seat mode is not for production (AD-152)" -}}
 {{- end -}}
 true
 {{- end -}}
@@ -2517,7 +2629,7 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- fail "smf.activeActive.enabled needs the UDSF (udsf.enabled or coreConfig.smf.enableUdsf yes): each seat holds its own seat lease and owns its records there (AD-214)" -}}
 {{- end -}}
 {{- if not $aa.preview -}}
-{{- fail "smf.activeActive.enabled needs smf.activeActive.preview: P1 seat identity/lease is merged in cn5g-smf (2470c135, db007880); P2-P7 are pending (per-SUPI owner, associations and N4 per seat, UE IP, drain, ...), so an SMF in seat mode is not active-active complete and not for production (AD-214, AD-287)" -}}
+{{- fail "smf.activeActive.enabled needs smf.activeActive.preview: the SMF seats (per-SUPI owner, SCID partitions, lookup and forward of a miss, adoption, UE IP reservations) are not lab-tested and the seat drain (S-5) is not built, so seat mode is not for production (AD-214, AD-287). More than one seat needs a cn5g-smf image that gates seat >= 1 on the UDSF ownerMarker (accelleran/cn5g-smf#281)" -}}
 {{- end -}}
 {{- if .Values.smf.hostNetwork -}}
 {{- fail "smf.activeActive.enabled with smf.hostNetwork: two seats on one node would bind the same host ports, and seat 0 would lose today's N4 address and Node ID (AD-214, AD-204)" -}}
@@ -2541,22 +2653,14 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- if and (not $multusN4) (gt (int64 $n) 1) (not $aa.n4NoMasquerade) -}}
 {{- fail (printf "smf.activeActive.replicas %v on the pod network needs smf.activeActive.n4NoMasquerade true: each seat's PFCP source address must be its own pod IP, the address in its CP F-SEID (AD-190-upd). With the cluster's default masquerading, N4 traffic to a UPF on another node leaves with the node IP, and the UPF then deletes the sessions moved to that seat at the drain (CT-S11). Set it only after the UPF N4 subnet is excluded from masquerading (galaxy, AD-204; AD-214 S8)" $aa.replicas) -}}
 {{- end -}}
-{{- /* AD-287: before cn5g-smf P2 (per-SUPI owner) every seat restores every SMF record at
-       start (smf_app.cpp:2335, FIXME S-9/P2: no search_owned), so two seats would each adopt
-       every session. Since accelleran/cn5g-smf#250 (rc-03 5eed8f1d, same AD) a seat >= 1
-       waits and is not Ready. Checked after the N4 rules above, which stay valid once P2 lands.
-       FIXME(owner: lane6, AD-287): drop together with the SMF's own guard, whose removal
-       preconditions are the one list (the FIXME above seat_may_start_before_p2 in
-       smf_aa_seat.hpp; accelleran/cn5g-smf#258, open). On 6 Dec they were:
-         - P2a: restore by owner (GS-4) and the serve gate (GS-3, AD-306);
-         - P2b: SCID partitions (GS-8);
-         - P2c: lookup on a miss, forward or adopt (GS-12, L3-D26);
-         - AD-305 positive owner marker (AD-317: an opt-in GET header plus the ownerMarker
-           capability, so either side may deploy first);
-         - multi-seat only while the SMF's probe sees ownerMarker, at every seat-mode entry;
-         - AD-322 (owner lane6, P2c). */ -}}
-{{- if gt (int64 $n) 1 -}}
-{{- fail (printf "smf.activeActive.replicas %v: more than one SMF seat needs per-SUPI ownership (cn5g-smf P2, owner lane6); until then each seat would adopt every session. Use replicas 1 (AD-287)" $aa.replicas) -}}
+{{- /* AD-287 guard lifted: cn5g-smf lifted seat_may_start_before_p2 and gates seat >= 1 on
+       ownerMarker at every seat-mode entry. The N4 rules above (Multus static N4 refused > 1,
+       pod network > 1 needs n4NoMasquerade) and the 1-32 range stay in force. */ -}}
+{{- if and (hasKey $aa "upfHoldS") (ne $aa.upfHoldS nil) (ne (toString $aa.upfHoldS) "") -}}
+{{- $uh := include "firecell-5gc.wholeNumber" $aa.upfHoldS -}}
+{{- if or (not $uh) (lt (int64 $uh) 0) (gt (int64 $uh) 86400) -}}
+{{- fail (printf "smf.activeActive.upfHoldS %v: a whole number 0-86400 seconds (SMF_AA_UPF_HOLD_S)" $aa.upfHoldS) -}}
+{{- end -}}
 {{- end -}}
 {{- $d := include "firecell-5gc.wholeNumber" ($aa.drainTimeoutS | default 120) -}}
 {{- if or (not $d) (lt (int64 $d) 1) (gt (int64 $d) 3600) -}}
@@ -2680,6 +2784,13 @@ not set. affinity and topologySpreadConstraints are used as written (no merge
 with the global value). Renders nothing when no key is set anywhere, so the
 default render is unchanged.
 With "noGlobal" true the global values are not used (the UDSF Redis).
+Node survival (AD-547): the ha.placement and ha.nodeLoss strategies are then
+applied (firecell-5gc.haPlacementApply), except with "noGlobal" or
+"haExclude" true (the UDSF Redis, MySQL). "nodeLossClass" (fenced, stateless
+or nodeBound; default stateless) is the workload's class unless
+<nf>.ha.nodeLossClass (or <parent>.ha.nodeLossClass) names another. With the
+defaults (ha.placement.mode single-site, every ha.nodeLoss.tolerationSeconds
+null) nothing changes.
 Usage (pod spec at indent 6):
   {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
   {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "pcscf" dict $.Values.ims) "parent" $.Values.ims "indent" 6) }}
@@ -2753,16 +2864,193 @@ nf, app. Output: YAML of the NF values, to pass to firecell-5gc.placement as nf.
 {{- $sources := list (.nf | default dict) (.parent | default dict) -}}
 {{- if not .noGlobal -}}{{- $sources = append $sources (.root.Values.global | default dict) -}}{{- end -}}
 {{- $out := dict -}}
+{{- $from := dict -}}
 {{- range $key := list "nodeSelector" "tolerations" "affinity" "topologySpreadConstraints" -}}
 {{- $found := false -}}
-{{- range $src := $sources -}}
+{{- range $i, $src := $sources -}}
 {{- if and (not $found) (kindIs "map" $src) (hasKey $src $key) (not (kindIs "invalid" (index $src $key))) -}}
 {{- $found = true -}}
+{{- $_ := set $from $key (ternary "global" "own" (eq $i 2)) -}}
 {{- with (index $src $key) }}{{- $_ := set $out $key . -}}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- if not (or .noGlobal .haExclude) -}}
+{{- $_ := include "firecell-5gc.haPlacementApply" (dict "ctx" . "out" $out "from" $from) -}}
+{{- end -}}
 {{- if $out }}{{- toYaml $out | nindent (int .indent) }}{{- end -}}
+{{- end -}}
+
+{{/*
+Node survival (AD-547, N1): the ha.placement and ha.nodeLoss values, checked, as JSON:
+mode, coreNodes (any, label or notLabel), coreNodeLabel (map), ranNodeLabel (map),
+strict (bool), tolerationSeconds (class -> null, a whole
+number of seconds or "never"). Context: root. Fails the render on a bad value.
+*/}}
+{{- define "firecell-5gc.haSettings" -}}
+{{- $ha := .Values.ha | default dict -}}
+{{- if not (kindIs "map" $ha) -}}{{- fail (printf "ha must be a map (got %v)" $ha) -}}{{- end -}}
+{{- $pl := get $ha "placement" | default dict -}}
+{{- $nl := get $ha "nodeLoss" | default dict -}}
+{{- if not (and (kindIs "map" $pl) (kindIs "map" $nl)) -}}{{- fail "ha.placement and ha.nodeLoss must be maps" -}}{{- end -}}
+{{- $mode := get $pl "mode" | default "single-site" | toString -}}
+{{- if not (has $mode (list "single-site" "spread")) -}}
+{{- fail (printf "ha.placement.mode is %q: use single-site (the values decide, as before) or spread (core workloads on the nodes labelled ha.placement.coreNodeLabel, pairs on two nodes)" $mode) -}}
+{{- end -}}
+{{- $lbl := get $pl "coreNodeLabel" | default dict -}}
+{{- if not (kindIs "map" $lbl) -}}{{- fail "ha.placement.coreNodeLabel must be a map of node label key: value" -}}{{- end -}}
+{{- $lblOut := dict -}}
+{{- range $k, $v := $lbl -}}
+{{- if or (kindIs "map" $v) (kindIs "slice" $v) (kindIs "invalid" $v) (eq (toString $v) "") -}}
+{{- fail (printf "ha.placement.coreNodeLabel.%s must be a non-empty label value" $k) -}}
+{{- end -}}
+{{- $_ := set $lblOut $k (toString $v) -}}
+{{- end -}}
+{{- $cn := get $pl "coreNodes" | default "any" | toString -}}
+{{- if not (has $cn (list "any" "label" "notLabel")) -}}
+{{- fail (printf "ha.placement.coreNodes is %q: use any (no node selection; the RAN node's NoSchedule taint keeps the core off it), label (only nodes with ha.placement.coreNodeLabel) or notLabel (every node without ha.placement.ranNodeLabel)" $cn) -}}
+{{- end -}}
+{{- $ran := get $pl "ranNodeLabel" | default dict -}}
+{{- if not (kindIs "map" $ran) -}}{{- fail "ha.placement.ranNodeLabel must be a map of node label key: value" -}}{{- end -}}
+{{- $ranOut := dict -}}
+{{- range $k, $v := $ran -}}
+{{- if or (kindIs "map" $v) (kindIs "slice" $v) (kindIs "invalid" $v) (eq (toString $v) "") -}}
+{{- fail (printf "ha.placement.ranNodeLabel.%s must be a non-empty label value" $k) -}}
+{{- end -}}
+{{- $_ := set $ranOut $k (toString $v) -}}
+{{- end -}}
+{{- if and (eq $mode "spread") (eq $cn "label") (not $lblOut) -}}
+{{- fail "ha.placement.coreNodes label needs ha.placement.coreNodeLabel (the label of the nodes that may run core workloads, for example firecell.io/core: \"true\")" -}}
+{{- end -}}
+{{- if and (eq $mode "spread") (eq $cn "notLabel") (not $ranOut) -}}
+{{- fail "ha.placement.coreNodes notLabel needs ha.placement.ranNodeLabel (the label of the RAN/witness node that core workloads must avoid, for example site: ran)" -}}
+{{- end -}}
+{{- $strict := get $pl "strict" | default false -}}
+{{- if not (kindIs "bool" $strict) -}}{{- fail (printf "ha.placement.strict must be true or false (got %v)" $strict) -}}{{- end -}}
+{{- $ts := get $nl "tolerationSeconds" | default dict -}}
+{{- if not (kindIs "map" $ts) -}}{{- fail "ha.nodeLoss.tolerationSeconds must be a map: fenced, stateless, nodeBound" -}}{{- end -}}
+{{- $tsOut := dict "fenced" nil "stateless" nil "nodeBound" nil -}}
+{{- range $k, $v := $ts -}}
+{{- if not (hasKey $tsOut $k) -}}
+{{- fail (printf "ha.nodeLoss.tolerationSeconds.%s: unknown class (fenced, stateless, nodeBound)" $k) -}}
+{{- end -}}
+{{- if kindIs "invalid" $v -}}
+{{- else if and (kindIs "string" $v) (eq $v "never") -}}
+{{- $_ := set $tsOut $k "never" -}}
+{{- else if and (or (kindIs "float64" $v) (kindIs "int64" $v) (kindIs "int" $v)) (ge (float64 $v) 0.0) (eq (float64 $v) (float64 (int64 $v))) -}}
+{{- $_ := set $tsOut $k (int64 $v) -}}
+{{- else -}}
+{{- fail (printf "ha.nodeLoss.tolerationSeconds.%s is %v: use null (the Kubernetes default, nothing added), a whole number of seconds (0 or more) or never (never evicted)" $k $v) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (dict "mode" $mode "coreNodes" $cn "coreNodeLabel" $lblOut "ranNodeLabel" $ranOut "strict" $strict "tolerationSeconds" $tsOut) -}}
+{{- end -}}
+
+{{/*
+The node-loss class of one workload (AD-547): <nf>.ha.nodeLossClass, else
+<parent>.ha.nodeLossClass, else the template's nodeLossClass, else stateless.
+Context: the firecell-5gc.placement dict.
+*/}}
+{{- define "firecell-5gc.haNodeLossClass" -}}
+{{- $class := "" -}}
+{{- range $src := list (.nf | default dict) (.parent | default dict) -}}
+{{- if and (not $class) (kindIs "map" $src) -}}
+{{- $h := get $src "ha" -}}
+{{- if kindIs "map" $h -}}{{- $class = get $h "nodeLossClass" | default "" | toString -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $class = $class | default .nodeLossClass | default "stateless" -}}
+{{- if not (has $class (list "fenced" "stateless" "nodeBound")) -}}
+{{- fail (printf "ha.nodeLossClass is %q: use fenced, stateless or nodeBound" $class) -}}
+{{- end -}}
+{{- $class -}}
+{{- end -}}
+
+{{/*
+Node survival (AD-547, AD-563): the required nodeAffinity that keeps core workloads
+on the core nodes under ha.placement.mode spread, as YAML (empty: none), by
+ha.placement.coreNodes. Context: the firecell-5gc.haSettings result.
+  any       none: no node selection. The RAN/witness node's NoSchedule taint
+            (node-role.firecell/ran, set by the platform install) keeps every pod
+            that does not tolerate it off that node, so no label is needed.
+  label     only nodes with every ha.placement.coreNodeLabel pair (In); a node
+            without the label takes no core pod.
+  notLabel  every node that does not carry an ha.placement.ranNodeLabel pair
+            (NotIn: a node without the key passes), so an unlabelled node is
+            never excluded.
+*/}}
+{{- define "firecell-5gc.haCoreNodeAffinity" -}}
+{{- $exprs := list -}}
+{{- if eq .coreNodes "label" -}}
+{{- range $k := keys .coreNodeLabel | sortAlpha -}}
+{{- $exprs = append $exprs (dict "key" $k "operator" "In" "values" (list (index $.coreNodeLabel $k))) -}}
+{{- end -}}
+{{- else if eq .coreNodes "notLabel" -}}
+{{- range $k := keys .ranNodeLabel | sortAlpha -}}
+{{- $exprs = append $exprs (dict "key" $k "operator" "NotIn" "values" (list (index $.ranNodeLabel $k))) -}}
+{{- end -}}
+{{- end -}}
+{{- if $exprs -}}
+{{- toYaml (dict "requiredDuringSchedulingIgnoredDuringExecution" (dict "nodeSelectorTerms" (list (dict "matchExpressions" $exprs)))) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Node survival (AD-547, N1-C1) on one pod's placement. dict keys: ctx (the
+firecell-5gc.placement dict), out (its result, changed in place), from (key ->
+"own" when the NF or parent block sets it, "global" when global.* does).
+- ha.nodeLoss: unless the workload sets tolerations itself, NoExecute tolerations
+  for node.kubernetes.io/not-ready and unreachable with the class's
+  tolerationSeconds are appended to the global ones (a key global.tolerations
+  already covers is left alone); "never" renders them with no seconds (never
+  evicted); null adds nothing (Kubernetes adds 300 s).
+- ha.placement.mode spread, for every class but nodeBound (node-bound workloads
+  keep their own pin): the core-node nodeAffinity of ha.placement.coreNodes
+  (firecell-5gc.haCoreNodeAffinity; none with any) unless the affinity already
+  has a nodeAffinity; for stateless (single-copy)
+  workloads also a topologySpreadConstraints (maxSkew 1, hostname,
+  ScheduleAnyway, firecell.io/role: core-nf) unless one is set anywhere. The
+  two-copy workloads keep their own anti-affinity terms.
+*/}}
+{{- define "firecell-5gc.haPlacementApply" -}}
+{{- $c := .ctx -}}
+{{- $s := include "firecell-5gc.haSettings" $c.root | fromJson -}}
+{{- $class := include "firecell-5gc.haNodeLossClass" $c -}}
+{{- $secs := index $s.tolerationSeconds $class -}}
+{{- if and (not (kindIs "invalid" $secs)) (ne (get .from "tolerations" | default "") "own") -}}
+{{- $tols := list -}}
+{{- $have := list -}}
+{{- range (get .out "tolerations" | default list) -}}
+{{- $tols = append $tols . -}}
+{{- if kindIs "map" . -}}
+{{- $k := get . "key" | default "" | toString -}}
+{{- if and (eq $k "") (eq (get . "operator" | default "" | toString) "Exists") -}}
+{{- $have = concat $have (list "node.kubernetes.io/not-ready" "node.kubernetes.io/unreachable") -}}
+{{- else -}}
+{{- $have = append $have $k -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $k := list "node.kubernetes.io/not-ready" "node.kubernetes.io/unreachable" -}}
+{{- if not (has $k $have) -}}
+{{- $t := dict "key" $k "operator" "Exists" "effect" "NoExecute" -}}
+{{- if ne (toString $secs) "never" -}}{{- $_ := set $t "tolerationSeconds" (int64 $secs) -}}{{- end -}}
+{{- $tols = append $tols $t -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set .out "tolerations" $tols -}}
+{{- end -}}
+{{- if and (eq $s.mode "spread") (ne $class "nodeBound") -}}
+{{- $aff := deepCopy (get .out "affinity" | default dict) -}}
+{{- $na := include "firecell-5gc.haCoreNodeAffinity" $s | fromYaml -}}
+{{- if and $na (not (hasKey $aff "nodeAffinity")) -}}
+{{- $_ := set $aff "nodeAffinity" $na -}}
+{{- $_ := set .out "affinity" $aff -}}
+{{- end -}}
+{{- if and (eq $class "stateless") (not (hasKey .from "topologySpreadConstraints")) -}}
+{{- $_ := set .out "topologySpreadConstraints" (list (dict "maxSkew" 1 "topologyKey" "kubernetes.io/hostname" "whenUnsatisfiable" "ScheduleAnyway" "labelSelector" (dict "matchLabels" (dict "firecell.io/role" "core-nf")))) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -3011,26 +3299,23 @@ the address (contract CH-7).
 {{- end -}}
 
 {{/*
-NRF-7 (LLD-NRF-AA §9): "true" when the NRF runs on the shared store (nrf.activeActive.enabled),
-else "". It checks the nrf.activeActive values and fails the render on a bad combination, so
-every template that asks gets the same checks. Gate AD-112: the NRF image refuses nothing
-here, but before NRF-5 (the expiry owner) and the client in CAS enforced mode two replicas
-are last-writer-wins on one record, so the switch needs `preview`.
+NRF-7 (LLD-NRF-AA §9): "true" when the NRF runs on the shared store (nrf.activeActive.enabled,
+or nrf.ha.mode activeActive, AD-550: firecell-5gc.nfHaMode), else "". It checks the nrf.activeActive values and fails the render on a bad combination, so
+every template that asks gets the same checks. Gate AD-112: before NRF-5 (the expiry owner,
+cn5g-nrf#80) and the client in CAS enforced mode two replicas were last-writer-wins on one
+record, so the switch needed `preview`. With NRF-5 in the image (AD-550 D-N4-3) preview is
+no longer required; the key is still accepted and ignored. An NRF image without NRF-5 sends
+no SUSPENDED or NF_DEREGISTERED for a lost NF on the shared store.
 Usage: {{- if include "firecell-5gc.nrfAa" . }}
 */}}
 {{- define "firecell-5gc.nrfAa" -}}
 {{- $aa := (.Values.nrf.activeActive | default dict) -}}
-{{- if and .Values.nrf.enabled ($aa.enabled | default false) -}}
-{{- if not ($aa.preview | default false) -}}
-{{- fail "nrf.activeActive.enabled needs nrf.activeActive.preview: until the NRF expiry owner (NRF-5) and the UDSF client in CAS enforced mode are in the image, two NRF replicas are last-writer-wins on every write of one record (AD-112)" -}}
-{{- end -}}
+{{- if and .Values.nrf.enabled (eq (include "firecell-5gc.nfHaMode" (dict "root" . "nf" "nrf")) "activeActive") -}}
 {{- if not .Values.udsf.enabled -}}
 {{- fail "nrf.activeActive.enabled needs udsf.enabled: the NRF replicas keep the registry in the UDSF (NRF_SHARED_STORE=udsf)" -}}
 {{- end -}}
-{{- $replicas := include "firecell-5gc.wholeNumber" $aa.replicas -}}
-{{- if or (not $replicas) (lt (int64 $replicas) 1) (gt (int64 $replicas) 8) -}}
-{{- fail (printf "nrf.activeActive.replicas %v: a whole number 1-8" $aa.replicas) -}}
-{{- end -}}
+{{- /* nrf.ha.replicas when set, else nrf.activeActive.replicas; 1-8 (fails otherwise) */ -}}
+{{- $replicas := include "firecell-5gc.nfHaReplicas" (dict "root" . "nf" "nrf") -}}
 {{- if and (gt (int64 $replicas) 1) .Values.nrf.fcaps.enabled (eq .Values.nrf.fcaps.intentMode "pvc") -}}
 {{- fail "nrf.activeActive.replicas above 1 with nrf.fcaps.intentMode pvc: the claim oai-nrf-cm-state is ReadWriteOnce and holds one replica's CM; use intentMode configmap" -}}
 {{- end -}}
@@ -3050,7 +3335,7 @@ Usage: {{- if include "firecell-5gc.nrfAa" . }}
 {{- fail (printf "nrf.activeActive.storeCas %q: enforced or off (NRF_STORE_CAS)" $cas) -}}
 {{- end -}}
 {{- if and (eq $cas "off") (gt (int64 $replicas) 1) -}}
-{{- fail (printf "nrf.activeActive.storeCas off with %v replicas: without conditional writes two NRF replicas are last-writer-wins on every write of one record; more than one replica needs enforced (AD-112 gate item 3)" $aa.replicas) -}}
+{{- fail (printf "nrf.activeActive.storeCas off with %v replicas: without conditional writes two NRF replicas are last-writer-wins on every write of one record; more than one replica needs enforced (AD-112 gate item 3)" $replicas) -}}
 {{- end -}}
 {{- with $aa.instanceId -}}
 {{- if not (regexMatch "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" (toString .)) -}}
@@ -3122,8 +3407,77 @@ LLD-REDIS-HA §9.5 (RH-24): the UDSF replica count (udsf.replicas), validated. P
 {{- fail (printf "udsf.replicas %v with udsf.fcaps.intentMode pvc: the claim oai-udsf-cm-state is ReadWriteOnce and cannot serve two pods; use intentMode configmap (LLD-REDIS-HA §9.5)" $u.replicas) -}}
 {{- end -}}
 {{- end -}}
+{{- /* AD-557 (L1b-F1): with ha.placement.mode spread the UDSF front runs 2 or more replicas.
+       With one replica on the lost node, its endpoint goes and an NF taking over on the other
+       node cannot renew its UDSF lease until the pod restarts elsewhere. */ -}}
+{{- if and (eq (include "firecell-5gc.haSettings" . | fromJson).mode "spread") (lt (int64 $n) 2) -}}
+{{- fail (printf "udsf.replicas %v with ha.placement.mode spread: set 2 or more (with udsf.cmInRedis: true), one per core node; with a single UDSF replica the loss of its node leaves no UDSF endpoint, so an NF taking over on the other node cannot renew its UDSF lease (AD-557)" $u.replicas) -}}
+{{- end -}}
 {{- if and ($u.casOnJob | default dict).enabled (lt (int64 (($u.casOnJob).replicas | default 1)) (int64 $n)) -}}
 {{- fail (printf "udsf.casOnJob.replicas %v is below udsf.replicas %v: cas-on would pass with fewer CAS-allowed replicas than this chart runs" ($u.casOnJob).replicas $u.replicas) -}}
 {{- end -}}
 {{- $n -}}
 {{- end }}
+
+{{/*
+Node survival (AD-547, N1-C1): the node-bound single copies of this render, as a JSON
+list of "<workload>: <why>" lines. A node-bound single copy cannot move when its node
+is lost (node-local data, host addresses or interfaces), so its service stops until
+the node returns. Listed by NOTES.txt with ha.placement.mode spread; with
+ha.placement.strict true a non-empty list fails the render. Context: root.
+database.mode pxc and external take MySQL off this list. FIXME(owner: node-survival
+streams): the UDSF store and UPF strategies (udsf.store.mode, upf.ha.strategy) take their
+workload off this list when they land.
+*/}}
+{{- define "firecell-5gc.haNodeBoundSingles" -}}
+{{- $v := .Values -}}
+{{- $out := list -}}
+{{- if eq (include "firecell-5gc.dbMode" .) "single" -}}
+{{- $out = append $out "mysql (StatefulSet mysql, one copy on a node-local volume)" -}}
+{{- end -}}
+{{- if and $v.udsf.enabled (eq ($v.udsf.redis.mode | default "standalone") "standalone") -}}
+{{- if eq ($v.udsf.redis.layout | default "standalone") "standalone" -}}
+{{- $out = append $out "udsf-redis (Deployment, one copy; a move or restart starts it empty unless udsf.redis.persistence is on)" -}}
+{{- else if lt (int ($v.udsf.redis.instances | default 1)) 2 -}}
+{{- $out = append $out "udsf-redis (StatefulSet with one instance on a node-local volume)" -}}
+{{- end -}}
+{{- end -}}
+{{- if and $v.upf.enabled $v.upf.hostNetwork -}}
+{{- if not $v.upf.instances -}}
+{{- $out = append $out "oai-upf (hostNetwork, its N3/N4/N6 interfaces on one node; no upf.instances[].ha)" -}}
+{{- else -}}
+{{- range $inst := $v.upf.instances -}}
+{{- if not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst)) -}}
+{{- $out = append $out (printf "oai-upf%s (hostNetwork, its interfaces on one node; ha off)" ($inst.suffix | default "" | toString)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $v.ims.enabled (eq ($v.ims.engine | default "kamailio") "kamailio") -}}
+{{- $ims := list (list "ims-pcscf" $v.ims.pcscf true) (list "ims-icscf" $v.ims.icscf true) (list "ims-scscf" $v.ims.scscf true) (list "ims-cx-gateway" $v.ims.cxGateway $v.ims.cxGateway.enabled) (list "ims-pcscf-alt" $v.ims.pcscf (dig "alternative" "enabled" false $v.ims.pcscf)) -}}
+{{- range $p := $ims -}}
+{{- if and (index $p 2) (eq (include "firecell-5gc.flag" (list (index $p 1).hostNetwork true)) "true") -}}
+{{- $out = append $out (printf "%s (hostNetwork, its host addresses on one node)" (index $p 0)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and ($v.n2front | default dict).enabled (lt (int (include "firecell-5gc.wholeNumber" $v.n2front.replicas)) 2) -}}
+{{- $out = append $out "n2-front (one endpoint)" -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
+{{/*
+Node survival (AD-547): checks ha.* once per render (also when no pod uses the
+placement helper) and, with ha.placement.strict true, fails while a node-bound single
+copy remains. Renders nothing. Context: root.
+*/}}
+{{- define "firecell-5gc.haPlacementCheck" -}}
+{{- $s := include "firecell-5gc.haSettings" . | fromJson -}}
+{{- if $s.strict -}}
+{{- $singles := include "firecell-5gc.haNodeBoundSingles" . | fromJsonArray -}}
+{{- if $singles -}}
+{{- fail (printf "ha.placement.strict: node-bound single copies remain, so the loss of their node stops their service: %s. Give each a second copy on another node (or turn the workload off), or set ha.placement.strict false" (join "; " $singles)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

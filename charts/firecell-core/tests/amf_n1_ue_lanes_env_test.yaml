@@ -1,0 +1,131 @@
+# amf.n1UeLanes (cn5g-amf#339): AMF_N1_UE_LANES on the AMF container, with the lane
+# workers of amf.srUpActivation. The default (off) renders no env item, as before the
+# key existed.
+suite: amf n1 ue lanes env
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default off: no AMF_N1_UE_LANES and no lane workers"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N1_UE_LANES
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_LANE_WORKERS
+          any: true
+
+  - it: "a bare YAML off (false) is off"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n1UeLanes.mode: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N1_UE_LANES
+          any: true
+
+  - it: "a null map is off"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n1UeLanes: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N1_UE_LANES
+          any: true
+
+  - it: "an empty mode is off"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n1UeLanes.mode: ""
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N1_UE_LANES
+          any: true
+
+  - it: "uplink renders AMF_N1_UE_LANES and the default 8 workers, not AMF_SR_UP_ACTIVATION"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n1UeLanes.mode: uplink
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N1_UE_LANES
+            value: "uplink"
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_LANE_WORKERS
+            value: "8"
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_UP_ACTIVATION
+          any: true
+
+  - it: "uplink with srUpActivation.workers 16"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n1UeLanes.mode: uplink
+      amf.srUpActivation.workers: 16
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_LANE_WORKERS
+            value: "16"
+
+  - it: "uplink and srUpActivation lane: one AMF_SR_LANE_WORKERS item"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n1UeLanes.mode: uplink
+      amf.srUpActivation.mode: lane
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_UP_ACTIVATION
+            value: "lane"
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N1_UE_LANES
+            value: "uplink"
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_LANE_WORKERS
+            value: "8"
+          count: 1
+
+  - it: "uplink with invalid workers fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n1UeLanes.mode: uplink
+      amf.srUpActivation.workers: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.srUpActivation.workers must be a whole number 1..64"
+
+  - it: "an unknown mode fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n1UeLanes.mode: all
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.n1UeLanes.mode must be one of"

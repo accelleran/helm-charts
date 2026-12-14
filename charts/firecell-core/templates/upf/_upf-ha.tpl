@@ -20,7 +20,8 @@
     instance at epoch n gets superseded(n+1), stays fenced and removes its addresses.
     There is no variant without the witness lease (the rev 3 node-watcher stand-in is
     withdrawn). Takeover needs UP-3, UP-5b, UP-13 and SM-8 (§15.7 item 8); with one
-    witness, losing it stops the UPF (§15.7 item 4b, expected fail).
+    witness, losing it stops the UPF (§15.7 item 4b, expected fail); with three (one per
+    server, AD-551) the lease needs two grants, so any one server can go.
   - single (§4.13): one item, one Deployment on ha.nodes[0]; the agent holds the
     UPF's own service addresses under a single-member lease (claim before start).
 */ -}}
@@ -53,28 +54,81 @@
 {{- end -}}
 
 {{- /*
-  Is HA mode set on this upf.instances[] item? "true" or "".
-  Absent, "", false and "off" (YAML 1.1 reads an unquoted off as false) are off, and
-  so is an empty "ha:" (null), which dig cannot walk into.
+  The HA strategy of one upf.instances[] item: its ha.mode, else the chart-wide
+  upf.ha.strategy. Returns the mode ("pair", "single", "takeover", "nplus1" or any other
+  string, which firecell-5gc.upfHa refuses), or "" for no HA.
+  - ha.mode false, "off" or "none": no HA, whatever upf.ha.strategy says (an item opts
+    out). YAML 1.1 reads an unquoted off as false.
+  - ha.mode absent, null or "", or an empty "ha:" (null, which dig cannot walk into):
+    upf.ha.strategy (default none, which is no HA: today's render).
+  - ha.mode true (YAML 1.1 on, yes, true): refused.
+  dict keys: ctx (root), inst (the item).
 */ -}}
-{{- define "firecell-5gc.upfHaOn" -}}
-{{- $ha := get (. | default dict) "ha" | default dict -}}
+{{- define "firecell-5gc.upfHaModeOf" -}}
+{{- $inst := .inst | default dict -}}
+{{- $ha := get $inst "ha" | default dict -}}
 {{- if not (kindIs "map" $ha) -}}
-{{- fail (printf "upf.instances[] (oai-upf%s): ha must be a map (got %v)" (get . "suffix" | default "" | toString) $ha) -}}
+{{- fail (printf "upf.instances[] (oai-upf%s): ha must be a map (got %v)" (get $inst "suffix" | default "" | toString) $ha) -}}
 {{- end -}}
 {{- $m := get $ha "mode" -}}
 {{- if and (kindIs "bool" $m) $m -}}
-{{- fail (printf "upf.instances[] (oai-upf%s): ha.mode is the boolean true (YAML 1.1 reads an unquoted on, yes or true as true); set pair, single or takeover, or false/off for no HA" (get . "suffix" | default "" | toString)) -}}
+{{- fail (printf "upf.instances[] (oai-upf%s): ha.mode is the boolean true (YAML 1.1 reads an unquoted on, yes or true as true); set pair, single or takeover, or false/off/none for no HA" (get $inst "suffix" | default "" | toString)) -}}
 {{- end -}}
-{{- if and (not (kindIs "bool" $m)) (not (kindIs "invalid" $m)) (ne (toString $m) "") (ne (toString $m) "off") -}}true{{- end -}}
+{{- $mode := "" -}}
+{{- if or (kindIs "bool" $m) (has (toString $m) (list "off" "none")) -}}
+{{- $mode = "" -}}
+{{- else if and (not (kindIs "invalid" $m)) (ne (toString $m) "") -}}
+{{- $mode = toString $m -}}
+{{- else -}}
+{{- $s := include "firecell-5gc.upfHaStrategy" .ctx -}}
+{{- if ne $s "none" -}}{{- $mode = $s -}}{{- end -}}
+{{- end -}}
+{{- $mode -}}
 {{- end -}}
 
-{{- /* Any upf.instances[] item in HA mode? "true" or "". Context: root. */ -}}
+{{- /*
+  upf.ha.strategy (AD-551; BRIEF design rule: one strategy key per concern): the HA
+  strategy of every upf.instances[] item that sets no ha.mode of its own.
+  none (default, today's render) | takeover | pair | nplus1 (reserved: refused until
+  the SMF provider for N+1 restoration exists). Returns the value. Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfHaStrategy" -}}
+{{- $s := dig "ha" "strategy" "none" (.Values.upf | default dict) -}}
+{{- if or (kindIs "invalid" $s) (eq (toString $s) "") -}}{{- $s = "none" -}}{{- end -}}
+{{- $s = toString $s -}}
+{{- $ok := list "none" "takeover" "pair" "nplus1" -}}
+{{- if not (has $s $ok) -}}
+{{- fail (printf "upf.ha.strategy must be one of %v (got %q)" $ok $s) -}}
+{{- end -}}
+{{- if eq $s "nplus1" -}}
+{{- fail "upf.ha.strategy nplus1 is reserved: N+1 restoration needs the SMF continuity provider nplus1 (SMF_UPF_CONTINUITY), which does not exist yet; use none, takeover or pair" -}}
+{{- end -}}
+{{- $s -}}
+{{- end -}}
+
+{{- /*
+  Is HA on for this upf.instances[] item (firecell-5gc.upfHaModeOf not "")? "true" or "".
+  dict keys: ctx (root), inst (the item).
+*/ -}}
+{{- define "firecell-5gc.upfHaOn" -}}
+{{- if not (and (kindIs "map" .) (hasKey . "ctx") (hasKey . "inst")) -}}
+{{- fail "firecell-5gc.upfHaOn takes (dict \"ctx\" $ \"inst\" <upf.instances[] item>) (chart bug)" -}}
+{{- end -}}
+{{- if include "firecell-5gc.upfHaModeOf" . -}}true{{- end -}}
+{{- end -}}
+
+{{- /* Any upf.instances[] item in HA mode? "true" or "". Context: root. Also checks
+       upf.ha.strategy whenever the UPF is on (a strategy without upf.instances[] has
+       nothing to apply to). */ -}}
 {{- define "firecell-5gc.upfHaAny" -}}
 {{- $on := false -}}
 {{- if .Values.upf.enabled -}}
+{{- $s := include "firecell-5gc.upfHaStrategy" . -}}
+{{- if and (ne $s "none") (not (.Values.upf.instances | default list)) -}}
+{{- fail (printf "upf.ha.strategy %s needs upf.instances[]: the strategy applies to the items of that list (the single legacy UPF has no HA)" $s) -}}
+{{- end -}}
 {{- range (.Values.upf.instances | default list) -}}
-{{- if include "firecell-5gc.upfHaOn" . -}}{{- $on = true -}}{{- end -}}
+{{- if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" .) -}}{{- $on = true -}}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if $on -}}true{{- end -}}
@@ -89,14 +143,17 @@
 {{- define "firecell-5gc.upfHa" -}}
 {{- $v := .ctx.Values -}}
 {{- $inst := .inst -}}
-{{- if not (include "firecell-5gc.upfHaOn" $inst) -}}
+{{- $mode := include "firecell-5gc.upfHaModeOf" (dict "ctx" .ctx "inst" $inst) -}}
+{{- if not $mode -}}
 {}
 {{- else -}}
-{{- $ha := $inst.ha -}}
+{{- $ha := get $inst "ha" | default dict -}}
 {{- $appName := printf "oai-upf%s" ($inst.suffix | default "" | toString) -}}
 {{- $where := printf "upf.instances[%d] (%s).ha" (int .idx) $appName -}}
-{{- $mode := toString $ha.mode -}}
 {{- $modes := list "pair" "single" "takeover" -}}
+{{- if eq $mode "nplus1" -}}
+{{- fail (printf "%s.mode nplus1 is reserved: N+1 restoration needs the SMF continuity provider nplus1 (SMF_UPF_CONTINUITY), which does not exist yet" $where) -}}
+{{- end -}}
 {{- if not (has $mode $modes) -}}
 {{- fail (printf "%s.mode must be one of %v (got %q)" $where $modes $mode) -}}
 {{- end -}}
@@ -407,13 +464,20 @@
 {{- $_ := set $pins $r (dict "key" $key "upfImage" (toString $p.upfImage) "agentImage" (toString $p.agentImage) "config" $p.config) -}}
 {{- end -}}
 {{- end -}}
-{{- /* Witness: host:port list. */ -}}
-{{- $witness := $ha.witness | default list -}}
+{{- /* Witnesses: a host:port list, the item's ha.witness, else the chart-wide
+       upf.ha.witness. One witness (today's shape) or three with a majority (AD-551;
+       LLD §15.5 option (b), UF-26): an instance holds its lease only while two of the
+       three grant it, so losing any one server (its witness included) never stops a
+       UPF that still reaches the other two. Two witnesses are refused (a majority of
+       two is both, so either loss stops the UPF), and so are more than three (only
+       three servers). The hosts must differ: two entries on one host fall together. */ -}}
+{{- $witness := $ha.witness | default (dig "ha" "witness" list $v.upf) | default list -}}
 {{- if not (kindIs "slice" $witness) -}}{{- $witness = list $witness -}}{{- end -}}
 {{- if not $witness -}}
-{{- fail (printf "%s.witness is required: a list of host:port (LLD §4.3)" $where) -}}
+{{- fail (printf "%s.witness is required (or upf.ha.witness for every item): a list of host:port, one witness or three (LLD §4.3, §15.5)" $where) -}}
 {{- end -}}
 {{- $wl := list -}}
+{{- $wHosts := list -}}
 {{- range $witness -}}
 {{- $w := toString . -}}
 {{- if not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[0-9]{1,5}$" $w) -}}
@@ -423,13 +487,15 @@
 {{- if or (lt $p 1) (gt $p 65535) -}}
 {{- fail (printf "%s.witness: port of %q must be 1-65535" $where $w) -}}
 {{- end -}}
+{{- $wh := lower (first (splitList ":" $w)) -}}
+{{- if has $wh $wHosts -}}
+{{- fail (printf "%s.witness: host %s is listed twice; each witness runs on its own server" $where $wh) -}}
+{{- end -}}
+{{- $wHosts = append $wHosts $wh -}}
 {{- $wl = append $wl $w -}}
 {{- end -}}
-{{- /* FIXME(limitation): the LLD's agent and SMF configs (§7.2, §7.3) carry one witness
-       {address, port}. Three witnesses with a majority (§15.5 option (b), UF-26) have no
-       config shape yet, so the list holds one entry for now. */ -}}
-{{- if gt (len $wl) 1 -}}
-{{- fail (printf "%s.witness: one witness for now (got %d): the agent and SMF configs of LLD §7.2/§7.3 hold one {address, port}; the majority of §15.5 (b) has no config shape yet" $where (len $wl)) -}}
+{{- if not (has (len $wl) (list 1 3)) -}}
+{{- fail (printf "%s.witness: one witness or three (got %d): with three the lease needs a majority of two; two witnesses would need both, so losing either would stop the UPF" $where (len $wl)) -}}
 {{- end -}}
 {{- /* TEID range (LLD §4.7): pair member 0 [1, 2^31-1], member 1 [2^31, 2^32-1], single
        and takeover [1, 2^32-1]. The UPF derives it from member_id and mode
@@ -440,6 +506,16 @@
 {{- if eq $mode "pair" -}}
 {{- if eq $member 0 -}}{{- $hi = "2147483647" -}}{{- else -}}{{- $lo = "2147483648" -}}{{- end -}}
 {{- end -}}
+{{- /* Takeover TEIDs (upf.ha.upf.takeoverTeid): shared (default, today) gives both pods
+       [1, 2^32-1]; halves gives the primary pod [1, 2^31-1] and the takeover pod
+       [2^31, 2^32-1] (upf.ha.teid_half low / high), so a session the takeover pod
+       creates during the restore never takes a TEID the restore still needs (the UPF
+       reserves restored TEIDs outside its half without moving its counter). */ -}}
+{{- $teidSplit := toString (dig "ha" "upf" "takeoverTeid" "shared" $v.upf | default "shared") -}}
+{{- if not (has $teidSplit (list "shared" "halves")) -}}
+{{- fail (printf "upf.ha.upf.takeoverTeid must be shared or halves (got %q)" $teidSplit) -}}
+{{- end -}}
+{{- $teidHalves := and (eq $mode "takeover") (eq $teidSplit "halves") -}}
 {{- if hasKey $ha "teidRange" -}}
 {{- fail (printf "%s.teidRange: not supported by the UPF; it derives the TEID range from member_id (pair member 0 [1, 2^31-1], member 1 [2^31, 2^32-1], single [1, 2^32-1]) and refuses an unknown upf.ha key at start (cn5g-upf parse_ha, AD-208)" $where) -}}
 {{- end -}}
@@ -611,7 +687,7 @@
   "vips" $vips "vipCidrs" $vipCidrs "witness" $wl "teidLo" $lo "teidHi" $hi
   "links" $links "memberKeys" $memberKeys "publicKeys" $pubKeys "ensEdge" (eq (include "firecell-5gc.flag" (list $ha.ensEdge false)) "true")
   "smfHost" $smfHost "pfcpAddr" $pfcpAddr "pfcpNodeId" $nodeId "pfcpNodeIdFqdn" $nodeIdFqdn "pfcpNodeIdIpv4" $nodeIdIpv4 "appName" $appName "where" $where
-  "tunDevice" $tun "pinRoot" $pinRoot "pins" $pins "probe" $probe
+  "tunDevice" $tun "pinRoot" $pinRoot "pins" $pins "probe" $probe "teidHalves" $teidHalves
   "devs" (dict "n3" $n3 "n4" $n4 "n6" $n6 "n9" $n9) "n9on" $n9on) -}}
 {{- end -}}
 {{- end -}}
@@ -646,15 +722,15 @@
 {{- $hosts := list -}}
 {{- range $idx, $inst := $v.upf.instances -}}
 {{- $hosts = append $hosts (toString ($inst.pfcpHost | default $inst.hostPfcpIP | default "")) -}}
-{{- if include "firecell-5gc.upfHaOn" $inst -}}
-{{- $hosts = append $hosts (toString ($inst.ha.pfcpNodeId | default "")) -}}
+{{- if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst) -}}
+{{- $hosts = append $hosts (toString (get (get $inst "ha" | default dict) "pfcpNodeId" | default "")) -}}
 {{- end -}}
 {{- end -}}
 {{- /* PFCP Node IDs: an HA item's ha.pfcpNodeId, an item without HA its SMF host
        (pfcpHost, hostPfcpIP); one owner each (a takeover's two pods are one UPF). */ -}}
 {{- $nodeIds := dict -}}
 {{- range $idx, $inst := $v.upf.instances -}}
-{{- if not (include "firecell-5gc.upfHaOn" $inst) -}}
+{{- if not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst)) -}}
 {{- with toString ($inst.pfcpHost | default $inst.hostPfcpIP | default "") -}}
 {{- $_ := set $nodeIds . (printf "upf.instances[%d] (oai-upf%s), its SMF host" (int $idx) ($inst.suffix | default "" | toString)) -}}
 {{- end -}}
@@ -665,7 +741,7 @@
 {{- if $h.mode -}}
 {{- $w := toJson $h.witness -}}
 {{- if and $witness (ne $w $witness) -}}
-{{- fail (printf "%s.witness %s differs from another HA instance (%s): the SMF has one witness (LLD §7.2)" $h.where $w $witness) -}}
+{{- fail (printf "%s.witness %s differs from another HA instance (%s): every HA item uses the same witness set (the SMF has one, LLD §7.2; galaxy runs the set on its servers)" $h.where $w $witness) -}}
 {{- end -}}
 {{- $witness = $w -}}
 {{- if has $h.group $hosts -}}
@@ -908,22 +984,71 @@
 
 {{- /*
   Pod placement of one HA Deployment: pinned to its node, with a hard anti-affinity
-  against the other pods of its group, so two members never share a node (LLD §4.1).
-  upf.nodeSelector is not used here (the node is explicit); upf.affinity is kept and
-  the anti-affinity term is added to it. upf.tolerations apply as before.
-  dict keys: ctx, h (firecell-5gc.upfHa), node.
+  against the other pods of its group, so two members never share a node and a takeover
+  pod never shares one with its own primary (LLD §4.1, §15.7). upf.nodeSelector is not
+  used here (the node is explicit); upf.affinity is kept and the anti-affinity terms are
+  added to it. upf.tolerations apply as before. With upf.ha.antiAffinity primaries,
+  every pod but a takeover pod also gets firecell-5gc.upfPrimariesApartTerm.
+  dict keys: ctx, h (firecell-5gc.upfHa), node, role (primary, takeover; default primary).
 */ -}}
 {{- define "firecell-5gc.upfHaPlacement" -}}
 {{- $aff := deepCopy (.ctx.Values.upf.affinity | default dict) -}}
 {{- $paa := get $aff "podAntiAffinity" | default dict -}}
 {{- $req := get $paa "requiredDuringSchedulingIgnoredDuringExecution" | default list -}}
 {{- $req = append $req (dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "firecell.io/upf-ha-group" .h.group))) -}}
+{{- if and (eq (include "firecell-5gc.upfAntiAffinity" .ctx) "primaries") (ne (.role | default "primary") "takeover") -}}
+{{- $req = append $req (include "firecell-5gc.upfPrimariesApartTerm" . | fromJson) -}}
+{{- end -}}
 {{- $_ := set $paa "requiredDuringSchedulingIgnoredDuringExecution" $req -}}
 {{- $_ := set $aff "podAntiAffinity" $paa -}}
 nodeSelector:
   kubernetes.io/hostname: {{ .node | quote }}
 affinity:
   {{- toYaml $aff | nindent 2 }}
+{{- end -}}
+
+{{- /*
+  upf.ha.antiAffinity (one strategy key for how UPF pods share servers):
+  - group (default, today): HA pods stay apart from the pods of their own group only;
+    pods without HA keep upf.affinity / their own affinity.
+  - primaries: in addition, every UPF pod that is not a takeover pod (items without HA,
+    pair members, single and takeover primaries) stays apart from every other such UPF
+    pod. A takeover pod waits fenced and holds nothing until it claims, so it may run
+    next to another UPF instance (never next to its own primary: the group rule).
+  Returns the value. Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfAntiAffinity" -}}
+{{- $m := toString (dig "ha" "antiAffinity" "group" .Values.upf | default "group") -}}
+{{- if not (has $m (list "group" "primaries")) -}}
+{{- fail (printf "upf.ha.antiAffinity must be group or primaries (got %q)" $m) -}}
+{{- end -}}
+{{- $m -}}
+{{- end -}}
+
+{{- /* The required anti-affinity term of upf.ha.antiAffinity primaries, as JSON: no
+       other UPF pod of this chart (label firecell.io/upf-instance) that is not a
+       takeover pod (label firecell.io/upf-ha-role takeover; NotIn also selects pods
+       without the label) on the same host. */ -}}
+{{- define "firecell-5gc.upfPrimariesApartTerm" -}}
+{{- toJson (dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchExpressions" (list (dict "key" "firecell.io/upf-instance" "operator" "Exists") (dict "key" "firecell.io/upf-ha-role" "operator" "NotIn" "values" (list "takeover"))))) -}}
+{{- end -}}
+
+{{- /*
+  SMF_UPF_CONTINUITY for the SMF pods: the SMF's UPF continuity provider, read once at
+  start (none | takeover | pair | nplus1; the SMF's default is none). pair when any item
+  is in mode pair (the pair provider; takeover items behave as with none there),
+  takeover when any item is in mode takeover, else none (single is today's code path).
+  The chart writes the env only when it is not none, so the default render is unchanged.
+  Context: root.
+*/ -}}
+{{- define "firecell-5gc.upfContinuity" -}}
+{{- $modes := list -}}
+{{- if .Values.upf.enabled -}}
+{{- range (.Values.upf.instances | default list) -}}
+{{- $modes = append $modes (include "firecell-5gc.upfHaModeOf" (dict "ctx" $ "inst" .)) -}}
+{{- end -}}
+{{- end -}}
+{{- if has "pair" $modes -}}pair{{- else if has "takeover" $modes -}}takeover{{- else -}}none{{- end -}}
 {{- end -}}
 
 {{- /*
@@ -1335,7 +1460,13 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
            upf_config_yaml.cpp L1262-1345; it refuses any other key at start). The HMAC
            link keys are the agent's (ha_agent, LLD §7.3); tests/upf_ha_keys_test.yaml
            checks this block against that list. */}}
+    {{- if $h.teidHalves }}
+    {{- $takeoverPod := eq ($.role | default "primary") "takeover" }}
+    # teid [{{ ternary "2147483648" "1" $takeoverPod }}, {{ ternary "4294967295" "2147483647" $takeoverPod }}], from teid_half
+    teid_half: {{ ternary "high" "low" $takeoverPod }}
+    {{- else }}
     # teid [{{ $h.teidLo }}, {{ $h.teidHi }}], from member_id
+    {{- end }}
     address:
       n3: {{ $h.vips.n3.ip | quote }}
       n6: {{ $h.vips.n6.ip | quote }}
@@ -1371,7 +1502,6 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     smf_silence_hold_s: {{ $u.smfSilenceHoldS | default 300 | int }}
     mirror_lease_ms: {{ $u.mirrorLeaseMs | default 1000 | int }}
 {{- else if eq .part "agent" }}
-{{- $w := splitList ":" (index $h.witness 0) }}
 {{- /* UPF HA agent (LLD §7.3), read by the upf-ha-agent sidecar from this file. */}}
 ha_agent:
   probe_period_ms: {{ $a.probePeriodMs | default 50 | int }}
@@ -1401,7 +1531,21 @@ ha_agent:
   n4_switch_hold_ms: {{ $a.n4SwitchHoldMs | default 10000 | int }}
   upf_dead_fence_ms: {{ $a.upfDeadFenceMs | default 2000 | int }}
   garp_ms: [{{ range $i, $g := ($a.garpMs | default (list 0 50 200)) }}{{ if $i }}, {{ end }}{{ int $g }}{{ end }}]
+  {{- /* One witness: witness {address, port} (today's key). Three (AD-551): witnesses,
+         a list of {address, port} in the order of ha.witness; the agent holds the lease
+         only with a majority (two of three) of grants. An agent that does not know
+         witnesses refuses the config at start (unknown key, AD-208), so it never runs
+         on one witness while the chart means three. */}}
+  {{- if eq (len $h.witness) 1 }}
+  {{- $w := splitList ":" (index $h.witness 0) }}
   witness: {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
+  {{- else }}
+  witnesses:
+  {{- range $h.witness }}
+  {{- $w := splitList ":" . }}
+    - {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
+  {{- end }}
+  {{- end }}
   {{- /* UF-68 path probe (ha.probe, see firecell-5gc.upfHa): only when set, so a release
          without it renders as before. The takeover pod probes from its own node. */}}
   {{- with $h.probe }}
@@ -1448,7 +1592,7 @@ ha_agent:
 {{- $_ := set $pairs $h.group (dict "h" $h "members" (dict)) -}}
 {{- end -}}
 {{- $_ := set (get (get $pairs $h.group) "members") (toString (int $h.member)) $h.smfHost -}}
-{{- $witness = index $h.witness 0 -}}
+{{- $witness = $h.witness -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1467,9 +1611,23 @@ ha_agent:
     standby_write_timeout_ms: {{ $s.standbyWriteTimeoutMs | default 300 | int }}
     mirror_hb_interval_ms: {{ $s.mirrorHbIntervalMs | default 250 | int }}
     role_report_wait_ms: {{ $s.roleReportWaitMs | default 1000 | int }}
-    {{- $w := splitList ":" $witness }}
+    {{- $w := splitList ":" (index $witness 0) }}
     witness: {address: {{ index $w 0 | quote }}, port: {{ index $w 1 | int }}}
+    {{- /* Three witnesses (AD-551): witness stays the first one (the key the SMF reads
+           today, smf_upf_ha_config.hpp read_witness), witnesses lists all three.
+           FIXME(limitation): the SMF reads one witness; a majority read of the witness
+           state is not designed yet, so witnessApi is refused with three. */}}
+    {{- if gt (len $witness) 1 }}
+    witnesses:
+    {{- range $witness }}
+    {{- $wi := splitList ":" . }}
+      - {address: {{ index $wi 0 | quote }}, port: {{ index $wi 1 | int }}}
+    {{- end }}
+    {{- end }}
     {{- $api := include "firecell-5gc.upfWitnessApi" $ | fromJson }}
+    {{- if and $api.enabled (gt (len $witness) 1) }}
+    {{- fail (printf "upf.ha.witnessApi.enabled with %d witnesses: the SMF's witness API client reads one witness (smf.upf_ha.witness_api.address); a majority read of the relocated and give-back state is not designed yet. Use one witness, or witnessApi.enabled false" (len $witness)) }}
+    {{- end }}
     {{- if $api.enabled }}
     # W-3: witness SMF API (LLD-UPF-SEAMLESS-FAILOVER §15.16), upf.ha.witnessApi. The
     # directories are whole-directory mounts of smf/deployment.yaml.

@@ -161,6 +161,84 @@ against the live udsf-redis-w4-state ConfigMap (W-4 §3 validation).
 {{- fail (printf "udsf.redis.durability %s -> %s skips a step: go through b-redis (W-4 R2-L1)" $pd $w.durability) -}}
 {{- end -}}
 {{- end -}}
+{{- if and (eq $w.layout "statefulset") (eq (len $changed) 1) (has (first $changed) (list "instances" "durability" "failover" "appendfsync")) -}}
+{{- include "firecell-5gc.udsfRedisW4StepGuards" (dict "root" . "step" (first $changed) "prev" $prev "w" $w) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{- /*
+Checks of a W-4 step release (instances, durability, failover or appendfsync
+changes) against the live cluster; nothing without a live object (helm
+template, a new install). Param: dict root, step, prev (live state), w (new).
+1. No pod-template roll inside a step (LLD-REDIS-HA §9.7 item 2): the step
+   is refused while the live StatefulSet's firecell.io/pod-template-sha256
+   differs from this release's pod template (placement, priority, image,
+   resources, pull secrets, or another chart's template). The template change
+   goes first as its own release, with the W-4 keys as live.
+2. With a live StatefulSet, an instances raise needs as many nodes the copies can be scheduled on
+   (required one copy per node): nodes not cordoned, carrying every label of
+   the pod's nodeSelector, with every NoSchedule/NoExecute taint tolerated by
+   the pod's tolerations. affinity.nodeAffinity is not evaluated (it can only
+   remove nodes, so the count never refuses a release that would schedule).
+*/ -}}
+{{- define "firecell-5gc.udsfRedisW4StepGuards" -}}
+{{- $root := .root -}}
+{{- $ns := $root.Values.global.namespace -}}
+{{- $ptText := include "firecell-5gc.udsfRedisPodTemplate" $root -}}
+{{- $sts := lookup "apps/v1" "StatefulSet" $ns "udsf-redis" | default dict -}}
+{{- $liveSha := dig "metadata" "annotations" "firecell.io/pod-template-sha256" "" $sts -}}
+{{- if and $liveSha (ne $liveSha ($ptText | sha256sum)) -}}
+{{- fail (printf "udsf.redis: this release is the W-4 step %s and also changes the udsf-redis pod template (placement, priority, image, resources, pull secrets or this chart's template: a roll of every copy). Release the pod-template change on its own first, with layout, instances, durability, failover, appendfsync and templateRevision as live, then the step (LLD-REDIS-HA §9.7)" .step) -}}
+{{- end -}}
+{{- if and $sts (eq .step "instances") (gt (int .w.instances) (int (index .prev "instances" | default "1"))) -}}
+{{- $items := (lookup "v1" "Node" "" "" | default dict).items | default list -}}
+{{- if $items -}}
+{{- $spec := (fromYaml $ptText).spec | default dict -}}
+{{- $tols := $spec.tolerations | default list -}}
+{{- $sel := $spec.nodeSelector | default dict -}}
+{{- $fit := 0 -}}
+{{- $out := list -}}
+{{- range $n := $items -}}
+{{- $md := $n.metadata | default dict -}}
+{{- $nspec := $n.spec | default dict -}}
+{{- $labels := $md.labels | default dict -}}
+{{- $why := "" -}}
+{{- if $nspec.unschedulable -}}
+{{- $why = "cordoned" -}}
+{{- end -}}
+{{- range $k, $v := $sel -}}
+{{- if and (not $why) (or (not (hasKey $labels $k)) (ne (get $labels $k | toString) ($v | toString))) -}}
+{{- $why = printf "no label %s=%v (nodeSelector)" $k $v -}}
+{{- end -}}
+{{- end -}}
+{{- range $t := $nspec.taints | default list -}}
+{{- if and (not $why) (has ($t.effect | default "") (list "NoSchedule" "NoExecute")) -}}
+{{- $ok := false -}}
+{{- range $tol := $tols -}}
+{{- $op := $tol.operator | default "Equal" -}}
+{{- $keyOk := or (eq ($tol.key | default "") ($t.key | default "")) (and (not $tol.key) (eq $op "Exists")) -}}
+{{- $valOk := or (eq $op "Exists") (eq ($tol.value | default "" | toString) ($t.value | default "" | toString)) -}}
+{{- $effOk := or (not $tol.effect) (eq ($tol.effect | default "") $t.effect) -}}
+{{- if and $keyOk $valOk $effOk -}}
+{{- $ok = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $ok -}}
+{{- $why = printf "taint %s=%s:%s not tolerated (udsf.redis.tolerations)" $t.key ($t.value | default "") $t.effect -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $why -}}
+{{- $out = append $out (printf "%s: %s" ($md.name | default "?") $why) -}}
+{{- else -}}
+{{- $fit = add1 $fit -}}
+{{- end -}}
+{{- end -}}
+{{- if lt (int $fit) (int .w.instances) -}}
+{{- fail (printf "udsf.redis.instances %s needs %s nodes the copies can run on (one copy per node), this cluster has %d; left out: %s. Fix the placement in its own release first (examples/fc-ha-store/u1-statefulset.yaml), then scale" .w.instances .w.instances $fit (join "; " $out)) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end }}
 

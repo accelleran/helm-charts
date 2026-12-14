@@ -1,0 +1,121 @@
+# amf.srUpActivation (cn5g-amf#337): AMF_SR_UP_ACTIVATION / AMF_SR_LANE_WORKERS on the
+# AMF container. The default (inline) renders no env item, as before the key existed.
+suite: amf sr up activation env
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default inline: no AMF_SR_* env"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_UP_ACTIVATION
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_LANE_WORKERS
+          any: true
+
+  - it: "a null map or a null mode is inline"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.srUpActivation: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_UP_ACTIVATION
+          any: true
+
+  - it: "an empty mode is inline"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.srUpActivation.mode: ""
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_UP_ACTIVATION
+          any: true
+
+  - it: "lane with the default 8 workers"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.srUpActivation.mode: lane
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_UP_ACTIVATION
+            value: "lane"
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_LANE_WORKERS
+            value: "8"
+
+  - it: "lane with 16 workers"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.srUpActivation.mode: lane
+      amf.srUpActivation.workers: 16
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_LANE_WORKERS
+            value: "16"
+
+  - it: "a null workers takes the default 8"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.srUpActivation.mode: lane
+      amf.srUpActivation.workers: null
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SR_LANE_WORKERS
+            value: "8"
+
+  - it: "an unknown mode fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.srUpActivation.mode: async
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.srUpActivation.mode must be one of"
+
+  - it: "workers 0 fails the render (not taken as the default)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.srUpActivation.mode: lane
+      amf.srUpActivation.workers: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.srUpActivation.workers must be a whole number 1..64"
+
+  - it: "workers above 64 fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.srUpActivation.mode: lane
+      amf.srUpActivation.workers: 65
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.srUpActivation.workers must be a whole number 1..64"
+
+  - it: "workers that is not a whole number fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.srUpActivation.mode: lane
+      amf.srUpActivation.workers: 2.5
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.srUpActivation.workers must be a whole number 1..64"

@@ -85,7 +85,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if .Values.mysql.enabled }}
+      {{- if eq (include "firecell-5gc.dbOwned" .) "true" }}
       initContainers:
         - name: mysql-schema-verify
           image: {{ .Values.mysql.imageOverride | default (printf "%s/%s" .Values.global.imageRegistry .Values.mysql.image) }}
@@ -109,9 +109,9 @@ spec:
             - -c
             - |
               set -e
-              echo "[post-flight:mysql] Waiting for MySQL service (mysql:3306)..."
+              echo "[post-flight:mysql] Waiting for MySQL service ({{ include "firecell-5gc.dbJobHost" . }}:3306)..."
               tries=0
-              until mysqladmin ping -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" --silent 2>/dev/null; do
+              until mysqladmin ping -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" --silent 2>/dev/null; do
                 tries=$((tries + 1))
                 if [ "${tries}" -ge 30 ]; then
                   echo "[post-flight:mysql] FATAL: MySQL did not respond to ping within timeout" >&2
@@ -119,24 +119,32 @@ spec:
                 fi
                 sleep 3
               done
+              {{- if eq (include "firecell-5gc.dbSchemaJobOn" .) "true" }}
+              # database.mode pxc: the schema Job loads the init scripts; this check never loads
+              # them itself (a load here would leave tables without the Job's completion row).
+              echo "[post-flight:mysql] Waiting for the schema Job's completion row (firecell_meta.schema_init)..."
+              until [ "$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT COUNT(*) FROM firecell_meta.schema_init WHERE id='init-scripts'" 2>/dev/null)" = "1" ]; do
+                sleep 3
+              done
+              {{- end }}
               echo "[post-flight:mysql] MySQL is reachable. Checking ${MYSQL_DB} schema..."
-              AUTH_TBL_CNT=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';" 2>/dev/null || echo 0)
+              AUTH_TBL_CNT=$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';" 2>/dev/null || echo 0)
               if [ "${AUTH_TBL_CNT}" = "0" ]; then
                 echo "[post-flight:mysql] AuthenticationSubscription missing; applying init SQL scripts..."
                 for f in /docker-entrypoint-initdb.d/*.sql; do
                   [ -f "${f}" ] || continue
-                  mysql --force -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < "${f}" 2>/dev/null || true
+                  mysql --force -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < "${f}" 2>/dev/null || true
                 done
               fi
-              AUTH_TBL_CNT=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';" 2>/dev/null || echo 0)
+              AUTH_TBL_CNT=$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';" 2>/dev/null || echo 0)
               if [ "${AUTH_TBL_CNT}" = "0" ]; then
                 echo "[post-flight:mysql] FATAL: AuthenticationSubscription table still missing in ${MYSQL_DB}" >&2
                 exit 1
               fi
-              USERS_CNT=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='users';" 2>/dev/null || echo 0)
+              USERS_CNT=$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='users';" 2>/dev/null || echo 0)
               if [ "${USERS_CNT}" = "0" ] && [ -f /docker-entrypoint-initdb.d/02-oai-db-ims-supplement.sql ]; then
                 echo "[post-flight:mysql] Applying 02-oai-db-ims-supplement.sql..."
-                mysql --force -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < /docker-entrypoint-initdb.d/02-oai-db-ims-supplement.sql
+                mysql --force -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < /docker-entrypoint-initdb.d/02-oai-db-ims-supplement.sql
               fi
               # Callback URIs are longer than the varchar(50) of older schemas (an AMF
               # deregCallbackUri is ~85 characters); widen them in databases created
@@ -146,11 +154,11 @@ spec:
               # kept here for upgrades with that Job off.
               for tc in Amf3GppAccessRegistration.deregCallbackUri Amf3GppAccessRegistration.pcscfRestorationCallbackUri SdmSubscriptions.callbackReference SmfRegistrations.deregCallbackUri SmfRegistrations.pcscfRestorationCallbackUri; do
                 t="${tc%%.*}"; c="${tc#*.}"
-                COL=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema='${MYSQL_DB}' AND table_name='${t}' AND column_name='${c}' AND character_maximum_length < 255;" 2>/dev/null || true)
+                COL=$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema='${MYSQL_DB}' AND table_name='${t}' AND column_name='${c}' AND character_maximum_length < 255;" 2>/dev/null || true)
                 [ -n "${COL}" ] || continue
                 NN=""; [ "${COL}" = "NO" ] && NN=" NOT NULL"
                 echo "[post-flight:mysql] Widening ${t}.${c} to varchar(255)"
-                mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "ALTER TABLE \`${t}\` MODIFY \`${c}\` varchar(255)${NN};"
+                mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "ALTER TABLE \`${t}\` MODIFY \`${c}\` varchar(255)${NN};"
               done
               # AD-378: the SIM lock table (02e-sim-lock.sql, CREATE TABLE IF NOT EXISTS) for a
               # database that neither the init scripts nor the pre-upgrade Job reached: an
@@ -159,9 +167,9 @@ spec:
               echo "[post-flight:mysql] Creating OperatorSpecificData (SIM lock) if missing"
               # The pipe has no pipefail: check the file first, so a missing script fails the step.
               [ -s /docker-entrypoint-initdb.d/02e-sim-lock.sql ] || { echo "[post-flight:mysql] FATAL: 02e-sim-lock.sql missing from the init scripts" >&2; exit 1; }
-              sed -e '/^USE oai_db;$/d' /docker-entrypoint-initdb.d/02e-sim-lock.sql | mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}"
+              sed -e '/^USE oai_db;$/d' /docker-entrypoint-initdb.d/02e-sim-lock.sql | mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}"
               echo "[post-flight:mysql] Ensuring Version table is seeded (${DB_VERSION_SEED})..."
-              mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "
+              mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "
                 CREATE TABLE IF NOT EXISTS Version (version VARCHAR(64) PRIMARY KEY);
                 INSERT INTO Version (version)
                 SELECT '${DB_VERSION_SEED}' FROM DUAL
@@ -288,8 +296,8 @@ spec:
               }
 
               # 1. Verify enabled TCP Services & Endpoints
-              {{- if .Values.mysql.enabled }}
-              wait_tcp_service "mysql" "3306" "MySQL database"
+              {{- if eq (include "firecell-5gc.dbOwned" .) "true" }}
+              wait_tcp_service "{{ include "firecell-5gc.dbJobHost" . }}" "3306" "MySQL database"
               {{- end }}
               {{- if .Values.nrf.enabled }}
               wait_tcp_service "oai-nrf" "8080" "NRF SBI"
@@ -586,7 +594,7 @@ spec:
               {{- end }}
 
               echo "[post-flight] Kubernetes API checks PASSED."
-      {{- if .Values.mysql.enabled }}
+      {{- if eq (include "firecell-5gc.dbOwned" .) "true" }}
       volumes:
         - name: init-scripts
           configMap:
@@ -597,7 +605,7 @@ spec:
        upf.nodeSelector), and the standby or fenced node never has them. With only HA
        items there is nothing this Job can check, so it is not rendered. */ -}}
 {{- $dpPlain := 0 }}
-{{- range (.Values.upf.instances | default (list dict)) }}{{- if not (include "firecell-5gc.upfHaOn" .) }}{{- $dpPlain = add1 $dpPlain }}{{- end }}{{- end }}
+{{- range (.Values.upf.instances | default (list dict)) }}{{- if not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" .)) }}{{- $dpPlain = add1 $dpPlain }}{{- end }}{{- end }}
 {{- if and .Values.upf.enabled .Values.upf.hostNetwork (gt $dpPlain 0) }}
 ---
 apiVersion: batch/v1
@@ -696,7 +704,7 @@ spec:
                      Until then hooks.postFlight.verifyUpfDatapath: false skips checks 1-3. */}}
               {{- if eq (include "firecell-5gc.flag" (list $post.verifyUpfDatapath true)) "true" }}
               {{- range $idx, $inst := $instances }}
-              {{- if include "firecell-5gc.upfHaOn" $inst }}
+              {{- if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst) }}
               echo "[post-flight:datapath]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item (VIPs move with the lease)"
               {{- else }}
               N3_IF="{{ coalesce $inst.n3Interface $.Values.upf.n3Interface }}"
