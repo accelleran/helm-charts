@@ -70,7 +70,7 @@ tests:
           value:
             - /bin/sh
             - -c
-            - p=$(( $(cut -d' ' -f22 /proc/1/stat) * 1000 / $(getconf CLK_TCK) )); h=$(sed -n 's/.*"holder_start_boottime_ms":\([0-9]*\).*/\1/p' /run/n2f/holder-stats.json); [ -n "$h" ] && [ "$h" -ge "$p" ] && test -S /run/n2f/holder.sock
+            - p=$(( $(cut -d' ' -f22 /proc/1/stat) * 1000 / $(getconf CLK_TCK) )); h=$(sed -n 's/.*"holder_start_boottime_ms":\([0-9]*\).*/\1/p' /run/n2f/holder-stats.json); n=$(sed -n 's/.*"stats_writes":\([0-9]*\).*/\1/p' /run/n2f/holder-stats.json); [ -n "$h" ] && [ "$h" -ge "$p" ] && [ "${n:-0}" -ge 1 ] && test -S /run/n2f/holder.sock
       - equal:
           path: spec.template.spec.containers[0].startupProbe.periodSeconds
           value: 5
