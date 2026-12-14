@@ -1,0 +1,130 @@
+# U2-F1: the fc-ha store step files set udsf.nodeSelector {} (not null), so a
+# global.nodeSelector of the site values (site: central before the spread overlay) does
+# not pin both UDSF pods to one node, where the one-per-node anti-affinity keeps the
+# second pod Pending.
+suite: fc-ha store steps, UDSF front placement with a global.nodeSelector (examples/fc-ha-store)
+templates:
+- templates/udsf/deployment.yaml
+tests:
+- it: 'control: without a step file, global.nodeSelector places the UDSF pod'
+  set:
+    global.nodeSelector:
+      site: central
+  asserts:
+  - equal:
+      path: spec.template.spec.nodeSelector
+      value:
+        site: central
+- it: 'R0: global.nodeSelector site central does not pin the two UDSF pods'
+  values:
+  - ../examples/fc-ha-store/r0-udsf-front.yaml
+  set:
+    global.nodeSelector:
+      site: central
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 2
+  - notExists:
+      path: spec.template.spec.nodeSelector
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+      value: kubernetes.io/hostname
+- it: 'U1: global.nodeSelector site central does not pin the two UDSF pods'
+  values:
+  - ../examples/fc-ha-store/u1-statefulset.yaml
+  set:
+    global.nodeSelector:
+      site: central
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 2
+  - notExists:
+      path: spec.template.spec.nodeSelector
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+      value: kubernetes.io/hostname
+- it: 'U2: global.nodeSelector site central does not pin the two UDSF pods'
+  values:
+  - ../examples/fc-ha-store/u2-three-copies.yaml
+  set:
+    global.nodeSelector:
+      site: central
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 2
+  - notExists:
+      path: spec.template.spec.nodeSelector
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+      value: kubernetes.io/hostname
+- it: 'U3: global.nodeSelector site central does not pin the two UDSF pods'
+  values:
+  - ../examples/fc-ha-store/u3-replica-fence.yaml
+  set:
+    global.nodeSelector:
+      site: central
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 2
+  - notExists:
+      path: spec.template.spec.nodeSelector
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+      value: kubernetes.io/hostname
+- it: 'U4: global.nodeSelector site central does not pin the two UDSF pods'
+  values:
+  - ../examples/fc-ha-store/u4-wait.yaml
+  set:
+    global.nodeSelector:
+      site: central
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 2
+  - notExists:
+      path: spec.template.spec.nodeSelector
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+      value: kubernetes.io/hostname
+- it: 'U5: global.nodeSelector site central does not pin the two UDSF pods'
+  values:
+  - ../examples/fc-ha-store/u5-failover.yaml
+  set:
+    global.nodeSelector:
+      site: central
+  # U5 renders only after U4 (live state ConfigMap; a new install is refused).
+  release:
+    upgrade: true
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '2'
+  asserts:
+  - equal:
+      path: spec.replicas
+      value: 2
+  - notExists:
+      path: spec.template.spec.nodeSelector
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+      value: kubernetes.io/hostname
