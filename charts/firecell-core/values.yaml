@@ -1445,6 +1445,16 @@ amf:
   # Images without #339 ignore it.
   n1UeLanes:
     mode: "off"
+  # UP activation retry (AMF_UP_ACTIVATION_RETRY, AD-556): a UP activation request to
+  # the SMF that fails in transport (no connection, e.g. Service oai-smf without a
+  # ready endpoint just after an SMF takeover; no answer).
+  # - none (default): nothing rendered, today's AMF (one attempt plus the SMF
+  #   reselection; the session is reported to the UE as not re-activated).
+  # - transport: the AMF retries within the Service Request wait (which grows by the
+  #   retry budget, about 3.5 s).
+  # Images without the strategy ignore it.
+  upActivationRetry:
+    mode: "none"
   # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md),
   # rollout design W3H (CONTRACT-N2-ADDRESS-LEASE-GATED.md 5.2):
   # two replicas on different nodes (required pod anti-affinity); the one that
