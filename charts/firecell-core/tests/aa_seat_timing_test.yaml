@@ -222,3 +222,47 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "n2front.imageHoldMaxMs 4500 must be below n2front.holdUnreachableMs \\(4000\\)"
+
+  - it: "refused: another UDSF (udsf.host) without adoptionGraceMs"
+    template: templates/n2front/statefulset.yaml
+    set:
+      udsf.host: udsf.other-site.svc
+      n2front.compat.adoptionGraceMs: 4500
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive with udsf.host \"udsf.other-site.svc\" \\(not this chart's UDSF Service oai-udsf\\): set amf.activeActive.adoptionGraceMs"
+
+  - it: "another UDSF (udsf.host) with adoptionGraceMs: AMF G and front hold follow it"
+    template: templates/n2front/statefulset.yaml
+    set:
+      udsf.host: udsf.other-site.svc
+      n2front.compat.adoptionGraceMs: 4500
+      amf.activeActive.adoptionGraceMs: 4500
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_HOLD_UNREACHABLE_MS, value: "8500"}
+
+  - it: "another UDSF (udsf.host) with adoptionGraceMs: the AMF gets it"
+    template: templates/amf/deployment.yaml
+    set:
+      udsf.host: udsf.other-site.svc
+      n2front.compat.adoptionGraceMs: 4500
+      amf.activeActive.adoptionGraceMs: 4500
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_UDSF_ADOPTION_GRACE_MS, value: "4500"}
+
+  - it: "this chart's UDSF named by its namespaced Service name keeps the derived G"
+    template: templates/amf/deployment.yaml
+    values:
+      - ../examples/fc-ha-setup3.yaml
+      - ../examples/values-redis-w4-u4.yaml
+    set:
+      udsf.redis.persistence.enabled: false
+      udsf.host: oai-udsf.firecell-core.svc.cluster.local
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_UDSF_ADOPTION_GRACE_MS, value: "4500"}

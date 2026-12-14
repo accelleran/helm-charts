@@ -2225,16 +2225,26 @@ AMF_UDSF_ADOPTION_GRACE_MS of the AMF seats: the UDSF's adoption grace G, which 
 cannot read from the UDSF and uses for its park hold cap (TTL + G + 1 s). "" = not
 rendered (the AMF default 2000, the cn5g-udsf default). amf.activeActive.adoptionGraceMs
 when set; else, with this chart's UDSF on a Sentinel or statefulset Redis layout (where the
-chart gives the UDSF UDSF_ADOPTION_GRACE_MS, udsf/deployment.yaml), that value.
+chart gives the UDSF UDSF_ADOPTION_GRACE_MS, udsf/deployment.yaml), that value. When udsf.host
+names another UDSF, the value is required (as n2front.compat.adoptionGraceMs, AD-283): this
+chart's Redis layout says nothing about that UDSF's G.
 */}}
 {{- define "firecell-5gc.amfSeatGraceMs" -}}
 {{- $aa := .Values.amf.activeActive | default dict -}}
 {{- if not (kindIs "invalid" $aa.adoptionGraceMs) -}}
 {{- include "firecell-5gc.wholeNumber" $aa.adoptionGraceMs -}}
-{{- else if .Values.udsf.enabled -}}
-{{- $ur := (.Values.udsf | default dict).redis | default dict -}}
+{{- else -}}
+{{- $us := .Values.udsf | default dict -}}
+{{- $svc := $us.serviceName | default "oai-udsf" -}}
+{{- $uhost := toString ($us.host | default $svc) -}}
+{{- $ownUdsf := regexMatch (printf "^%s(\\.%s(\\.svc(\\..+)?)?)?$" (regexQuoteMeta (lower $svc)) (regexQuoteMeta (lower .Values.global.namespace))) (lower $uhost) -}}
+{{- if not $ownUdsf -}}
+{{- fail (printf "amf.activeActive with udsf.host %q (not this chart's UDSF Service %s): set amf.activeActive.adoptionGraceMs to that UDSF's UDSF_ADOPTION_GRACE_MS; the AMF cannot read it" $uhost $svc) -}}
+{{- else if $us.enabled -}}
+{{- $ur := $us.redis | default dict -}}
 {{- if or (eq (toString $ur.mode) "sentinel-sidecar") (eq (toString $ur.layout) "statefulset") -}}
 {{- int64 (dig "sentinel" "adoptionGraceMs" 2000 $ur) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
