@@ -9,8 +9,9 @@ AD-556 O1, holder step-down (LLD-HOLDER-STEP-DOWN): one strategy key per NF,
             kubelet is silent, or that cannot reach the K8s API, does not take
             the lease (W-13 guard). Needs <nf>.warmStandby.enabled (and so the
             ready marker). The NF refuses (logs, runs off) thresholds that break
-            the CL-2 rule: advertProbeAgeSeconds + advertTtlSeconds + 2 and
-            apiFreshSeconds + advertTtlSeconds + 2 below probeAgeSeconds.
+            the CL-2 rule: advertProbeAgeSeconds + advertTtlSeconds + 5 and
+            apiFreshSeconds + advertTtlSeconds + 5 below probeAgeSeconds
+            (5 s: the UDSF lease grace 2 s and a 3 s timing slack).
 A YAML 1.1 bare `off` reads as false and counts as off.
 
 Usage: include "firecell-5gc.holderStepDownMode" (dict "nf" "amf" "cfg" .Values.amf.holderStepDown "warm" $amfWarm)
