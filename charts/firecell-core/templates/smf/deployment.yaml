@@ -346,16 +346,21 @@ spec:
               value: "sessions"
             {{- end }}
             {{- end }}
-            {{- with ((.Values.smf.upfPair | default dict).orphan | default "keep" | toString) }}
-            {{- if not (has . (list "keep" "release")) }}
-            {{- fail (printf "smf.upfPair.orphan must be keep or release, not %q" .) }}
+            {{- /* smf.upfPair.orphan: unset or null is keep; every other value but
+                   keep or release (false, 0, "" included) fails the render. */}}
+            {{- $upfPairOrphan := "keep" }}
+            {{- $upfPairValues := .Values.smf.upfPair | default dict }}
+            {{- if and (hasKey $upfPairValues "orphan") (not (kindIs "invalid" (index $upfPairValues "orphan"))) }}
+            {{- $upfPairOrphan = index $upfPairValues "orphan" | toString }}
             {{- end }}
-            {{- if eq . "release" }}
+            {{- if not (has $upfPairOrphan (list "keep" "release")) }}
+            {{- fail (printf "smf.upfPair.orphan must be keep or release, not %q" $upfPairOrphan) }}
+            {{- end }}
+            {{- if eq $upfPairOrphan "release" }}
             # UPF pair: #39 release of the sessions a promotion cannot redirect
             # (smf.upfPair.orphan).
             - name: SMF_UPF_PAIR_ORPHAN
               value: "release"
-            {{- end }}
             {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
