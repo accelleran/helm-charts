@@ -14,8 +14,10 @@ again). "This container" = written after its PID 1 started: field 22 of /proc/1/
 ticks since boot, CLOCK_BOOTTIME, getconf CLK_TCK) as ms; PID 1 is the binary itself (exec, no
 shared process namespace in this pod).
   sctp-holder: holder-stats.json says holder_start_boottime_ms >= that start (this holder process
-  wrote it: it removes the old file at start, writes once, then binds holder.sock or exits) and
-  /run/n2f/holder.sock exists.
+  wrote it: it removes the old file at start) and holder.stats_writes >= 1. Holder::start()
+  writes the file once with stats_writes 0 before it binds holder.sock; every later write comes
+  from the main loop, after the bind and listen (a failed start() exits, code 4). So the socket
+  is this holder's, not a leftover of a crashed one; /run/n2f/holder.sock must exist too.
   n2f: holder-stats.json was written at or after that start (the previous n2f had exited, so the
   holder had seen its hang-up), is fresh, and says "logic_up":true.
 liveness holderStats: sctp-holder = a fresh stats file (the holder loop runs). A holder restart
@@ -76,7 +78,7 @@ startupProbe:
       - /bin/sh
       - -c
       {{- if eq .c "sctp-holder" }}
-      - {{ printf "%s; h=$(sed -n 's/.*\"holder_start_boottime_ms\":\\([0-9]*\\).*/\\1/p' /run/n2f/holder-stats.json); [ -n \"$h\" ] && [ \"$h\" -ge \"$p\" ] && test -S /run/n2f/holder.sock" $pid1 | quote }}
+      - {{ printf "%s; h=$(sed -n 's/.*\"holder_start_boottime_ms\":\\([0-9]*\\).*/\\1/p' /run/n2f/holder-stats.json); n=$(sed -n 's/.*\"stats_writes\":\\([0-9]*\\).*/\\1/p' /run/n2f/holder-stats.json); [ -n \"$h\" ] && [ \"$h\" -ge \"$p\" ] && [ \"${n:-0}\" -ge 1 ] && test -S /run/n2f/holder.sock" $pid1 | quote }}
       {{- else }}
       - {{ printf "%s; %s && [ \"$w\" -ge \"$p\" ] && grep -q '\"logic_up\":true' \"$f\"" $pid1 $fresh | quote }}
       {{- end }}
