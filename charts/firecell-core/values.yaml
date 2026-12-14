@@ -550,6 +550,8 @@ udsf:
     enabled: false
     # The UDSF replica count to record (--replicas).
     replicas: 1
+  # -- NRF-7: the operator's statement that the UDSF store is already in mode cas-on (`udsf mode cas-on` was run, or udsf.casOnJob ran in an earlier release). Required (true) when the NRF runs activeActive with nrf.activeActive.storeCas enforced: the render fails without it, because the NRF replicas stop after about 11 s on a cas-off store and the cas-on Job, a post-install/post-upgrade hook, cannot run before them in the same release. The mode lives in the UDSF Redis: after a store cut-over that starts empty (for example the move to udsf.redis.layout statefulset) the store is cas-off again, so run cas-on again before keeping this true. Not read otherwise.
+  casOnConfirmed: false
   image: cn5g-udsf
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
