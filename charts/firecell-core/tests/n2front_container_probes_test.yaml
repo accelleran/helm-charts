@@ -61,21 +61,28 @@ tests:
       - notExists:
           path: spec.template.spec.containers[1].livenessProbe
 
-  - it: "startup holderReady: holder socket on sctp-holder, fresh stats with logic_up on n2f, no liveness"
+  - it: "startup holderReady: this container's holder stats + socket on sctp-holder, stats written since this n2f started with logic_up on n2f, no liveness"
     set:
       n2front.probes.startup: holderReady
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].startupProbe
+          path: spec.template.spec.containers[0].startupProbe.exec.command
           value:
-            exec:
-              command: ["/bin/sh", "-c", "test -S /run/n2f/holder.sock"]
-            periodSeconds: 5
-            timeoutSeconds: 2
-            failureThreshold: 24
+            - /bin/sh
+            - -c
+            - p=$(( $(cut -d' ' -f22 /proc/1/stat) * 1000 / $(getconf CLK_TCK) )); h=$(sed -n 's/.*"holder_start_boottime_ms":\([0-9]*\).*/\1/p' /run/n2f/holder-stats.json); [ -n "$h" ] && [ "$h" -ge "$p" ] && test -S /run/n2f/holder.sock
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.periodSeconds
+          value: 5
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.timeoutSeconds
+          value: 2
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 24
       - matchRegex:
           path: spec.template.spec.containers[1].startupProbe.exec.command[2]
-          pattern: '^f=/run/n2f/holder-stats\.json; .*written_boottime_ms.*/proc/uptime.* -le 30000 \] && grep -q ''"logic_up":true'' "\$f"$'
+          pattern: '^p=\$\(\( \$\(cut -d'' '' -f22 /proc/1/stat\) \* 1000 / \$\(getconf CLK_TCK\) \)\); f=/run/n2f/holder-stats\.json; .*written_boottime_ms.*/proc/uptime.* -le 30000 \] && \[ "\$w" -ge "\$p" \] && grep -q ''"logic_up":true'' "\$f"$'
       - equal:
           path: spec.template.spec.containers[1].startupProbe.failureThreshold
           value: 24
@@ -128,7 +135,7 @@ tests:
           pattern: '-le 45000 \]$'
       - matchRegex:
           path: spec.template.spec.containers[1].startupProbe.exec.command[2]
-          pattern: '-le 45000 \] && grep'
+          pattern: '-le 45000 \] && \[ "\$w" -ge "\$p" \] && grep'
 
   - it: "default max age follows holderStatsMs: 6 periods"
     set:
