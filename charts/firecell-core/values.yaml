@@ -1506,15 +1506,18 @@ amf:
   # for probeAgeSeconds and a standby advertises itself healthy in the UDSF (k3s
   # stopped on the holder's node while the API is up elsewhere); a standby whose
   # kubelet is silent or that cannot reach the K8s API does not take the lease. The
-  # NF runs off (and logs why) unless advertProbeAgeSeconds + advertTtlSeconds + 5
-  # and apiFreshSeconds + advertTtlSeconds + 5 are below probeAgeSeconds (UDSF
-  # lease grace 2 s, timing slack 3 s). Quote "off".
+  # CL-2 rule: advertProbeAgeSeconds (and apiFreshSeconds) + advertTtlSeconds + 3
+  # (UDSF lease grace 2 s, probe skew 1 s) + coreConfig.httpRequestTimeoutMs (a
+  # standby's last advert renew can land that late) below probeAgeSeconds. Unset
+  # probeAgeSeconds is the larger of 20 and the smallest whole number that keeps
+  # the rule (26 with httpRequestTimeoutMs 10000); a set value that breaks it
+  # fails the render. Quote "off".
   # Unset = off (the template defaults below), so the release values stay as before.
   # holderStepDown:
   #   mode: "off"
-  #   probeAgeSeconds: 20
+  #   probeAgeSeconds: 20  # unset: from the CL-2 rule (above)
   #   confirmChecks: 2
-  #   advertProbeAgeSeconds: 8
+  #   advertProbeAgeSeconds: 6
   #   advertTtlSeconds: 6
   #   # 0: no API check (probe age only)
   #   apiFreshSeconds: 5
@@ -1819,15 +1822,18 @@ smf:
   # for probeAgeSeconds and a standby advertises itself healthy in the UDSF (k3s
   # stopped on the holder's node while the API is up elsewhere); a standby whose
   # kubelet is silent or that cannot reach the K8s API does not take the lease. The
-  # NF runs off (and logs why) unless advertProbeAgeSeconds + advertTtlSeconds + 5
-  # and apiFreshSeconds + advertTtlSeconds + 5 are below probeAgeSeconds (UDSF
-  # lease grace 2 s, timing slack 3 s). Quote "off".
+  # CL-2 rule: advertProbeAgeSeconds (and apiFreshSeconds) + advertTtlSeconds + 3
+  # (UDSF lease grace 2 s, probe skew 1 s) + coreConfig.httpRequestTimeoutMs (a
+  # standby's last advert renew can land that late) below probeAgeSeconds. Unset
+  # probeAgeSeconds is the larger of 20 and the smallest whole number that keeps
+  # the rule (26 with httpRequestTimeoutMs 10000); a set value that breaks it
+  # fails the render. Quote "off".
   # Unset = off (the template defaults below), so the release values stay as before.
   # holderStepDown:
   #   mode: "off"
-  #   probeAgeSeconds: 20
+  #   probeAgeSeconds: 20  # unset: from the CL-2 rule (above)
   #   confirmChecks: 2
-  #   advertProbeAgeSeconds: 8
+  #   advertProbeAgeSeconds: 6
   #   advertTtlSeconds: 6
   #   # 0: no API check (probe age only)
   #   apiFreshSeconds: 5

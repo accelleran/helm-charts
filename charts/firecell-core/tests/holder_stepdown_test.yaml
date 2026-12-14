@@ -53,7 +53,7 @@ tests:
           path: spec.template.spec.containers[?(@.name == "healthz")].volumeMounts
           content: {name: nf-ready, mountPath: /run/nf-ready, readOnly: true}
 
-  - it: "probeAge, amf: NF env with the default thresholds"
+  - it: "probeAge, amf: NF env with the default thresholds (step-down age from the CL-2 rule, 10 s HTTP timeout: 26 s)"
     template: templates/amf/deployment.yaml
     set:
       amf.holderStepDown.mode: probeAge
@@ -66,13 +66,13 @@ tests:
           content: {name: NF_PROBE_FILE, value: /run/nf-ready/probed}
       - contains:
           path: spec.template.spec.containers[?(@.name == "amf")].env
-          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "20000"}
+          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "26000"}
       - contains:
           path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: HA_HOLDER_STEPDOWN_CONFIRM, value: "2"}
       - contains:
           path: spec.template.spec.containers[?(@.name == "amf")].env
-          content: {name: HA_STANDBY_ADVERT_PROBE_AGE_MS, value: "8000"}
+          content: {name: HA_STANDBY_ADVERT_PROBE_AGE_MS, value: "6000"}
       - contains:
           path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: HA_STANDBY_ADVERT_TTL_S, value: "6"}
@@ -131,7 +131,7 @@ tests:
     set:
       smf.holderStepDown:
         mode: probeAge
-        probeAgeSeconds: 30
+        probeAgeSeconds: 32
         confirmChecks: 3
         advertProbeAgeSeconds: 10
         advertTtlSeconds: 8
@@ -139,7 +139,7 @@ tests:
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "smf")].env
-          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "30000"}
+          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "32000"}
       - contains:
           path: spec.template.spec.containers[?(@.name == "smf")].env
           content: {name: HA_HOLDER_STEPDOWN_CONFIRM, value: "3"}
@@ -189,3 +189,35 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "smf.holderStepDown.advertTtlSeconds must be a whole number"
+
+  - it: "probeAge: the default step-down age follows the HTTP timeout, never below 20 s"
+    template: templates/smf/deployment.yaml
+    set:
+      coreConfig.httpRequestTimeoutMs: 3000
+      smf.holderStepDown.mode: probeAge
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "20000"}
+
+  - it: "probeAge: the default step-down age with a 4.5 s HTTP timeout is 21 s (7 + 6 + 3 + 4.5 = 20.5 s, next whole second above)"
+    template: templates/amf/deployment.yaml
+    set:
+      coreConfig.httpRequestTimeoutMs: 4500
+      amf.holderStepDown:
+        mode: probeAge
+        advertProbeAgeSeconds: 7
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "21000"}
+
+  - it: "probeAge: a set step-down age that breaks the CL-2 rule with the HTTP timeout: refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.holderStepDown:
+        mode: probeAge
+        probeAgeSeconds: 25
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.holderStepDown.probeAgeSeconds 25 breaks the CL-2 rule"
