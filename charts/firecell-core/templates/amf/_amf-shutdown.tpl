@@ -159,3 +159,28 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
   value: "uplink"
 {{- end -}}
 {{- end -}}
+
+{{- /*
+  amf.upActivationRetry (cn5g-amf AD-556, src/amf-app/amf_up_activation_retry.hpp,
+  AMF_UP_ACTIVATION_RETRY): what the AMF does when a UP activation request to the SMF
+  fails in transport (no connection, no answer). mode none (default) renders nothing,
+  as before the key existed (one attempt, then the session is reported as not
+  re-activated); transport renders AMF_UP_ACTIVATION_RETRY=transport (the AMF retries
+  within the Service Request wait, which grows by the retry budget). An AMF image
+  without the strategy ignores it. Context: root. Returns the env items as YAML, or "".
+*/ -}}
+{{- define "firecell-5gc.amfUpActivationRetryEnv" -}}
+{{- $c := .Values.amf.upActivationRetry | default dict -}}
+{{- $m := get $c "mode" -}}
+{{- if kindIs "invalid" $m -}}{{- $m = "none" -}}{{- end -}}
+{{- $m = toString $m -}}
+{{- if eq $m "" -}}{{- $m = "none" -}}{{- end -}}
+{{- $ok := list "none" "transport" -}}
+{{- if not (has $m $ok) -}}
+{{- fail (printf "amf.upActivationRetry.mode must be one of %v (got %q)" $ok $m) -}}
+{{- end -}}
+{{- if eq $m "transport" }}
+- name: AMF_UP_ACTIVATION_RETRY
+  value: "transport"
+{{- end -}}
+{{- end -}}
