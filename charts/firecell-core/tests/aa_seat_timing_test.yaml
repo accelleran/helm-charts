@@ -7,6 +7,8 @@ suite: AMF seat timing
 templates:
   - templates/amf/deployment.yaml
   - templates/n2front/statefulset.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
 capabilities:
   majorVersion: "1"
   minorVersion: "35"
@@ -17,13 +19,13 @@ tests:
     template: templates/amf/deployment.yaml
     asserts:
       - contains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: AMF_UDSF_LEASE_TTL_SECONDS, value: "3"}
       - contains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: AMF_AA_REGUTI, value: "cuc"}
       - notContains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: AMF_UDSF_ADOPTION_GRACE_MS}
           any: true
 
@@ -34,11 +36,11 @@ tests:
       amf.activeActive.reguti: ""
     asserts:
       - notContains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: AMF_UDSF_LEASE_TTL_SECONDS}
           any: true
       - notContains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: AMF_AA_REGUTI}
           any: true
 
@@ -48,7 +50,7 @@ tests:
       amf.activeActive.adoptionGraceMs: 4500
     asserts:
       - contains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: AMF_UDSF_ADOPTION_GRACE_MS, value: "4500"}
 
   - it: "seats: the UDSF's G of a statefulset Redis layout (udsf.redis.sentinel.adoptionGraceMs)"
@@ -60,26 +62,26 @@ tests:
       udsf.redis.persistence.enabled: false
     asserts:
       - contains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: AMF_UDSF_ADOPTION_GRACE_MS, value: "4500"}
 
   - it: "front: seatLease hold = TTL 3 s + G 2000 + 1 s, heartbeat, in both containers"
     template: templates/n2front/statefulset.yaml
     asserts:
       - contains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
           content: {name: N2F_HOLD_UNREACHABLE_MS, value: "6000"}
       - contains:
-          path: spec.template.spec.containers[1].env
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
           content: {name: N2F_HOLD_UNREACHABLE_MS, value: "6000"}
       - contains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
           content: {name: N2F_INT_HB_INTERVAL_MS, value: "1000"}
       - contains:
-          path: spec.template.spec.containers[1].env
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
           content: {name: N2F_INT_HB_INTERVAL_MS, value: "1000"}
       - notContains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
           content: {name: N2F_INT_ASSOC_MAX_RETRANS}
           any: true
 
@@ -89,7 +91,7 @@ tests:
       amf.activeActive.leaseTtlSeconds: null
     asserts:
       - contains:
-          path: spec.template.spec.containers[1].env
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
           content: {name: N2F_HOLD_UNREACHABLE_MS, value: "18000"}
 
   - it: "front: seatLease with the statefulset Redis G 4500 (3000 + 4500 + 1000)"
@@ -101,7 +103,7 @@ tests:
       udsf.redis.persistence.enabled: false
     asserts:
       - contains:
-          path: spec.template.spec.containers[1].env
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
           content: {name: N2F_HOLD_UNREACHABLE_MS, value: "8500"}
 
   - it: "front: fixed renders holdUnreachableMs as before"
@@ -111,7 +113,7 @@ tests:
       n2front.holdUnreachableMs: 7000
     asserts:
       - contains:
-          path: spec.template.spec.containers[1].env
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
           content: {name: N2F_HOLD_UNREACHABLE_MS, value: "7000"}
 
   - it: "front: other internalSctp keys are rendered when set"
@@ -121,10 +123,10 @@ tests:
       n2front.internalSctp.assocMaxRetrans: 2
     asserts:
       - contains:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
           content: {name: N2F_INT_PATH_MAX_RETRANS, value: "3"}
       - contains:
-          path: spec.template.spec.containers[1].env
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
           content: {name: N2F_INT_ASSOC_MAX_RETRANS, value: "2"}
 
   - it: "refused: leaseTtlSeconds 2"
@@ -206,7 +208,7 @@ tests:
       n2front.imageHoldMaxMs: 5000
     asserts:
       - contains:
-          path: spec.template.spec.containers[1].env
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
           content: {name: N2F_IMAGE_HOLD_MAX_MS, value: "5000"}
 
   - it: "refused: imageHoldMaxMs not below a fixed hold"
