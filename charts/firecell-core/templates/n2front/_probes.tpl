@@ -11,19 +11,23 @@ keys). Signals (cn5g-n2-front, no lease involved):
 startup holderReady: sctp-holder = the socket exists; n2f = a fresh stats file with logic_up.
 liveness holderStats: sctp-holder = a fresh stats file (the holder loop runs). A holder restart
 drops every SCTP association of the endpoint (§10.5), so this is opt-in.
-FIXME(N2F-LIVE-1214): no n2f liveness. The holder never drops a silent logic, so logic_up stays
-true for a hung n2f; it needs the logic heartbeat of accelleran/cn5g-n2-front#8.
+logicLiveness heartbeat: n2f = a fresh /run/n2f/logic-heartbeat.json, which n2f writes from its
+main loop with N2F_LOGIC_HEARTBEAT_MS (accelleran/cn5g-n2-front#50, #8; rendered by
+n2frontProbeEnv). logic_up cannot serve: the holder never drops a silent logic, so it stays true
+for a hung n2f. An n2-front image without that env writes no file, so its n2f is restarted in a
+loop: set it only with an image that has it.
 Input: dict root, c (container name). Output: the probe blocks of that container, or "".
 */}}
 {{- define "firecell-5gc.n2frontProbes" -}}
 {{- $p := (.root.Values.n2front).probes | default dict -}}
+{{- $lg := include "firecell-5gc.n2frontLogicHeartbeat" .root | fromJson -}}
 {{- $startup := toString ($p.startup | default "") -}}
 {{- $live := toString ($p.liveness | default "") -}}
 {{- if not (has $startup (list "" "none" "holderReady")) -}}
 {{- fail (printf "n2front.probes.startup %q: \"\" or none (no startup probe) or holderReady (AD-547)" $startup) -}}
 {{- end -}}
 {{- if not (has $live (list "" "none" "holderStats")) -}}
-{{- fail (printf "n2front.probes.liveness %q: \"\" or none (no liveness probe) or holderStats; n2f has no liveness signal yet (accelleran/cn5g-n2-front#8) (AD-547)" $live) -}}
+{{- fail (printf "n2front.probes.liveness %q: \"\" or none (no liveness probe) or holderStats (sctp-holder); the n2f liveness is n2front.probes.logicLiveness (AD-547)" $live) -}}
 {{- end -}}
 {{- $nums := dict -}}
 {{- range $k := list (list "periodSeconds" 5 1 300) (list "timeoutSeconds" 2 1 60) (list "startupFailureThreshold" 24 1 1000) (list "livenessFailureThreshold" 3 1 100) -}}
@@ -52,7 +56,7 @@ Input: dict root, c (container name). Output: the probe blocks of that container
 {{- end -}}
 {{- $maxAge = int64 $n -}}
 {{- end -}}
-{{- $fresh := printf "f=/run/n2f/holder-stats.json; w=$(sed -n 's/.*\"written_boottime_ms\":\\([0-9]*\\).*/\\1/p' \"$f\"); [ -n \"$w\" ] || exit 1; u=$(cut -d' ' -f1 /proc/uptime); [ $(( ${u%%.*} * 1000 - w )) -le %d ]" (int64 $maxAge) -}}
+{{- $fresh := include "firecell-5gc.n2frontFreshFile" (dict "file" "/run/n2f/holder-stats.json" "maxAgeMs" $maxAge) -}}
 {{- $timing := printf "periodSeconds: %d\ntimeoutSeconds: %d" (int64 $nums.periodSeconds) (int64 $nums.timeoutSeconds) -}}
 {{- if eq $startup "holderReady" }}
 startupProbe:
@@ -77,5 +81,60 @@ livenessProbe:
       - {{ $fresh | quote }}
   {{- $timing | nindent 2 }}
   failureThreshold: {{ $nums.livenessFailureThreshold }}
+{{- end }}
+{{- if and $lg.on (eq .c "n2f") }}
+livenessProbe:
+  exec:
+    command:
+      - /bin/sh
+      - -c
+      - {{ include "firecell-5gc.n2frontFreshFile" (dict "file" "/run/n2f/logic-heartbeat.json" "maxAgeMs" $lg.maxAgeMs) | quote }}
+  {{- $timing | nindent 2 }}
+  failureThreshold: {{ $nums.livenessFailureThreshold }}
+{{- end }}
+{{- end -}}
+
+{{/* A shell test that file holds "written_boottime_ms" (CLOCK_BOOTTIME ms) no older than
+maxAgeMs against /proc/uptime (the same clock). Input: dict file, maxAgeMs. */}}
+{{- define "firecell-5gc.n2frontFreshFile" -}}
+{{- printf "f=%s; w=$(sed -n 's/.*\"written_boottime_ms\":\\([0-9]*\\).*/\\1/p' \"$f\"); [ -n \"$w\" ] || exit 1; u=$(cut -d' ' -f1 /proc/uptime); [ $(( ${u%%.*} * 1000 - w )) -le %d ]" .file (int64 .maxAgeMs) -}}
+{{- end -}}
+
+{{/* n2front.probes.logicLiveness: "" / none (default) or heartbeat. Returns JSON {on, ms,
+maxAgeMs}. ms = n2front.probes.logicHeartbeatMs (100-60000, default 2000), maxAgeMs =
+n2front.probes.logicMaxAgeMs (above 2 x ms, at most 600000; default 5 x ms, at least 10000). */}}
+{{- define "firecell-5gc.n2frontLogicHeartbeat" -}}
+{{- $p := (.Values.n2front).probes | default dict -}}
+{{- $mode := toString ($p.logicLiveness | default "") -}}
+{{- if not (has $mode (list "" "none" "heartbeat")) -}}
+{{- fail (printf "n2front.probes.logicLiveness %q: \"\" or none (no n2f liveness probe) or heartbeat (N2F_LOGIC_HEARTBEAT_MS, needs an n2-front image with accelleran/cn5g-n2-front#50) (AD-547)" $mode) -}}
+{{- end -}}
+{{- $ms := 2000 -}}
+{{- if not (kindIs "invalid" $p.logicHeartbeatMs) -}}
+{{- $n := include "firecell-5gc.wholeNumber" $p.logicHeartbeatMs -}}
+{{- if or (not $n) (lt (int64 $n) 100) (gt (int64 $n) 60000) -}}
+{{- fail (printf "n2front.probes.logicHeartbeatMs %v: a whole number 100-60000 (N2F_LOGIC_HEARTBEAT_MS) (AD-547)" $p.logicHeartbeatMs) -}}
+{{- end -}}
+{{- $ms = int64 $n -}}
+{{- end -}}
+{{- $maxAge := max 10000 (mul 5 $ms) -}}
+{{- if not (kindIs "invalid" $p.logicMaxAgeMs) -}}
+{{- $n := include "firecell-5gc.wholeNumber" $p.logicMaxAgeMs -}}
+{{- if or (not $n) (le (int64 $n) (mul 2 $ms)) (gt (int64 $n) 600000) -}}
+{{- fail (printf "n2front.probes.logicMaxAgeMs %v: a whole number above 2 x logicHeartbeatMs (%v ms) and at most 600000 (AD-547)" $p.logicMaxAgeMs $ms) -}}
+{{- end -}}
+{{- $maxAge = int64 $n -}}
+{{- end -}}
+{{- dict "on" (eq $mode "heartbeat") "ms" $ms "maxAgeMs" $maxAge | toJson -}}
+{{- end -}}
+
+{{/* The env of the probe strategies: N2F_LOGIC_HEARTBEAT_MS on n2f with logicLiveness
+heartbeat, else nothing. Input: dict root, c. */}}
+{{- define "firecell-5gc.n2frontProbeEnv" -}}
+{{- $lg := include "firecell-5gc.n2frontLogicHeartbeat" .root | fromJson -}}
+{{- if and $lg.on (eq .c "n2f") }}
+# n2front.probes.logicLiveness heartbeat: n2f writes /run/n2f/logic-heartbeat.json.
+- name: N2F_LOGIC_HEARTBEAT_MS
+  value: {{ int64 $lg.ms | quote }}
 {{- end }}
 {{- end -}}

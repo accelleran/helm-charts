@@ -1704,12 +1704,12 @@ amf:
 # --- N2 front (AD-152, LLD-N2-FRONT §10.2) ---
 # The NGAP front of the per-seat AMF: the gNBs' SCTP peer (TNLAs on Multus
 # macvlan), forwarding to the AMF seats over the pod network. Needs
-# amf.activeActive.enabled with seats. Preview: not yet run with a real gNB
-# and no n2f liveness probe (see README §3.7).
+# amf.activeActive.enabled with seats. Preview: not yet run with a real gNB;
+# probes opt-in (n2front.probes, see README §3.7).
 n2front:
   # -- AD-152: render StatefulSet n2-front (containers sctp-holder and n2f), its PodDisruptionBudget, ConfigMap n2-front-ext-addrs and one NetworkAttachmentDefinition per path. Needs `amf.activeActive.enabled` with seats and Kubernetes 1.28 or later (N2F_ENDPOINT_ID comes from the pod label apps.kubernetes.io/pod-index).
   enabled: false
-  # -- AD-152: preview gate for the N2 front (not yet run with a real gNB on a cluster; n2f has no liveness signal, accelleran/cn5g-n2-front#8). `n2front.enabled` without `preview: true` fails the render.
+  # -- AD-152: preview gate for the N2 front (not yet run with a real gNB on a cluster; the n2front.probes strategies are not lab-tested). `n2front.enabled` without `preview: true` fails the render.
   preview: false
   # -- n2front.extLinkBounce: the holder bounces each N2 path link (net1, net2) once at serving start (env N2F_EXT_LINK_BOUNCE=1), so a gNB re-learns the new pod's MAC at once after a pod replacement. The n2-front NADs then chain the CNI `tuning` plugin, which sets net.ipv4.conf.<if>.arp_notify, net.ipv6.conf.<if>.keep_addr_on_down and net.ipv6.conf.<if>.ndisc_notify to 1 on each path (not safe-listed sysctls; /proc/sys is read-only in the container). Needs the `tuning` binary next to `macvlan` in the nodes' CNI bin directory (the containernetworking/plugins release). false: the NADs are plain macvlan and the holder does not bounce. Limit: a link down drops the routes on that interface and the holder re-adds none (cn5g-n2-front has no N2F_EXT_ROUTES); with IPAM none the NADs add no route today, so keep it that way while the bounce is on.
   extLinkBounce: true
@@ -1731,8 +1731,14 @@ n2front:
   probes:
     # -- n2front.probes.startup: "" or none (default): no startup probe. holderReady: sctp-holder starts once its Unix socket /run/n2f/holder.sock exists (bound before any lease); n2f once /run/n2f/holder-stats.json is fresh (statsMaxAgeMs) and says "logic_up":true (n2f connected to the holder). A container that does not start within periodSeconds x startupFailureThreshold is restarted.
     startup: ""
-    # -- n2front.probes.liveness: "" or none (default): no liveness probe. holderStats: sctp-holder is restarted when /run/n2f/holder-stats.json (rewritten by the holder loop every holderStatsMs) is older than statsMaxAgeMs for livenessFailureThreshold probes. A holder restart drops every SCTP association of that endpoint. n2f gets no liveness probe: it has no heartbeat yet (accelleran/cn5g-n2-front#8; a hung n2f still shows logic_up).
+    # -- n2front.probes.liveness: "" or none (default): no liveness probe. holderStats: sctp-holder is restarted when /run/n2f/holder-stats.json (rewritten by the holder loop every holderStatsMs) is older than statsMaxAgeMs for livenessFailureThreshold probes. A holder restart drops every SCTP association of that endpoint. The n2f liveness is logicLiveness.
     liveness: ""
+    # -- n2front.probes.logicLiveness: "" or none (default): no liveness probe on n2f. heartbeat: the chart sets N2F_LOGIC_HEARTBEAT_MS=logicHeartbeatMs on n2f, which then writes /run/n2f/logic-heartbeat.json from its main loop, and n2f is restarted when that file is older than logicMaxAgeMs for livenessFailureThreshold probes (a hung logic; holder-stats logic_up cannot show it). Needs an n2-front image with accelleran/cn5g-n2-front#50: an older n2f writes no file and is restarted in a loop.
+    logicLiveness: ""
+    # -- (int) N2F_LOGIC_HEARTBEAT_MS with logicLiveness heartbeat, 100-60000. Empty: 2000.
+    logicHeartbeatMs: null
+    # -- (int) Largest age (ms) of logic-heartbeat.json that counts as fresh (CLOCK_BOOTTIME), above 2 x logicHeartbeatMs, at most 600000. Empty: 5 x logicHeartbeatMs, at least 10000.
+    logicMaxAgeMs: null
     # -- (int) Probe period (s), 1-300. Empty: 5.
     periodSeconds: null
     # -- (int) Probe timeout (s), 1-60, below periodSeconds. Empty: 2.
