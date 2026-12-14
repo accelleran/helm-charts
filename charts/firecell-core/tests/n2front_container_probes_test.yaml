@@ -1,6 +1,6 @@
 # n2front.probes (AD-547 strategy keys, templates/n2front/_probes.tpl): unset or none = no
 # probe on either container (the render before the keys); startup holderReady and liveness
-# holderStats; no n2f liveness (FIXME(N2F-LIVE-1214)); refusals of unknown strategies and
+# holderStats (sctp-holder) and logicLiveness heartbeat (n2f, N2F_LOGIC_HEARTBEAT_MS); refusals of unknown strategies and
 # bad timing values. containers[0] = sctp-holder, containers[1] = n2f.
 suite: n2 front container probes
 templates:
@@ -146,12 +146,98 @@ tests:
       - failedTemplate:
           errorPattern: 'n2front.probes.startup "tcp"'
 
-  - it: "refused: liveness on n2f is not a strategy yet"
+  - it: "refused: liveness takes no n2f strategy (that is logicLiveness)"
     set:
       n2front.probes.liveness: logicHeartbeat
     asserts:
       - failedTemplate:
-          errorPattern: 'n2front.probes.liveness "logicHeartbeat".*cn5g-n2-front#8'
+          errorPattern: 'n2front.probes.liveness "logicHeartbeat".*the n2f liveness is n2front.probes.logicLiveness'
+
+  - it: "default: no N2F_LOGIC_HEARTBEAT_MS on either container"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_LOGIC_HEARTBEAT_MS}
+      - notContains:
+          path: spec.template.spec.containers[1].env
+          any: true
+          content: {name: N2F_LOGIC_HEARTBEAT_MS}
+
+  - it: "logicLiveness heartbeat: env and liveness probe on n2f only"
+    set:
+      n2front.probes.logicLiveness: heartbeat
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_LOGIC_HEARTBEAT_MS, value: "2000"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_LOGIC_HEARTBEAT_MS}
+      - matchRegex:
+          path: spec.template.spec.containers[1].livenessProbe.exec.command[2]
+          pattern: '^f=/run/n2f/logic-heartbeat\.json; .*written_boottime_ms.*/proc/uptime.* -le 10000 \]$'
+      - equal:
+          path: spec.template.spec.containers[1].livenessProbe.failureThreshold
+          value: 3
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[1].startupProbe
+
+  - it: "logicLiveness heartbeat with all three: holder and n2f liveness, both startups"
+    set:
+      n2front.probes.startup: holderReady
+      n2front.probes.liveness: holderStats
+      n2front.probes.logicLiveness: heartbeat
+      n2front.probes.logicHeartbeatMs: 3000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_LOGIC_HEARTBEAT_MS, value: "3000"}
+      - matchRegex:
+          path: spec.template.spec.containers[1].livenessProbe.exec.command[2]
+          pattern: 'logic-heartbeat\.json; .* -le 15000 \]$'
+      - matchRegex:
+          path: spec.template.spec.containers[0].livenessProbe.exec.command[2]
+          pattern: 'holder-stats\.json; .* -le 30000 \]$'
+      - exists:
+          path: spec.template.spec.containers[0].startupProbe
+      - exists:
+          path: spec.template.spec.containers[1].startupProbe
+
+  - it: "logicMaxAgeMs is taken"
+    set:
+      n2front.probes.logicLiveness: heartbeat
+      n2front.probes.logicMaxAgeMs: 20000
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].livenessProbe.exec.command[2]
+          pattern: '-le 20000 \]$'
+
+  - it: "refused: unknown logicLiveness"
+    set:
+      n2front.probes.logicLiveness: touch
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.logicLiveness "touch".*cn5g-n2-front#50'
+
+  - it: "refused: logicHeartbeatMs 50"
+    set:
+      n2front.probes.logicLiveness: heartbeat
+      n2front.probes.logicHeartbeatMs: 50
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.logicHeartbeatMs 50: a whole number 100-60000'
+
+  - it: "refused: logicMaxAgeMs not above 2 heartbeat periods"
+    set:
+      n2front.probes.logicLiveness: heartbeat
+      n2front.probes.logicMaxAgeMs: 4000
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.logicMaxAgeMs 4000: a whole number above 2 x logicHeartbeatMs \(2000 ms'
 
   - it: "refused: periodSeconds 0"
     set:
