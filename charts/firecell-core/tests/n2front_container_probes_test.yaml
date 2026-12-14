@@ -278,3 +278,33 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'n2front.probes.statsMaxAgeMs 45000: a whole number'
+
+  - it: "refused: holderReady startup window shorter than the holder stats period plus two probes"
+    set:
+      n2front.probes.startup: holderReady
+      n2front.holderStatsMs: 60000
+      n2front.probes.periodSeconds: 5
+      n2front.probes.startupFailureThreshold: 12
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.startup holderReady: the startup window periodSeconds x startupFailureThreshold \(60000 ms\) must be at least the holder stats period \(60000 ms'
+
+  - it: "holderReady startup window just covering the holder stats period plus two probes renders"
+    set:
+      n2front.probes.startup: holderReady
+      n2front.holderStatsMs: 60000
+      n2front.probes.periodSeconds: 5
+      n2front.probes.startupFailureThreshold: 14
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 14
+
+  - it: "the window check does not apply without holderReady"
+    set:
+      n2front.probes.logicLiveness: heartbeat
+      n2front.holderStatsMs: 60000
+      n2front.probes.startupFailureThreshold: 1
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].startupProbe

@@ -17,7 +17,9 @@ shared process namespace in this pod).
   wrote it: it removes the old file at start) and holder.stats_writes >= 1. Holder::start()
   writes the file once with stats_writes 0 before it binds holder.sock; every later write comes
   from the main loop, after the bind and listen (a failed start() exits, code 4). So the socket
-  is this holder's, not a leftover of a crashed one; /run/n2f/holder.sock must exist too.
+  is this holder's, not a leftover of a crashed one; /run/n2f/holder.sock must exist too. That
+  first loop write comes at once when n2f connects (a logic_up edge), else after holderStatsMs;
+  the render refuses a startup window shorter than holderStatsMs plus two probe periods.
   n2f: holder-stats.json was written at or after that start (the previous n2f had exited, so the
   holder had seen its hang-up), is fresh, and says "logic_up":true.
 liveness holderStats: sctp-holder = a fresh stats file (the holder loop runs). A holder restart
@@ -70,6 +72,17 @@ Input: dict root, c (container name). Output: the probe blocks of that container
 {{- $fresh := include "firecell-5gc.n2frontFreshFile" (dict "file" "/run/n2f/holder-stats.json" "maxAgeMs" $maxAge) -}}
 {{- /* p = this container's PID 1 start, ms on CLOCK_BOOTTIME (see the header). */ -}}
 {{- $pid1 := "p=$(( $(cut -d' ' -f22 /proc/1/stat) * 1000 / $(getconf CLK_TCK) ))" -}}
+{{- /* holderReady on sctp-holder passes only after the first main-loop write of the stats file:
+       at once on a logic_up edge (n2f connects), else one holderStatsMs period after start.
+       The startup window (periodSeconds x startupFailureThreshold) must cover that period
+       plus two probes, or a healthy holder could be restarted before it. */ -}}
+{{- if eq $startup "holderReady" -}}
+{{- $window := mul (int64 $nums.periodSeconds) (int64 $nums.startupFailureThreshold) 1000 -}}
+{{- $need := add $statsMs (mul 2 (int64 $nums.periodSeconds) 1000) -}}
+{{- if lt (int64 $window) (int64 $need) -}}
+{{- fail (printf "n2front.probes.startup holderReady: the startup window periodSeconds x startupFailureThreshold (%d ms) must be at least the holder stats period (%d ms, n2front.holderStatsMs) plus two periods (%d ms): the holder passes only after its first main-loop stats write (AD-547)" (int64 $window) (int64 $statsMs) (int64 $need)) -}}
+{{- end -}}
+{{- end -}}
 {{- $timing := printf "periodSeconds: %d\ntimeoutSeconds: %d" (int64 $nums.periodSeconds) (int64 $nums.timeoutSeconds) -}}
 {{- if eq $startup "holderReady" }}
 startupProbe:
