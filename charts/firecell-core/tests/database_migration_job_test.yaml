@@ -1,0 +1,117 @@
+# database.migration.fromSingle: the one-time copy from the single MySQL's kept volume into the
+# cluster, on the switch revision, before the schema Job.
+suite: database.mode pxc migration Job from single
+templates:
+- templates/database/migration-job.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+  apiVersions:
+  - pxc.percona.com/v1/PerconaXtraDBCluster
+set:
+  database.mode: pxc
+  database.holdClients: true
+  database.migration.fromSingle: true
+tests:
+- it: a post-install/post-upgrade Job before the schema Job, on the kept single claim
+  asserts:
+  - isKind:
+      of: Job
+  - equal:
+      path: metadata.annotations["helm.sh/hook-weight"]
+      value: "-9"
+  - equal:
+      path: spec.backoffLimit
+      value: 0
+  - equal:
+      path: spec.template.spec.volumes[0].persistentVolumeClaim.claimName
+      value: mysql-data-mysql-0
+- it: writes through the operator's writer Service and checks every member by its own address
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].env[2]
+      value: {name: DB_HOST, value: firecell-db-haproxy}
+  - equal:
+      path: spec.template.spec.containers[0].env[3]
+      value:
+        name: MEMBERS
+        value: firecell-db-pxc-0.firecell-db-pxc.firecell-core.svc firecell-db-pxc-1.firecell-db-pxc.firecell-core.svc firecell-db-pxc-2.firecell-db-pxc.firecell-core.svc
+- it: never skips a schema that has tables, refuses no-key tables, dumps without table locks, verifies
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: the target already has tables in the source schemas
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: source tables without a PRIMARY KEY
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: --skip-add-locks --set-gtid-purged=OFF
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: print_identified_with_as_hex=ON
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: checksum differs between members
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: the source changed since
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: source_fingerprint CHAR\(64\)
+- it: reads each member's checksum after a causal read, in the same session
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: 'mysql -h "\$\{m\}" -uroot -N -B -e "SET SESSION wsrep_sync_wait=1; SELECT COUNT\(\*\) FROM \$\{t\}; CHECKSUM TABLE \$\{t\};" \| tail -n 1 \| cut -f2'
+  - notMatchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '-B -e "CHECKSUM TABLE'
+- it: creates the accounts before the dump and applies their grants only after the load (PXC-MIG-F1)
+  # A table or routine grant needs its object: before the load the empty cluster answers
+  # ERROR 1049/1146 (fc-ha, chart c5a9607). CREATE USER stays before the dump (definers).
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '(?s)SHOW CREATE USER .*>> /work/users\.sql.*SHOW GRANTS FOR .*>> /work/grants\.sql'
+  - notMatchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: 'SHOW GRANTS FOR [^\n]*>> /work/users\.sql'
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '(?s)dst < /work/users\.sql .*mysqldump .*dst < /work/dump\.sql\n.*dst < /work/grants\.sql .*Verifying row counts.*REPLACE INTO firecell_meta\.migration'
+  - notMatchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '(?s)dst < /work/grants\.sql.*dst < /work/dump\.sql'
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: CREATE USER IF NOT EXISTS
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: an account grant failed after the data load
+- it: refuses a table, column or routine grant whose object is gone on the source, before copying anything
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '(?s)FROM mysql\.tables_priv p LEFT JOIN information_schema\.tables .*FROM mysql\.columns_priv p LEFT JOIN information_schema\.columns .*FROM mysql\.procs_priv p LEFT JOIN information_schema\.routines'
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '(?s)grants on objects that do not exist on the source .*Nothing was copied.*log "Creating the accounts"'
+- it: refuses fromSingle without holdClients
+  set:
+    database.holdClients: false
+  asserts:
+  - failedTemplate:
+      errorPattern: database.migration.fromSingle needs database.holdClients true
+- it: 'off by default, and never in mode single'
+  set:
+    database.migration.fromSingle: false
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: none in mode single
+  set:
+    database.mode: single
+  asserts:
+  - hasDocuments:
+      count: 0

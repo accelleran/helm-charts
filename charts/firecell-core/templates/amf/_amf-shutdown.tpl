@@ -54,3 +54,133 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 {{- end -}}
 {{- dict "grace" $grace "needMs" $need | toJson -}}
 {{- end }}
+
+{{- /*
+  amf.n2Stall (cn5g-amf#336, src/sctp/sctp_n2_stall.hpp): N2 receive stall detection.
+  action off (default) renders nothing, as before the key existed; log or abort renders
+  AMF_N2_STALL_ACTION and AMF_N2_STALL_TIMEOUT_S (whole seconds 5..600). An AMF image
+  without #336 ignores both. YAML reads a bare off as false: that is off too.
+  Context: root. Returns the env items as YAML, or "".
+*/ -}}
+{{- define "firecell-5gc.amfN2StallEnv" -}}
+{{- $c := .Values.amf.n2Stall | default dict -}}
+{{- $a := get $c "action" -}}
+{{- if or (kindIs "invalid" $a) (and (kindIs "bool" $a) (not $a)) -}}{{- $a = "off" -}}{{- end -}}
+{{- $a = toString $a -}}
+{{- $ok := list "off" "log" "abort" -}}
+{{- if not (has $a $ok) -}}
+{{- fail (printf "amf.n2Stall.action must be one of %v (got %q)" $ok $a) -}}
+{{- end -}}
+{{- if ne $a "off" -}}
+{{- /* Only an absent or null key takes the default; 0 or "" is refused below. A null
+       override deletes the key, and get returns "" for a missing key, so the key is
+       tested with hasKey. */ -}}
+{{- $raw := 30 -}}
+{{- if and (hasKey $c "timeoutS") (not (kindIs "invalid" (index $c "timeoutS"))) -}}
+{{- $raw = index $c "timeoutS" -}}
+{{- end -}}
+{{- $t := include "firecell-5gc.wholeNumber" $raw -}}
+{{- if or (eq $t "") (lt (int64 $t) 5) (gt (int64 $t) 600) -}}
+{{- fail (printf "amf.n2Stall.timeoutS must be whole seconds 5..600 (got %v)" $raw) -}}
+{{- end -}}
+- name: AMF_N2_STALL_ACTION
+  value: {{ $a | quote }}
+- name: AMF_N2_STALL_TIMEOUT_S
+  value: {{ $t | quote }}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+  amf.srUpActivation (cn5g-amf#337, src/amf-app/amf_sr_lane.hpp): where the AMF runs a
+  Service Request's UP activation. mode inline (default) renders nothing, as before the
+  key existed (the Service Request runs on TASK_AMF_N1); lane renders
+  AMF_SR_UP_ACTIVATION=lane and AMF_SR_LANE_WORKERS (whole number 1..64, default 8).
+  AMF_SR_LANE_WORKERS is also rendered (without AMF_SR_UP_ACTIVATION) when
+  amf.n1UeLanes.mode is uplink: the UE lanes are the same workers.
+  An AMF image without #337 ignores both.
+  Context: root. Returns the env items as YAML, or "".
+*/ -}}
+{{- define "firecell-5gc.amfSrUpActivationEnv" -}}
+{{- $c := .Values.amf.srUpActivation | default dict -}}
+{{- $m := get $c "mode" -}}
+{{- if kindIs "invalid" $m -}}{{- $m = "inline" -}}{{- end -}}
+{{- $m = toString $m -}}
+{{- if eq $m "" -}}{{- $m = "inline" -}}{{- end -}}
+{{- $ok := list "inline" "lane" -}}
+{{- if not (has $m $ok) -}}
+{{- fail (printf "amf.srUpActivation.mode must be one of %v (got %q)" $ok $m) -}}
+{{- end -}}
+{{- $ue := eq (include "firecell-5gc.amfN1UeLanesMode" .) "uplink" -}}
+{{- if or (eq $m "lane") $ue -}}
+{{- /* Only an absent or null key takes the default; 0 or "" is refused below (a null
+       override deletes the key, so it is tested with hasKey). */ -}}
+{{- $raw := 8 -}}
+{{- if and (hasKey $c "workers") (not (kindIs "invalid" (index $c "workers"))) -}}
+{{- $raw = index $c "workers" -}}
+{{- end -}}
+{{- $w := include "firecell-5gc.wholeNumber" $raw -}}
+{{- if or (eq $w "") (lt (int64 $w) 1) (gt (int64 $w) 64) -}}
+{{- fail (printf "amf.srUpActivation.workers must be a whole number 1..64 (got %v)" $raw) -}}
+{{- end -}}
+{{- if eq $m "lane" }}
+- name: AMF_SR_UP_ACTIVATION
+  value: "lane"
+{{- end }}
+- name: AMF_SR_LANE_WORKERS
+  value: {{ $w | quote }}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+  amf.n1UeLanes (cn5g-amf#339, AMF_N1_UE_LANES): the registration legs on the per-UE
+  lanes. mode off (default) renders nothing, as before the key existed; uplink renders
+  AMF_N1_UE_LANES=uplink (the workers: amf.srUpActivation.workers). The AMF refuses
+  uplink, with a warning, when it computes the authentication vectors itself. An AMF
+  image without #339 ignores it. YAML reads a bare off as false: that is off too.
+  amfN1UeLanesMode returns the checked mode; amfN1UeLanesEnv the env items, or "".
+  Context: root.
+*/ -}}
+{{- define "firecell-5gc.amfN1UeLanesMode" -}}
+{{- $c := .Values.amf.n1UeLanes | default dict -}}
+{{- $m := get $c "mode" -}}
+{{- if or (kindIs "invalid" $m) (and (kindIs "bool" $m) (not $m)) -}}{{- $m = "off" -}}{{- end -}}
+{{- $m = toString $m -}}
+{{- if eq $m "" -}}{{- $m = "off" -}}{{- end -}}
+{{- $ok := list "off" "uplink" -}}
+{{- if not (has $m $ok) -}}
+{{- fail (printf "amf.n1UeLanes.mode must be one of %v (got %q)" $ok $m) -}}
+{{- end -}}
+{{- $m -}}
+{{- end -}}
+
+{{- define "firecell-5gc.amfN1UeLanesEnv" -}}
+{{- if eq (include "firecell-5gc.amfN1UeLanesMode" .) "uplink" -}}
+- name: AMF_N1_UE_LANES
+  value: "uplink"
+{{- end -}}
+{{- end -}}
+
+{{- /*
+  amf.upActivationRetry (cn5g-amf AD-556, src/amf-app/amf_up_activation_retry.hpp,
+  AMF_UP_ACTIVATION_RETRY): what the AMF does when a UP activation request to the SMF
+  fails in transport (no connection, no answer). mode none (default) renders nothing,
+  as before the key existed (one attempt, then the session is reported as not
+  re-activated); transport renders AMF_UP_ACTIVATION_RETRY=transport (the AMF retries
+  within the Service Request wait, which grows by the retry budget). An AMF image
+  without the strategy ignores it. Context: root. Returns the env items as YAML, or "".
+*/ -}}
+{{- define "firecell-5gc.amfUpActivationRetryEnv" -}}
+{{- $c := .Values.amf.upActivationRetry | default dict -}}
+{{- $m := get $c "mode" -}}
+{{- if kindIs "invalid" $m -}}{{- $m = "none" -}}{{- end -}}
+{{- $m = toString $m -}}
+{{- if eq $m "" -}}{{- $m = "none" -}}{{- end -}}
+{{- $ok := list "none" "transport" -}}
+{{- if not (has $m $ok) -}}
+{{- fail (printf "amf.upActivationRetry.mode must be one of %v (got %q)" $ok $m) -}}
+{{- end -}}
+{{- if eq $m "transport" }}
+- name: AMF_UP_ACTIVATION_RETRY
+  value: "transport"
+{{- end -}}
+{{- end -}}

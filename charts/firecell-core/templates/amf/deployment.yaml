@@ -179,6 +179,18 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.uid
+            {{- with (include "firecell-5gc.amfN2StallEnv" .) }}
+{{ . | indent 12 }}
+            {{- end }}
+            {{- with (include "firecell-5gc.amfSrUpActivationEnv" .) }}
+{{ . | indent 12 }}
+            {{- end }}
+            {{- with (include "firecell-5gc.amfN1UeLanesEnv" .) }}
+{{ . | indent 12 }}
+            {{- end }}
+            {{- with (include "firecell-5gc.amfUpActivationRetryEnv" .) }}
+{{ . | indent 12 }}
+            {{- end }}
             {{- if $readyMarker }}
             # Q2 ready marker (accelleran/cn5g-amf#239): the AMF publishes this file only
             # while it serves; the readiness probe reads the sidecar's /ready.
@@ -331,7 +343,7 @@ spec:
             failureThreshold: {{ ternary $rft 3 $amfWarm }}
             timeoutSeconds: 1
           {{- include "firecell-5gc.nfLivenessProbe" (dict "path" (ternary "/alive" "/health" $amfAlive) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfAlive) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $amfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $amfWarm)) | nindent 8 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "amf" "healthPath" "/namf-comm/v1/health" "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $amfAlive) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $amfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $amfWarm) "takeoverReadyGraceS" (ternary (dig "warmStandby" "takeoverReadyGraceS" 0 (.Values.amf | default dict)) 0 $amfWarm)) | nindent 8 }}
         {{- if $amfN2 }}
         {{- include "firecell-5gc.amfN2Guard" . | nindent 8 }}
         {{- end }}
