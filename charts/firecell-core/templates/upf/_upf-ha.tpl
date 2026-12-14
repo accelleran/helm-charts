@@ -1304,6 +1304,16 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
       value: /run/upf-ha-public-keys
     - name: UPF_BPF_PIN_PREFIX
       value: {{ .h.pinRoot | quote }}
+    {{- $pr := toString (dig "pairReturn" "off" $a) }}
+    {{- if not (has $pr (list "off" "resync")) }}
+    {{- fail (printf "upf.ha.agent.pairReturn %q: off or resync" $pr) }}
+    {{- end }}
+    {{- if and (eq $pr "resync") (eq .h.mode "pair") }}
+    # Pair return (cn5g-upf agent_pair_return.hpp): FENCED -> SYNCING once the peer
+    # holds the role; a former active flushes its sessions first.
+    - name: UPF_HA_PAIR_RETURN
+      value: resync
+    {{- end }}
   # UID 0 on purpose (lane12 #154/#1974 review): the key Secrets are mounted 0400 and,
   # without a pod fsGroup, owned by root; the agent refuses a key file that group or
   # other can read (cn5g-upf#154). As root, NET_ADMIN and NET_RAW are effective (for a
