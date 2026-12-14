@@ -2679,10 +2679,53 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- $mnsOn = eq (toString $mns.enabled) "true" -}}
 {{- end -}}
+{{- /* N2 multi-TNLA (cn5g-n2-front docs/MULTI-TNLA.md §4; src/config/n2f_config.cpp
+       load_tnla()): n2front.tnla.mode single (default, nothing rendered, today's single
+       TNLA) or multi. multi: N2F_TNLA_PEERS = every endpoint as {ordinal}={first extAddrs
+       address}, one list for every pod (n2f drops its own entry). */ -}}
+{{- $tn := $n.tnla | default dict -}}
+{{- $tmode := toString ($tn.mode | default "single") -}}
+{{- $tout := dict "mode" "single" -}}
+{{- if eq $tmode "multi" -}}
+{{- if lt (int64 $replicas) 2 -}}
+{{- fail (printf "n2front.tnla.mode multi needs at least 2 front endpoints (n2front.replicas %v): the gNB gets the other endpoints as further TNLAs" $n.replicas) -}}
+{{- end -}}
+{{- if gt (int64 $replicas) 32 -}}
+{{- fail (printf "n2front.tnla.mode multi: at most 32 front endpoints (n2front.replicas %v; 32 TNL associations per AMF, TS 38.413 §9.2.6.7)" $n.replicas) -}}
+{{- end -}}
+{{- if ne (toString ($n.extPort | default 38412)) "38412" -}}
+{{- fail (printf "n2front.tnla.mode multi needs n2front.extPort 38412 (%v): the AMF TNL Association Address carries no port" $n.extPort) -}}
+{{- end -}}
+{{- if and (not (kindIs "invalid" $n.rcuProbe)) (eq (toString $n.rcuProbe) "0") -}}
+{{- fail "n2front.tnla.mode multi needs the RCU probe (n2front.rcuProbe 1 or empty): an endpoint binds a TNLA the gNB adds towards it only by joining its seats with the probe (MULTI-TNLA §5.3)" -}}
+{{- end -}}
+{{- $peers := list -}}
+{{- range $i, $e := $ext -}}
+{{- $ip := regexReplaceAll "/[0-9]{1,3}$" (toString (index $e 0)) "" -}}
+{{- if eq $ip "0.0.0.0" -}}
+{{- fail (printf "n2front.tnla.mode multi: n2front.extAddrs[%d] %s is a wildcard address and cannot be advertised to a gNB" $i $ip) -}}
+{{- end -}}
+{{- $peers = append $peers (printf "%d=%s" $i $ip) -}}
+{{- end -}}
+{{- $tout = dict "mode" "multi" "peers" (join "," $peers) -}}
+{{- range $k := list (list "weight" 1 255 "N2F_TNLA_WEIGHT") (list "retryMs" 1000 600000 "N2F_TNLA_RETRY_MS") -}}
+{{- $raw := index $tn (index $k 0) -}}
+{{- if not (kindIs "invalid" $raw) -}}
+{{- $v := include "firecell-5gc.wholeNumber" $raw -}}
+{{- if or (not $v) (lt (int64 $v) (int64 (index $k 1))) (gt (int64 $v) (int64 (index $k 2))) -}}
+{{- fail (printf "n2front.tnla.%s %v: a whole number %v-%v (%s)" (index $k 0) $raw (index $k 1) (index $k 2) (index $k 3)) -}}
+{{- end -}}
+{{- $_ := set $tout (index $k 0) $v -}}
+{{- end -}}
+{{- end -}}
+{{- else if ne $tmode "single" -}}
+{{- fail (printf "n2front.tnla.mode %q: single or multi (N2F_TNLA_MODE)" $tmode) -}}
+{{- end -}}
 extAddrs: {{ toJson $out }}
 compat: {{ toJson $cout }}
 site: {{ toJson $site }}
 mnsOn: {{ $mnsOn }}
+tnla: {{ toJson $tout }}
 {{- end -}}
 
 {{/*
