@@ -1,0 +1,79 @@
+# smf.upfReturnRedrive (SMF_UPF_RETURN_REDRIVE, accelleran/cn5g-smf#308): re-drive the
+# user plane of sessions refused while their UPF was gone. off (the default) renders
+# nothing, as before; page renders the env once; unset, null or false (an unquoted off
+# in a values file) is off; another value fails the render.
+suite: smf upf return redrive env
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'default off: no SMF_UPF_RETURN_REDRIVE (as before)'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_RETURN_REDRIVE, value: page}
+  - it: 'off (string): nothing rendered'
+    set:
+      smf.upfReturnRedrive: "off"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_RETURN_REDRIVE, value: page}
+  - it: 'null: off, nothing rendered'
+    set:
+      smf.upfReturnRedrive: null
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_RETURN_REDRIVE, value: page}
+  - it: 'false (an unquoted off read as YAML 1.1): off, nothing rendered'
+    set:
+      smf.upfReturnRedrive: false
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_RETURN_REDRIVE, value: page}
+  - it: 'page: env rendered'
+    set:
+      smf.upfReturnRedrive: page
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_RETURN_REDRIVE, value: page}
+  - it: 'unknown value fails'
+    set:
+      smf.upfReturnRedrive: Page
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfReturnRedrive must be off or page, not "Page"'
+  - it: 'true fails (not silently page)'
+    set:
+      smf.upfReturnRedrive: true
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfReturnRedrive must be off or page, not "true"'
+  - it: 'empty string fails'
+    set:
+      smf.upfReturnRedrive: ""
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfReturnRedrive must be off or page, not ""'
+  - it: '0 fails'
+    set:
+      smf.upfReturnRedrive: 0
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfReturnRedrive must be off or page, not "0"'
