@@ -1483,6 +1483,18 @@ amf:
   # Images without the strategy ignore it.
   upActivationRetry:
     mode: "none"
+  # Create SM Context retry (AMF_SMF_CREATE_RETRY): a Create SM Context that fails
+  # (connect failure, no answer, 503, 500 NF_FAILOVER from a closed SMF seat).
+  # - none (default): nothing rendered, today's AMF (one request; the session context is
+  #   dropped and the UE retries after T3580 = 16 s).
+  # - other-seat: the AMF sends the Create once more to another SMF seat (NRF selection:
+  #   coreConfig.amf.enableSmfSelection "yes"; with the configured Service it resends to
+  #   the same Service, not after no answer) and skips the failed seat for 30 s. With
+  #   global.sbi.clientRetry once the AMF does not resend (the SBI client may already
+  #   have), it only skips the seat.
+  # Images without the strategy ignore it.
+  smfCreateRetry:
+    mode: "none"
   # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md),
   # rollout design W3H (CONTRACT-N2-ADDRESS-LEASE-GATED.md 5.2):
   # two replicas on different nodes (required pod anti-affinity); the one that
