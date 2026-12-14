@@ -1729,7 +1729,7 @@ n2front:
     tag: ""
   # AD-547 strategy keys for the container probes (templates/n2front/_probes.tpl). No probe depends on the lease-gated SCTP listener or the N2 address (LLD-N2-FRONT §10.2).
   probes:
-    # -- n2front.probes.startup: "" or none (default): no startup probe. holderReady: sctp-holder starts once its Unix socket /run/n2f/holder.sock exists (bound before any lease); n2f once /run/n2f/holder-stats.json is fresh (statsMaxAgeMs) and says "logic_up":true (n2f connected to the holder). A container that does not start within periodSeconds x startupFailureThreshold is restarted.
+    # -- n2front.probes.startup: "" or none (default): no startup probe. holderReady: sctp-holder starts once /run/n2f/holder-stats.json comes from this container's holder process (holder_start_boottime_ms not before the container's PID 1 start) and its Unix socket /run/n2f/holder.sock exists (bound before any lease); n2f once holder-stats.json was written since this n2f container started, is fresh (statsMaxAgeMs) and says "logic_up":true (n2f connected to the holder). Files left in the shared /run/n2f by a previous container do not count. A container that does not start within periodSeconds x startupFailureThreshold is restarted.
     startup: ""
     # -- n2front.probes.liveness: "" or none (default): no liveness probe. holderStats: sctp-holder is restarted when /run/n2f/holder-stats.json (rewritten by the holder loop every holderStatsMs) is older than statsMaxAgeMs for livenessFailureThreshold probes. A holder restart drops every SCTP association of that endpoint. The n2f liveness is logicLiveness.
     liveness: ""
