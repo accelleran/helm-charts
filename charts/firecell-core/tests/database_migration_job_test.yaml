@@ -89,11 +89,11 @@ tests:
   - matchRegex:
       path: spec.template.spec.containers[0].command[2]
       pattern: an account grant failed after the data load
-- it: refuses a table or routine grant whose object is gone on the source, before copying anything
+- it: refuses a table, column or routine grant whose object is gone on the source, before copying anything
   asserts:
   - matchRegex:
       path: spec.template.spec.containers[0].command[2]
-      pattern: '(?s)FROM mysql\.tables_priv p LEFT JOIN information_schema\.tables .*FROM mysql\.procs_priv p LEFT JOIN information_schema\.routines'
+      pattern: '(?s)FROM mysql\.tables_priv p LEFT JOIN information_schema\.tables .*FROM mysql\.columns_priv p LEFT JOIN information_schema\.columns .*FROM mysql\.procs_priv p LEFT JOIN information_schema\.routines'
   - matchRegex:
       path: spec.template.spec.containers[0].command[2]
       pattern: '(?s)grants on objects that do not exist on the source .*Nothing was copied.*log "Creating the accounts"'
