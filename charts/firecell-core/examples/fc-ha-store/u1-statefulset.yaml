@@ -32,7 +32,11 @@ udsf:
   cmInRedis: true
   pdb:
     minAvailable: 1
-  nodeSelector: null
+  # {} and not null: an empty map counts as set, so global.nodeSelector (site values
+  # before the spread overlay: site: central) does not pin both UDSF pods to one node;
+  # null falls back to it and the second pod stays Pending. An empty map does not
+  # remove a udsf.nodeSelector pin of the site values (Helm merges maps): drop that first.
+  nodeSelector: {}
   redis:
     layout: statefulset
     instances: 1
