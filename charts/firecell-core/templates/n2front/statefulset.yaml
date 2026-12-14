@@ -142,6 +142,23 @@ spec:
             {{- end }}
             {{- range $k := list (list "relativeAmfCapacity" "N2F_RELATIVE_AMF_CAPACITY") (list "setupWaitMs" "N2F_SETUP_WAIT_MS") (list "fanoutWaitMs" "N2F_FANOUT_WAIT_MS") (list "holdUnreachableMs" "N2F_HOLD_UNREACHABLE_MS") (list "holdNoSeatMs" "N2F_HOLD_NO_SEAT_MS") }}
             {{- $v := index $n (index $k 0) }}
+            {{- if eq (index $k 0) "holdUnreachableMs" }}
+            {{- /* n2front.holdUnreachableMode (fixed: the value as before; seatLease: TTL + G + 1 s) */}}
+            {{- with (include "firecell-5gc.n2frontHoldUnreachableMs" $) }}
+            - name: N2F_HOLD_UNREACHABLE_MS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- else if not (kindIs "invalid" $v) }}
+            - name: {{ index $k 1 }}
+              value: {{ include "firecell-5gc.wholeNumber" $v | quote }}
+            {{- end }}
+            {{- end }}
+            {{- /* n2front.internalSctp: the SCTP profile of the associations to the AMF seats
+                   (N2F_INT_*, read by both sctp-holder and n2f; cn5g-n2-front
+                   src/sctp/sctp_profile.cpp apply_env). Rendered only when set; empty = the
+                   built-in internal profile (no heartbeat, kernel path defaults). */}}
+            {{- range $k := list (list "hbIntervalMs" "N2F_INT_HB_INTERVAL_MS") (list "pathMaxRetrans" "N2F_INT_PATH_MAX_RETRANS") (list "assocMaxRetrans" "N2F_INT_ASSOC_MAX_RETRANS") }}
+            {{- $v := index ($n.internalSctp | default dict) (index $k 0) }}
             {{- if not (kindIs "invalid" $v) }}
             - name: {{ index $k 1 }}
               value: {{ include "firecell-5gc.wholeNumber" $v | quote }}
