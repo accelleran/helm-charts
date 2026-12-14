@@ -2280,7 +2280,7 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- fail "n2front.enabled needs amf.enabled: the front reads the AMF seat lists (ConfigMap oai-amf-aa-seats) (AD-152)" -}}
 {{- end -}}
 {{- if not $n.preview -}}
-{{- fail "n2front.enabled without n2front.preview: the N2 front cannot serve N2 on a cluster until it adds its own N2 addresses under its endpoint lease (N2-6; LLD-N2-FRONT §10.2/§10.3, §14); the NADs have IPAM none. Set n2front.preview to render it anyway (AD-152)" -}}
+{{- fail "n2front.enabled without n2front.preview: the N2 front has not yet carried a real gNB on a cluster (lab bring-up pending) and n2f has no liveness signal, so a hung logic is not restarted (accelleran/cn5g-n2-front#8; n2front.probes covers startup and the holder only). Set n2front.preview to render it anyway (AD-152)" -}}
 {{- end -}}
 {{- if dig "headlessN2" "enabled" false .Values.amf -}}
 {{- fail "n2front.enabled with amf.headlessN2.enabled: with the front, N2 goes only through the front to the seats' headless DNS; a headless NGAP Service over all seats would let a gNB bypass it (AD-152)" -}}
@@ -2290,7 +2290,7 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- $seats := include "firecell-5gc.amfAaSeats" . | fromYaml -}}
 {{- if or (not ($n.image).repository) (not ($n.image).tag) -}}
-{{- fail "n2front.image.repository and n2front.image.tag are empty: there is no published N2 front image yet (FIXME(owner: lane8): GHCR cn5g-n2-front); set both to a local build of target oai-n2-front (AD-152)" -}}
+{{- fail "n2front.image.repository and n2front.image.tag are empty: there is no default N2 front image; set both, for example ghcr.io/accelleran/cn5g-n2-front with a CI tag (pr-<N>-<sha>, edge-<sha>) or a build of target oai-n2-front of docker/Dockerfile.n2-front.ubuntu (AD-152)" -}}
 {{- end -}}
 {{- $replicas := include "firecell-5gc.wholeNumber" $n.replicas -}}
 {{- if or (not $replicas) (lt (int64 $replicas) 1) (gt (int64 $replicas) 255) -}}
