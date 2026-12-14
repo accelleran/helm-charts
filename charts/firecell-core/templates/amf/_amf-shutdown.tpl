@@ -187,12 +187,12 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 
 {{- /*
   amf.smfCreateRetry (cn5g-amf src/amf-app/amf_smf_reselect.hpp,
-  AMF_SMF_CREATE_RETRY): what the AMF does when a Create SM Context fails (connect
-  failure, no answer, 503, 500 NF_FAILOVER). mode none (default) renders nothing, as
-  before the key existed (one request; the UE retries after T3580); other-seat renders
-  AMF_SMF_CREATE_RETRY=other-seat (the AMF sends the Create once more to another SMF
-  seat and skips the failed seat for 30 s; with global.sbi.clientRetry once it only
-  skips the seat). An AMF image without the strategy ignores it. Context: root.
+  AMF_SMF_CREATE_RETRY): what the AMF does when a Create SM Context fails. mode none
+  (default) renders nothing, as before the key existed (one request; the UE retries
+  after T3580); other-seat renders AMF_SMF_CREATE_RETRY=other-seat (after a connect
+  failure, 503 or 500 NF_FAILOVER the AMF sends the Create once more to another SMF
+  seat, never after no answer; the failed seat is skipped for 30 s; with
+  global.sbi.clientRetry once it only skips the seat). An AMF image without the strategy ignores it. Context: root.
   Returns the env items as YAML, or "".
 */ -}}
 {{- define "firecell-5gc.amfSmfCreateRetryEnv" -}}
