@@ -2280,7 +2280,7 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- fail "n2front.enabled needs amf.enabled: the front reads the AMF seat lists (ConfigMap oai-amf-aa-seats) (AD-152)" -}}
 {{- end -}}
 {{- if not $n.preview -}}
-{{- fail "n2front.enabled without n2front.preview: the N2 front has not yet carried a real gNB on a cluster (lab bring-up pending) and n2f has no liveness signal, so a hung logic is not restarted (accelleran/cn5g-n2-front#8; n2front.probes covers startup and the holder only). Set n2front.preview to render it anyway (AD-152)" -}}
+{{- fail "n2front.enabled without n2front.preview: the N2 front has not yet carried a real gNB on a cluster (lab bring-up pending), and its probes (n2front.probes, default off) are not lab-tested. Set n2front.preview to render it anyway (AD-152)" -}}
 {{- end -}}
 {{- if dig "headlessN2" "enabled" false .Values.amf -}}
 {{- fail "n2front.enabled with amf.headlessN2.enabled: with the front, N2 goes only through the front to the seats' headless DNS; a headless NGAP Service over all seats would let a gNB bypass it (AD-152)" -}}
