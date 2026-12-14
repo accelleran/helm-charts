@@ -1,0 +1,85 @@
+# B-EPS-F1: global.sbi.clientRetry renders SBI_CLIENT_RETRY on the AMF, AUSF, UDM and
+# SMF containers (cn5g-common-src http_connect_retry.hpp). The default (off) renders
+# nothing, as before.
+suite: sbi client retry env
+templates:
+  - templates/amf/deployment.yaml
+  - templates/ausf/deployment.yaml
+  - templates/udm/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'default off: no SBI_CLIENT_RETRY on the AUSF'
+    template: templates/ausf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "ausf")].env
+          content: {name: SBI_CLIENT_RETRY, value: once}
+  - it: 'default off: no SBI_CLIENT_RETRY on the SMF'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SBI_CLIENT_RETRY, value: once}
+  - it: 'once: SBI_CLIENT_RETRY=once on the AMF'
+    set:
+      global.sbi.clientRetry: once
+    template: templates/amf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: SBI_CLIENT_RETRY, value: once}
+          count: 1
+  - it: 'once: SBI_CLIENT_RETRY=once on the AUSF'
+    set:
+      global.sbi.clientRetry: once
+    template: templates/ausf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "ausf")].env
+          content: {name: SBI_CLIENT_RETRY, value: once}
+          count: 1
+  - it: 'once: SBI_CLIENT_RETRY=once on the UDM'
+    set:
+      global.sbi.clientRetry: once
+    template: templates/udm/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "udm")].env
+          content: {name: SBI_CLIENT_RETRY, value: once}
+          count: 1
+  - it: 'once: SBI_CLIENT_RETRY=once on the SMF'
+    set:
+      global.sbi.clientRetry: once
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SBI_CLIENT_RETRY, value: once}
+          count: 1
+  - it: 'off explicitly: nothing rendered'
+    set:
+      global.sbi.clientRetry: "off"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: SBI_CLIENT_RETRY, value: once}
+  - it: 'another value fails the render'
+    set:
+      global.sbi.clientRetry: twice
+    template: templates/ausf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'global.sbi.clientRetry must be off or once (got "twice")'
+  - it: 'an unquoted off (YAML 1.1 false) fails with a hint'
+    set:
+      global.sbi.clientRetry: false
+    template: templates/ausf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'quote it'
