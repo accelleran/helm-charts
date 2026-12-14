@@ -173,6 +173,7 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            {{- with include "firecell-5gc.sbiClientRetryEnv" . }}{{ . | nindent 12 }}{{ end }}
             # Pod UID for the AMF's UDSF writer-lease owner (accelleran/cn5g-amf#238, as
             # accelleran/cn5g-smf#178 for the SMF): a process restarted in the same pod
             # keeps its lease instead of waiting for the lease TTL. Older images ignore it.
@@ -190,6 +191,9 @@ spec:
 {{ . | indent 12 }}
             {{- end }}
             {{- with (include "firecell-5gc.amfUpActivationRetryEnv" .) }}
+{{ . | indent 12 }}
+            {{- end }}
+            {{- with (include "firecell-5gc.amfSmfCreateRetryEnv" .) }}
 {{ . | indent 12 }}
             {{- end }}
             {{- if $readyMarker }}

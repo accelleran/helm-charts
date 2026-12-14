@@ -224,6 +224,9 @@ spec:
               value: {{ $chk.compat.graceMs | int64 | quote }}
             {{- end }}
             {{- end }}
+            {{- with include "firecell-5gc.n2frontProbeEnv" (dict "root" $ "c" $c.name) | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
             # The front's UDSF leases are n2front.{site}.seat-{id} (the UDSF seat grammar
             # K-1, LLD-N2-FRONT §5.2), role-ngc-* and role-addr-0. FIXME(owner: lane3): the
             # holder serves only with the UDSF in cas-on mode (UDSF_CAS_ALLOWED=true on every
@@ -271,12 +274,15 @@ spec:
               drop:
                 - ALL
             {{- end }}
-          {{- /* No startup, liveness or readiness probe (N2 front owner's rule): no probe
-                 may depend on the lease-gated listener (SCTP 38412). [P] startup = holder
-                 socket present and n2f connected; [P] liveness = the logic heartbeat
-                 (accelleran/cn5g-n2-front#8), never tied to the lease or the address;
-                 readiness would be informational only (no Service uses it) and must never
-                 feed liveness. */}}
+          {{- /* n2front.probes (templates/n2front/_probes.tpl): unset = no probe. The N2 front
+                 owner's rule: no probe depends on the lease-gated listener (SCTP 38412) or the
+                 N2 address. startup holderReady = holder socket present, and for n2f a fresh
+                 holder-stats.json with logic_up; liveness holderStats = sctp-holder only;
+                 logicLiveness heartbeat = n2f (N2F_LOGIC_HEARTBEAT_MS, accelleran/cn5g-n2-front#50).
+                 No readiness probe: no Service uses it. */}}
+          {{- with include "firecell-5gc.n2frontProbes" (dict "root" $ "c" $c.name) | trim }}
+          {{- . | nindent 10 }}
+          {{- end }}
           {{- if and (eq $c.name "n2f") $chk.mnsOn }}
           # N2-10a: the MnS listens on POD_IP:9091 (the fixed fcaps port; no port env).
           ports:

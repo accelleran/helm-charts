@@ -2311,7 +2311,7 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- fail "n2front.enabled needs amf.enabled: the front reads the AMF seat lists (ConfigMap oai-amf-aa-seats) (AD-152)" -}}
 {{- end -}}
 {{- if not $n.preview -}}
-{{- fail "n2front.enabled without n2front.preview: the N2 front cannot serve N2 on a cluster until it adds its own N2 addresses under its endpoint lease (N2-6; LLD-N2-FRONT §10.2/§10.3, §14); the NADs have IPAM none. Set n2front.preview to render it anyway (AD-152)" -}}
+{{- fail "n2front.enabled without n2front.preview: the N2 front has not yet carried a real gNB on a cluster (lab bring-up pending), and its probes (n2front.probes, default off) are not lab-tested. Set n2front.preview to render it anyway (AD-152)" -}}
 {{- end -}}
 {{- if dig "headlessN2" "enabled" false .Values.amf -}}
 {{- fail "n2front.enabled with amf.headlessN2.enabled: with the front, N2 goes only through the front to the seats' headless DNS; a headless NGAP Service over all seats would let a gNB bypass it (AD-152)" -}}
@@ -2321,7 +2321,7 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- $seats := include "firecell-5gc.amfAaSeats" . | fromYaml -}}
 {{- if or (not ($n.image).repository) (not ($n.image).tag) -}}
-{{- fail "n2front.image.repository and n2front.image.tag are empty: there is no published N2 front image yet (FIXME(owner: lane8): GHCR cn5g-n2-front); set both to a local build of target oai-n2-front (AD-152)" -}}
+{{- fail "n2front.image.repository and n2front.image.tag are empty: there is no default N2 front image; set both, for example ghcr.io/accelleran/cn5g-n2-front with a CI tag (pr-<N>-<sha>, edge-<sha>) or a build of target oai-n2-front of docker/Dockerfile.n2-front.ubuntu (AD-152)" -}}
 {{- end -}}
 {{- $replicas := include "firecell-5gc.wholeNumber" $n.replicas -}}
 {{- if or (not $replicas) (lt (int64 $replicas) 1) (gt (int64 $replicas) 255) -}}
@@ -3519,3 +3519,29 @@ copy remains. Renders nothing. Context: root.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- /*
+  B-EPS-F1: global.sbi.clientRetry, the SBI client retry strategy (cn5g-common-src
+  http_connect_retry.hpp, env SBI_CLIENT_RETRY, read once): off (default, nothing
+  rendered: one attempt, as before) | once (one retry on a fresh connection after a
+  connect failure, or after no answer to an idempotent request; a POST or PATCH that
+  may have reached the peer is never resent). Rendered on the NFs of the registration
+  and PDU session chains (AMF, AUSF, UDM, SMF); an image without the strategy ignores
+  it. Context: root.
+*/ -}}
+{{- define "firecell-5gc.sbiClientRetryEnv" -}}
+{{- $v := dig "sbi" "clientRetry" "off" (.Values.global | default dict) -}}
+{{- if kindIs "bool" $v -}}
+{{- fail (printf "global.sbi.clientRetry must be off or once (got the boolean %v: YAML 1.1 reads an unquoted off as false; quote it)" $v) -}}
+{{- end -}}
+{{- $v = toString $v -}}
+{{- if not (has $v (list "off" "once")) -}}
+{{- fail (printf "global.sbi.clientRetry must be off or once (got %q)" $v) -}}
+{{- end -}}
+{{- if eq $v "once" -}}
+# SBI client retry (global.sbi.clientRetry, B-EPS-F1)
+- name: SBI_CLIENT_RETRY
+  value: "once"
+{{- end -}}
+{{- end -}}
+

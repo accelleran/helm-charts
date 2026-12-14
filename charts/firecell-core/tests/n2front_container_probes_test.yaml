@@ -1,0 +1,310 @@
+# n2front.probes (AD-547 strategy keys, templates/n2front/_probes.tpl): unset or none = no
+# probe on either container (the render before the keys); startup holderReady and liveness
+# holderStats (sctp-holder) and logicLiveness heartbeat (n2f, N2F_LOGIC_HEARTBEAT_MS); refusals of unknown strategies and
+# bad timing values. containers[0] = sctp-holder, containers[1] = n2f.
+suite: n2 front container probes
+templates:
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+  amf.activeActive.site: fcha
+  n2front.preview: true
+  n2front.enabled: true
+  n2front.image.repository: ghcr.io/accelleran/cn5g-n2-front
+  n2front.image.tag: dev
+  n2front.site: fcha
+  n2front.amfName: FC-AMF-SET-1
+  n2front.extAddrs:
+    - ["10.31.1.10/24", "10.31.2.10/24"]
+    - ["10.31.1.11/24", "10.31.2.11/24"]
+  n2front.network.masterInterfaces: [enp1s0f0, enp1s0f1]
+tests:
+  - it: "default: no probe on either container"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: sctp-holder
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: n2f
+      - notExists:
+          path: spec.template.spec.containers[0].startupProbe
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[0].readinessProbe
+      - notExists:
+          path: spec.template.spec.containers[1].startupProbe
+      - notExists:
+          path: spec.template.spec.containers[1].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[1].readinessProbe
+
+  - it: "none and none: no probe either"
+    set:
+      n2front.probes.startup: none
+      n2front.probes.liveness: none
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].startupProbe
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[1].startupProbe
+      - notExists:
+          path: spec.template.spec.containers[1].livenessProbe
+
+  - it: "startup holderReady: this container's holder stats + socket on sctp-holder, stats written since this n2f started with logic_up on n2f, no liveness"
+    set:
+      n2front.probes.startup: holderReady
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.exec.command
+          value:
+            - /bin/sh
+            - -c
+            - p=$(( $(cut -d' ' -f22 /proc/1/stat) * 1000 / $(getconf CLK_TCK) )); h=$(sed -n 's/.*"holder_start_boottime_ms":\([0-9]*\).*/\1/p' /run/n2f/holder-stats.json); n=$(sed -n 's/.*"stats_writes":\([0-9]*\).*/\1/p' /run/n2f/holder-stats.json); [ -n "$h" ] && [ "$h" -ge "$p" ] && [ "${n:-0}" -ge 1 ] && test -S /run/n2f/holder.sock
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.periodSeconds
+          value: 5
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.timeoutSeconds
+          value: 2
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 24
+      - matchRegex:
+          path: spec.template.spec.containers[1].startupProbe.exec.command[2]
+          pattern: '^p=\$\(\( \$\(cut -d'' '' -f22 /proc/1/stat\) \* 1000 / \$\(getconf CLK_TCK\) \)\); f=/run/n2f/holder-stats\.json; .*written_boottime_ms.*/proc/uptime.* -le 30000 \] && \[ "\$w" -ge "\$p" \] && grep -q ''"logic_up":true'' "\$f"$'
+      - equal:
+          path: spec.template.spec.containers[1].startupProbe.failureThreshold
+          value: 24
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[1].livenessProbe
+
+  - it: "liveness holderStats: stats file age on sctp-holder only, never on n2f"
+    set:
+      n2front.probes.liveness: holderStats
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].livenessProbe.exec.command[2]
+          pattern: '^f=/run/n2f/holder-stats\.json; .* -le 30000 \]$'
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.failureThreshold
+          value: 3
+      - notExists:
+          path: spec.template.spec.containers[0].startupProbe
+      - notExists:
+          path: spec.template.spec.containers[1].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[1].startupProbe
+
+  - it: "timing values are taken"
+    set:
+      n2front.probes.startup: holderReady
+      n2front.probes.liveness: holderStats
+      n2front.probes.periodSeconds: 10
+      n2front.probes.timeoutSeconds: 3
+      n2front.probes.startupFailureThreshold: 12
+      n2front.probes.livenessFailureThreshold: 5
+      n2front.probes.statsMaxAgeMs: 45000
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.periodSeconds
+          value: 10
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.timeoutSeconds
+          value: 3
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 12
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.failureThreshold
+          value: 5
+      - matchRegex:
+          path: spec.template.spec.containers[0].livenessProbe.exec.command[2]
+          pattern: '-le 45000 \]$'
+      - matchRegex:
+          path: spec.template.spec.containers[1].startupProbe.exec.command[2]
+          pattern: '-le 45000 \] && \[ "\$w" -ge "\$p" \] && grep'
+
+  - it: "default max age follows holderStatsMs: 6 periods"
+    set:
+      n2front.holderStatsMs: 10000
+      n2front.probes.liveness: holderStats
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].livenessProbe.exec.command[2]
+          pattern: '-le 60000 \]$'
+
+  - it: "refused: unknown startup strategy"
+    set:
+      n2front.probes.startup: tcp
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.startup "tcp"'
+
+  - it: "refused: liveness takes no n2f strategy (that is logicLiveness)"
+    set:
+      n2front.probes.liveness: logicHeartbeat
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.liveness "logicHeartbeat".*the n2f liveness is n2front.probes.logicLiveness'
+
+  - it: "default: no N2F_LOGIC_HEARTBEAT_MS on either container"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_LOGIC_HEARTBEAT_MS}
+      - notContains:
+          path: spec.template.spec.containers[1].env
+          any: true
+          content: {name: N2F_LOGIC_HEARTBEAT_MS}
+
+  - it: "logicLiveness heartbeat: env and liveness probe on n2f only"
+    set:
+      n2front.probes.logicLiveness: heartbeat
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_LOGIC_HEARTBEAT_MS, value: "2000"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_LOGIC_HEARTBEAT_MS}
+      - matchRegex:
+          path: spec.template.spec.containers[1].livenessProbe.exec.command[2]
+          pattern: '^f=/run/n2f/logic-heartbeat\.json; .*written_boottime_ms.*/proc/uptime.* -le 10000 \]$'
+      - equal:
+          path: spec.template.spec.containers[1].livenessProbe.failureThreshold
+          value: 3
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[1].startupProbe
+
+  - it: "logicLiveness heartbeat with all three: holder and n2f liveness, both startups"
+    set:
+      n2front.probes.startup: holderReady
+      n2front.probes.liveness: holderStats
+      n2front.probes.logicLiveness: heartbeat
+      n2front.probes.logicHeartbeatMs: 3000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_LOGIC_HEARTBEAT_MS, value: "3000"}
+      - matchRegex:
+          path: spec.template.spec.containers[1].livenessProbe.exec.command[2]
+          pattern: 'logic-heartbeat\.json; .* -le 15000 \]$'
+      - matchRegex:
+          path: spec.template.spec.containers[0].livenessProbe.exec.command[2]
+          pattern: 'holder-stats\.json; .* -le 30000 \]$'
+      - exists:
+          path: spec.template.spec.containers[0].startupProbe
+      - exists:
+          path: spec.template.spec.containers[1].startupProbe
+
+  - it: "logicMaxAgeMs is taken"
+    set:
+      n2front.probes.logicLiveness: heartbeat
+      n2front.probes.logicMaxAgeMs: 20000
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].livenessProbe.exec.command[2]
+          pattern: '-le 20000 \]$'
+
+  - it: "refused: unknown logicLiveness"
+    set:
+      n2front.probes.logicLiveness: touch
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.logicLiveness "touch".*cn5g-n2-front#50'
+
+  - it: "refused: logicHeartbeatMs 50"
+    set:
+      n2front.probes.logicLiveness: heartbeat
+      n2front.probes.logicHeartbeatMs: 50
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.logicHeartbeatMs 50: a whole number 100-60000'
+
+  - it: "refused: logicMaxAgeMs not above 2 heartbeat periods"
+    set:
+      n2front.probes.logicLiveness: heartbeat
+      n2front.probes.logicMaxAgeMs: 4000
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.logicMaxAgeMs 4000: a whole number above 2 x logicHeartbeatMs \(2000 ms'
+
+  - it: "refused: periodSeconds 0"
+    set:
+      n2front.probes.startup: holderReady
+      n2front.probes.periodSeconds: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.periodSeconds 0: a whole number 1-300'
+
+  - it: "refused: timeoutSeconds not below periodSeconds"
+    set:
+      n2front.probes.startup: holderReady
+      n2front.probes.periodSeconds: 3
+      n2front.probes.timeoutSeconds: 3
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.timeoutSeconds 3 must be below periodSeconds 3'
+
+  - it: "refused: statsMaxAgeMs not above 2 holder stats periods"
+    set:
+      n2front.probes.liveness: holderStats
+      n2front.probes.statsMaxAgeMs: 10000
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.statsMaxAgeMs 10000: a whole number above 2 x the holder stats period \(5000 ms'
+
+  - it: "refused: quoted statsMaxAgeMs"
+    set:
+      n2front.probes.liveness: holderStats
+      n2front.probes.statsMaxAgeMs: "45000"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.statsMaxAgeMs 45000: a whole number'
+
+  - it: "refused: holderReady startup window shorter than the holder stats period plus two probes"
+    set:
+      n2front.probes.startup: holderReady
+      n2front.holderStatsMs: 60000
+      n2front.probes.periodSeconds: 5
+      n2front.probes.startupFailureThreshold: 12
+    asserts:
+      - failedTemplate:
+          errorPattern: 'n2front.probes.startup holderReady: the startup window periodSeconds x startupFailureThreshold \(60000 ms\) must be at least the holder stats period \(60000 ms'
+
+  - it: "holderReady startup window just covering the holder stats period plus two probes renders"
+    set:
+      n2front.probes.startup: holderReady
+      n2front.holderStatsMs: 60000
+      n2front.probes.periodSeconds: 5
+      n2front.probes.startupFailureThreshold: 14
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 14
+
+  - it: "the window check does not apply without holderReady"
+    set:
+      n2front.probes.logicLiveness: heartbeat
+      n2front.holderStatsMs: 60000
+      n2front.probes.startupFailureThreshold: 1
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].startupProbe

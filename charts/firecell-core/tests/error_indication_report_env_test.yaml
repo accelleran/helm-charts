@@ -7,6 +7,8 @@ suite: error indication report env
 templates:
   - templates/smf/deployment.yaml
   - templates/upf/deployment-oai.yaml
+  # deployment-oai.yaml includes it (config checksum): without it every render fails
+  - templates/upf/configmap-oai-hostnet.yaml
   - templates/configmap.yaml
   - templates/healthz-configmap.yaml
 capabilities:
@@ -79,9 +81,9 @@ tests:
   - it: 'UPF item value wins: item ignore under a global report renders nothing for it'
     values:
       - values/upf-ha-pair.yaml
+      - values/upf-ha-pair-erir-item.yaml
     set:
       upf.errorIndicationReport: report
-      upf.instances[0].errorIndicationReport: ignore
     template: templates/upf/deployment-oai.yaml
     documentSelector:
       path: metadata.name

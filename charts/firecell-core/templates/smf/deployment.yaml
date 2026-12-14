@@ -290,6 +290,7 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            {{- with include "firecell-5gc.sbiClientRetryEnv" . }}{{ . | nindent 12 }}{{ end }}
             # accelleran/cn5g-smf#198: the SMF refuses to start unless its shutdown
             # budget + 5 s fits in the pod's grace period; both come from the chart.
             - name: SMF_TERMINATION_GRACE_SECONDS
