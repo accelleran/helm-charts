@@ -1,0 +1,202 @@
+# AMF seat timing keys: amf.activeActive.leaseTtlSeconds (AMF_UDSF_LEASE_TTL_SECONDS),
+# amf.activeActive.adoptionGraceMs / the UDSF's G (AMF_UDSF_ADOPTION_GRACE_MS),
+# amf.activeActive.reguti (AMF_AA_REGUTI), n2front.holdUnreachableMode (N2F_HOLD_UNREACHABLE_MS)
+# and n2front.internalSctp (N2F_INT_*). Base: examples/fc-ha-setup3.yaml (TTL 3, reguti cuc,
+# seatLease, heartbeat 1000, standalone Redis = G 2000).
+suite: AMF seat timing
+templates:
+  - templates/amf/deployment.yaml
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "seats: TTL and re-GUTI rendered; no G with the chart's standalone Redis (AMF default 2000)"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AMF_UDSF_LEASE_TTL_SECONDS, value: "3"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AMF_AA_REGUTI, value: "cuc"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AMF_UDSF_ADOPTION_GRACE_MS}
+          any: true
+
+  - it: "seats: TTL and re-GUTI not rendered when empty (AMF defaults 15 s, none)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.leaseTtlSeconds: null
+      amf.activeActive.reguti: ""
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AMF_UDSF_LEASE_TTL_SECONDS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AMF_AA_REGUTI}
+          any: true
+
+  - it: "seats: an explicit adoptionGraceMs is rendered"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.adoptionGraceMs: 4500
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AMF_UDSF_ADOPTION_GRACE_MS, value: "4500"}
+
+  - it: "seats: the UDSF's G of a statefulset Redis layout (udsf.redis.sentinel.adoptionGraceMs)"
+    template: templates/amf/deployment.yaml
+    values:
+      - ../examples/fc-ha-setup3.yaml
+      - ../examples/values-redis-w4-u4.yaml
+    set:
+      udsf.redis.persistence.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AMF_UDSF_ADOPTION_GRACE_MS, value: "4500"}
+
+  - it: "front: seatLease hold = TTL 3 s + G 2000 + 1 s, heartbeat, in both containers"
+    template: templates/n2front/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_HOLD_UNREACHABLE_MS, value: "6000"}
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_HOLD_UNREACHABLE_MS, value: "6000"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_INT_HB_INTERVAL_MS, value: "1000"}
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_INT_HB_INTERVAL_MS, value: "1000"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_INT_ASSOC_MAX_RETRANS}
+          any: true
+
+  - it: "front: seatLease follows the AMF default TTL 15 s (18000)"
+    template: templates/n2front/statefulset.yaml
+    set:
+      amf.activeActive.leaseTtlSeconds: null
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_HOLD_UNREACHABLE_MS, value: "18000"}
+
+  - it: "front: seatLease with the statefulset Redis G 4500 (3000 + 4500 + 1000)"
+    template: templates/n2front/statefulset.yaml
+    values:
+      - ../examples/fc-ha-setup3.yaml
+      - ../examples/values-redis-w4-u4.yaml
+    set:
+      udsf.redis.persistence.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_HOLD_UNREACHABLE_MS, value: "8500"}
+
+  - it: "front: fixed renders holdUnreachableMs as before"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.holdUnreachableMode: fixed
+      n2front.holdUnreachableMs: 7000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_HOLD_UNREACHABLE_MS, value: "7000"}
+
+  - it: "front: other internalSctp keys are rendered when set"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.internalSctp.pathMaxRetrans: 3
+      n2front.internalSctp.assocMaxRetrans: 2
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_INT_PATH_MAX_RETRANS, value: "3"}
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_INT_ASSOC_MAX_RETRANS, value: "2"}
+
+  - it: "refused: leaseTtlSeconds 2"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.leaseTtlSeconds: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.leaseTtlSeconds 2: a whole number of seconds 3-15"
+
+  - it: "refused: leaseTtlSeconds 16"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.leaseTtlSeconds: 16
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.leaseTtlSeconds 16: a whole number of seconds 3-15"
+
+  - it: "refused: leaseTtlSeconds as a string"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.leaseTtlSeconds: "3"
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.leaseTtlSeconds 3: a whole number of seconds 3-15"
+
+  - it: "refused: adoptionGraceMs above 60000"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.adoptionGraceMs: 60001
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.adoptionGraceMs 60001: a whole number of milliseconds 0-60000"
+
+  - it: "refused: an unknown reguti"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.reguti: bogus
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.reguti \"bogus\": none, cuc or nextRegistration"
+
+  - it: "refused: an unknown holdUnreachableMode"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.holdUnreachableMode: bogus
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.holdUnreachableMode \"bogus\": fixed or seatLease"
+
+  - it: "refused: seatLease above the n2f limit 60000"
+    template: templates/n2front/statefulset.yaml
+    set:
+      amf.activeActive.leaseTtlSeconds: 15
+      amf.activeActive.adoptionGraceMs: 45000
+    asserts:
+      - failedTemplate:
+          errorPattern: "TTL 15 s \\+ G 45000 ms \\+ 1 s = 61000 ms is above the n2f limit 60000"
+
+  - it: "refused: internalSctp.hbIntervalMs above 60000"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.internalSctp.hbIntervalMs: 60001
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.internalSctp.hbIntervalMs 60001: a whole number 0-60000"
+
+  - it: "refused: imageHoldMaxMs not below the seatLease hold (3000 + 0 + 1000)"
+    template: templates/n2front/statefulset.yaml
+    set:
+      amf.activeActive.adoptionGraceMs: 0
+      n2front.imageHoldMaxMs: 4500
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.imageHoldMaxMs 4500 must be below n2front.holdUnreachableMs \\(4000\\)"
