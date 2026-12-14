@@ -8,7 +8,16 @@ keys). Signals (cn5g-n2-front, no lease involved):
   (default 5000) and at once on a change of "logic_up" (an n2f connection that has said HELLO).
   It carries "written_boottime_ms" (CLOCK_BOOTTIME, the clock of /proc/uptime), so its age does
   not depend on the wall clock. Mode 0640, group n2front.runAsUser: n2f reads it too.
-startup holderReady: sctp-holder = the socket exists; n2f = a fresh stats file with logic_up.
+startup holderReady: /run/n2f is an emptyDir that outlives a container restart, so a socket or
+stats file of the previous container must not count (a startup probe that passed is not run
+again). "This container" = written after its PID 1 started: field 22 of /proc/1/stat (clock
+ticks since boot, CLOCK_BOOTTIME, getconf CLK_TCK) as ms; PID 1 is the binary itself (exec, no
+shared process namespace in this pod).
+  sctp-holder: holder-stats.json says holder_start_boottime_ms >= that start (this holder process
+  wrote it: it removes the old file at start, writes once, then binds holder.sock or exits) and
+  /run/n2f/holder.sock exists.
+  n2f: holder-stats.json was written at or after that start (the previous n2f had exited, so the
+  holder had seen its hang-up), is fresh, and says "logic_up":true.
 liveness holderStats: sctp-holder = a fresh stats file (the holder loop runs). A holder restart
 drops every SCTP association of the endpoint (§10.5), so this is opt-in.
 logicLiveness heartbeat: n2f = a fresh /run/n2f/logic-heartbeat.json, which n2f writes from its
@@ -57,6 +66,8 @@ Input: dict root, c (container name). Output: the probe blocks of that container
 {{- $maxAge = int64 $n -}}
 {{- end -}}
 {{- $fresh := include "firecell-5gc.n2frontFreshFile" (dict "file" "/run/n2f/holder-stats.json" "maxAgeMs" $maxAge) -}}
+{{- /* p = this container's PID 1 start, ms on CLOCK_BOOTTIME (see the header). */ -}}
+{{- $pid1 := "p=$(( $(cut -d' ' -f22 /proc/1/stat) * 1000 / $(getconf CLK_TCK) ))" -}}
 {{- $timing := printf "periodSeconds: %d\ntimeoutSeconds: %d" (int64 $nums.periodSeconds) (int64 $nums.timeoutSeconds) -}}
 {{- if eq $startup "holderReady" }}
 startupProbe:
@@ -65,9 +76,9 @@ startupProbe:
       - /bin/sh
       - -c
       {{- if eq .c "sctp-holder" }}
-      - test -S /run/n2f/holder.sock
+      - {{ printf "%s; h=$(sed -n 's/.*\"holder_start_boottime_ms\":\\([0-9]*\\).*/\\1/p' /run/n2f/holder-stats.json); [ -n \"$h\" ] && [ \"$h\" -ge \"$p\" ] && test -S /run/n2f/holder.sock" $pid1 | quote }}
       {{- else }}
-      - {{ printf "%s && grep -q '\"logic_up\":true' \"$f\"" $fresh | quote }}
+      - {{ printf "%s; %s && [ \"$w\" -ge \"$p\" ] && grep -q '\"logic_up\":true' \"$f\"" $pid1 $fresh | quote }}
       {{- end }}
   {{- $timing | nindent 2 }}
   failureThreshold: {{ $nums.startupFailureThreshold }}
