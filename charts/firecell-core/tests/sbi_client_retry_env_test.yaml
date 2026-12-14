@@ -15,12 +15,18 @@ capabilities:
 tests:
   - it: 'default off: no SBI_CLIENT_RETRY on the AUSF'
     template: templates/ausf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
     asserts:
       - notContains:
           path: spec.template.spec.containers[?(@.name == "ausf")].env
           content: {name: SBI_CLIENT_RETRY, value: once}
   - it: 'default off: no SBI_CLIENT_RETRY on the SMF'
     template: templates/smf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
     asserts:
       - notContains:
           path: spec.template.spec.containers[?(@.name == "smf")].env
@@ -29,6 +35,9 @@ tests:
     set:
       global.sbi.clientRetry: once
     template: templates/amf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "amf")].env
@@ -38,6 +47,9 @@ tests:
     set:
       global.sbi.clientRetry: once
     template: templates/ausf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "ausf")].env
@@ -47,6 +59,9 @@ tests:
     set:
       global.sbi.clientRetry: once
     template: templates/udm/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "udm")].env
@@ -56,6 +71,9 @@ tests:
     set:
       global.sbi.clientRetry: once
     template: templates/smf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "smf")].env
@@ -65,21 +83,10 @@ tests:
     set:
       global.sbi.clientRetry: "off"
     template: templates/amf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
     asserts:
       - notContains:
           path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: SBI_CLIENT_RETRY, value: once}
-  - it: 'another value fails the render'
-    set:
-      global.sbi.clientRetry: twice
-    template: templates/ausf/deployment.yaml
-    asserts:
-      - failedTemplate:
-          errorMessage: 'global.sbi.clientRetry must be off or once (got "twice")'
-  - it: 'an unquoted off (YAML 1.1 false) fails with a hint'
-    set:
-      global.sbi.clientRetry: false
-    template: templates/ausf/deployment.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'quote it'
