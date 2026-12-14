@@ -33,6 +33,19 @@ global
 # Defaults kept: timeout resolve 1s, hold nx/refused/timeout/other 30s.
 resolvers udsf_dns
   parse-resolv-conf
+  {{- $df := $sc.dnsFailure | default "drop" | toString }}
+  {{- if not (has $df (list "drop" "keep")) }}
+  {{- fail (printf "udsf.redis.sentinel.sidecar.dnsFailure must be drop or keep (got %v)" $df) }}
+  {{- end }}
+  {{- if eq $df "keep" }}
+  # udsf.redis.sentinel.sidecar.dnsFailure keep: a resolution that times out, is
+  # refused or fails otherwise keeps the last address (a partition that cuts the
+  # CoreDNS copy this resolver's socket goes to must not drop every Redis server
+  # after 30 s); a name that no longer exists (NXDOMAIN) still drops it after 30 s.
+  hold timeout 24h
+  hold refused 24h
+  hold other 24h
+  {{- end }}
 
 defaults
   mode tcp

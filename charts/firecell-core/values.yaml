@@ -795,6 +795,16 @@ udsf:
         # Health check interval (HAProxy "inter"); fall 2, rise 1.
         checkInterval: 500ms
         maxconn: 1024
+        # What the sidecar's DNS resolver (run-time re-resolution of the instance
+        # names through the cluster DNS) does when the DNS stops answering.
+        # - drop (default, as before): HAProxy's hold defaults, a server whose name
+        #   does not resolve for 30 s is taken out; with all of them out the UDSF
+        #   answers 503 and leaves its Service.
+        # - keep: timeout, refused and other failures keep the last address
+        #   (hold 24h); NXDOMAIN still drops it after 30 s. For a partition that
+        #   cuts the CoreDNS copy the resolver's socket is bound to (fc-ha 14 Dec,
+        #   server A isolated: the UDSF on B lost every server at +31 s).
+        dnsFailure: drop
         # HTTP monitor frontend of the sidecar (all pod addresses):
         # GET /ready = 200 while at least one instance passes the
         # role:master check, 503 otherwise. Must differ from udsf.redis.port,
