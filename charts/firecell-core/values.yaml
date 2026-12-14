@@ -1865,6 +1865,17 @@ smf:
   hostPfcpMacvlan: smf-n4-mac
   hostPfcpIP: ""
   pfcpParentInterface: ""
+  # UPF pair standby eligibility (accelleran/cn5g-smf#295, SMF_UPF_PAIR_SYNC_DONE): a pair
+  # member becomes an eligible STANDBY only when every SMF seat sends SYNC_DONE in its
+  # mirror heartbeats.
+  # - off (default): nothing rendered, today's SMF (SYNC_DONE never sent).
+  # - sessions: SYNC_DONE towards a member when it holds an accepted copy of every
+  #   session the SMF has on its peer, at the member's current restart counter, and no
+  #   suspect. Without a bulk sync, a member that restarted, and every member after an SMF
+  #   restart, stays not in sync until the older sessions are released.
+  # Only used with UPF pair mode (SMF_UPF_CONTINUITY pair); images without #295 ignore it.
+  upfPair:
+    syncDone: "off"
   activeActive:
     # -- AD-214 (LLD-SMF-SEATS-DELTA §4, S-D1): run the SMF as StatefulSet `statefulSetName`, one pod per seat (`replicas`, podManagementPolicy Parallel, RollingUpdate one seat at a time), with the headless governing Service `headlessServiceName` (publishNotReadyAddresses true: each seat's FQDN `<pod>.<headlessServiceName>.<namespace>.svc.<clusterDomain>` keeps resolving while it starts or drains; PFCP Node ID of seats 1 and up, the seat channel, MnS 9091) instead of Deployment `oai-smf`. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. Needs the UDSF and `preview`; refused with `smf.hostNetwork`, `smf.fcaps.intentMode` pvc, and with more than one seat on the Multus static N4 address. Default off: the default render keeps the Deployment (the non-HA 1-seat profile is a separate change, PLAN-HA-SWITCH §8).
     enabled: false
