@@ -111,3 +111,26 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "n2front.tnla.retryMs 999: a whole number 1000-600000"
+
+  - it: "refused: an IPv6 wildcard first address in any spelling"
+    set:
+      n2front.tnla.mode: multi
+      n2front.compat.addrs: []
+      n2front.compat.ifaces: []
+      n2front.extAddrs:
+        - ["0:0::0/64"]
+        - ["fd00::151/64"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.mode multi: n2front.extAddrs\\[0\\] 0:0::0 is a wildcard address"
+
+  - it: "multi: IPv6 endpoint addresses as peers"
+    set:
+      n2front.tnla.mode: multi
+      n2front.extAddrs:
+        - ["fd00::150/64"]
+        - ["fd00::151/64"]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_PEERS, value: "0=fd00::150,1=fd00::151"}
