@@ -1802,6 +1802,13 @@ n2front:
     pathMaxRetrans: null
     # -- (int) N2F_INT_ASSOC_MAX_RETRANS, 0-100 (empty: the built-in 4).
     assocMaxRetrans: null
+  tnla:
+    # -- N2 multi-TNLA (cn5g-n2-front docs/MULTI-TNLA.md): `single` (default: nothing rendered, one TNLA per gNB as today) or `multi`: N2F_TNLA_MODE=multi on n2f, and N2F_TNLA_PEERS from extAddrs (each endpoint's first address, {ordinal}={address}). Each endpoint then advertises the others to its gNBs (AMF CONFIGURATION UPDATE, TNL Association to Add List), and binds a TNLA a gNB adds towards it from the gNB's NG-C image. Needs at least 2 endpoints, extPort 38412, the RCU probe (rcuProbe empty or 1), and gNBs that support several TNLAs per AMF and send RAN CONFIGURATION UPDATE first on an added TNLA.
+    mode: single
+    # -- (int) N2F_TNLA_WEIGHT, the TNL Address Weight Factor of every endpoint, 1-255 (0 would refuse new UEs on every TNLA). Empty: not rendered, the n2f default 100. Only with mode multi.
+    weight: null
+    # -- (int) N2F_TNLA_RETRY_MS, 1000-600000: the no-answer timer of an advertisement and the first retry of a peer the gNB failed to set up. Empty: not rendered, the n2f default 30000. Only with mode multi.
+    retryMs: null
   # -- (int) AD-375: N2F_RCU_PROBE on n2f, the number 0 or 1 (a quoted value is refused). 1: a joining AMF seat gets the RAN CONFIGURATION UPDATE probe first, which needs an AMF with accelleran/cn5g-amf#274; 0: the NG SETUP REQUEST replay first, for an AMF without it. Empty: not rendered, the n2f default (1).
   rcuProbe: null
   # -- (int) AD-375: N2F_PROBE_VERIFY on n2f, the number 0 or 1 (a quoted value is refused). 1: a seat that joins by the RCU probe is admitted only once its AMF CONFIGURATION UPDATE names its GUAMI; set it once the AMF images send that update on every RCU bind (A-6b). It has no effect with rcuProbe 0, where no seat joins by the probe. Empty: not rendered, the n2f default (0).
