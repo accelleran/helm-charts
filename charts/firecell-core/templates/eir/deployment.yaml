@@ -28,7 +28,7 @@ spec:
         firecell.io/role: core-nf
         role: active
       annotations:
-        checksum/eir-config: {{ include (print $.Template.BasePath "/eir/secret.yaml") . | sha256sum }}
+        checksum/eir-config: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" . "text" (include (print $.Template.BasePath "/eir/secret.yaml") .)) }}
     spec:
       priorityClassName: {{ .Values.eir.priorityClassName }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.eir "indent" 6) }}
