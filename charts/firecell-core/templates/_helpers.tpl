@@ -2702,7 +2702,8 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- $peers := list -}}
 {{- range $i, $e := $ext -}}
 {{- $ip := regexReplaceAll "/[0-9]{1,3}$" (toString (index $e 0)) "" -}}
-{{- if eq $ip "0.0.0.0" -}}
+{{- /* IPv4 0.0.0.0, or IPv6 in any spelling of :: (only 0 and :) */ -}}
+{{- if or (eq $ip "0.0.0.0") (and (contains ":" $ip) (eq (regexReplaceAll "[0:]" $ip "") "")) -}}
 {{- fail (printf "n2front.tnla.mode multi: n2front.extAddrs[%d] %s is a wildcard address and cannot be advertised to a gNB" $i $ip) -}}
 {{- end -}}
 {{- $peers = append $peers (printf "%d=%s" $i $ip) -}}
