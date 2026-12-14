@@ -2173,8 +2173,8 @@ amf.activeActive.headlessServiceName, instead of Deployment oai-amf.
 {{- end -}}
 {{- if not (kindIs "invalid" $aa.adoptionGraceMs) -}}
 {{- $g := include "firecell-5gc.wholeNumber" $aa.adoptionGraceMs -}}
-{{- if or (not $g) (gt (int64 $g) 60000) -}}
-{{- fail (printf "amf.activeActive.adoptionGraceMs %v: a whole number of milliseconds 0-60000, the UDSF's UDSF_ADOPTION_GRACE_MS (AMF_UDSF_ADOPTION_GRACE_MS)" $aa.adoptionGraceMs) -}}
+{{- if or (not $g) (lt (int64 $g) 2000) (gt (int64 $g) 60000) -}}
+{{- fail (printf "amf.activeActive.adoptionGraceMs %v: a whole number of milliseconds 2000-60000, the UDSF's UDSF_ADOPTION_GRACE_MS (AMF_UDSF_ADOPTION_GRACE_MS; the AMF does not start with another value)" $aa.adoptionGraceMs) -}}
 {{- end -}}
 {{- end -}}
 {{- with $aa.reguti -}}
