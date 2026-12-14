@@ -42,8 +42,8 @@
 #     n4NoMasquerade true is an assertion the site does not meet until that change lands.
 # G-3 Seat drain (S-5) is not built: stopping an SMF seat waits the whole preStop bound
 #     (drainTimeoutS + 5 s) and its UEs move by adoption, not by drain.
-# G-4 No new GUTI after an AMF adoption (A-G4): an idle UE of a lost seat registers again
-#     when it returns with the old GUTI.
+# G-4 New GUTI after an AMF adoption (A-G4): amf.activeActive.reguti cuc below; if the Z5
+#     mishandles the CONFIGURATION UPDATE COMMAND, use nextRegistration (lab check).
 # G-5 Node loss: the setup keeps one udsf-redis copy and one MySQL; losing the node that
 #     holds them is still an outage (node survival work, separate overlays).
 # G-6 Switch: no make-before-break from the single AMF/SMF (allowDirectSwitch below = a CP
@@ -73,6 +73,11 @@ amf:
     preview: true
     allowDirectSwitch: true
     site: site0
+    # Seat timing: a lost seat becomes adoptable TTL + G after its last renew (G = the UDSF's
+    # adoption grace, 2000 ms with this file's standalone Redis). 3 s is the shortest TTL; a
+    # UDSF answer slower than about TTL/3 can cost a healthy seat its lease (lab check).
+    leaseTtlSeconds: 3
+    reguti: cuc
     seats:
       - pointer: "01"
       - pointer: "02"
@@ -100,6 +105,13 @@ n2front:
     ifaces: [net1]
   # The CNI tuning plugin on fc-ha is not checked; keep the link bounce off.
   extLinkBounce: false
+  # Hold an uplink of a seat the front cannot reach until the seat is adoptable:
+  # TTL + G + 1 s (3000 + 2000 + 1000 = 6000 ms here), the AMF park cap.
+  holdUnreachableMode: seatLease
+  # Heartbeat on the front-to-seat associations, so a seat on a lost node goes down
+  # without waiting for a send to it (detection time: lab check).
+  internalSctp:
+    hbIntervalMs: 1000
   network:
     # FIXME(site): the NIC that carries .158 today, present on fc-ha-a and fc-ha-b (P-2).
     masterInterfaces: ["<n2-nic>"]

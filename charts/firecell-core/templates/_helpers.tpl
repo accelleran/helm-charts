@@ -2163,9 +2163,72 @@ amf.activeActive.headlessServiceName, instead of Deployment oai-amf.
 {{- fail "amf.activeActive.enabled while Deployment oai-amf still exists: the move from the single-AMF Deployment to the seats is not supported yet (AD-202). In one apply the old AMF pod would run its grace period next to the starting seats, all of them matching the AMF Services, and a make-before-break migration (R-1) needs the AMF migration rule and a chart step that do not exist yet. Until then: a maintenance window (amf.enabled false first; this stops the AMF service and does not meet R-1), or amf.activeActive.allowDirectSwitch (preview; the old pod and the seats overlap for its grace period). Until accelleran/ocudu#1090 lands the gNB re-runs NG Setup towards the N2 front anyway, so this one-time move is the short-window R-1 exception of AD-186(c)" -}}
 {{- end -}}
 {{- if and (or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes")) (not $aa.preview) -}}
-{{- fail "amf.activeActive.enabled with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes) needs amf.activeActive.preview: the seats (seat leases, lazy and bulk adoption) are not lab-tested and the new GUTI after an adoption (A-G4) is not built, so seat mode is not for production (AD-152)" -}}
+{{- fail "amf.activeActive.enabled with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes) needs amf.activeActive.preview: the seats (seat leases, lazy and bulk adoption, the new GUTI after an adoption behind amf.activeActive.reguti) are not lab-tested, so seat mode is not for production (AD-152)" -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $aa.leaseTtlSeconds) -}}
+{{- $t := include "firecell-5gc.wholeNumber" $aa.leaseTtlSeconds -}}
+{{- if or (not $t) (lt (int64 $t) 3) (gt (int64 $t) 15) -}}
+{{- fail (printf "amf.activeActive.leaseTtlSeconds %v: a whole number of seconds 3-15 (AMF_UDSF_LEASE_TTL_SECONDS; the AMF does not start with another value)" $aa.leaseTtlSeconds) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $aa.adoptionGraceMs) -}}
+{{- $g := include "firecell-5gc.wholeNumber" $aa.adoptionGraceMs -}}
+{{- if or (not $g) (gt (int64 $g) 60000) -}}
+{{- fail (printf "amf.activeActive.adoptionGraceMs %v: a whole number of milliseconds 0-60000, the UDSF's UDSF_ADOPTION_GRACE_MS (AMF_UDSF_ADOPTION_GRACE_MS)" $aa.adoptionGraceMs) -}}
+{{- end -}}
+{{- end -}}
+{{- with $aa.reguti -}}
+{{- if not (has (toString .) (list "none" "cuc" "nextRegistration")) -}}
+{{- fail (printf "amf.activeActive.reguti %q: none, cuc or nextRegistration (AMF_AA_REGUTI; the AMF uses none for any other value)" (toString .)) -}}
+{{- end -}}
 {{- end -}}
 true
+{{- end -}}
+{{- end -}}
+
+{{/*
+AMF_UDSF_ADOPTION_GRACE_MS of the AMF seats: the UDSF's adoption grace G, which the AMF
+cannot read from the UDSF and uses for its park hold cap (TTL + G + 1 s). "" = not
+rendered (the AMF default 2000, the cn5g-udsf default). amf.activeActive.adoptionGraceMs
+when set; else, with this chart's UDSF on a Sentinel or statefulset Redis layout (where the
+chart gives the UDSF UDSF_ADOPTION_GRACE_MS, udsf/deployment.yaml), that value.
+*/}}
+{{- define "firecell-5gc.amfSeatGraceMs" -}}
+{{- $aa := .Values.amf.activeActive | default dict -}}
+{{- if not (kindIs "invalid" $aa.adoptionGraceMs) -}}
+{{- include "firecell-5gc.wholeNumber" $aa.adoptionGraceMs -}}
+{{- else if .Values.udsf.enabled -}}
+{{- $ur := (.Values.udsf | default dict).redis | default dict -}}
+{{- if or (eq (toString $ur.mode) "sentinel-sidecar") (eq (toString $ur.layout) "statefulset") -}}
+{{- int64 (dig "sentinel" "adoptionGraceMs" 2000 $ur) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+N2F_HOLD_UNREACHABLE_MS by n2front.holdUnreachableMode: fixed (default) =
+n2front.holdUnreachableMs as before ("" when empty: the n2f default 6000); seatLease = the
+AMF seat lease TTL (amf.activeActive.leaseTtlSeconds, else 15) + the seats' G
+(firecell-5gc.amfSeatGraceMs, else 2000) + 1 s, the window in which a lost seat becomes
+adoptable (the AMF park cap uses the same sum), at most 60000.
+*/}}
+{{- define "firecell-5gc.n2frontHoldUnreachableMs" -}}
+{{- $n := .Values.n2front -}}
+{{- $mode := toString ($n.holdUnreachableMode | default "fixed") -}}
+{{- if eq $mode "seatLease" -}}
+{{- $aa := .Values.amf.activeActive | default dict -}}
+{{- $ttl := 15 -}}
+{{- if not (kindIs "invalid" $aa.leaseTtlSeconds) -}}{{- $ttl = int64 (include "firecell-5gc.wholeNumber" $aa.leaseTtlSeconds) -}}{{- end -}}
+{{- $g := include "firecell-5gc.amfSeatGraceMs" . | default "2000" -}}
+{{- $h := add (mul $ttl 1000) (int64 $g) 1000 -}}
+{{- if gt $h 60000 -}}
+{{- fail (printf "n2front.holdUnreachableMode seatLease: TTL %d s + G %s ms + 1 s = %d ms is above the n2f limit 60000 (N2F_HOLD_UNREACHABLE_MS); lower amf.activeActive.leaseTtlSeconds or the adoption grace" $ttl $g $h) -}}
+{{- end -}}
+{{- $h -}}
+{{- else if eq $mode "fixed" -}}
+{{- if not (kindIs "invalid" $n.holdUnreachableMs) -}}{{- include "firecell-5gc.wholeNumber" $n.holdUnreachableMs -}}{{- end -}}
+{{- else -}}
+{{- fail (printf "n2front.holdUnreachableMode %q: fixed or seatLease" $mode) -}}
 {{- end -}}
 {{- end -}}
 
@@ -2392,6 +2455,18 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* n2front.internalSctp: the N2F_INT_* ranges (cn5g-n2-front src/sctp/sctp_profile.cpp
+       apply_env); out of range, both containers refuse to start. */ -}}
+{{- $isctp := $n.internalSctp | default dict -}}
+{{- range $k := list (list "hbIntervalMs" 0 60000) (list "pathMaxRetrans" 0 100) (list "assocMaxRetrans" 0 100) -}}
+{{- $raw := index $isctp (index $k 0) -}}
+{{- if not (kindIs "invalid" $raw) -}}
+{{- $v := include "firecell-5gc.wholeNumber" $raw -}}
+{{- if or (not $v) (lt (int64 $v) (int64 (index $k 1))) (gt (int64 $v) (int64 (index $k 2))) -}}
+{{- fail (printf "n2front.internalSctp.%s %v: a whole number %v-%v (N2F_INT_*; sctp-holder and n2f do not start with a value out of range)" (index $k 0) $raw (index $k 1) (index $k 2)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- /* AD-375: the n2f ranges (cn5g-n2-front src/config/n2f_config.cpp :247/:248/:251 at 51f9ead);
        out of range, n2f exits with status 2, so the render refuses it first. */ -}}
 {{- range $k := list (list "rcuProbe" 0 1 "N2F_RCU_PROBE") (list "probeVerify" 0 1 "N2F_PROBE_VERIFY") (list "imageHoldMaxMs" 100 5000 "N2F_IMAGE_HOLD_MAX_MS") -}}
@@ -2412,7 +2487,10 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- range $k := list "holdUnreachableMs" "holdNoSeatMs" -}}
 {{- $raw := index $n $k -}}
 {{- $h := 6000 -}}
-{{- if not (kindIs "invalid" $raw) -}}{{- $h = int64 (include "firecell-5gc.wholeNumber" $raw) -}}{{- end -}}
+{{- if eq $k "holdUnreachableMs" -}}
+{{- /* the hold n2front.holdUnreachableMode renders (seatLease: TTL + G + 1 s) */ -}}
+{{- with (include "firecell-5gc.n2frontHoldUnreachableMs" $) -}}{{- $h = int64 . -}}{{- end -}}
+{{- else if not (kindIs "invalid" $raw) -}}{{- $h = int64 (include "firecell-5gc.wholeNumber" $raw) -}}{{- end -}}
 {{- if ge $img $h -}}
 {{- fail (printf "n2front.imageHoldMaxMs %d must be below n2front.%s (%d): a restarted front holds a restored gNB's seats for at most the image hold, and the uplink hold must outlast it (N2F_IMAGE_HOLD_MAX_MS) (AD-375)" $img $k $h) -}}
 {{- end -}}

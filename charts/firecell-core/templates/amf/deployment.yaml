@@ -267,6 +267,22 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            {{- if not (kindIs "invalid" $aa.leaseTtlSeconds) }}
+            # The seat lease TTL (amf_seat_lease.hpp seat_lease_ttl_seconds, 3-15 s).
+            - name: AMF_UDSF_LEASE_TTL_SECONDS
+              value: {{ include "firecell-5gc.wholeNumber" $aa.leaseTtlSeconds | quote }}
+            {{- end }}
+            {{- with (include "firecell-5gc.amfSeatGraceMs" $) }}
+            # The UDSF's adoption grace G for the park hold cap TTL + G + 1 s (the AMF
+            # cannot read it from the UDSF).
+            - name: AMF_UDSF_ADOPTION_GRACE_MS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $aa.reguti }}
+            # A-G4 re-GUTI strategy (amf_reguti_strategy.hpp): none, cuc or nextRegistration.
+            - name: AMF_AA_REGUTI
+              value: {{ . | toString | quote }}
+            {{- end }}
             {{- with $aa.seat0InstanceId }}
             # FIXME(L3-A1): read by the AMF identity PR (not yet).
             - name: AMF_AA_SEAT0_INSTANCE_ID
