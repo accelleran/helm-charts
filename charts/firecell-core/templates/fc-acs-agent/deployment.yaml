@@ -26,7 +26,7 @@ spec:
         firecell.io/role: core-nf
         {{- end }}
       annotations:
-        checksum/acs-config: {{ include (print $.Template.BasePath "/fc-acs-agent/configmap.yaml") . | sha256sum }}
+        checksum/acs-config: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" . "text" (include (print $.Template.BasePath "/fc-acs-agent/configmap.yaml") .)) }}
     spec:
       priorityClassName: {{ .Values.fcAcsAgent.priorityClassName }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.fcAcsAgent "indent" 6) }}

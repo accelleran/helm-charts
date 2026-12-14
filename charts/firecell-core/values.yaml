@@ -116,6 +116,12 @@ global:
   # certificate carries. So discovery works with TLS when both are rc-02 feature wave images
   # (from the code; not run on the lab). An AMF profile without an fqdn (an older AMF image) is
   # skipped, and the NEF falls back to the static AMF peer (nef.config.peers.amf).
+  # CHART-BUMP-ROLL-F1: configChecksumScope (not set = data) picks what the checksum/*
+  # pod annotations of ConfigMaps and Secrets hash: "data" = data, binaryData and
+  # stringData only, so a chart version or pkgVersion bump restarts no NF; "manifest" =
+  # the whole rendered manifest, labels included (before: every chart bump restarts
+  # every NF). Switching it changes every checksum once (one restart of each NF).
+  # configChecksumScope: data
   sbi:
     # -- B-EPS-F1: SBI client retry of the AMF, AUSF, UDM and SMF (env SBI_CLIENT_RETRY; cn5g-common-src http_connect_retry.hpp). "off" (default): one attempt, as before. "once": one retry on a fresh connection after a connect failure (any method), or after no answer to an idempotent request (GET, PUT, DELETE); a POST or PATCH that may have reached the peer is never resent. Needs NF images with that common-src. Quote it ("off"): YAML 1.1 reads an unquoted off as false.
     clientRetry: "off"
