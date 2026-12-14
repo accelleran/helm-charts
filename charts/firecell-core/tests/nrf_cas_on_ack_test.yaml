@@ -1,0 +1,75 @@
+# NRF-7: NRF activeActive with NRF_STORE_CAS enforced needs the UDSF in mode cas-on before the
+# NRF starts. The cas-on Job (udsf.casOnJob) is a post-install/post-upgrade hook that helm and
+# Flux run only after the NRF pods are Ready, so it cannot do it in the same release: the
+# render asks for the operator's udsf.casOnConfirmed instead and ignores udsf.casOnJob.
+# nrf/pdb.yaml includes firecell-5gc.nrfAa first, as in nrf_aa_refusals_test.yaml.
+suite: nrf activeActive cas-on ack
+templates:
+  - templates/nrf/pdb.yaml
+set:
+  udsf.enabled: true
+tests:
+  - it: "U-NRFCAS-1 default values: renders without the ack (NRF activeActive off)"
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: "U-NRFCAS-2 nrf.ha.mode activeActive, storeCas enforced, no ack: refused with the two steps"
+    set:
+      nrf.ha.mode: activeActive
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs the UDSF already in mode cas-on.*First a release with udsf.casAllowed true and udsf.casOnJob.enabled true.*set udsf.casOnConfirmed true"
+
+  - it: "U-NRFCAS-3 nrf.activeActive.enabled, no ack: refused"
+    set:
+      nrf.activeActive.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "nrf.activeActive.storeCas enforced needs the UDSF already in mode cas-on"
+
+  - it: "U-NRFCAS-4 udsf.casOnJob.enabled in the same release does not count: refused"
+    set:
+      nrf.ha.mode: activeActive
+      udsf.casOnJob.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.casOnJob does not help in the same release"
+
+  - it: "U-NRFCAS-5 explicit udsf.casOnConfirmed false: refused"
+    set:
+      nrf.ha.mode: activeActive
+      udsf.casOnConfirmed: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs the UDSF already in mode cas-on"
+
+  - it: "U-NRFCAS-6 udsf.casOnConfirmed true: renders"
+    set:
+      nrf.ha.mode: activeActive
+      udsf.casOnConfirmed: true
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: "U-NRFCAS-7 udsf.casOnConfirmed as a string: refused"
+    set:
+      nrf.ha.mode: activeActive
+      udsf.casOnConfirmed: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.casOnConfirmed \"true\": true or false"
+
+  - it: "U-NRFCAS-8 storeCas off with one replica needs no ack"
+    set:
+      nrf.ha.mode: activeActive
+      nrf.ha.replicas: 1
+      nrf.activeActive.storeCas: "off"
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: "U-NRFCAS-9 an unset udsf map (null) is no ack: refused"
+    set:
+      nrf.ha.mode: activeActive
+      udsf.casOnConfirmed: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs the UDSF already in mode cas-on"

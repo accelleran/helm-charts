@@ -3306,6 +3306,21 @@ Usage: {{- if include "firecell-5gc.nrfAa" . }}
 {{- if and (eq $cas "off") (gt (int64 $replicas) 1) -}}
 {{- fail (printf "nrf.activeActive.storeCas off with %v replicas: without conditional writes two NRF replicas are last-writer-wins on every write of one record; more than one replica needs enforced (AD-112 gate item 3)" $replicas) -}}
 {{- end -}}
+{{- /* NRF-7: NRF_STORE_CAS enforced needs the UDSF in mode cas-on before the NRF starts (else the
+NRF start stops after about 11 s). The mode lives in the UDSF Redis, so the render cannot see it,
+and the cas-on Job (udsf.casOnJob) is a post-install/post-upgrade hook: helm, and a Flux
+HelmRelease, run it only after the new NRF pods are Ready, never before them in the same release.
+So udsf.casOnJob does not count: only the operator's udsf.casOnConfirmed. */ -}}
+{{- if eq $cas "enforced" -}}
+{{- $ack := dig "casOnConfirmed" false (.Values.udsf | default dict) -}}
+{{- if kindIs "invalid" $ack -}}{{- $ack = false -}}{{- end -}}
+{{- if not (kindIs "bool" $ack) -}}
+{{- fail (printf "udsf.casOnConfirmed %q: true or false (a YAML bool, not a string)" (toString $ack)) -}}
+{{- end -}}
+{{- if not $ack -}}
+{{- fail "nrf activeActive (nrf.ha.mode activeActive or nrf.activeActive.enabled) with nrf.activeActive.storeCas enforced needs the UDSF already in mode cas-on, else every NRF replica stops after about 11 s and the release fails. udsf.casOnJob does not help in the same release: it is a post-install/post-upgrade hook and runs only after the NRF pods are Ready. First a release with udsf.casAllowed true and udsf.casOnJob.enabled true (or udsf.casAllowed true and `udsf mode cas-on --replicas <udsf.replicas>` in the UDSF pod) while the NRF stays as it is; once the mode is cas-on, set udsf.casOnConfirmed true in the release that turns NRF activeActive on (README §3.10)" -}}
+{{- end -}}
+{{- end -}}
 {{- with $aa.instanceId -}}
 {{- if not (regexMatch "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" (toString .)) -}}
 {{- fail (printf "nrf.activeActive.instanceId %q: a UUID version 4 (8-4-4-4-12 hex), as the NRF checks NRF_INSTANCE_ID" (toString .)) -}}
