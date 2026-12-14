@@ -1987,6 +1987,12 @@ smf:
   # Unset, null or an unquoted off is off; another value fails the render. SMF images
   # without #308 ignore it.
   upfReturnRedrive: "off"
+  # -- Writer lease smf-control-plane (warm standby and single SMF; not the A-A seat lease). Empty = the SMF default.
+  writerLease:
+    # -- SMF_UDSF_WRITER_LEASE_TTL_S, 7-15 s (empty: 15). Renew every TTL/3 s, margin 3 s: a standby takes over about TTL + 0.5 s + restore/N4 after the holder's server is lost. Needs an SMF image with accelleran/cn5g-smf#310.
+    ttlSeconds: ""
+    # -- SMF_UDSF_LEASE_RPC_TIMEOUT_MS, 200-5000 ms (empty: the HTTP request timeout, coreConfig). Bounds the writer lease acquire and renew only; renew + this + 1 s must stay below TTL - 3 s (the SMF warns at start otherwise). Needs an SMF image with accelleran/cn5g-smf#311.
+    rpcTimeoutMs: ""
   activeActive:
     # -- AD-214 (LLD-SMF-SEATS-DELTA §4, S-D1): run the SMF as StatefulSet `statefulSetName`, one pod per seat (`replicas`, podManagementPolicy Parallel, RollingUpdate one seat at a time), with the headless governing Service `headlessServiceName` (publishNotReadyAddresses true: each seat's FQDN `<pod>.<headlessServiceName>.<namespace>.svc.<clusterDomain>` keeps resolving while it starts or drains; PFCP Node ID of seats 1 and up, the seat channel, MnS 9091) instead of Deployment `oai-smf`. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. Needs the UDSF and `preview`; refused with `smf.hostNetwork`, `smf.fcaps.intentMode` pvc, and with more than one seat on the Multus static N4 address. Default off: the default render keeps the Deployment (the non-HA 1-seat profile is a separate change, PLAN-HA-SWITCH §8).
     enabled: false
