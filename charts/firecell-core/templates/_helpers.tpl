@@ -191,8 +191,8 @@ checksum/healthz: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" . "text
 {{/*
 CHART-BUMP-ROLL-F1: the checksum of a rendered ConfigMap / Secret for a pod
 template annotation. global.configChecksumScope:
-  data (default)  sha256 of the manifest's data, binaryData and stringData only
-                  (as JSON, keys sorted): a chart version bump or a label change
+  data (default)  sha256 of the data, binaryData and stringData of every
+                  document of the render, in order (as JSON, keys sorted): a chart version bump or a label change
                   (helm.sh/chart carries .Chart.Version, app.kubernetes.io/version
                   global.pkgVersion) no longer restarts every NF; a change of the
                   configuration itself still does.
@@ -206,7 +206,17 @@ Usage: include "firecell-5gc.manifestChecksum" (dict "ctx" $ "text" <rendered ma
 {{- if eq $scope "manifest" -}}
 {{- .text | sha256sum -}}
 {{- else if eq $scope "data" -}}
-{{- pick (.text | fromYaml) "data" "binaryData" "stringData" | toJson | sha256sum -}}
+{{- /* Every YAML document of the render, in order (fromYaml alone keeps only the
+       first: a multi-document template such as upf/configmap-oai-hostnet.yaml,
+       one ConfigMap per UPF instance, would hide a change in a later one). */ -}}
+{{- $docs := list -}}
+{{- range $doc := regexSplit "(?m)^---[ \t]*$" .text -1 -}}
+{{- $m := $doc | fromYaml -}}
+{{- if and $m (not (hasKey $m "Error")) -}}
+{{- $docs = append $docs (pick $m "data" "binaryData" "stringData") -}}
+{{- end -}}
+{{- end -}}
+{{- $docs | toJson | sha256sum -}}
 {{- else -}}
 {{- fail (printf "global.configChecksumScope must be data or manifest (got %q)" $scope) -}}
 {{- end -}}
