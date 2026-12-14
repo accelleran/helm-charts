@@ -135,6 +135,7 @@ spec:
             privileged: true
             capabilities:
               add: [SYS_NICE, SYS_PTRACE, NET_ADMIN]
+          {{- if eq (toString (dig "o2" "enabled" false $i.extraConfig)) "true" }}
           # Ready while the DU serves: F1 set up and at least one cell in service (/o2/ready). Alive while its O2
           # endpoint answers (/o2/health); the start-up probe gives an M-plane RU time to activate its carriers.
           readinessProbe:
@@ -165,6 +166,24 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 6
+          {{- else }}
+          # Without O2 the DU has no service endpoint: ready once its F1-C SCTP association to the CU-CP is up (port 38472,
+          # which ocudu always connects to; another SCTP association, e.g. E2, does not count). ESTAB, because ss lists
+          # an association that waits for its INIT answer (COOKIE_WAIT) under "state established" too. With hostNetwork
+          # (ru.vendor aw2s) the probe sees the associations of the whole node, so another DU in the host network on
+          # the same node can make this one Ready. No start-up or liveness probe, which would restart the DU over an
+          # F1 outage of the CU-CP.
+          readinessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - ss -H -A sctp '( dport = :38472 )' | grep -q ESTAB
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
+          {{- end }}
           resources:
             {{- $res := $i.resources | default dict }}
             requests:
