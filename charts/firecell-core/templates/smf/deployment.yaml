@@ -346,6 +346,17 @@ spec:
               value: "sessions"
             {{- end }}
             {{- end }}
+            {{- with ((.Values.smf.upfPair | default dict).orphan | default "keep" | toString) }}
+            {{- if not (has . (list "keep" "release")) }}
+            {{- fail (printf "smf.upfPair.orphan must be keep or release, not %q" .) }}
+            {{- end }}
+            {{- if eq . "release" }}
+            # UPF pair: #39 release of the sessions a promotion cannot redirect
+            # (smf.upfPair.orphan).
+            - name: SMF_UPF_PAIR_ORPHAN
+              value: "release"
+            {{- end }}
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}
