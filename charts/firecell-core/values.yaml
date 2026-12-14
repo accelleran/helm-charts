@@ -1933,6 +1933,17 @@ smf:
   # Unset or null is ignore; another value fails the render. Needs the UPF to send the
   # reports (upf.errorIndicationReport report). SMF images without #300 ignore it.
   errorIndicationReport: ignore
+  # User plane of sessions refused while their UPF was gone (accelleran/cn5g-smf#308,
+  # SMF_UPF_RETURN_REDRIVE): after a node failure took the UPF down, the SMF refused the
+  # UP activation / AN release of its sessions ("no UPF association"); when the UPF is
+  # back nothing asked the UE to activate them, and the UE waited for its own retry.
+  # - off (default): nothing rendered, today's SMF.
+  # - page: on the UPF's N4 restore the SMF sends each such session an
+  #   N1N2MessageTransfer with a PDU Session Resource Setup (paging for a CM-IDLE UE),
+  #   once per return, paced; same PDU session and UE IP.
+  # Unset, null or an unquoted off is off; another value fails the render. SMF images
+  # without #308 ignore it.
+  upfReturnRedrive: "off"
   activeActive:
     # -- AD-214 (LLD-SMF-SEATS-DELTA §4, S-D1): run the SMF as StatefulSet `statefulSetName`, one pod per seat (`replicas`, podManagementPolicy Parallel, RollingUpdate one seat at a time), with the headless governing Service `headlessServiceName` (publishNotReadyAddresses true: each seat's FQDN `<pod>.<headlessServiceName>.<namespace>.svc.<clusterDomain>` keeps resolving while it starts or drains; PFCP Node ID of seats 1 and up, the seat channel, MnS 9091) instead of Deployment `oai-smf`. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. Needs the UDSF and `preview`; refused with `smf.hostNetwork`, `smf.fcaps.intentMode` pvc, and with more than one seat on the Multus static N4 address. Default off: the default render keeps the Deployment (the non-HA 1-seat profile is a separate change, PLAN-HA-SWITCH §8).
     enabled: false
