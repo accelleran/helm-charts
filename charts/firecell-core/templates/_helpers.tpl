@@ -2193,13 +2193,14 @@ rendered (the AMF default 2000, the cn5g-udsf default). amf.activeActive.adoptio
 when set; else, with this chart's UDSF on a Sentinel or statefulset Redis layout (where the
 chart gives the UDSF UDSF_ADOPTION_GRACE_MS, udsf/deployment.yaml), that value. When udsf.host
 names another UDSF, the value is required (as n2front.compat.adoptionGraceMs, AD-283): this
-chart's Redis layout says nothing about that UDSF's G.
+chart's Redis layout says nothing about that UDSF's G. Seats without the UDSF (udsf.enabled
+false and coreConfig.amf.enableUdsf not yes) have no seat leases: "" (unused).
 */}}
 {{- define "firecell-5gc.amfSeatGraceMs" -}}
 {{- $aa := .Values.amf.activeActive | default dict -}}
 {{- if not (kindIs "invalid" $aa.adoptionGraceMs) -}}
 {{- include "firecell-5gc.wholeNumber" $aa.adoptionGraceMs -}}
-{{- else -}}
+{{- else if or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") -}}
 {{- $us := .Values.udsf | default dict -}}
 {{- $svc := $us.serviceName | default "oai-udsf" -}}
 {{- $uhost := toString ($us.host | default $svc) -}}
