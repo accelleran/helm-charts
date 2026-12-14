@@ -1300,6 +1300,8 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     - name: UPF_BPF_PIN_PREFIX
       value: {{ .h.pinRoot | quote }}
     {{- $pr := toString (dig "pairReturn" "off" $a) }}
+    {{- /* An unquoted off in a values file is YAML boolean false. */}}
+    {{- if eq $pr "false" }}{{ $pr = "off" }}{{ end }}
     {{- if not (has $pr (list "off" "resync")) }}
     {{- fail (printf "upf.ha.agent.pairReturn %q: off or resync" $pr) }}
     {{- end }}
