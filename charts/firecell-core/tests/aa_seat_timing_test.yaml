@@ -266,3 +266,20 @@ tests:
       - contains:
           path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: AMF_UDSF_ADOPTION_GRACE_MS, value: "4500"}
+
+  - it: "seats without the UDSF: another udsf.host needs no adoptionGraceMs (no seat leases)"
+    template: templates/amf/deployment.yaml
+    set:
+      udsf.enabled: false
+      coreConfig.amf.enableUdsf: "no"
+      udsf.host: udsf.other-site.svc
+      n2front.enabled: false
+      smf.activeActive.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_ACTIVE_ACTIVE, value: "true"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_UDSF_ADOPTION_GRACE_MS}
+          any: true
