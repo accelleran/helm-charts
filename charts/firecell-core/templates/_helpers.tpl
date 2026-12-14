@@ -3488,3 +3488,29 @@ copy remains. Renders nothing. Context: root.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- /*
+  B-EPS-F1: global.sbi.clientRetry, the SBI client retry strategy (cn5g-common-src
+  http_connect_retry.hpp, env SBI_CLIENT_RETRY, read once): off (default, nothing
+  rendered: one attempt, as before) | once (one retry on a fresh connection after a
+  connect failure, or after no answer to an idempotent request; a POST or PATCH that
+  may have reached the peer is never resent). Rendered on the NFs of the registration
+  and PDU session chains (AMF, AUSF, UDM, SMF); an image without the strategy ignores
+  it. Context: root.
+*/ -}}
+{{- define "firecell-5gc.sbiClientRetryEnv" -}}
+{{- $v := dig "sbi" "clientRetry" "off" (.Values.global | default dict) -}}
+{{- if kindIs "bool" $v -}}
+{{- fail (printf "global.sbi.clientRetry must be off or once (got the boolean %v: YAML 1.1 reads an unquoted off as false; quote it)" $v) -}}
+{{- end -}}
+{{- $v = toString $v -}}
+{{- if not (has $v (list "off" "once")) -}}
+{{- fail (printf "global.sbi.clientRetry must be off or once (got %q)" $v) -}}
+{{- end -}}
+{{- if eq $v "once" -}}
+# SBI client retry (global.sbi.clientRetry, B-EPS-F1)
+- name: SBI_CLIENT_RETRY
+  value: "once"
+{{- end -}}
+{{- end -}}
+

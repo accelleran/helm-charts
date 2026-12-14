@@ -49,6 +49,7 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            {{- with include "firecell-5gc.sbiClientRetryEnv" . }}{{ . | nindent 12 }}{{ end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.udm.fcaps.datastore.mountPath .Values.udm.fcaps.datastore.file | quote }}
             {{- if .Values.udm.fcaps.enabled }}
