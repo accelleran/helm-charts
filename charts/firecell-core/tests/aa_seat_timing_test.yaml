@@ -157,7 +157,7 @@ tests:
       amf.activeActive.adoptionGraceMs: 60001
     asserts:
       - failedTemplate:
-          errorPattern: "amf.activeActive.adoptionGraceMs 60001: a whole number of milliseconds 0-60000"
+          errorPattern: "amf.activeActive.adoptionGraceMs 60001: a whole number of milliseconds 2000-60000"
 
   - it: "refused: an unknown reguti"
     template: templates/amf/deployment.yaml
@@ -192,10 +192,28 @@ tests:
       - failedTemplate:
           errorPattern: "n2front.internalSctp.hbIntervalMs 60001: a whole number 0-60000"
 
-  - it: "refused: imageHoldMaxMs not below the seatLease hold (3000 + 0 + 1000)"
+  - it: "refused: adoptionGraceMs below 2000"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.adoptionGraceMs: 1999
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.adoptionGraceMs 1999: a whole number of milliseconds 2000-60000"
+
+  - it: "imageHoldMaxMs 5000 below the seatLease hold 6000 renders"
     template: templates/n2front/statefulset.yaml
     set:
-      amf.activeActive.adoptionGraceMs: 0
+      n2front.imageHoldMaxMs: 5000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content: {name: N2F_IMAGE_HOLD_MAX_MS, value: "5000"}
+
+  - it: "refused: imageHoldMaxMs not below a fixed hold"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.holdUnreachableMode: fixed
+      n2front.holdUnreachableMs: 4000
       n2front.imageHoldMaxMs: 4500
     asserts:
       - failedTemplate:
