@@ -79,3 +79,13 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "global.healthzHolderReady must be labels or marker (got always)"
+  - it: "a YAML false (off/no) fails the render instead of falling back to labels"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.enabled: true
+      smf.readyMarker.enabled: true
+      smf.warmStandby.enabled: true
+      global.healthzHolderReady: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "global.healthzHolderReady must be labels or marker (got false)"
