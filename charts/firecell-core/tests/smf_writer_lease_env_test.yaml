@@ -1,6 +1,6 @@
 # smf.writerLease (accelleran/cn5g-smf#310, #311): writer lease TTL and lease call
 # timeout of the SMF. Empty or null renders nothing (today's SMF defaults); a set
-# value must be a whole number in range, else the render fails.
+# value must be a whole number in range with no leading zero, else the render fails.
 suite: smf writer lease env
 templates:
   - templates/smf/deployment.yaml
@@ -104,3 +104,17 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'smf.writerLease.rpcTimeoutMs 2s: a whole number 200-5000'
+  - it: 'quoted TTL "010" fails (leading zero; octal in the template, 10 in the SMF)'
+    set:
+      smf.writerLease.ttlSeconds: "010"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.ttlSeconds 010: a whole number 7-15, no leading zero'
+  - it: 'quoted timeout "0500" fails (leading zero)'
+    set:
+      smf.writerLease.rpcTimeoutMs: "0500"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.rpcTimeoutMs 0500: a whole number 200-5000, no leading zero'
