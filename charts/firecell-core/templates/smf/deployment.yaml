@@ -400,15 +400,15 @@ spec:
             {{- /* smf.writerLease (accelleran/cn5g-smf#310, #311): the NF-wide writer
                    lease smf-control-plane. Each key empty or null renders nothing (the
                    SMF keeps today's 15 s TTL / the HTTP request timeout); a set value
-                   must be a whole number in range, else the render fails. */}}
+                   must be a whole number in range with no leading zero, else the render fails. */}}
             {{- $wl := .Values.smf.writerLease | default dict }}
             {{- range $k, $env := dict "ttlSeconds" "SMF_UDSF_WRITER_LEASE_TTL_S" "rpcTimeoutMs" "SMF_UDSF_LEASE_RPC_TIMEOUT_MS" }}
             {{- $v := get $wl $k }}
             {{- if not (or (kindIs "invalid" $v) (eq (toString $v) "")) }}
             {{- $lo := ternary 7 200 (eq $k "ttlSeconds") }}
             {{- $hi := ternary 15 5000 (eq $k "ttlSeconds") }}
-            {{- if or (kindIs "bool" $v) (not (regexMatch "^[0-9]+$" (toString $v))) (lt (int64 (toString $v)) (int64 $lo)) (gt (int64 (toString $v)) (int64 $hi)) }}
-            {{- fail (printf "smf.writerLease.%s %v: a whole number %d-%d (%s; empty = the SMF default)" $k $v $lo $hi $env) }}
+            {{- if or (kindIs "bool" $v) (not (regexMatch "^[1-9][0-9]*$" (toString $v))) (lt (int64 (toString $v)) (int64 $lo)) (gt (int64 (toString $v)) (int64 $hi)) }}
+            {{- fail (printf "smf.writerLease.%s %v: a whole number %d-%d, no leading zero (%s; empty = the SMF default)" $k $v $lo $hi $env) }}
             {{- end }}
             - name: {{ $env }}
               value: {{ toString $v | quote }}
