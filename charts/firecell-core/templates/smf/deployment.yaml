@@ -377,6 +377,25 @@ spec:
             - name: SMF_ERROR_INDICATION_REPORT
               value: "restore"
             {{- end }}
+            {{- /* smf.upfReturnRedrive: unset, null, off, or an unquoted off (YAML 1.1
+                   reads it as false) is off; every other value but off or page
+                   (true, 0, "" included) fails the render. */}}
+            {{- $upfReturnRedrive := "off" }}
+            {{- if hasKey .Values.smf "upfReturnRedrive" }}
+            {{- $urr := .Values.smf.upfReturnRedrive }}
+            {{- if not (or (kindIs "invalid" $urr) (and (kindIs "bool" $urr) (not $urr))) }}
+            {{- $upfReturnRedrive = $urr | toString }}
+            {{- end }}
+            {{- end }}
+            {{- if not (has $upfReturnRedrive (list "off" "page")) }}
+            {{- fail (printf "smf.upfReturnRedrive must be off or page, not %q" $upfReturnRedrive) }}
+            {{- end }}
+            {{- if eq $upfReturnRedrive "page" }}
+            # A session refused while its UPF had no PFCP association is paged / set
+            # up again when the UPF is back (smf.upfReturnRedrive).
+            - name: SMF_UPF_RETURN_REDRIVE
+              value: "page"
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}
