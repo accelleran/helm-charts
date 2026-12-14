@@ -1,0 +1,99 @@
+# smf.errorIndicationReport (SMF_ERROR_INDICATION_REPORT, accelleran/cn5g-smf#300) and
+# upf.errorIndicationReport / upf.instances[].errorIndicationReport
+# (UPF_ERROR_INDICATION_REPORT, accelleran/cn5g-upf#202), STALE-RETURN-F1 / CHART-ERIR-KEYS.
+# ignore (the default) renders nothing, as before; restore / report renders the env once;
+# unset or null is ignore; another value fails the render.
+suite: error indication report env
+templates:
+  - templates/smf/deployment.yaml
+  - templates/upf/deployment-oai.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'SMF default ignore: no SMF_ERROR_INDICATION_REPORT (as before)'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_ERROR_INDICATION_REPORT, value: restore}
+  - it: 'SMF null: ignore, nothing rendered'
+    set:
+      smf.errorIndicationReport: null
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_ERROR_INDICATION_REPORT, value: restore}
+  - it: 'SMF restore: env rendered'
+    set:
+      smf.errorIndicationReport: restore
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_ERROR_INDICATION_REPORT, value: restore}
+  - it: 'SMF unknown value fails'
+    set:
+      smf.errorIndicationReport: report
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.errorIndicationReport must be ignore or restore, not "report"'
+  - it: 'SMF false fails (not silently ignore)'
+    set:
+      smf.errorIndicationReport: false
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.errorIndicationReport must be ignore or restore, not "false"'
+  - it: 'UPF default ignore: no UPF_ERROR_INDICATION_REPORT (as before)'
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: UPF_ERROR_INDICATION_REPORT, value: report}
+  - it: 'UPF report (single UPF): env rendered'
+    set:
+      upf.errorIndicationReport: report
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: UPF_ERROR_INDICATION_REPORT, value: report}
+  - it: 'UPF report on every instance without its own value'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      upf.errorIndicationReport: report
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: UPF_ERROR_INDICATION_REPORT, value: report}
+  - it: 'UPF item value wins: item ignore under a global report renders nothing for it'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      upf.errorIndicationReport: report
+      upf.instances[0].errorIndicationReport: ignore
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: UPF_ERROR_INDICATION_REPORT, value: report}
+  - it: 'UPF unknown value fails'
+    set:
+      upf.errorIndicationReport: restore
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'must be ignore or report, not "restore"'
