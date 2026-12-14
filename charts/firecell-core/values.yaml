@@ -303,9 +303,16 @@ network:
   # amfExternalIP is then unused and the address can be returned to the pool.
   amfServiceType: LoadBalancer
   # AMF LoadBalancer externalTrafficPolicy. Empty: Local with MetalLB, Cluster
-  # with Cilium. Cilium elects the node that announces the VIP among the
-  # L2 announcement policy's nodes, independently of where the AMF pod runs,
-  # so Local can leave the VIP on a node without an AMF endpoint.
+  # with Cilium. With Cluster, Cilium elects the node that announces the VIP
+  # among the L2 announcement policy's nodes, wherever the AMF pod runs, so the
+  # VIP can sit on a node without an AMF endpoint and moves only when that
+  # node's L2 lease expires. With Local, Cilium (1.20.2, the version galaxy
+  # installs: pkg/l2announcer hasLocalBackends) announces only from nodes with
+  # a local, alive backend of the Service, so the VIP follows the AMF pod
+  # (warm standby: the lease holder, which the Service selects), and no SNAT
+  # sits in front of SCTP. While no AMF endpoint is ready, nobody announces
+  # the VIP (the Service has no backend then either). Warm-standby sites set
+  # Local; the empty default is unchanged.
   amfExternalTrafficPolicy: ""
 
   # External IPs — always override from sites/*/site.yaml generated values
