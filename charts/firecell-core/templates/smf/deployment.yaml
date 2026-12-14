@@ -330,6 +330,16 @@ spec:
             - name: SMF_UPF_CONTINUITY
               value: {{ . | quote }}
             {{- end }}{{ end }}
+            {{- with ((.Values.smf.upfPair | default dict).syncDone | default "off" | toString) }}
+            {{- if not (has . (list "off" "sessions")) }}
+            {{- fail (printf "smf.upfPair.syncDone must be off or sessions, not %q" .) }}
+            {{- end }}
+            {{- if eq . "sessions" }}
+            # UPF pair: SYNC_DONE in the mirror heartbeats (smf.upfPair.syncDone).
+            - name: SMF_UPF_PAIR_SYNC_DONE
+              value: "sessions"
+            {{- end }}
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}

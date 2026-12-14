@@ -1,0 +1,52 @@
+# smf.upfPair.syncDone (accelleran/cn5g-smf#295): SMF_UPF_PAIR_SYNC_DONE on the SMF
+# container. The default (off) renders nothing, as before.
+suite: smf upf pair sync done env
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'default off: no SMF_UPF_PAIR_SYNC_DONE'
+    values:
+      - values/upf-ha-pair.yaml
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SYNC_DONE, value: sessions}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_CONTINUITY, value: pair}
+  - it: 'off explicitly: no SMF_UPF_PAIR_SYNC_DONE'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      smf.upfPair.syncDone: "off"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SYNC_DONE, value: sessions}
+  - it: 'sessions: SMF_UPF_PAIR_SYNC_DONE=sessions once'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      smf.upfPair.syncDone: sessions
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SYNC_DONE, value: sessions}
+          count: 1
+  - it: 'another value fails the render'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      smf.upfPair.syncDone: "on"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'smf.upfPair.syncDone must be off or sessions, not "on"'
