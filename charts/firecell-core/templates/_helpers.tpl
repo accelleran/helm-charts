@@ -184,8 +184,42 @@ ConfigMap checksum annotation — triggers pod restart on config change.
 Usage: include "firecell-5gc.configChecksum" .
 */}}
 {{- define "firecell-5gc.configChecksum" -}}
-checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-checksum/healthz: {{ include (print $.Template.BasePath "/healthz-configmap.yaml") . | sha256sum }}
+checksum/config: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" . "text" (include (print $.Template.BasePath "/configmap.yaml") .)) }}
+checksum/healthz: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" . "text" (include (print $.Template.BasePath "/healthz-configmap.yaml") .)) }}
+{{- end }}
+
+{{/*
+CHART-BUMP-ROLL-F1: the checksum of a rendered ConfigMap / Secret for a pod
+template annotation. global.configChecksumScope:
+  data (default)  sha256 of the data, binaryData and stringData of every
+                  document of the render, in order (as JSON, keys sorted): a chart version bump or a label change
+                  (helm.sh/chart carries .Chart.Version, app.kubernetes.io/version
+                  global.pkgVersion) no longer restarts every NF; a change of the
+                  configuration itself still does.
+  manifest        sha256 of the whole rendered manifest, labels included (the
+                  behaviour before; every chart bump rolls every NF).
+Switching the scope changes every checksum once (one restart of each NF).
+Usage: include "firecell-5gc.manifestChecksum" (dict "ctx" $ "text" <rendered manifest>)
+*/}}
+{{- define "firecell-5gc.manifestChecksum" -}}
+{{- $scope := dig "configChecksumScope" "data" (.ctx.Values.global | default dict) | toString -}}
+{{- if eq $scope "manifest" -}}
+{{- .text | sha256sum -}}
+{{- else if eq $scope "data" -}}
+{{- /* Every YAML document of the render, in order (fromYaml alone keeps only the
+       first: a multi-document template such as upf/configmap-oai-hostnet.yaml,
+       one ConfigMap per UPF instance, would hide a change in a later one). */ -}}
+{{- $docs := list -}}
+{{- range $doc := regexSplit "(?m)^---[ \t]*$" .text -1 -}}
+{{- $m := $doc | fromYaml -}}
+{{- if and $m (not (hasKey $m "Error")) -}}
+{{- $docs = append $docs (pick $m "data" "binaryData" "stringData") -}}
+{{- end -}}
+{{- end -}}
+{{- $docs | toJson | sha256sum -}}
+{{- else -}}
+{{- fail (printf "global.configChecksumScope must be data or manifest (got %q)" $scope) -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -2280,7 +2314,7 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- fail "n2front.enabled needs amf.enabled: the front reads the AMF seat lists (ConfigMap oai-amf-aa-seats) (AD-152)" -}}
 {{- end -}}
 {{- if not $n.preview -}}
-{{- fail "n2front.enabled without n2front.preview: the N2 front has not yet carried a real gNB on a cluster (lab bring-up pending) and n2f has no liveness signal, so a hung logic is not restarted (accelleran/cn5g-n2-front#8; n2front.probes covers startup and the holder only). Set n2front.preview to render it anyway (AD-152)" -}}
+{{- fail "n2front.enabled without n2front.preview: the N2 front has not yet carried a real gNB on a cluster (lab bring-up pending), and its probes (n2front.probes, default off) are not lab-tested. Set n2front.preview to render it anyway (AD-152)" -}}
 {{- end -}}
 {{- if dig "headlessN2" "enabled" false .Values.amf -}}
 {{- fail "n2front.enabled with amf.headlessN2.enabled: with the front, N2 goes only through the front to the seats' headless DNS; a headless NGAP Service over all seats would let a gNB bypass it (AD-152)" -}}

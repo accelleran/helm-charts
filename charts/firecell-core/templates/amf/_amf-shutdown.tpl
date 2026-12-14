@@ -184,3 +184,29 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
   value: "transport"
 {{- end -}}
 {{- end -}}
+
+{{- /*
+  amf.smfCreateRetry (cn5g-amf src/amf-app/amf_smf_reselect.hpp,
+  AMF_SMF_CREATE_RETRY): what the AMF does when a Create SM Context fails. mode none
+  (default) renders nothing, as before the key existed (one request; the UE retries
+  after T3580); other-seat renders AMF_SMF_CREATE_RETRY=other-seat (after a connect
+  failure, 503 or 500 NF_FAILOVER the AMF sends the Create once more to another SMF
+  seat, never after no answer; the failed seat is skipped for 30 s; with
+  global.sbi.clientRetry once it only skips the seat). An AMF image without the strategy ignores it. Context: root.
+  Returns the env items as YAML, or "".
+*/ -}}
+{{- define "firecell-5gc.amfSmfCreateRetryEnv" -}}
+{{- $c := .Values.amf.smfCreateRetry | default dict -}}
+{{- $m := get $c "mode" -}}
+{{- if kindIs "invalid" $m -}}{{- $m = "none" -}}{{- end -}}
+{{- $m = toString $m -}}
+{{- if eq $m "" -}}{{- $m = "none" -}}{{- end -}}
+{{- $ok := list "none" "other-seat" -}}
+{{- if not (has $m $ok) -}}
+{{- fail (printf "amf.smfCreateRetry.mode must be one of %v (got %q)" $ok $m) -}}
+{{- end -}}
+{{- if eq $m "other-seat" }}
+- name: AMF_SMF_CREATE_RETRY
+  value: "other-seat"
+{{- end -}}
+{{- end -}}
