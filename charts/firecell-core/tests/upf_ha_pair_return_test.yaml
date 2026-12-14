@@ -55,6 +55,19 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
           content: {name: UPF_HA_PAIR_RETURN, value: resync}
         documentIndex: 1
+  - it: 'an unquoted off (YAML boolean false) is off, not a render failure'
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-pair.yaml
+    set:
+      upf.ha.agent.pairReturn: false
+    asserts:
+      - hasDocuments:
+          count: 2
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content: {name: UPF_HA_PAIR_RETURN, value: resync}
+        documentIndex: 0
   - it: 'an unknown value fails the render'
     template: templates/upf/deployment-oai.yaml
     values:
