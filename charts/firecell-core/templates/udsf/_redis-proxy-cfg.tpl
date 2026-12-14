@@ -33,7 +33,10 @@ global
 # Defaults kept: timeout resolve 1s, hold nx/refused/timeout/other 30s.
 resolvers udsf_dns
   parse-resolv-conf
-  {{- $df := $sc.dnsFailure | default "drop" | toString }}
+  {{- $df := "drop" }}
+  {{- if not (kindIs "invalid" $sc.dnsFailure) }}
+  {{- $df = $sc.dnsFailure }}
+  {{- end }}
   {{- if not (has $df (list "drop" "keep")) }}
   {{- fail (printf "udsf.redis.sentinel.sidecar.dnsFailure must be drop or keep (got %v)" $df) }}
   {{- end }}
