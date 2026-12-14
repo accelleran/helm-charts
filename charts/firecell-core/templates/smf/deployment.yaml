@@ -334,6 +334,12 @@ spec:
             {{- if not (has . (list "off" "sessions")) }}
             {{- fail (printf "smf.upfPair.syncDone must be off or sessions, not %q" .) }}
             {{- end }}
+            {{- /* UPF-PAIR-SYNCDONE-OFF: with off the SMF never sends SYNC_DONE, so a
+                   pair member never leaves SYNCING, the witness never grants it and
+                   the pair never fails over. Refused, not silently switched. */}}
+            {{- if and (eq . "off") (eq (include "firecell-5gc.upfContinuity" $) "pair") }}
+            {{- fail "a UPF pair (upf.ha.strategy pair, or upf.instances[].ha.mode pair) needs smf.upfPair.syncDone: sessions. With off the SMF never sends SYNC_DONE in the mirror heartbeats, the standby member never leaves SYNCING and the pair never fails over." }}
+            {{- end }}
             {{- if eq . "sessions" }}
             # UPF pair: SYNC_DONE in the mirror heartbeats (smf.upfPair.syncDone).
             - name: SMF_UPF_PAIR_SYNC_DONE
