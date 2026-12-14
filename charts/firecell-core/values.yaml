@@ -1691,12 +1691,12 @@ amf:
 # --- N2 front (AD-152, LLD-N2-FRONT §10.2) ---
 # The NGAP front of the per-seat AMF: the gNBs' SCTP peer (TNLAs on Multus
 # macvlan), forwarding to the AMF seats over the pod network. Needs
-# amf.activeActive.enabled with seats. Draft: no published default image and
-# no startup/liveness probes yet (see README §3.7).
+# amf.activeActive.enabled with seats. Preview: not yet run with a real gNB
+# and no n2f liveness probe (see README §3.7).
 n2front:
   # -- AD-152: render StatefulSet n2-front (containers sctp-holder and n2f), its PodDisruptionBudget, ConfigMap n2-front-ext-addrs and one NetworkAttachmentDefinition per path. Needs `amf.activeActive.enabled` with seats and Kubernetes 1.28 or later (N2F_ENDPOINT_ID comes from the pod label apps.kubernetes.io/pod-index).
   enabled: false
-  # -- AD-152: preview gate for the N2 front (draft: no published default image and no startup/liveness probes yet). `n2front.enabled` without `preview: true` fails the render.
+  # -- AD-152: preview gate for the N2 front (not yet run with a real gNB on a cluster; n2f has no liveness signal, accelleran/cn5g-n2-front#8). `n2front.enabled` without `preview: true` fails the render.
   preview: false
   # -- n2front.extLinkBounce: the holder bounces each N2 path link (net1, net2) once at serving start (env N2F_EXT_LINK_BOUNCE=1), so a gNB re-learns the new pod's MAC at once after a pod replacement. The n2-front NADs then chain the CNI `tuning` plugin, which sets net.ipv4.conf.<if>.arp_notify, net.ipv6.conf.<if>.keep_addr_on_down and net.ipv6.conf.<if>.ndisc_notify to 1 on each path (not safe-listed sysctls; /proc/sys is read-only in the container). Needs the `tuning` binary next to `macvlan` in the nodes' CNI bin directory (the containernetworking/plugins release). false: the NADs are plain macvlan and the holder does not bounce. Limit: a link down drops the routes on that interface and the holder re-adds none (cn5g-n2-front has no N2F_EXT_ROUTES); with IPAM none the NADs add no route today, so keep it that way while the bounce is on.
   extLinkBounce: true
@@ -1710,10 +1710,26 @@ n2front:
     # -- N2F_UDSF_ADOPTION_GRACE_MS. Empty: the UDSF's UDSF_ADOPTION_GRACE_MS as this chart sets it (udsf.redis.sentinel.adoptionGraceMs on a Sentinel site), else 2000. AD-283: with this chart's UDSF an explicit value must equal that G (above it two fronts hold the compatibility address at once, below it none does for a while). Only when udsf.host names another UDSF (not this chart's UDSF Service) may it differ, and it is then required: set it equal to that UDSF's UDSF_ADOPTION_GRACE_MS. On SIGTERM the holder needs ceil((G - 850 + 2 x UDSF RPC) / 1000) + 1 s of the pods' 30 s grace period; the render checks it.
     adoptionGraceMs: ""
   image:
-    # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required: there is no published image yet (FIXME: GHCR cn5g-n2-front).
+    # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required, no default: for example ghcr.io/accelleran/cn5g-n2-front (CI tags pr-<N>-<sha>, edge-<sha>).
     repository: ""
     # -- AD-152: N2 front image tag. Required.
     tag: ""
+  # AD-547 strategy keys for the container probes (templates/n2front/_probes.tpl). No probe depends on the lease-gated SCTP listener or the N2 address (LLD-N2-FRONT §10.2).
+  probes:
+    # -- n2front.probes.startup: "" or none (default): no startup probe. holderReady: sctp-holder starts once its Unix socket /run/n2f/holder.sock exists (bound before any lease); n2f once /run/n2f/holder-stats.json is fresh (statsMaxAgeMs) and says "logic_up":true (n2f connected to the holder). A container that does not start within periodSeconds x startupFailureThreshold is restarted.
+    startup: ""
+    # -- n2front.probes.liveness: "" or none (default): no liveness probe. holderStats: sctp-holder is restarted when /run/n2f/holder-stats.json (rewritten by the holder loop every holderStatsMs) is older than statsMaxAgeMs for livenessFailureThreshold probes. A holder restart drops every SCTP association of that endpoint. n2f gets no liveness probe: it has no heartbeat yet (accelleran/cn5g-n2-front#8; a hung n2f still shows logic_up).
+    liveness: ""
+    # -- (int) Probe period (s), 1-300. Empty: 5.
+    periodSeconds: null
+    # -- (int) Probe timeout (s), 1-60, below periodSeconds. Empty: 2.
+    timeoutSeconds: null
+    # -- (int) Startup probe failures before a restart, 1-1000. Empty: 24 (2 min at 5 s).
+    startupFailureThreshold: null
+    # -- (int) Liveness probe failures before a restart, 1-100. Empty: 3.
+    livenessFailureThreshold: null
+    # -- (int) Largest age (ms) of holder-stats.json that counts as fresh, measured on CLOCK_BOOTTIME (written_boottime_ms against /proc/uptime). Above 2 x holderStatsMs, at most 600000. Empty: 6 x holderStatsMs (5000 when empty), at least 30000.
+    statsMaxAgeMs: null
   # -- AD-152 N2-6a: N2F_ENDPOINT_LEASE_TTL_S of the holder's UDSF endpoint lease, 3-15 s. Empty: the holder default (3).
   endpointLeaseTtlS: null
   # -- AD-152 N2-6a: N2F_UDSF_RPC_TIMEOUT_MS of the holder's UDSF calls. Empty: the holder default (500).
