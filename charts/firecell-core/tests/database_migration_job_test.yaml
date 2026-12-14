@@ -67,6 +67,36 @@ tests:
   - notMatchRegex:
       path: spec.template.spec.containers[0].command[2]
       pattern: '-B -e "CHECKSUM TABLE'
+- it: creates the accounts before the dump and applies their grants only after the load (PXC-MIG-F1)
+  # A table or routine grant needs its object: before the load the empty cluster answers
+  # ERROR 1049/1146 (fc-ha, chart c5a9607). CREATE USER stays before the dump (definers).
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '(?s)SHOW CREATE USER .*>> /work/users\.sql.*SHOW GRANTS FOR .*>> /work/grants\.sql'
+  - notMatchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: 'SHOW GRANTS FOR [^\n]*>> /work/users\.sql'
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '(?s)dst < /work/users\.sql .*mysqldump .*dst < /work/dump\.sql\n.*dst < /work/grants\.sql .*Verifying row counts.*REPLACE INTO firecell_meta\.migration'
+  - notMatchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '(?s)dst < /work/grants\.sql.*dst < /work/dump\.sql'
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: CREATE USER IF NOT EXISTS
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: an account grant failed after the data load
+- it: refuses a table or routine grant whose object is gone on the source, before copying anything
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '(?s)FROM mysql\.tables_priv p LEFT JOIN information_schema\.tables .*FROM mysql\.procs_priv p LEFT JOIN information_schema\.routines'
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: '(?s)grants on objects that do not exist on the source .*Nothing was copied.*log "Creating the accounts"'
 - it: refuses fromSingle without holdClients
   set:
     database.holdClients: false
