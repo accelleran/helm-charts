@@ -2,7 +2,9 @@
 # amf.activeActive.adoptionGraceMs / the UDSF's G (AMF_UDSF_ADOPTION_GRACE_MS),
 # amf.activeActive.reguti (AMF_AA_REGUTI), n2front.holdUnreachableMode (N2F_HOLD_UNREACHABLE_MS)
 # and n2front.internalSctp (N2F_INT_*). Base: examples/fc-ha-setup3.yaml (TTL 3, reguti cuc,
-# seatLease, heartbeat 1000, standalone Redis = G 2000).
+# seatLease, heartbeat 1000, standalone Redis = G 2000). The AMF key refusals are checked on
+# the front's StatefulSet: Helm renders the longer template path first and the front's
+# checks include the AMF seat checks.
 suite: AMF seat timing
 templates:
   - templates/amf/deployment.yaml
@@ -130,7 +132,7 @@ tests:
           content: {name: N2F_INT_ASSOC_MAX_RETRANS, value: "2"}
 
   - it: "refused: leaseTtlSeconds 2"
-    template: templates/amf/deployment.yaml
+    template: templates/n2front/statefulset.yaml
     set:
       amf.activeActive.leaseTtlSeconds: 2
     asserts:
@@ -138,7 +140,7 @@ tests:
           errorPattern: "amf.activeActive.leaseTtlSeconds 2: a whole number of seconds 3-15"
 
   - it: "refused: leaseTtlSeconds 16"
-    template: templates/amf/deployment.yaml
+    template: templates/n2front/statefulset.yaml
     set:
       amf.activeActive.leaseTtlSeconds: 16
     asserts:
@@ -146,7 +148,7 @@ tests:
           errorPattern: "amf.activeActive.leaseTtlSeconds 16: a whole number of seconds 3-15"
 
   - it: "refused: leaseTtlSeconds as a string"
-    template: templates/amf/deployment.yaml
+    template: templates/n2front/statefulset.yaml
     set:
       amf.activeActive.leaseTtlSeconds: "3"
     asserts:
@@ -154,7 +156,7 @@ tests:
           errorPattern: "amf.activeActive.leaseTtlSeconds 3: a whole number of seconds 3-15"
 
   - it: "refused: adoptionGraceMs above 60000"
-    template: templates/amf/deployment.yaml
+    template: templates/n2front/statefulset.yaml
     set:
       amf.activeActive.adoptionGraceMs: 60001
     asserts:
@@ -162,7 +164,7 @@ tests:
           errorPattern: "amf.activeActive.adoptionGraceMs 60001: a whole number of milliseconds 2000-60000"
 
   - it: "refused: an unknown reguti"
-    template: templates/amf/deployment.yaml
+    template: templates/n2front/statefulset.yaml
     set:
       amf.activeActive.reguti: bogus
     asserts:
@@ -195,7 +197,7 @@ tests:
           errorPattern: "n2front.internalSctp.hbIntervalMs 60001: a whole number 0-60000"
 
   - it: "refused: adoptionGraceMs below 2000"
-    template: templates/amf/deployment.yaml
+    template: templates/n2front/statefulset.yaml
     set:
       amf.activeActive.adoptionGraceMs: 1999
     asserts:
