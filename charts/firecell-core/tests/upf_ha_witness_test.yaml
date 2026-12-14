@@ -101,15 +101,16 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'ha.witness is required \(or upf.ha.witness for every item\)'
-  - it: 'pair with three witnesses: SMF upf_ha keeps witness (first) and lists witnesses'
+  # UPF-PAIR-WITNESS-SHAPE: the UPF HA agent refuses a witness list in pair mode
+  # (cn5g-upf agent_config.hpp), so the chart refuses it too.
+  - it: 'pair with three witnesses: refused (a pair takes one witness)'
     values:
       - values/upf-ha-pair-witness3.yaml
     template: templates/configmap.yaml
     asserts:
-      - matchRegex:
-          path: data["basic_nrf_config_ebpf_qos.yaml"]
-          pattern: '(?m)^ +witness: \{address: "192\.168\.30\.36", port: 7790\}\n +witnesses:\n +- \{address: "192\.168\.30\.36", port: 7790\}\n +- \{address: "192\.168\.30\.32", port: 7790\}\n +- \{address: "192\.168\.30\.37", port: 7790\}$'
-  - it: 'pair with three witnesses: witnessApi is refused'
+      - failedTemplate:
+          errorPattern: 'ha.witness: a pair takes one witness \(got 3\); a list of three is for single mode and takeover only'
+  - it: 'pair with three witnesses and witnessApi: refused by the witness count first'
     values:
       - values/upf-ha-pair-witness3.yaml
     set:
@@ -121,4 +122,30 @@ tests:
     template: templates/configmap.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'upf.ha.witnessApi.enabled with 3 witnesses'
+          errorPattern: 'a pair takes one witness \(got 3\)'
+  - it: 'pair with one witness: renders witness, no witnesses list'
+    values:
+      - values/upf-ha-pair.yaml
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  witness: \{address: "192\.168\.30\.37", port: 7790\}$'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  witnesses:'
+  - it: 'takeover with three witnesses still renders (the list is for single and takeover)'
+    values:
+      - values/upf-ha-takeover-witness3.yaml
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  witnesses:'
+

@@ -497,6 +497,11 @@
 {{- if not (has (len $wl) (list 1 3)) -}}
 {{- fail (printf "%s.witness: one witness or three (got %d): with three the lease needs a majority of two; two witnesses would need both, so losing either would stop the UPF" $where (len $wl)) -}}
 {{- end -}}
+{{- /* UPF-PAIR-WITNESS-SHAPE: the UPF HA agent refuses a witness list in pair mode
+       (cn5g-upf agent_config.hpp): a pair keeps one witness and its peer lease. */ -}}
+{{- if and (eq $mode "pair") (gt (len $wl) 1) -}}
+{{- fail (printf "%s.witness: a pair takes one witness (got %d); a list of three is for single mode and takeover only, and the UPF HA agent refuses it in pair mode (a pair keeps one witness and its peer lease)" $where (len $wl)) -}}
+{{- end -}}
 {{- /* TEID range (LLD §4.7): pair member 0 [1, 2^31-1], member 1 [2^31, 2^32-1], single
        and takeover [1, 2^32-1]. The UPF derives it from member_id and mode
        (upf_ha_teid_range, cn5g-upf 02095c17 upf_ha_config.hpp); the chart only
