@@ -334,6 +334,72 @@ spec:
             - name: SMF_UPF_CONTINUITY
               value: {{ . | quote }}
             {{- end }}{{ end }}
+            {{- with ((.Values.smf.upfPair | default dict).syncDone | default "off" | toString) }}
+            {{- if not (has . (list "off" "sessions")) }}
+            {{- fail (printf "smf.upfPair.syncDone must be off or sessions, not %q" .) }}
+            {{- end }}
+            {{- /* UPF-PAIR-SYNCDONE-OFF: with off the SMF never sends SYNC_DONE, so a
+                   pair member never leaves SYNCING, the witness never grants it and
+                   the pair never fails over. Refused, not silently switched. */}}
+            {{- if and (eq . "off") (eq (include "firecell-5gc.upfContinuity" $) "pair") }}
+            {{- fail "a UPF pair (upf.ha.strategy pair, or upf.instances[].ha.mode pair) needs smf.upfPair.syncDone: sessions. With off the SMF never sends SYNC_DONE in the mirror heartbeats, the standby member never leaves SYNCING and the pair never fails over." }}
+            {{- end }}
+            {{- if eq . "sessions" }}
+            # UPF pair: SYNC_DONE in the mirror heartbeats (smf.upfPair.syncDone).
+            - name: SMF_UPF_PAIR_SYNC_DONE
+              value: "sessions"
+            {{- end }}
+            {{- end }}
+            {{- /* smf.upfPair.orphan: unset or null is keep; every other value but
+                   keep or release (false, 0, "" included) fails the render. */}}
+            {{- $upfPairOrphan := "keep" }}
+            {{- $upfPairValues := .Values.smf.upfPair | default dict }}
+            {{- if and (hasKey $upfPairValues "orphan") (not (kindIs "invalid" (index $upfPairValues "orphan"))) }}
+            {{- $upfPairOrphan = index $upfPairValues "orphan" | toString }}
+            {{- end }}
+            {{- if not (has $upfPairOrphan (list "keep" "release")) }}
+            {{- fail (printf "smf.upfPair.orphan must be keep or release, not %q" $upfPairOrphan) }}
+            {{- end }}
+            {{- if eq $upfPairOrphan "release" }}
+            # UPF pair: #39 release of the sessions a promotion cannot redirect
+            # (smf.upfPair.orphan).
+            - name: SMF_UPF_PAIR_ORPHAN
+              value: "release"
+            {{- end }}
+            {{- /* smf.errorIndicationReport: unset or null is ignore; every other value
+                   but ignore or restore (false, 0, "" included) fails the render. */}}
+            {{- $erir := "ignore" }}
+            {{- if and (hasKey .Values.smf "errorIndicationReport") (not (kindIs "invalid" .Values.smf.errorIndicationReport)) }}
+            {{- $erir = .Values.smf.errorIndicationReport | toString }}
+            {{- end }}
+            {{- if not (has $erir (list "ignore" "restore")) }}
+            {{- fail (printf "smf.errorIndicationReport must be ignore or restore, not %q" $erir) }}
+            {{- end }}
+            {{- if eq $erir "restore" }}
+            # GTP-U Error Indication report from the UPF: #39 release so the UE gets a
+            # new N3 tunnel (smf.errorIndicationReport).
+            - name: SMF_ERROR_INDICATION_REPORT
+              value: "restore"
+            {{- end }}
+            {{- /* smf.upfReturnRedrive: unset, null, off, or an unquoted off (YAML 1.1
+                   reads it as false) is off; every other value but off or page
+                   (true, 0, "" included) fails the render. */}}
+            {{- $upfReturnRedrive := "off" }}
+            {{- if hasKey .Values.smf "upfReturnRedrive" }}
+            {{- $urr := .Values.smf.upfReturnRedrive }}
+            {{- if not (or (kindIs "invalid" $urr) (and (kindIs "bool" $urr) (not $urr))) }}
+            {{- $upfReturnRedrive = $urr | toString }}
+            {{- end }}
+            {{- end }}
+            {{- if not (has $upfReturnRedrive (list "off" "page")) }}
+            {{- fail (printf "smf.upfReturnRedrive must be off or page, not %q" $upfReturnRedrive) }}
+            {{- end }}
+            {{- if eq $upfReturnRedrive "page" }}
+            # A session refused while its UPF had no PFCP association is paged / set
+            # up again when the UPF is back (smf.upfReturnRedrive).
+            - name: SMF_UPF_RETURN_REDRIVE
+              value: "page"
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}

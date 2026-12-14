@@ -19,6 +19,13 @@ global:
   # nrfWait:
   #   mode: block        # block | bounded
   #   timeoutSeconds: 30
+  # When the healthz sidecar of a warm-standby NF (W3H, AMF/SMF/NSSF) makes the
+  # lease holder Ready. labels (the default): by the downward-API labels file
+  # (holder line + ready marker; without the holder line the standby rule).
+  # marker: also as soon as the NF published its ready marker and its health
+  # check passes, without waiting for the labels file (which lags the holder
+  # label by up to the kubelet sync period, about 1 min).
+  # healthzHolderReady: labels   # labels | marker
   # Pod placement for every NF Deployment/StatefulSet except the UPF (not the
   # hook Jobs). Four keys: nodeSelector, tolerations, affinity,
   # topologySpreadConstraints. Each pod takes each key from the first block
@@ -303,9 +310,16 @@ network:
   # amfExternalIP is then unused and the address can be returned to the pool.
   amfServiceType: LoadBalancer
   # AMF LoadBalancer externalTrafficPolicy. Empty: Local with MetalLB, Cluster
-  # with Cilium. Cilium elects the node that announces the VIP among the
-  # L2 announcement policy's nodes, independently of where the AMF pod runs,
-  # so Local can leave the VIP on a node without an AMF endpoint.
+  # with Cilium. With Cluster, Cilium elects the node that announces the VIP
+  # among the L2 announcement policy's nodes, wherever the AMF pod runs, so the
+  # VIP can sit on a node without an AMF endpoint and moves only when that
+  # node's L2 lease expires. With Local, Cilium (1.20.2, the version galaxy
+  # installs: pkg/l2announcer hasLocalBackends) announces only from nodes with
+  # a local, alive backend of the Service, so the VIP follows the AMF pod
+  # (warm standby: the lease holder, which the Service selects), and no SNAT
+  # sits in front of SCTP. While no AMF endpoint is ready, nobody announces
+  # the VIP (the Service has no backend then either). Warm-standby sites set
+  # Local; the empty default is unchanged.
   amfExternalTrafficPolicy: ""
 
   # External IPs — always override from sites/*/site.yaml generated values
@@ -550,6 +564,8 @@ udsf:
     enabled: false
     # The UDSF replica count to record (--replicas).
     replicas: 1
+  # -- NRF-7: the operator's statement that the UDSF store is already in mode cas-on (`udsf mode cas-on` was run, or udsf.casOnJob ran in an earlier release). Required (true) when the NRF runs activeActive with nrf.activeActive.storeCas enforced: the render fails without it, because the NRF replicas stop after about 11 s on a cas-off store and the cas-on Job, a post-install/post-upgrade hook, cannot run before them in the same release. The mode lives in the UDSF Redis: after a store cut-over that starts empty (for example the move to udsf.redis.layout statefulset) the store is cas-off again, so run cas-on again before keeping this true. Not read otherwise.
+  casOnConfirmed: false
   image: cn5g-udsf
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
@@ -793,6 +809,16 @@ udsf:
         # Health check interval (HAProxy "inter"); fall 2, rise 1.
         checkInterval: 500ms
         maxconn: 1024
+        # What the sidecar's DNS resolver (run-time re-resolution of the instance
+        # names through the cluster DNS) does when the DNS stops answering.
+        # - drop (default, as before): HAProxy's hold defaults, a server whose name
+        #   does not resolve for 30 s is taken out; with all of them out the UDSF
+        #   answers 503 and leaves its Service.
+        # - keep: timeout, refused and other failures keep the last address
+        #   (hold 24h); NXDOMAIN still drops it after 30 s. For a partition that
+        #   cuts the CoreDNS copy the resolver's socket is bound to (fc-ha 14 Dec,
+        #   server A isolated: the UDSF on B lost every server at +31 s).
+        dnsFailure: drop
         # HTTP monitor frontend of the sidecar (all pod addresses):
         # GET /ready = 200 while at least one instance passes the
         # role:master check, 503 otherwise. Must differ from udsf.redis.port,
@@ -1445,6 +1471,16 @@ amf:
   # Images without #339 ignore it.
   n1UeLanes:
     mode: "off"
+  # UP activation retry (AMF_UP_ACTIVATION_RETRY, AD-556): a UP activation request to
+  # the SMF that fails in transport (no connection, e.g. Service oai-smf without a
+  # ready endpoint just after an SMF takeover; no answer).
+  # - none (default): nothing rendered, today's AMF (one attempt plus the SMF
+  #   reselection; the session is reported to the UE as not re-activated).
+  # - transport: the AMF retries within the Service Request wait (which grows by the
+  #   retry budget, about 3.5 s).
+  # Images without the strategy ignore it.
+  upActivationRetry:
+    mode: "none"
   # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md),
   # rollout design W3H (CONTRACT-N2-ADDRESS-LEASE-GATED.md 5.2):
   # two replicas on different nodes (required pod anti-affinity); the one that
@@ -1907,6 +1943,49 @@ smf:
   hostPfcpMacvlan: smf-n4-mac
   hostPfcpIP: ""
   pfcpParentInterface: ""
+  # UPF pair standby eligibility (accelleran/cn5g-smf#295, SMF_UPF_PAIR_SYNC_DONE): a pair
+  # member becomes an eligible STANDBY only when every SMF seat sends SYNC_DONE in its
+  # mirror heartbeats.
+  # - off (default): nothing rendered, today's SMF (SYNC_DONE never sent).
+  # - sessions: SYNC_DONE towards a member when it holds an accepted copy of every
+  #   session the SMF has on its peer, at the member's current restart counter, and no
+  #   suspect. Without a bulk sync, a member that restarted, and every member after an SMF
+  #   restart, stays not in sync until the older sessions are released.
+  # Only used with UPF pair mode (SMF_UPF_CONTINUITY pair); images without #295 ignore it.
+  upfPair:
+    syncDone: "off"
+    # UPF pair orphans (SMF_UPF_PAIR_ORPHAN): when a promotion is observed in a pair,
+    # the sessions of the member that lost the active role that the promotion does not
+    # redirect (no in-sync copy on the new active: copy pending, suspect or disabled, an
+    # establishment in flight, a session set up before pair mode) have no user plane.
+    # - keep (default): nothing rendered, today's SMF (those sessions are kept).
+    # - release: the SMF releases them with 5GSM cause #39 "reactivation requested",
+    #   paced, at most once each, so the UE sets them up again on the active member.
+    # Another value fails the render. Only used with UPF pair mode (SMF_UPF_CONTINUITY
+    # pair); SMF images without the strategy ignore it.
+    orphan: keep
+  # GTP-U Error Indication reports from the UPF (accelleran/cn5g-smf#300,
+  # SMF_ERROR_INDICATION_REPORT, STALE-RETURN-F1): what the SMF does with a PFCP Session
+  # Report of type ERIR (a gNB answered DL data with a GTP-U Error Indication, e.g. after a
+  # server return left the session on a tunnel the gNB had released).
+  # - ignore (default): nothing rendered, today's SMF (the report is answered, no action).
+  # - restore: a session whose UP connection is ACTIVATED with no procedure in flight is
+  #   released with 5GSM cause #39 "reactivation requested", so the UE sets it up again
+  #   with a new N3 tunnel and no user action.
+  # Unset or null is ignore; another value fails the render. Needs the UPF to send the
+  # reports (upf.errorIndicationReport report). SMF images without #300 ignore it.
+  errorIndicationReport: ignore
+  # User plane of sessions refused while their UPF was gone (accelleran/cn5g-smf#308,
+  # SMF_UPF_RETURN_REDRIVE): after a node failure took the UPF down, the SMF refused the
+  # UP activation / AN release of its sessions ("no UPF association"); when the UPF is
+  # back nothing asked the UE to activate them, and the UE waited for its own retry.
+  # - off (default): nothing rendered, today's SMF.
+  # - page: on the UPF's N4 restore the SMF sends each such session an
+  #   N1N2MessageTransfer with a PDU Session Resource Setup (paging for a CM-IDLE UE),
+  #   once per return, paced; same PDU session and UE IP.
+  # Unset, null or an unquoted off is off; another value fails the render. SMF images
+  # without #308 ignore it.
+  upfReturnRedrive: "off"
   activeActive:
     # -- AD-214 (LLD-SMF-SEATS-DELTA §4, S-D1): run the SMF as StatefulSet `statefulSetName`, one pod per seat (`replicas`, podManagementPolicy Parallel, RollingUpdate one seat at a time), with the headless governing Service `headlessServiceName` (publishNotReadyAddresses true: each seat's FQDN `<pod>.<headlessServiceName>.<namespace>.svc.<clusterDomain>` keeps resolving while it starts or drains; PFCP Node ID of seats 1 and up, the seat channel, MnS 9091) instead of Deployment `oai-smf`. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. Needs the UDSF and `preview`; refused with `smf.hostNetwork`, `smf.fcaps.intentMode` pvc, and with more than one seat on the Multus static N4 address. Default off: the default render keeps the Deployment (the non-HA 1-seat profile is a separate change, PLAN-HA-SWITCH §8).
     enabled: false
@@ -2126,6 +2205,16 @@ upf:
     n6GatewayNdRetries: 12
   # When true, n3-ip-init automatically creates n3Interface (e.g. upf-n3) as a
   # bridge-mode macvlan on n4Interface and adds an on-link route to remoteN6Gw.
+  # GTP-U Error Indication report to the SMF (accelleran/cn5g-upf#202,
+  # UPF_ERROR_INDICATION_REPORT, STALE-RETURN-F1), for every upf.instances[] item that sets
+  # no errorIndicationReport of its own (an item's value wins):
+  # - ignore (default): nothing rendered, today's UPF (an Error Indication is dropped).
+  # - report: the PFCP session(s) whose FAR forwards to the remote F-TEID named in the
+  #   Error Indication are reported to their SMF (Session Report, type ERIR), at most once
+  #   per session and F-TEID per second.
+  # Unset or null is ignore; another value fails the render. UPF images without #202
+  # ignore it.
+  errorIndicationReport: ignore
   autoCreateN3Macvlan: false
   # When true and cilium_host exists on the node, datapath-init injects the
   # cilium_host pod-CIDR route into the UPF policy routing table so traffic from
@@ -2339,6 +2428,14 @@ upf:
       # mark; LLD §7.3 counter_state, §15.6): <stateHostPath>/<instance>, mounted at
       # /var/lib/upf-ha in the agent and the clean-up step.
       stateHostPath: /var/lib/firecell/upf-ha
+      # Pair return (cn5g-upf UPF_HA_PAIR_RETURN, pair mode only): off (default,
+      # today: a member fenced by a restart or a lease lapse stays FENCED and
+      # refuses the bulk sync) or resync (it moves to SYNCING once its peer holds
+      # the role; a former active deletes its stale sessions first, LLD
+      # UPF-SEAMLESS-FAILOVER §4.11 item 1). Needs an SMF with the pair bulk
+      # sync. off (also an unquoted off, YAML false) renders no variable; any other
+      # value fails the render.
+      pairReturn: "off"
       # Startup probe of the agent (ready file /run/upf-ha/agent.ready): seconds.
       startupWaitSeconds: 120
       # timeoutSeconds of the agent's startup and liveness exec probes.

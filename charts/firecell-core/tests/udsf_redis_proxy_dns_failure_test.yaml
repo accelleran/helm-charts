@@ -1,0 +1,45 @@
+# fc-ha 14 Dec (server A isolated 120 s, udsf.redis.mode sentinel-sidecar): the UDSF on B
+# answered 503 "store unavailable" from +31 s although its Redis on B was up: the HAProxy
+# sidecar re-resolves the instance names through the cluster DNS, its resolver socket went
+# to the CoreDNS copy on A, and after the 30 s default hold every server was taken out.
+# udsf.redis.sentinel.sidecar.dnsFailure: drop (default, as before) | keep.
+suite: udsf redis proxy dns failure
+templates:
+  - templates/udsf/redis-proxy-configmap.yaml
+set:
+  udsf.redis.mode: sentinel-sidecar
+  udsf.redis.sentinel.instances:
+    - redis-0.ns.svc.cluster.local:6379
+    - redis-1.ns.svc.cluster.local:6379
+  udsf.redis.sentinel.writeFenceAcknowledged: true
+tests:
+  - it: "default drop: no hold lines (as before)"
+    asserts:
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: '\n  hold '
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: 'resolvers udsf_dns\n  parse-resolv-conf\n\ndefaults'
+  - it: "keep: timeout, refused and other hold 24h, nx untouched"
+    set:
+      udsf.redis.sentinel.sidecar.dnsFailure: keep
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: 'resolvers udsf_dns\n  parse-resolv-conf\n(  #.*\n)+  hold timeout 24h\n  hold refused 24h\n  hold other 24h\n'
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: '\n  hold nx'
+  - it: "an unknown value fails the render"
+    set:
+      udsf.redis.sentinel.sidecar.dnsFailure: always
+    asserts:
+      - failedTemplate:
+          errorMessage: "udsf.redis.sentinel.sidecar.dnsFailure must be drop or keep (got always)"
+  - it: "a YAML false (off/no) fails the render instead of falling back to drop"
+    set:
+      udsf.redis.sentinel.sidecar.dnsFailure: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "udsf.redis.sentinel.sidecar.dnsFailure must be drop or keep (got false)"

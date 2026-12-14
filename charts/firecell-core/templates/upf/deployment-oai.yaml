@@ -797,6 +797,23 @@ spec:
               value: {{ ternary $h.pinRoot (printf "/sys/fs/bpf/%s" $appName) $haOn | quote }}
             - name: UPF_XDP_ATTACH_MODE
               value: {{ coalesce $inst.xdpAttachMode $.Values.upf.xdpAttachMode "auto" | quote }}
+            {{- /* upf.errorIndicationReport (an item's own value wins): unset or null is
+                   ignore; every other value but ignore or report fails the render. */}}
+            {{- $erir := "ignore" }}
+            {{- if and (hasKey $.Values.upf "errorIndicationReport") (not (kindIs "invalid" $.Values.upf.errorIndicationReport)) }}
+            {{- $erir = $.Values.upf.errorIndicationReport | toString }}
+            {{- end }}
+            {{- if and (hasKey $inst "errorIndicationReport") (not (kindIs "invalid" (index $inst "errorIndicationReport"))) }}
+            {{- $erir = index $inst "errorIndicationReport" | toString }}
+            {{- end }}
+            {{- if not (has $erir (list "ignore" "report")) }}
+            {{- fail (printf "upf.errorIndicationReport (or upf.instances[].errorIndicationReport) must be ignore or report, not %q (UPF %s)" $erir $appName) }}
+            {{- end }}
+            {{- if eq $erir "report" }}
+            # GTP-U Error Indication reported to the SMF (upf.errorIndicationReport).
+            - name: UPF_ERROR_INDICATION_REPORT
+              value: "report"
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" $fcaps.datastore.mountPath $fcaps.datastore.file | quote }}
             {{- if $fcapsOn }}

@@ -19,12 +19,18 @@ Job runs on the old volume's node, which need not have a HAProxy), never through
 4. Refuses, with the list, when any of them already has a table on the target: it never skips
    a schema because tables exist there (a partial copy would be taken for a full one).
 5. Refuses, with the list, a source base table without a PRIMARY KEY (strict mode ENFORCING
-   refuses its rows).
-6. Copies the accounts (CREATE USER with the password hash, then the grants), except root, the
+   refuses its rows), and a table, column or routine grant of a copied account whose object
+   does not exist on the source (MySQL keeps a table or column grant after DROP TABLE or DROP
+   COLUMN; the target would refuse it).
+6. Creates the accounts (CREATE USER IF NOT EXISTS with the password hash), except root, the
    MySQL system accounts and the operator's own users (their passwords stay the operator's).
+   Before the dump, so the definers of its views, routines, triggers and events exist. An
+   account already on the target (a retry after a partial copy) is kept as it is.
 7. mysqldump --single-transaction --routines --triggers --events --skip-add-locks (the
    cluster refuses LOCK TABLES) --set-gtid-purged=OFF into a file, then loads it through
-   the writer.
+   the writer, then applies the accounts' grants (SHOW GRANTS on the source). The grants come
+   after the load: a table, column or routine grant needs its object on the target (ERROR
+   1049 or 1146 on an empty cluster otherwise).
 8. Verifies every table: the same row count on the source and the target, the same CHECKSUM
    TABLE on every member (read on each member's own address after a causal read,
    wsrep_sync_wait=1, so a member still applying the load is not read in its older state), and with
@@ -96,6 +102,8 @@ spec:
             - |
               set -euo pipefail
               SYS="'mysql','sys','information_schema','performance_schema'"
+              # Accounts not copied: root, the MySQL system accounts, the operator's own users.
+              SKIPU="'root','mysql.sys','mysql.session','mysql.infoschema','monitor','operator','xtrabackup','replication','proxyadmin',''"
               src() { mysql --socket=/work/src.sock -uroot -N -B "$@"; }
               dst() { mysql -h "${DB_HOST}" -uroot -N -B "$@"; }
               log() { echo "[db-migrate] $*"; }
@@ -147,21 +155,30 @@ spec:
               [ -z "${BUSY}" ] || die "the target already has tables in the source schemas: $(echo ${BUSY}). Nothing was copied. Drop those schemas on the target (the source is unchanged), then run the upgrade again"
               NOPK=$(src -e "SELECT CONCAT(t.table_schema,'.',t.table_name) FROM information_schema.tables t LEFT JOIN information_schema.table_constraints c ON c.table_schema=t.table_schema AND c.table_name=t.table_name AND c.constraint_type='PRIMARY KEY' WHERE t.table_type='BASE TABLE' AND t.table_schema IN (${INLIST}) AND c.constraint_name IS NULL")
               [ -z "${NOPK}" ] || die "source tables without a PRIMARY KEY (the cluster refuses their rows): $(echo ${NOPK}). Nothing was copied. Add the keys on the single database first (sql/upgrade/pcf-odb-primary-keys.sql for the PCF tables)"
-              log "Copying the accounts"
+              # A table, column or routine grant whose object is gone on the source (MySQL keeps
+              # table and column grants after DROP TABLE or DROP COLUMN) would fail on the target
+              # after the load: refuse it now.
+              ORPHAN=$(src -e "SELECT CONCAT(p.Db,'.',p.Table_name,' for ',p.User,'@',p.Host) FROM mysql.tables_priv p LEFT JOIN information_schema.tables t ON t.table_schema=p.Db AND t.table_name=p.Table_name WHERE t.table_name IS NULL AND p.User NOT IN (${SKIPU}) UNION ALL SELECT CONCAT(p.Db,'.',p.Table_name,'.',p.Column_name,' for ',p.User,'@',p.Host) FROM mysql.columns_priv p LEFT JOIN information_schema.columns c ON c.table_schema=p.Db AND c.table_name=p.Table_name AND c.column_name=p.Column_name WHERE c.column_name IS NULL AND p.User NOT IN (${SKIPU}) UNION ALL SELECT CONCAT(p.Db,'.',p.Routine_name,' (',p.Routine_type,') for ',p.User,'@',p.Host) FROM mysql.procs_priv p LEFT JOIN information_schema.routines r ON r.routine_schema=p.Db AND r.routine_name=p.Routine_name AND r.routine_type=p.Routine_type WHERE r.routine_name IS NULL AND p.User NOT IN (${SKIPU})")
+              [ -z "${ORPHAN}" ] || die "grants on objects that do not exist on the source (the cluster refuses them): $(echo ${ORPHAN}). Nothing was copied. REVOKE them on the single database first"
+              log "Creating the accounts"
               : > /work/users.sql
-              src -e "SELECT CONCAT(QUOTE(user),'@',QUOTE(host)) FROM mysql.user WHERE user NOT IN ('root','mysql.sys','mysql.session','mysql.infoschema','monitor','operator','xtrabackup','replication','proxyadmin','')" > /work/accounts
+              : > /work/grants.sql
+              src -e "SELECT CONCAT(QUOTE(user),'@',QUOTE(host)) FROM mysql.user WHERE user NOT IN (${SKIPU})" > /work/accounts
               while read -r acct; do
                 [ -n "${acct}" ] || continue
                 src -e "SET SESSION print_identified_with_as_hex=ON; SHOW CREATE USER ${acct}" | sed 's/^CREATE USER /CREATE USER IF NOT EXISTS /; s/$/;/' >> /work/users.sql
-                src -e "SHOW GRANTS FOR ${acct}" | sed 's/$/;/' >> /work/users.sql
+                src -e "SHOW GRANTS FOR ${acct}" | sed 's/$/;/' >> /work/grants.sql
                 log "  ${acct}"
               done < /work/accounts
-              dst < /work/users.sql
+              # Only the accounts here: their grants need the schemas and tables of the dump.
+              dst < /work/users.sql || die "creating the accounts failed (above). No schema was copied; the accounts already created stay and a new run keeps them"
               log "Dumping the source schemas"
               mysqldump --socket=/work/src.sock -uroot --single-transaction --routines --triggers --events \
                 --skip-add-locks --set-gtid-purged=OFF --no-tablespaces --databases ${DBS} > /work/dump.sql
               log "Loading $(wc -c < /work/dump.sql) bytes through ${DB_HOST}:3306"
               dst < /work/dump.sql
+              log "Applying the account grants ($(wc -l < /work/grants.sql) statements)"
+              dst < /work/grants.sql || die "an account grant failed after the data load (above; the grants: $(tr '\n' ' ' < /work/grants.sql)). The done row is not written. Drop the copied schemas on the target, fix the grant on the single database, then run the upgrade again"
               log "Verifying row counts and checksums"
               bad=0; n=0
               for t in ${TABLES}; do

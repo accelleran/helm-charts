@@ -600,7 +600,13 @@ pod that the NF itself labels firecell.io/lease=holder. /ready then is:
     ready marker exists (the /ready rule above, unchanged for the holder);
   - the file is readable and has no such line: /alive passes (a waiting
     standby is Ready, so a rollout with maxUnavailable 1 can progress);
-  - the file is missing or unreadable: not Ready (fail closed).
+  - the file is missing or unreadable: not Ready (fail closed);
+  - with global.healthzHolderReady=marker (default labels = the rules above): also
+    /health passes AND the ready marker exists is Ready whatever the file shows. The
+    file lags the holder PATCH (up to the kubelet sync period): with labels, a
+    just-granted holder whose standby-answered file went stale (its lease attempts were
+    answered 503 during a partition) is not Ready until the file catches up (42 s on
+    fc-ha, 14 Dec: the phones' Service Requests found no SMF endpoint).
 The lease stays the only authority: a stale holder label (a pod that came
 back after a partition, or an NF that died before it removed the label) has
 no ready marker (the NF removes a stale marker at start and publishes it only
@@ -655,6 +661,14 @@ Usage:
 {{- end -}}
 {{- $graceS = int64 $graceS -}}
 {{- end -}}
+{{- $hrGlobal := .Values.global | default dict }}
+{{- $holderReady := "labels" }}
+{{- if not (kindIs "invalid" (index $hrGlobal "healthzHolderReady")) }}
+{{- $holderReady = index $hrGlobal "healthzHolderReady" }}
+{{- end }}
+{{- if not (has $holderReady (list "labels" "marker")) }}
+{{- fail (printf "global.healthzHolderReady must be labels or marker (got %v)" $holderReady) }}
+{{- end }}
 {{- $healthPort := .healthPort | default 9090 }}
 {{- $omitHealthzPort := .omitContainerPort | default false }}
 {{- if and .probeFile (or (not .readyFile) (ne (dir .probeFile) (dir .readyFile))) }}
@@ -745,8 +759,17 @@ Usage:
           if sh /scripts/check.sh >/dev/null 2>&1; then
             echo OK > /tmp/www/.health && mv /tmp/www/.health /tmp/www/health
             echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
+            {{- if eq $holderReady "marker" }}
+            # /ready: healthy AND (not the holder and answered, OR the NF published the marker).
+            # global.healthzHolderReady=marker: the marker counts whatever the labels file
+            # shows (the NF publishes it only while it holds the lease and serves; the file
+            # lags the holder PATCH by up to the kubelet sync period). The Services still
+            # select by the API label.
+            if { [ "${_nh}" = 1 ] && [ "${_ans}" = 1 ]; } || [ -e "${READY_FILE}" ]; then
+            {{- else }}
             # /ready: healthy AND (not the holder and answered, OR the NF published the marker)
             if { [ "${_nh}" = 1 ] && [ "${_ans}" = 1 ]; } || { [ "${_nh}" = 0 ] && [ -e "${READY_FILE}" ]; }; then
+            {{- end }}
               echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
             else
               rm -f /tmp/www/ready
@@ -3336,6 +3359,21 @@ Usage: {{- if include "firecell-5gc.nrfAa" . }}
 {{- end -}}
 {{- if and (eq $cas "off") (gt (int64 $replicas) 1) -}}
 {{- fail (printf "nrf.activeActive.storeCas off with %v replicas: without conditional writes two NRF replicas are last-writer-wins on every write of one record; more than one replica needs enforced (AD-112 gate item 3)" $replicas) -}}
+{{- end -}}
+{{- /* NRF-7: NRF_STORE_CAS enforced needs the UDSF in mode cas-on before the NRF starts (else the
+NRF start stops after about 11 s). The mode lives in the UDSF Redis, so the render cannot see it,
+and the cas-on Job (udsf.casOnJob) is a post-install/post-upgrade hook: helm, and a Flux
+HelmRelease, run it only after the new NRF pods are Ready, never before them in the same release.
+So udsf.casOnJob does not count: only the operator's udsf.casOnConfirmed. */ -}}
+{{- if eq $cas "enforced" -}}
+{{- $ack := dig "casOnConfirmed" false (.Values.udsf | default dict) -}}
+{{- if kindIs "invalid" $ack -}}{{- $ack = false -}}{{- end -}}
+{{- if not (kindIs "bool" $ack) -}}
+{{- fail (printf "udsf.casOnConfirmed %q: true or false (a YAML bool, not a string)" (toString $ack)) -}}
+{{- end -}}
+{{- if not $ack -}}
+{{- fail "nrf activeActive (nrf.ha.mode activeActive or nrf.activeActive.enabled) with nrf.activeActive.storeCas enforced needs the UDSF already in mode cas-on, else every NRF replica stops after about 11 s and the release fails. udsf.casOnJob does not help in the same release: it is a post-install/post-upgrade hook and runs only after the NRF pods are Ready. First a release with udsf.casAllowed true and udsf.casOnJob.enabled true (or udsf.casAllowed true and `udsf mode cas-on --replicas <udsf.replicas>` in the UDSF pod) while the NRF stays as it is; once the mode is cas-on, set udsf.casOnConfirmed true in the release that turns NRF activeActive on (README §3.10)" -}}
+{{- end -}}
 {{- end -}}
 {{- with $aa.instanceId -}}
 {{- if not (regexMatch "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" (toString .)) -}}
