@@ -1,0 +1,24 @@
+# B-EPS-F1: global.sbi.clientRetry refusals. One template only: with several NF
+# templates in a suite, the fail is raised by whichever renders first, so a
+# failedTemplate on one of them sees no failed document.
+suite: sbi client retry refusals
+templates:
+  - templates/ausf/deployment.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'another value fails the render'
+    set:
+      global.sbi.clientRetry: twice
+    template: templates/ausf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'global.sbi.clientRetry must be off or once \(got "twice"\)'
+  - it: 'an unquoted off (YAML 1.1 false) fails with a hint'
+    set:
+      global.sbi.clientRetry: false
+    template: templates/ausf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'quote it'
