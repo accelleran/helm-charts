@@ -184,8 +184,32 @@ ConfigMap checksum annotation — triggers pod restart on config change.
 Usage: include "firecell-5gc.configChecksum" .
 */}}
 {{- define "firecell-5gc.configChecksum" -}}
-checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-checksum/healthz: {{ include (print $.Template.BasePath "/healthz-configmap.yaml") . | sha256sum }}
+checksum/config: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" . "text" (include (print $.Template.BasePath "/configmap.yaml") .)) }}
+checksum/healthz: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" . "text" (include (print $.Template.BasePath "/healthz-configmap.yaml") .)) }}
+{{- end }}
+
+{{/*
+CHART-BUMP-ROLL-F1: the checksum of a rendered ConfigMap / Secret for a pod
+template annotation. global.configChecksumScope:
+  data (default)  sha256 of the manifest's data, binaryData and stringData only
+                  (as JSON, keys sorted): a chart version bump or a label change
+                  (helm.sh/chart carries .Chart.Version, app.kubernetes.io/version
+                  global.pkgVersion) no longer restarts every NF; a change of the
+                  configuration itself still does.
+  manifest        sha256 of the whole rendered manifest, labels included (the
+                  behaviour before; every chart bump rolls every NF).
+Switching the scope changes every checksum once (one restart of each NF).
+Usage: include "firecell-5gc.manifestChecksum" (dict "ctx" $ "text" <rendered manifest>)
+*/}}
+{{- define "firecell-5gc.manifestChecksum" -}}
+{{- $scope := dig "configChecksumScope" "data" (.ctx.Values.global | default dict) | toString -}}
+{{- if eq $scope "manifest" -}}
+{{- .text | sha256sum -}}
+{{- else if eq $scope "data" -}}
+{{- pick (.text | fromYaml) "data" "binaryData" "stringData" | toJson | sha256sum -}}
+{{- else -}}
+{{- fail (printf "global.configChecksumScope must be data or manifest (got %q)" $scope) -}}
+{{- end -}}
 {{- end }}
 
 {{/*
