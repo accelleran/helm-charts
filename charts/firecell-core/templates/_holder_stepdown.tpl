@@ -50,7 +50,12 @@ Usage: include "firecell-5gc.holderStepDownEnv" (dict "nf" "amf" "cfg" .Values.a
 {{- fail (printf "%s.holderStepDown.%s must be a whole number (1 or more; apiFreshSeconds 0 turns the API check off)" $.nf $k) }}
 {{- end }}
 {{- end }}
-{{- $tMs := int64 (.timeoutMs | default 3000) -}}
+{{- $tRaw := .timeoutMs -}}
+{{- if kindIs "invalid" $tRaw }}{{ $tRaw = 3000 }}{{ end -}}
+{{- if or (not (or (kindIs "float64" $tRaw) (kindIs "int" $tRaw) (kindIs "int64" $tRaw))) (le (float64 $tRaw) 0.0) }}
+{{- fail (printf "%s.holderStepDown.mode probeAge needs coreConfig.httpRequestTimeoutMs above 0 (0 is no timeout: an advert renew in flight would have no bound)" $.nf) }}
+{{- end }}
+{{- $tMs := int64 $tRaw -}}
 {{- $adv := int64 (dig "advertProbeAgeSeconds" 6 $cfg) -}}
 {{- $api := int64 (dig "apiFreshSeconds" 5 $cfg) -}}
 {{- $needMs := add (mul (max $adv $api) 1000) (mul (int64 (dig "advertTtlSeconds" 6 $cfg)) 1000) 3000 $tMs -}}

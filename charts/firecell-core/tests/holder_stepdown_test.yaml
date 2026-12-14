@@ -221,3 +221,21 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "amf.holderStepDown.probeAgeSeconds 25 breaks the CL-2 rule"
+
+  - it: "probeAge: a zero HTTP timeout (no timeout at all) is refused"
+    template: templates/amf/deployment.yaml
+    set:
+      coreConfig.httpRequestTimeoutMs: 0
+      amf.holderStepDown.mode: probeAge
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.holderStepDown.mode probeAge needs coreConfig.httpRequestTimeoutMs above 0"
+
+  - it: "probeAge: a negative HTTP timeout is refused, not a smaller step-down age"
+    template: templates/smf/deployment.yaml
+    set:
+      coreConfig.httpRequestTimeoutMs: -5000
+      smf.holderStepDown.mode: probeAge
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.holderStepDown.mode probeAge needs coreConfig.httpRequestTimeoutMs above 0"
