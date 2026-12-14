@@ -1,0 +1,68 @@
+# smf.upfPair.orphan: SMF_UPF_PAIR_ORPHAN on the SMF container. keep (the
+# default) renders nothing, as before; release renders it once; another value
+# fails the render.
+suite: smf upf pair orphan env
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'default keep: no SMF_UPF_PAIR_ORPHAN (as before)'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_ORPHAN, value: release}
+  - it: 'pair, default keep: no SMF_UPF_PAIR_ORPHAN'
+    values:
+      - values/upf-ha-pair.yaml
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_ORPHAN, value: release}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_CONTINUITY, value: pair}
+  - it: 'pair, orphan unset (smf.upfPair without the key): keep, nothing rendered'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      smf.upfPair.orphan: null
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_ORPHAN, value: release}
+  - it: 'explicit keep: no SMF_UPF_PAIR_ORPHAN'
+    set:
+      smf.upfPair.orphan: keep
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_ORPHAN, value: release}
+  - it: 'pair + release: SMF_UPF_PAIR_ORPHAN=release once'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      smf.upfPair.orphan: release
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_ORPHAN, value: release}
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SYNC_DONE, value: sessions}
+  - it: 'another value fails the render'
+    set:
+      smf.upfPair.orphan: delete
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'smf.upfPair.orphan must be keep or release, not "delete"'
