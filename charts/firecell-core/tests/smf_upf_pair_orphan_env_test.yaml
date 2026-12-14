@@ -66,3 +66,17 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: 'smf.upfPair.orphan must be keep or release, not "delete"'
+  - it: 'false (a YAML boolean) fails the render, not taken as keep'
+    set:
+      smf.upfPair.orphan: false
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'smf.upfPair.orphan must be keep or release, not "false"'
+  - it: '0 fails the render, not taken as keep'
+    set:
+      smf.upfPair.orphan: 0
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'smf.upfPair.orphan must be keep or release, not "0"'
