@@ -600,7 +600,13 @@ pod that the NF itself labels firecell.io/lease=holder. /ready then is:
     ready marker exists (the /ready rule above, unchanged for the holder);
   - the file is readable and has no such line: /alive passes (a waiting
     standby is Ready, so a rollout with maxUnavailable 1 can progress);
-  - the file is missing or unreadable: not Ready (fail closed).
+  - the file is missing or unreadable: not Ready (fail closed);
+  - with global.healthzHolderReady=marker (default labels = the rules above): also
+    /health passes AND the ready marker exists is Ready whatever the file shows. The
+    file lags the holder PATCH (up to the kubelet sync period): with labels, a
+    just-granted holder whose standby-answered file went stale (its lease attempts were
+    answered 503 during a partition) is not Ready until the file catches up (42 s on
+    fc-ha, 14 Dec: the phones' Service Requests found no SMF endpoint).
 The lease stays the only authority: a stale holder label (a pod that came
 back after a partition, or an NF that died before it removed the label) has
 no ready marker (the NF removes a stale marker at start and publishes it only
@@ -655,6 +661,10 @@ Usage:
 {{- end -}}
 {{- $graceS = int64 $graceS -}}
 {{- end -}}
+{{- $holderReady := (.Values.global | default dict).healthzHolderReady | default "labels" }}
+{{- if not (has $holderReady (list "labels" "marker")) }}
+{{- fail (printf "global.healthzHolderReady must be labels or marker (got %v)" $holderReady) }}
+{{- end }}
 {{- $healthPort := .healthPort | default 9090 }}
 {{- $omitHealthzPort := .omitContainerPort | default false }}
 {{- if and .leaseLabelsFile (not .readyFile) }}
@@ -736,8 +746,17 @@ Usage:
           if sh /scripts/check.sh >/dev/null 2>&1; then
             echo OK > /tmp/www/.health && mv /tmp/www/.health /tmp/www/health
             echo OK > /tmp/www/.alive && mv /tmp/www/.alive /tmp/www/alive
+            {{- if eq $holderReady "marker" }}
+            # /ready: healthy AND (not the holder and answered, OR the NF published the marker).
+            # global.healthzHolderReady=marker: the marker counts whatever the labels file
+            # shows (the NF publishes it only while it holds the lease and serves; the file
+            # lags the holder PATCH by up to the kubelet sync period). The Services still
+            # select by the API label.
+            if { [ "${_nh}" = 1 ] && [ "${_ans}" = 1 ]; } || [ -e "${READY_FILE}" ]; then
+            {{- else }}
             # /ready: healthy AND (not the holder and answered, OR the NF published the marker)
             if { [ "${_nh}" = 1 ] && [ "${_ans}" = 1 ]; } || { [ "${_nh}" = 0 ] && [ -e "${READY_FILE}" ]; }; then
+            {{- end }}
               echo OK > /tmp/www/.ready && mv /tmp/www/.ready /tmp/www/ready
             else
               rm -f /tmp/www/ready

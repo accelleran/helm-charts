@@ -19,6 +19,13 @@ global:
   # nrfWait:
   #   mode: block        # block | bounded
   #   timeoutSeconds: 30
+  # When the healthz sidecar of a warm-standby NF (W3H, AMF/SMF/NSSF) makes the
+  # lease holder Ready. labels (the default): by the downward-API labels file
+  # (holder line + ready marker; without the holder line the standby rule).
+  # marker: also as soon as the NF published its ready marker and its health
+  # check passes, without waiting for the labels file (which lags the holder
+  # label by up to the kubelet sync period, about 1 min).
+  # healthzHolderReady: labels   # labels | marker
   # Pod placement for every NF Deployment/StatefulSet except the UPF (not the
   # hook Jobs). Four keys: nodeSelector, tolerations, affinity,
   # topologySpreadConstraints. Each pod takes each key from the first block
