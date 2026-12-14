@@ -1922,6 +1922,17 @@ smf:
     # Another value fails the render. Only used with UPF pair mode (SMF_UPF_CONTINUITY
     # pair); SMF images without the strategy ignore it.
     orphan: keep
+  # GTP-U Error Indication reports from the UPF (accelleran/cn5g-smf#300,
+  # SMF_ERROR_INDICATION_REPORT, STALE-RETURN-F1): what the SMF does with a PFCP Session
+  # Report of type ERIR (a gNB answered DL data with a GTP-U Error Indication, e.g. after a
+  # server return left the session on a tunnel the gNB had released).
+  # - ignore (default): nothing rendered, today's SMF (the report is answered, no action).
+  # - restore: a session whose UP connection is ACTIVATED with no procedure in flight is
+  #   released with 5GSM cause #39 "reactivation requested", so the UE sets it up again
+  #   with a new N3 tunnel and no user action.
+  # Unset or null is ignore; another value fails the render. Needs the UPF to send the
+  # reports (upf.errorIndicationReport report). SMF images without #300 ignore it.
+  errorIndicationReport: ignore
   activeActive:
     # -- AD-214 (LLD-SMF-SEATS-DELTA §4, S-D1): run the SMF as StatefulSet `statefulSetName`, one pod per seat (`replicas`, podManagementPolicy Parallel, RollingUpdate one seat at a time), with the headless governing Service `headlessServiceName` (publishNotReadyAddresses true: each seat's FQDN `<pod>.<headlessServiceName>.<namespace>.svc.<clusterDomain>` keeps resolving while it starts or drains; PFCP Node ID of seats 1 and up, the seat channel, MnS 9091) instead of Deployment `oai-smf`. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. Needs the UDSF and `preview`; refused with `smf.hostNetwork`, `smf.fcaps.intentMode` pvc, and with more than one seat on the Multus static N4 address. Default off: the default render keeps the Deployment (the non-HA 1-seat profile is a separate change, PLAN-HA-SWITCH §8).
     enabled: false
@@ -2141,6 +2152,16 @@ upf:
     n6GatewayNdRetries: 12
   # When true, n3-ip-init automatically creates n3Interface (e.g. upf-n3) as a
   # bridge-mode macvlan on n4Interface and adds an on-link route to remoteN6Gw.
+  # GTP-U Error Indication report to the SMF (accelleran/cn5g-upf#202,
+  # UPF_ERROR_INDICATION_REPORT, STALE-RETURN-F1), for every upf.instances[] item that sets
+  # no errorIndicationReport of its own (an item's value wins):
+  # - ignore (default): nothing rendered, today's UPF (an Error Indication is dropped).
+  # - report: the PFCP session(s) whose FAR forwards to the remote F-TEID named in the
+  #   Error Indication are reported to their SMF (Session Report, type ERIR), at most once
+  #   per session and F-TEID per second.
+  # Unset or null is ignore; another value fails the render. UPF images without #202
+  # ignore it.
+  errorIndicationReport: ignore
   autoCreateN3Macvlan: false
   # When true and cilium_host exists on the node, datapath-init injects the
   # cilium_host pod-CIDR route into the UPF policy routing table so traffic from
