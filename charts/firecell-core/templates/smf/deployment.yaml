@@ -362,6 +362,21 @@ spec:
             - name: SMF_UPF_PAIR_ORPHAN
               value: "release"
             {{- end }}
+            {{- /* smf.errorIndicationReport: unset or null is ignore; every other value
+                   but ignore or restore (false, 0, "" included) fails the render. */}}
+            {{- $erir := "ignore" }}
+            {{- if and (hasKey .Values.smf "errorIndicationReport") (not (kindIs "invalid" .Values.smf.errorIndicationReport)) }}
+            {{- $erir = .Values.smf.errorIndicationReport | toString }}
+            {{- end }}
+            {{- if not (has $erir (list "ignore" "restore")) }}
+            {{- fail (printf "smf.errorIndicationReport must be ignore or restore, not %q" $erir) }}
+            {{- end }}
+            {{- if eq $erir "restore" }}
+            # GTP-U Error Indication report from the UPF: #39 release so the UE gets a
+            # new N3 tunnel (smf.errorIndicationReport).
+            - name: SMF_ERROR_INDICATION_REPORT
+              value: "restore"
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}
