@@ -38,6 +38,21 @@ tests:
       # Only the set-level Service oai-amf is left.
       - hasDocuments: {count: 1}
       - equal: {path: metadata.name, value: oai-amf}
+  - it: "refuses serviceName oai-amf with enabled left unset (the Service is on by default)"
+    set: {amf.headlessN2.serviceName: oai-amf}
+    asserts:
+      - failedTemplate:
+          errorPattern: "oai-amf and oai-amf-external are the AMF's own Services"
+  - it: "accepts serviceName oai-amf with amf.n2Address, where the Service is off"
+    set:
+      amf.headlessN2.serviceName: oai-amf
+      amf.n2Address.enabled: true
+      amf.n2Address.cidr: 192.168.30.158/24
+      amf.n2Address.masterInterface: eno2
+      amf.readyMarker.enabled: true
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.name, value: oai-amf}
   - it: "refuses amf.n2Address with an explicit true"
     set:
       amf.n2Address.enabled: true
@@ -147,3 +162,31 @@ tests:
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'AMF Headless N2 SCTP'
+---
+suite: amf headless n2 default lists only Ready seats
+templates:
+  - templates/amf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+tests:
+  - it: "publishNotReadyAddresses is false with the seats"
+    documentSelector: {path: metadata.name, value: oai-amf-n2}
+    asserts:
+      - equal: {path: spec.publishNotReadyAddresses, value: false}
+  - it: "an explicit publishNotReadyAddresses is kept"
+    documentSelector: {path: metadata.name, value: oai-amf-n2}
+    set: {amf.headlessN2.publishNotReadyAddresses: true}
+    asserts:
+      - equal: {path: spec.publishNotReadyAddresses, value: true}
+  - it: "publishNotReadyAddresses stays true without seats or warm standby"
+    set: {amf.activeActive.enabled: false}
+    documentSelector: {path: metadata.name, value: oai-amf-n2}
+    asserts:
+      - equal: {path: spec.publishNotReadyAddresses, value: true}
