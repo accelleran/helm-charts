@@ -1,0 +1,52 @@
+# PCF-START-READ-EXIT-F1: pcf.ha.recoveryReadRetryMs -> PCF_UDSF_RECOVERY_READ_RETRY_MS
+# (the PCF retries its startup UDSF read this long while it holds the writer lease).
+suite: pcf recovery read retry
+templates:
+  - templates/pcf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-PCFRR-1 unset: no env (one try, as before)"
+    set:
+      pcf.ha.mode: warmStandby
+      udsf.enabled: true
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PCF_UDSF_RECOVERY_READ_RETRY_MS
+            value: "8000"
+  - it: "U-PCFRR-2 8000 renders the env"
+    set:
+      pcf.ha.mode: warmStandby
+      udsf.enabled: true
+      pcf.ha.recoveryReadRetryMs: 8000
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PCF_UDSF_RECOVERY_READ_RETRY_MS
+            value: "8000"
+  - it: "U-PCFRR-3 above 60000 is refused"
+    set:
+      pcf.ha.mode: warmStandby
+      udsf.enabled: true
+      pcf.ha.recoveryReadRetryMs: 60001
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "pcf.ha.recoveryReadRetryMs 60001: a whole number 0-60000"
+  - it: "U-PCFRR-4 negative is refused"
+    set:
+      pcf.ha.mode: warmStandby
+      udsf.enabled: true
+      pcf.ha.recoveryReadRetryMs: -1
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "pcf.ha.recoveryReadRetryMs -1: a whole number 0-60000"
