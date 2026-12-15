@@ -921,7 +921,9 @@ udsf:
     limits:
       memory: 512Mi
       cpu: 1000m
-  # FIXME(limitation) (applies to every <nf>.fcaps block; F18-N3): with fcaps.enabled false (the default)
+  # fcaps.enabled is true by default on the NFs the NMS manages (AMF, SMF, UPF, NRF, AUSF, UDM, PCF, UDR): the NMS
+  # registers them through the Service's mns port, which only fcaps.enabled declares. UDSF, EIR and NEF stay off.
+  # FIXME(limitation) (applies to every <nf>.fcaps block; F18-N3): with fcaps.enabled false
   # an FCAPS-built NF image still serves its MnS on :9091, but only on the pod IP: no container or Service port is
   # declared. Its CM datastore is an emptyDir at fcaps.datastore.mountPath (FCAPS_CM_DATASTORE is set), so a CM
   # PATCH survives a container restart in the same pod (helm-charts #1914; before, it was in the container's
@@ -978,7 +980,7 @@ nrf:
       memory: 2Gi
       cpu: 2000m
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     intentMode: configmap
     datastore:
@@ -1060,7 +1062,7 @@ udr:
       memory: 2Gi
       cpu: 2000m
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     # Same two modes as the AMF and SMF; see amf.fcaps.intentMode for the cost
     # of each. The UDR was written against 1.0.7 from the start, so `pvc` is
@@ -1126,7 +1128,7 @@ udm:
   #         -----END PRIVATE KEY-----
   extraSuciProfiles: []
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     intentMode: configmap
     datastore:
@@ -1180,7 +1182,7 @@ ausf:
       memory: 2Gi
       cpu: 2000m
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     intentMode: configmap
     datastore:
@@ -1739,7 +1741,7 @@ amf:
   # --- FCAPS Configuration Management (CM PoC) ---
   # Off by default: the stock image has no FCAPS and would expose a dead port.
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     # Where the NF's intent document comes from.
     #
@@ -2155,7 +2157,7 @@ smf:
     # -- AD-214: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-smf or its pods, or the seat StatefulSet or its pods) still exists. The make-before-break migration to seat 0 (§3.8) is not built yet; until then use a maintenance window (`smf.enabled: false` first, which stops the SMF service and does not meet R-1) or this switch. `helm rollback` skips the check.
     allowDirectSwitch: false
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     # Where the NF's intent document comes from. Same two modes as the AMF —
     # see amf.fcaps.intentMode for what each one costs.
@@ -2230,7 +2232,7 @@ pcf:
       memory: 2Gi
       cpu: 2000m
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     # Same two modes as the AMF and SMF; see amf.fcaps.intentMode for the cost
     # of each. The PCF was written against 1.0.7 from the start, so `pvc` is
@@ -2471,7 +2473,7 @@ upf:
       memory: 1Gi
       cpu: 1000m
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     # Same two modes as the AMF and SMF; see amf.fcaps.intentMode for the cost
     # of each. The UPF was written against 1.0.7 from the start, so `pvc` is
