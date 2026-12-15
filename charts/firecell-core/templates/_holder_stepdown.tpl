@@ -38,8 +38,34 @@ returns "off" or "probeAge".
 {{- end -}}
 
 {{/*
+The UDSF lease grace G of the probeAge strategy (SMF-STEPDOWN-GRACE-ENV): the time a
+released or expired lease key still answers "held", so a standby's advert can outlive
+its last renew by G. <nf>.holderStepDown.adoptionGraceMs when set (2000-60000 ms, the
+UDSF's UDSF_ADOPTION_GRACE_MS); else this chart's UDSF value on a Sentinel or
+statefulset Redis layout (udsf.redis.sentinel.adoptionGraceMs); else "" (the cn5g-udsf
+default 2000). Same rule as the seats' G (firecell-5gc.seatGraceMs): with udsf.host
+naming another UDSF the key is required.
+Usage: include "firecell-5gc.holderStepDownGraceMs" (dict "root" $ "nf" "smf" "cfg" .Values.smf.holderStepDown)
+*/}}
+{{- define "firecell-5gc.holderStepDownGraceMs" -}}
+{{- $cfg := .cfg | default dict -}}
+{{- $root := .root -}}
+{{- $key := printf "%s.holderStepDown.adoptionGraceMs" .nf -}}
+{{- $g := $cfg.adoptionGraceMs -}}
+{{- if not (kindIs "invalid" $g) -}}
+{{- $n := include "firecell-5gc.wholeNumber" $g -}}
+{{- if or (not $n) (lt (int64 $n) 2000) (gt (int64 $n) 60000) -}}
+{{- fail (printf "%s %v: a whole number of milliseconds 2000-60000, the UDSF's UDSF_ADOPTION_GRACE_MS" $key $g) -}}
+{{- end -}}
+{{- end -}}
+{{- $nfCfg := (index $root.Values.coreConfig .nf) | default dict -}}
+{{- $usesUdsf := or $root.Values.udsf.enabled (eq ($nfCfg.enableUdsf | default "no" | toString | lower) "yes") -}}
+{{- include "firecell-5gc.seatGraceMs" (dict "root" $root "nf" .nf "explicit" $g "usesUdsf" $usesUdsf "what" (printf "%s.holderStepDown.mode probeAge" .nf) "key" $key) -}}
+{{- end -}}
+
+{{/*
 NF environment of the probeAge strategy (container env list items).
-Usage: include "firecell-5gc.holderStepDownEnv" (dict "nf" "amf" "cfg" .Values.amf.holderStepDown "timeoutMs" .Values.coreConfig.httpRequestTimeoutMs)
+Usage: include "firecell-5gc.holderStepDownEnv" (dict "root" $ "nf" "amf" "cfg" .Values.amf.holderStepDown "timeoutMs" .Values.coreConfig.httpRequestTimeoutMs)
 */}}
 {{- define "firecell-5gc.holderStepDownEnv" -}}
 {{- $cfg := .cfg | default dict -}}
@@ -58,15 +84,15 @@ Usage: include "firecell-5gc.holderStepDownEnv" (dict "nf" "amf" "cfg" .Values.a
 {{- $tMs := int64 $tRaw -}}
 {{- $adv := int64 (dig "advertProbeAgeSeconds" 6 $cfg) -}}
 {{- $api := int64 (dig "apiFreshSeconds" 5 $cfg) -}}
-{{- /* FIXME(SMF-STEPDOWN-GRACE-ENV): the 3000 ms is UDSF lease grace G 2 s + probe
-       skew 1 s, and the NF is not given G (SMF_UDSF_ADOPTION_GRACE_MS) here, so
-       both assume G = 2 s. On a UDSF with a larger G the derived age is too small
-       by G - 2 s. Fix: take G from the chart's UDSF G helper, use it in this sum
-       and render it into the NF env (needs the SMF image that reads it). */ -}}
-{{- $needMs := add (mul (max $adv $api) 1000) (mul (int64 (dig "advertTtlSeconds" 6 $cfg)) 1000) 3000 $tMs -}}
+{{- /* The UDSF lease grace G (holderStepDownGraceMs; "" = 2000, the cn5g-udsf default)
+       + 1 s probe skew. The SMF gets G as SMF_UDSF_ADOPTION_GRACE_MS (below) for its own
+       check of the same rule. */ -}}
+{{- $gRaw := include "firecell-5gc.holderStepDownGraceMs" (dict "root" .root "nf" .nf "cfg" $cfg) -}}
+{{- $gMs := int64 ($gRaw | default "2000") -}}
+{{- $needMs := add (mul (max $adv $api) 1000) (mul (int64 (dig "advertTtlSeconds" 6 $cfg)) 1000) $gMs 1000 $tMs -}}
 {{- $age := int64 (dig "probeAgeSeconds" (max 20 (add (div $needMs 1000) 1)) $cfg) -}}
 {{- if le (mul $age 1000) $needMs }}
-{{- fail (printf "%s.holderStepDown.probeAgeSeconds %d breaks the CL-2 rule: it must be above max(advertProbeAgeSeconds, apiFreshSeconds) + advertTtlSeconds + 3 s + coreConfig.httpRequestTimeoutMs (%d ms in all); unset it to get the smallest that fits" $.nf $age $needMs) }}
+{{- fail (printf "%s.holderStepDown.probeAgeSeconds %d breaks the CL-2 rule: it must be above max(advertProbeAgeSeconds, apiFreshSeconds) + advertTtlSeconds + the UDSF grace G (%d ms) + 1 s + coreConfig.httpRequestTimeoutMs (%d ms in all); unset it to get the smallest that fits" $.nf $age $gMs $needMs) }}
 {{- end }}
 # AD-556 O1: holder step-down (LLD-HOLDER-STEP-DOWN); the sidecar writes the probe file.
 - name: HA_HOLDER_STEPDOWN_MODE
@@ -83,4 +109,13 @@ Usage: include "firecell-5gc.holderStepDownEnv" (dict "nf" "amf" "cfg" .Values.a
   value: {{ int64 (dig "advertTtlSeconds" 6 $cfg) | quote }}
 - name: HA_STANDBY_API_FRESH_MS
   value: {{ mul (int64 (dig "apiFreshSeconds" 5 $cfg)) 1000 | quote }}
+{{- if and (eq .nf "smf") $gRaw }}
+# The UDSF lease grace G in the SMF's own CL-2 check (cn5g-smf#311; unset = 2000).
+- name: SMF_UDSF_ADOPTION_GRACE_MS
+  value: {{ $gRaw | quote }}
+{{- end }}
+{{- /* FIXME(AMF-STEPDOWN-GRACE): the AMF's own CL-2 check (cn5g-amf amf_holder_stepdown.hpp
+       config_safe, kAdvertGraceMs) still uses G = 2 s and reads no G env, so it accepts an
+       age this chart refuses with a larger G; the age the chart derives above counts the
+       real G. */ -}}
 {{- end -}}

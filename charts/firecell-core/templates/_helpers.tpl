@@ -2270,8 +2270,8 @@ false and coreConfig.amf.enableUdsf not yes) have no seat leases: "" (unused).
 SMF_UDSF_ADOPTION_GRACE_MS of the SMF seats (accelleran/cn5g-smf#311): the UDSF's G, which
 the SMF uses for its park hold cap (seat TTL + G + 1 s). Same rule as amfSeatGraceMs, from
 smf.activeActive.adoptionGraceMs and coreConfig.smf.enableUdsf. Rendered with the seats only.
-FIXME(SMF-STEPDOWN-GRACE-ENV): the warm standby's holder step-down (probe-age mode) also
-reads SMF_UDSF_ADOPTION_GRACE_MS; this chart does not give it to the Deployment SMF.
+The warm standby's holder step-down (probe-age mode) gets the same G from
+firecell-5gc.holderStepDownGraceMs (smf.holderStepDown.adoptionGraceMs).
 */}}
 {{- define "firecell-5gc.smfSeatGraceMs" -}}
 {{- $aa := .Values.smf.activeActive | default dict -}}
@@ -2279,9 +2279,10 @@ reads SMF_UDSF_ADOPTION_GRACE_MS; this chart does not give it to the Deployment 
 {{- end -}}
 
 {{/*
-The seats' adoption grace G for amfSeatGraceMs and smfSeatGraceMs. dict: root, nf ("amf" or
-"smf", for the key and the message), explicit (<nf>.activeActive.adoptionGraceMs), usesUdsf
-(the NF's seats use the UDSF). Rule as described at amfSeatGraceMs.
+The UDSF's adoption grace G for amfSeatGraceMs, smfSeatGraceMs and holderStepDownGraceMs.
+dict: root, nf ("amf" or "smf", for the key and the message), explicit (the key's value),
+usesUdsf (the NF uses the UDSF), and for the message: what (default <nf>.activeActive) and
+key (default <nf>.activeActive.adoptionGraceMs). Rule as described at amfSeatGraceMs.
 */}}
 {{- define "firecell-5gc.seatGraceMs" -}}
 {{- $root := .root -}}
@@ -2293,7 +2294,9 @@ The seats' adoption grace G for amfSeatGraceMs and smfSeatGraceMs. dict: root, n
 {{- $uhost := toString ($us.host | default $svc) -}}
 {{- $ownUdsf := regexMatch (printf "^%s(\\.%s(\\.svc(\\..+)?)?)?$" (regexQuoteMeta (lower $svc)) (regexQuoteMeta (lower $root.Values.global.namespace))) (lower $uhost) -}}
 {{- if not $ownUdsf -}}
-{{- fail (printf "%s.activeActive with udsf.host %q (not this chart's UDSF Service %s): set %s.activeActive.adoptionGraceMs to that UDSF's UDSF_ADOPTION_GRACE_MS; the %s cannot read it" .nf $uhost $svc .nf (upper .nf)) -}}
+{{- $what := .what | default (printf "%s.activeActive" .nf) -}}
+{{- $key := .key | default (printf "%s.activeActive.adoptionGraceMs" .nf) -}}
+{{- fail (printf "%s with udsf.host %q (not this chart's UDSF Service %s): set %s to that UDSF's UDSF_ADOPTION_GRACE_MS; the %s cannot read it" $what $uhost $svc $key (upper .nf)) -}}
 {{- else if $us.enabled -}}
 {{- $ur := $us.redis | default dict -}}
 {{- if or (eq (toString $ur.mode) "sentinel-sidecar") (eq (toString $ur.layout) "statefulset") -}}
