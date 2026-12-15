@@ -1,0 +1,49 @@
+# AMF-NRF-DEADBACKEND-F1: global.sbi.nodeLocalServices accepts nrf (nrf.activeActive with 2 or
+# more replicas: one NRF instance on the UDSF shared store, every replica serves), so after a
+# node loss no NRF call goes to that node's NRF while it is still an endpoint.
+suite: sbi node-local services, nrf
+templates:
+  - templates/nrf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  global.sbi.tls.enabled: false
+  global.sbi.oauth2.enabled: false
+  udsf.enabled: true
+  udsf.casAllowed: true
+  udsf.casOnConfirmed: true
+  nrf.activeActive.enabled: true
+tests:
+  - it: "U-SBINL-NRF-1 default: no internalTrafficPolicy on oai-nrf"
+    asserts:
+      - notExists:
+          path: spec.internalTrafficPolicy
+  - it: "U-SBINL-NRF-2 nrf listed with activeActive and 2 replicas: Local"
+    set:
+      global.sbi.nodeLocalServices: [nrf]
+    asserts:
+      - equal:
+          path: spec.internalTrafficPolicy
+          value: Local
+  - it: "U-SBINL-NRF-3 other NFs listed, not nrf: oai-nrf unchanged"
+    set:
+      global.sbi.nodeLocalServices: [eir]
+      eir.ha.mode: activeActive
+    asserts:
+      - notExists:
+          path: spec.internalTrafficPolicy
+  - it: "U-SBINL-NRF-4 nrf with one replica is refused"
+    set:
+      global.sbi.nodeLocalServices: [nrf]
+      nrf.activeActive.replicas: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.nodeLocalServices nrf needs 2 or more NRF replicas"
+  - it: "U-SBINL-NRF-5 nrf without activeActive is refused"
+    set:
+      global.sbi.nodeLocalServices: [nrf]
+      nrf.activeActive.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.nodeLocalServices nrf needs nrf.activeActive"
