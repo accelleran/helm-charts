@@ -239,3 +239,109 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "smf.holderStepDown.mode probeAge needs coreConfig.httpRequestTimeoutMs above 0"
+
+  # SMF-STEPDOWN-GRACE-ENV: the UDSF lease grace G enters the CL-2 sum, and the SMF gets it.
+  - it: "probeAge, smf, this chart's standalone Redis: G 2 s in the age (26 s), no SMF_UDSF_ADOPTION_GRACE_MS (the SMF default 2000)"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.holderStepDown.mode: probeAge
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "26000"}
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "smf")].env[?(@.name == "SMF_UDSF_ADOPTION_GRACE_MS")]
+
+  - it: "probeAge, smf, adoptionGraceMs 5000: age 6 + 6 + 5 + 1 + 10 = 28 s -> 29 s, and SMF_UDSF_ADOPTION_GRACE_MS 5000"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.holderStepDown:
+        mode: probeAge
+        adoptionGraceMs: 5000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "29000"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_ADOPTION_GRACE_MS, value: "5000"}
+
+  - it: "probeAge, smf, this chart's statefulset Redis: G from udsf.redis.sentinel.adoptionGraceMs (4500): 28 s"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.redis.layout: statefulset
+      smf.holderStepDown.mode: probeAge
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "28000"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_ADOPTION_GRACE_MS, value: "4500"}
+
+  - it: "probeAge, amf, adoptionGraceMs 5000: the age counts G (29 s); the AMF gets no G env"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.holderStepDown:
+        mode: probeAge
+        adoptionGraceMs: 5000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_HOLDER_STEPDOWN_PROBE_AGE_MS, value: "29000"}
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "amf")].env[?(@.name == "AMF_UDSF_ADOPTION_GRACE_MS")]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "amf")].env[?(@.name == "SMF_UDSF_ADOPTION_GRACE_MS")]
+
+  - it: "probeAge, another UDSF (udsf.host) with adoptionGraceMs: taken"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.host: udsf.other-site.svc
+      smf.holderStepDown:
+        mode: probeAge
+        adoptionGraceMs: 4000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_ADOPTION_GRACE_MS, value: "4000"}
+
+  - it: "probeAge, another UDSF (udsf.host) without adoptionGraceMs: refused"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.host: udsf.other-site.svc
+      smf.holderStepDown.mode: probeAge
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.holderStepDown.mode probeAge with udsf.host \"udsf.other-site.svc\" \\(not this chart's UDSF Service oai-udsf\\): set smf.holderStepDown.adoptionGraceMs"
+
+  - it: "probeAge: adoptionGraceMs below 2000 refused"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.holderStepDown:
+        mode: probeAge
+        adoptionGraceMs: 1999
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.holderStepDown.adoptionGraceMs 1999: a whole number of milliseconds 2000-60000"
+
+  - it: "probeAge: adoptionGraceMs above 60000 or not whole refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.holderStepDown:
+        mode: probeAge
+        adoptionGraceMs: 60001
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.holderStepDown.adoptionGraceMs 60001: a whole number of milliseconds 2000-60000"
+
+  - it: "probeAge: a set step-down age that breaks the CL-2 rule with G: refused, G in the message"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.holderStepDown:
+        mode: probeAge
+        adoptionGraceMs: 5000
+        probeAgeSeconds: 28
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.holderStepDown.probeAgeSeconds 28 breaks the CL-2 rule: .* the UDSF grace G \\(5000 ms\\) \\+ 1 s .*\\(28000 ms in all\\)"
