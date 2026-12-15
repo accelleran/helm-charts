@@ -58,6 +58,11 @@ Usage: include "firecell-5gc.holderStepDownEnv" (dict "nf" "amf" "cfg" .Values.a
 {{- $tMs := int64 $tRaw -}}
 {{- $adv := int64 (dig "advertProbeAgeSeconds" 6 $cfg) -}}
 {{- $api := int64 (dig "apiFreshSeconds" 5 $cfg) -}}
+{{- /* FIXME(SMF-STEPDOWN-GRACE-ENV): the 3000 ms is UDSF lease grace G 2 s + probe
+       skew 1 s, and the NF is not given G (SMF_UDSF_ADOPTION_GRACE_MS) here, so
+       both assume G = 2 s. On a UDSF with a larger G the derived age is too small
+       by G - 2 s. Fix: take G from the chart's UDSF G helper, use it in this sum
+       and render it into the NF env (needs the SMF image that reads it). */ -}}
 {{- $needMs := add (mul (max $adv $api) 1000) (mul (int64 (dig "advertTtlSeconds" 6 $cfg)) 1000) 3000 $tMs -}}
 {{- $age := int64 (dig "probeAgeSeconds" (max 20 (add (div $needMs 1000) 1)) $cfg) -}}
 {{- if le (mul $age 1000) $needMs }}
