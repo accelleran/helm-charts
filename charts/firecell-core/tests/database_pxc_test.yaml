@@ -205,3 +205,12 @@ tests:
   asserts:
   - failedTemplate:
       errorPattern: 'database.pxc.sstDonors: 3 is not a member ordinal \(0-2\)'
+- it: 'PXC-HAPROXY-ENV-F1: the HAProxy env Secret is kept (resource-policy keep), like the cluster'
+  asserts:
+  - isKind:
+      of: Secret
+    documentIndex: 0
+  - equal:
+      path: metadata.annotations["helm.sh/resource-policy"]
+      value: keep
+    documentIndex: 0
