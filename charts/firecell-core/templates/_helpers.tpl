@@ -1025,6 +1025,11 @@ UDR, NEF) call. Input: the root context. global.kubeApi.endpoint:
     server certificate's SANs (the clients check the host name, CURLOPT_SSL_VERIFYHOST 2).
   FIXME(K8S-DEADEP-F1): node has no fallback: while the pod's own API server
   is down, the relabel waits for it (it does not try another server).
+  FIXME(LIM-49): with node the relabel also stalls while the node's API
+  server waits for a new etcd leader (B cut on 15 Dec: one failed label cycle
+  of the A holders at +4.7..+5.3 s, "curl: Timeout was reached"); a holder that
+  takes over in that window gets its label, and its Service endpoint, a few
+  seconds late. Retry the label call with a short timeout and back-off.
 Renders nothing with service, so the default render is unchanged.
 */}}
 {{- define "firecell-5gc.kubeApiEnv" -}}
