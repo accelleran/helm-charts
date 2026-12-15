@@ -27,7 +27,11 @@
 {{- $amfStepDown := eq (include "firecell-5gc.holderStepDownMode" (dict "nf" "amf" "cfg" .Values.amf.holderStepDown "warm" $amfWarm)) "probeAge" }}
 {{- /* N2D-1: the helper also fails the render on bad amf.n2Address values. */}}
 {{- $amfN2 := include "firecell-5gc.amfN2Address" . }}
-{{- $amfArbiter := and $aaOn (include "firecell-5gc.amfSeatArbiter" .) }}
+{{- /* only with seats: the helper's refusals concern the seats */}}
+{{- $amfArbiter := "" }}
+{{- if $aaOn }}
+{{- $amfArbiter = include "firecell-5gc.amfSeatArbiter" . }}
+{{- end }}
 {{- /* N2D-1 I-1: the AMF binds NGAP only after it holds the lease (AM-1 (6)), and
        /health needs SCTP 38412 bound. So in N2D-1 mode, as with warm standby, the
        startup and liveness probes read /alive (/health passes OR the standby file

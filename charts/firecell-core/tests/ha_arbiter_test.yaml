@@ -96,6 +96,22 @@ tests:
           content: {name: HA_ARBITER}
           any: true
 
+  - it: "survival-manager without AMF seats and without the UDSF: renders, nothing on the AMF"
+    template: templates/amf/deployment.yaml
+    set:
+      ha.arbiter.mode: survival-manager
+      amf.activeActive.enabled: false
+      amf.activeActive.seats: null
+      n2front.enabled: false
+      udsf.enabled: false
+      coreConfig.amf.enableUdsf: "no"
+    asserts:
+      - notFailedTemplate: {}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_ARBITER}
+          any: true
+
   - it: "an invalid ha.arbiter.mode fails the render"
     # helm-unittest reports the failure on the longer template path (the UDSF's)
     template: templates/udsf/deployment.yaml
