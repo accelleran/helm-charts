@@ -2560,7 +2560,10 @@ upf:
       # the role; a former active deletes its stale sessions first, LLD
       # UPF-SEAMLESS-FAILOVER §4.11 item 1). Needs an SMF with the pair bulk
       # sync. off (also an unquoted off, YAML false) renders no variable; any other
-      # value fails the render.
+      # value fails the render. Per member: upf.instances[].ha.agent.pairReturn
+      # (same values) overrides this for that member only, so turning it on for a
+      # fenced member leaves its peer's pod template unchanged, e.g.
+      #   instances: [{suffix: -central-b, ha: {member: 1, agent: {pairReturn: resync}}}]
       pairReturn: "off"
       # Startup probe of the agent (ready file /run/upf-ha/agent.ready): seconds.
       startupWaitSeconds: 120
