@@ -1563,9 +1563,13 @@ amf:
   # for probeAgeSeconds and a standby advertises itself healthy in the UDSF (k3s
   # stopped on the holder's node while the API is up elsewhere); a standby whose
   # kubelet is silent or that cannot reach the K8s API does not take the lease. The
-  # CL-2 rule: advertProbeAgeSeconds (and apiFreshSeconds) + advertTtlSeconds + 3
-  # (UDSF lease grace 2 s, probe skew 1 s) + coreConfig.httpRequestTimeoutMs (a
-  # standby's last advert renew can land that late) below probeAgeSeconds. Unset
+  # CL-2 rule: advertProbeAgeSeconds (and apiFreshSeconds) + advertTtlSeconds + the
+  # UDSF lease grace G + 1 s probe skew + coreConfig.httpRequestTimeoutMs (a
+  # standby's last advert renew can land that late) below probeAgeSeconds. G:
+  # adoptionGraceMs (the UDSF's UDSF_ADOPTION_GRACE_MS, 2000-60000; required when
+  # udsf.host names another UDSF), else udsf.redis.sentinel.adoptionGraceMs on a
+  # Sentinel or statefulset Redis layout, else 2000; the SMF also gets it as
+  # SMF_UDSF_ADOPTION_GRACE_MS. Unset
   # probeAgeSeconds is the larger of 20 and the smallest whole number that keeps
   # the rule (26 with httpRequestTimeoutMs 10000); a set value that breaks it
   # fails the render. Quote "off".
@@ -1578,6 +1582,7 @@ amf:
   #   advertTtlSeconds: 6
   #   # 0: no API check (probe age only)
   #   apiFreshSeconds: 5
+  #   adoptionGraceMs: 2000  # unset: the UDSF's G as above
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -1924,9 +1929,13 @@ smf:
   # for probeAgeSeconds and a standby advertises itself healthy in the UDSF (k3s
   # stopped on the holder's node while the API is up elsewhere); a standby whose
   # kubelet is silent or that cannot reach the K8s API does not take the lease. The
-  # CL-2 rule: advertProbeAgeSeconds (and apiFreshSeconds) + advertTtlSeconds + 3
-  # (UDSF lease grace 2 s, probe skew 1 s) + coreConfig.httpRequestTimeoutMs (a
-  # standby's last advert renew can land that late) below probeAgeSeconds. Unset
+  # CL-2 rule: advertProbeAgeSeconds (and apiFreshSeconds) + advertTtlSeconds + the
+  # UDSF lease grace G + 1 s probe skew + coreConfig.httpRequestTimeoutMs (a
+  # standby's last advert renew can land that late) below probeAgeSeconds. G:
+  # adoptionGraceMs (the UDSF's UDSF_ADOPTION_GRACE_MS, 2000-60000; required when
+  # udsf.host names another UDSF), else udsf.redis.sentinel.adoptionGraceMs on a
+  # Sentinel or statefulset Redis layout, else 2000; the SMF also gets it as
+  # SMF_UDSF_ADOPTION_GRACE_MS. Unset
   # probeAgeSeconds is the larger of 20 and the smallest whole number that keeps
   # the rule (26 with httpRequestTimeoutMs 10000); a set value that breaks it
   # fails the render. Quote "off".
@@ -1939,6 +1948,7 @@ smf:
   #   advertTtlSeconds: 6
   #   # 0: no API check (probe age only)
   #   apiFreshSeconds: 5
+  #   adoptionGraceMs: 2000  # unset: the UDSF's G as above
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
