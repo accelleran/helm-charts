@@ -99,6 +99,7 @@ Check these before `helm upgrade`. Each one changes what an existing install get
 - **EIR and NEF are enabled** (`eir.enabled`, `nef.enabled`). Set them to `false` to keep the earlier set of NFs.
 - **Ciphering preference.** The AMF now prefers NEA2, NEA1, then NEA0 (`coreConfig.amf.supportedEncryptionAlgorithms`). Earlier it offered NEA0 first.
 - **UE-AMBR default** (`coreConfig.amf.ueAmbrDefault`) is 10 Gbps. It applies when neither the PCF nor the subscription gives one; `"1 Gbps"` restores the AMF default.
+- **Headless N2 Service** (`amf.headlessN2.enabled`) is now on by default: the chart renders Service `oai-amf-n2`, the address firecell-cu's default `amf.addr` points at. If a Service of that name was created outside Helm, `helm upgrade` fails with "exists and cannot be imported into the current release". Adopt it first (label `app.kubernetes.io/managed-by=Helm`, annotations `meta.helm.sh/release-name` and `meta.helm.sh/release-namespace`), or set `amf.headlessN2.enabled: false` to keep it unmanaged.
 - **UPF SNAT** (`upf.enableSnat`, default `true`) now also applies to the Multus UPF. A Kamailio IMS DNN needs it `false`, plus a route back to the UE subnet (`ims.upfN6Gateway`).
 
 ### 3.4 IMS (Kamailio default) / Asterisk option
@@ -154,7 +155,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | amf.fcaps.intentMode | string | `"configmap"` |  |
 | amf.fcaps.mnsPort | int | `9091` |  |
 | amf.fcaps.seedConfigPath | string | `"/openair-amf/etc/config.yaml"` |  |
-| amf.headlessN2.enabled | bool | `false` |  |
+| amf.headlessN2.enabled | bool | `true` |  |
 | amf.headlessN2.publishNotReadyAddresses | bool | `true` |  |
 | amf.headlessN2.serviceName | string | `"oai-amf-n2"` |  |
 | amf.image | string | `"cn5g-amf"` |  |
