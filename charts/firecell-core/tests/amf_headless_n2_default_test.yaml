@@ -145,3 +145,31 @@ tests:
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'AMF Headless N2 SCTP'
+---
+suite: amf headless n2 default lists only Ready seats
+templates:
+  - templates/amf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+tests:
+  - it: "publishNotReadyAddresses is false with the seats"
+    documentSelector: {path: metadata.name, value: oai-amf-n2}
+    asserts:
+      - equal: {path: spec.publishNotReadyAddresses, value: false}
+  - it: "an explicit publishNotReadyAddresses is kept"
+    documentSelector: {path: metadata.name, value: oai-amf-n2}
+    set: {amf.headlessN2.publishNotReadyAddresses: true}
+    asserts:
+      - equal: {path: spec.publishNotReadyAddresses, value: true}
+  - it: "publishNotReadyAddresses stays true without seats or warm standby"
+    set: {amf.activeActive.enabled: false}
+    documentSelector: {path: metadata.name, value: oai-amf-n2}
+    asserts:
+      - equal: {path: spec.publishNotReadyAddresses, value: true}

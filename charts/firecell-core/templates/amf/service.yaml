@@ -96,8 +96,11 @@ spec:
   # stays in the N2 DNS answer.
   {{- end }}
   {{- /* Unset: true without warm standby (as before), false with it (W3H: a
-         labelled pod that is not Ready must leave the N2 DNS answer). */}}
-  publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}{{ not $amfWarm }}{{ end }}
+         labelled pod that is not Ready must leave the N2 DNS answer), and false
+         with the active-active seats (D-12: without the front, a gNB that
+         resolves this name must not get a seat that is starting or draining). */}}
+  {{- $amfAaN2 := include "firecell-5gc.amfAaWorkload" . }}
+  publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}{{ not (or $amfWarm $amfAaN2) }}{{ end }}
   selector:
     app: oai-amf
     {{- if $amfWarm }}
