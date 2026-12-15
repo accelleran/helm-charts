@@ -1,0 +1,19 @@
+# PCF-START-READ-EXIT-F1: recoveryReadRetryMs is read only by the PCF; set on the UDR it fails.
+suite: udr recovery read retry refused
+templates:
+  - templates/udr/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-PCFRR-5 udr.ha.recoveryReadRetryMs is refused"
+    set:
+      udr.ha.mode: warmStandby
+      udsf.enabled: true
+      udr.ha.recoveryReadRetryMs: 8000
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.ha.recoveryReadRetryMs: only the PCF reads it"
