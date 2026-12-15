@@ -87,15 +87,21 @@ spec:
     {{- end }}
     {{- $cnf := $pxc.configuration | default "" }}
     {{- $donors := $pxc.sstDonors | default list }}
-    {{- if or $cnf $donors }}
+    {{- $waitTo := include "firecell-5gc.dbWaitTimeout" . }}
+    {{- if or $cnf $donors $waitTo }}
     configuration: |
       {{- with $cnf }}
       {{- . | trimSuffix "\n" | nindent 6 }}
       {{- end }}
-      {{- if $donors }}
-      {{- if not (contains "[mysqld]" $cnf) }}
+      {{- if and (or $donors $waitTo) (not (contains "[mysqld]" $cnf)) }}
       [mysqld]
       {{- end }}
+      {{- with $waitTo }}
+      # database.waitTimeoutSeconds (MYSQL-ZOMBIE-CONN-F1): idle connections of a lost client close.
+      wait_timeout={{ . }}
+      interactive_timeout={{ . }}
+      {{- end }}
+      {{- if $donors }}
       {{- $ds := list }}
       {{- range $donors }}
       {{- $n := int . }}
