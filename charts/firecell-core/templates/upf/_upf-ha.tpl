@@ -1305,10 +1305,21 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     - name: UPF_BPF_PIN_PREFIX
       value: {{ .h.pinRoot | quote }}
     {{- $pr := toString (dig "pairReturn" "off" $a) }}
+    {{- $prKey := "upf.ha.agent.pairReturn" }}
+    {{- /* PAIR-RETURN-MEMBER: upf.instances[].ha.agent.pairReturn overrides the
+           chart-wide value for this member only, so turning it on for a fenced
+           member does not roll its peer. Absent or null: the chart-wide value. */}}
+    {{- with .inst }}
+    {{- $ia := dig "ha" "agent" dict . }}
+    {{- if and (kindIs "map" $ia) (hasKey $ia "pairReturn") (not (kindIs "invalid" (get $ia "pairReturn"))) }}
+    {{- $pr = toString (get $ia "pairReturn") }}
+    {{- $prKey = printf "upf.instances[] (oai-upf%s).ha.agent.pairReturn" (toString (.suffix | default "")) }}
+    {{- end }}
+    {{- end }}
     {{- /* An unquoted off in a values file is YAML boolean false. */}}
     {{- if eq $pr "false" }}{{ $pr = "off" }}{{ end }}
     {{- if not (has $pr (list "off" "resync")) }}
-    {{- fail (printf "upf.ha.agent.pairReturn %q: off or resync" $pr) }}
+    {{- fail (printf "%s %q: off or resync" $prKey $pr) }}
     {{- end }}
     {{- if and (eq $pr "resync") (eq .h.mode "pair") }}
     # Pair return (cn5g-upf agent_pair_return.hpp): FENCED -> SYNCING once the peer
