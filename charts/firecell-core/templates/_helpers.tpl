@@ -3053,6 +3053,18 @@ hostNetwork UPF hook Job: the instance's own value (inst), else upf.<key>, else 
 upf/deployment-oai.yaml and the pre-flight, post-flight and post-delete hook Jobs, so the
 Jobs land where the UPF does. dict keys: root, key, inst (optional).
 */}}
+{{/*
+PAIR-PREFLIGHT-HOOK-F1: "true" when a upf.instances[] item has the same resolved nodeSelector
+as the pre-flight hook Job (upf.nodeSelector, else global.nodeSelector), so the Job runs on its
+node and can check its host interfaces; "" when the item's own nodeSelector differs (it runs
+on another node). dict: root, inst.
+*/}}
+{{- define "firecell-5gc.upfPreflightHere" -}}
+{{- $mine := include "firecell-5gc.upfPlacementValue" (dict "root" .root "inst" .inst "key" "nodeSelector") -}}
+{{- $job := include "firecell-5gc.upfPlacementValue" (dict "root" .root "key" "nodeSelector") -}}
+{{- if eq $mine $job -}}true{{- end -}}
+{{- end -}}
+
 {{- define "firecell-5gc.upfPlacementValue" -}}
 {{- $v := .root.Values -}}
 {{- $inst := .inst | default dict -}}
