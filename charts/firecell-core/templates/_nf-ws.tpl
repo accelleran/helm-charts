@@ -10,6 +10,7 @@ nothing, so the default render stays as before.
       mode: warmStandby
       steering: holderLabel        # holderLabel (default) | readiness
       leaseTtlSeconds: 15          # optional, <PREFIX>_UDSF_LEASE_TTL_SECONDS, 3..15
+      recoveryReadRetryMs: 8000    # optional, PCF only (PCF-START-READ-EXIT-F1), 0..60000
       readinessFailureThreshold: 2 # optional, 1 or more
       minReadySeconds: 40          # optional
 
@@ -79,6 +80,15 @@ readinessFailureThreshold 1 or more; the steering value.
 {{- $t := include "firecell-5gc.wholeNumber" (get $ha "leaseTtlSeconds") -}}
 {{- if or (not $t) (lt (int64 $t) 3) (gt (int64 $t) 15) -}}
 {{- fail (printf "%s.ha.leaseTtlSeconds %v: a whole number 3-15" .nf (get $ha "leaseTtlSeconds")) -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey $ha "recoveryReadRetryMs" -}}
+{{- if ne .nf "pcf" -}}
+{{- fail (printf "%s.ha.recoveryReadRetryMs: only the PCF reads it (PCF_UDSF_RECOVERY_READ_RETRY_MS, PCF-START-READ-EXIT-F1)" .nf) -}}
+{{- end -}}
+{{- $m := include "firecell-5gc.wholeNumber" (get $ha "recoveryReadRetryMs") -}}
+{{- if or (not $m) (lt (int64 $m) 0) (gt (int64 $m) 60000) -}}
+{{- fail (printf "pcf.ha.recoveryReadRetryMs %v: a whole number 0-60000 (ms)" (get $ha "recoveryReadRetryMs")) -}}
 {{- end -}}
 {{- end -}}
 {{- $fc := (index .root.Values .nf | default dict).fcaps | default dict -}}
@@ -152,6 +162,11 @@ automountServiceAccountToken: true
 {{- with get $ha "leaseTtlSeconds" }}
 - name: {{ $.prefix }}_UDSF_LEASE_TTL_SECONDS
   value: {{ . | quote }}
+{{- end }}
+{{- if hasKey $ha "recoveryReadRetryMs" }}
+# PCF-START-READ-EXIT-F1: the startup UDSF read is retried this long while the lease is held
+- name: PCF_UDSF_RECOVERY_READ_RETRY_MS
+  value: {{ include "firecell-5gc.wholeNumber" (get $ha "recoveryReadRetryMs") | quote }}
 {{- end }}
 # Both replicas register the same NF instance ID (name-based UUID of this name)
 - name: {{ .prefix }}_INSTANCE_NAME
