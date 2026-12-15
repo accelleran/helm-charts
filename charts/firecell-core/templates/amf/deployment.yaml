@@ -27,6 +27,7 @@
 {{- $amfStepDown := eq (include "firecell-5gc.holderStepDownMode" (dict "nf" "amf" "cfg" .Values.amf.holderStepDown "warm" $amfWarm)) "probeAge" }}
 {{- /* N2D-1: the helper also fails the render on bad amf.n2Address values. */}}
 {{- $amfN2 := include "firecell-5gc.amfN2Address" . }}
+{{- $amfArbiter := and $aaOn (include "firecell-5gc.amfSeatArbiter" .) }}
 {{- /* N2D-1 I-1: the AMF binds NGAP only after it holds the lease (AM-1 (6)), and
        /health needs SCTP 38412 bound. So in N2D-1 mode, as with warm standby, the
        startup and liveness probes read /alive (/health passes OR the standby file
@@ -285,6 +286,19 @@ spec:
             - name: AMF_UDSF_ADOPTION_GRACE_MS
               value: {{ . | quote }}
             {{- end }}
+            {{- if $amfArbiter }}
+            # ha.arbiter.mode survival-manager: the seat lease carries the server claim
+            # (NODE_NAME), and the manager's fence of this server makes the seat
+            # adoptable at once (amf_aa_adopt_trigger.hpp).
+            - name: HA_ARBITER
+              value: survival-manager
+            - name: AMF_AA_ADOPT_TRIGGER
+              value: lease+revoke
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            {{- end }}
             {{- with $aa.reguti }}
             # A-G4 re-GUTI strategy (amf_reguti_strategy.hpp): none, cuc or nextRegistration.
             - name: AMF_AA_REGUTI
@@ -332,6 +346,12 @@ spec:
             {{- if $amfN2 }}
             - name: n2-hb
               mountPath: /run/n2-hb
+            {{- end }}
+            {{- if $amfArbiter }}
+            # FIXME(SM-7): the socket is mode 0660 group survmgr; the pod gets no
+            # supplementalGroups for it yet (works while the AMF runs as root).
+            - name: survmgr-socket
+              mountPath: /run/survmgr
             {{- end }}
             - name: cm-state
               mountPath: {{ .Values.amf.fcaps.datastore.mountPath }}
@@ -403,6 +423,9 @@ spec:
         {{- end }}
         {{- if $amfN2 }}
         {{- include "firecell-5gc.amfN2HbVolume" . | nindent 8 }}
+        {{- end }}
+        {{- if $amfArbiter }}
+        {{- include "firecell-5gc.survmgrSocketVolume" . | nindent 8 }}
         {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
