@@ -37,3 +37,10 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'smf.upfReassocIntervalMs 2s: a whole number 1000-60000 ms'
+  - it: 'a quoted leading zero fails (not read as octal)'
+    set:
+      smf.upfReassocIntervalMs: "02000"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfReassocIntervalMs 02000: a whole number 1000-60000 ms'
