@@ -47,6 +47,7 @@
 ) }}
 {{- end }}
 {{- $omitKubePorts := .Values.upf.hostNetwork }}
+{{- if .Values.upf.hostNetwork }}{{ include "firecell-5gc.upfHostPortCheck" (dict "ctx" $ "instances" $instances) }}{{ end }}
 {{- range $idx, $inst := $instances }}
 {{- $suffix := ($inst.suffix | default "" | toString) }}
 {{- $healthPort := add 9090 $idx }}
@@ -830,10 +831,13 @@ spec:
             - name: {{ $env }}
               value: {{ $sec | quote }}
             {{- end }}
-            {{- if $.Values.upf.hostNetwork }}
+            {{- if and $.Values.upf.hostNetwork (not (coalesce $inst.mnsInterface $.Values.upf.mnsInterface)) }}
             # hostNetwork + bind on sbi/cni0 makes kube-proxy's DNAT to the
             # node IP miss the producer. Listen on every interface; advertise
             # the Service DNS the NMS is seeded with.
+            {{- /* Not with an own mnsInterface (PAIR-PORT-F1): 0.0.0.0:9091 would collide with
+                   another UPF on the node. FIXME(PAIR-PORT-F1): the producer on that
+                   interface's IP is not reached through the Service (DNAT to the node IP). */}}
             - name: FCAPS_MNS_LISTEN_HOST
               value: "0.0.0.0"
             - name: FCAPS_MNS_ROOT
