@@ -319,6 +319,7 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.config.observationRetentionSeconds | int | `3600` | nf_observed rows older than this are deleted (the newest 50 per instance always stay). One row per element per reconcile pass: a week was 1.2 GB on a 14-element lab. 0 keeps everything. |
 | backend.config.qosMaxRules | int | `4` |  |
 | backend.config.qosReconcileIntervalSeconds | int | `30` | How often the operator's PCC rules are re-asserted on the PCF. 0 disables it. |
+| backend.config.ranPmUeEnabled | bool | `true` | Per-UE PM over O1: the NMS collects the DU `ue-metrics` and CU-CP `ue-context` lists and writes the UE_MONITORING series behind the Device Performance per-UE panels and the RRC connected/idle label. Off, every UE shows as idle. Needs O1 on in the RAN, where firecell-du and firecell-cu turn the per-UE lists on by default. |
 | backend.config.reconcileTimeoutSeconds | int | `15` |  |
 | backend.config.retentionIntervalSeconds | int | `3600` |  |
 | backend.config.seedDnnsJson | string | `"[{\"dnn\":\"oai\",\"ipv4Subnet\":\"12.1.1.0/25\",\"pduSessionType\":\"IPV4\"},{\"dnn\":\"ims\",\"ipv4Subnet\":\"14.1.1.0/25\",\"pduSessionType\":\"IPV4V6\"}]"` | DNNs a new NMS starts with, as a JSON array of `dnn`, `ipv4Subnet` and `pduSessionType`, in the order of firecell-core `coreConfig.dnns` (the order numbers them on the SMF and UPF). The default is firecell-core's default. Empty is not passed: an nms-backend with #497 then reads them from the core; 6.0.1 seeds a DNN called "default". |

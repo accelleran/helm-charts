@@ -1,0 +1,26 @@
+suite: backend ConfigMap
+release:
+  name: t
+  namespace: firecell-nms
+templates:
+  - templates/backend/configmap.yaml
+tests:
+  - it: turns on per-UE PM by default
+    documentSelector:
+      path: metadata.name
+      value: nms-config
+    asserts:
+      - equal:
+          path: data.FIRECELL_NMS_NG_RAN_PM_UE_ENABLED
+          value: "true"
+
+  - it: renders "false" when per-UE PM is turned off
+    set:
+      backend.config.ranPmUeEnabled: false
+    documentSelector:
+      path: metadata.name
+      value: nms-config
+    asserts:
+      - equal:
+          path: data.FIRECELL_NMS_NG_RAN_PM_UE_ENABLED
+          value: "false"
