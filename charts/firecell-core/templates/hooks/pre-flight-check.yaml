@@ -34,9 +34,12 @@ spec:
       {{- end }}
       {{- /* I1 (lane12 #1966): the same chain as the UPF pods, upf.* then global.*
              (firecell-5gc.upfPlacementValue), so the Job lands where the UPF does.
-             FIXME(chart): one Job for all upf.instances[], so an instance placed on another
-             node by its own nodeSelector is not checked or cleaned there; the fix is one Job
-             per instance with that instance's placement. */}}
+             FIXME(PAIR-PREFLIGHT-HOOK-F1): one Job for all upf.instances[]: an instance
+             whose own nodeSelector differs from this Job's (for example the edge UPF of
+             the fc-ha pair layout) runs on another node, so its host interfaces and N6
+             gateway are skipped here (they used to be checked on this node and failed);
+             nothing checks them before the upgrade. The fix is one Job per instance with
+             that instance's placement. */}}
       {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "key" "nodeSelector")) }}
       nodeSelector:
         {{- . | nindent 8 }}
@@ -120,7 +123,11 @@ spec:
               ) }}
               {{- end }}
               {{- range $idx, $inst := $instances }}
-              {{- if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst) }}
+              {{- if not (include "firecell-5gc.upfPreflightHere" (dict "root" $ "inst" $inst)) }}
+              # Own nodeSelector other than this Job's: the UPF runs on another node, so its
+              # host interfaces are not checked here (PAIR-PREFLIGHT-HOOK-F1).
+              echo "[pre-flight]   skip oai-upf{{ $inst.suffix | default "" }}: own nodeSelector, runs on another node (not checked here)"
+              {{- else if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst) }}
               # UPF HA item: its pods run on ha.nodes with the host macvlans (galaxy), not on
               # this hook's node, so its interfaces are not checked here.
               echo "[pre-flight]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item (runs on ha.nodes, host macvlans)"
@@ -190,7 +197,9 @@ spec:
               {{- range $idx, $inst := $gwInstances }}
               {{- $instGw := coalesce $inst.remoteN6Gw $n6gw "" | toString | trim }}
               {{- /* UPF HA items: the N6 gateway is reached from ha.nodes, not from this node. */}}
-              {{- if and $instGw (not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst))) }}
+              {{- /* An instance on another node (own nodeSelector): its gateway is reached from
+                     there, not from this node (PAIR-PREFLIGHT-HOOK-F1). */}}
+              {{- if and $instGw (not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst))) (include "firecell-5gc.upfPreflightHere" (dict "root" $ "inst" $inst)) }}
               N6_GW="{{ $instGw }}"
               echo "[pre-flight] 4/4 Verifying N6 gateway (${N6_GW}) reachability..."
               GW_OK=0
