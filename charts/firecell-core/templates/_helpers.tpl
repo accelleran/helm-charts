@@ -3818,19 +3818,21 @@ SMF-UPF-REASSOC-F1: SMF_UPF_REASSOC_INTERVAL_MS from smf.upfReassocIntervalMs
 
 {{/*
 B-EPS-F1 (P0-SB-2a-r3b-1-1215): global.sbi.nodeLocalServices, a list of NF names (ausf, udm,
-udsf, eir) whose Service gets internalTrafficPolicy Local: a caller reaches only the copy on
+udsf, eir; nrf since AMF-NRF-DEADBACKEND-F1) whose Service gets internalTrafficPolicy Local: a caller reaches only the copy on
 its own node, so while a lost node's pods are still endpoints (until the node controller marks
 them, ~16 s on fc-ha) no SBI call goes to them. Unset or empty (default): nothing rendered,
 the Services stay Cluster as before. Only NFs whose every pod serves: ausf, udm and eir with
-<nf>.ha.mode activeActive, the UDSF with udsf.replicas 2 or more. The warm-standby NFs (udr,
+<nf>.ha.mode activeActive, the UDSF with udsf.replicas 2 or more, the NRF with
+nrf.activeActive and 2 or more replicas (one NRF instance on the UDSF shared store: every
+replica serves). The warm-standby NFs (udr,
 nef, pcf, nssf) stay Cluster: their one Ready endpoint is the holder, so a node-local Service
 would give the other node no endpoint; in a node loss their holder is on the survivor and no
 dead endpoint is left behind.
 FIXME(SBI-NODE-LOCAL-F1): no fallback. While the local pod of a listed NF is not Ready (its
 rolling update, a crash, or both copies on one node: the activeActive anti-affinity is only
 preferred), calls from that node to it fail until it is Ready. The render cannot check that
-every node with a caller (AMF, AUSF, SMF, UDM, n2front, the post-flight Job, the NMS MnS) also
-runs a copy: a caller on a node without one (for example the witness node, if a pod tolerates
+every node with a caller (AMF, AUSF, SMF, UDM, n2front, the post-flight Job, the NMS MnS; for
+the NRF every NF, the IMS rx-n5-iwf and the NMS MnS on oai-nrf) also runs a copy: a caller on a node without one (for example the witness node, if a pod tolerates
 its taint) gets no answer.
 Usage: include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") -> "Local" or "".
 */}}
@@ -3839,17 +3841,26 @@ Usage: include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") -> "Local
 {{- $l := dig "sbi" "nodeLocalServices" list ($root.Values.global | default dict) -}}
 {{- if kindIs "invalid" $l -}}{{- $l = list -}}{{- end -}}
 {{- if not (kindIs "slice" $l) -}}
-{{- fail (printf "global.sbi.nodeLocalServices must be a list of NF names (ausf, udm, udsf, eir), got %v" $l) -}}
+{{- fail (printf "global.sbi.nodeLocalServices must be a list of NF names (ausf, udm, udsf, eir, nrf), got %v" $l) -}}
 {{- end -}}
 {{- range $l -}}
-{{- if not (has (toString .) (list "ausf" "udm" "udsf" "eir")) -}}
-{{- fail (printf "global.sbi.nodeLocalServices: %q is not one of ausf, udm, udsf, eir (a warm-standby NF such as udr, nef, pcf or nssf has one Ready endpoint, the holder: a node-local Service would leave the other node without an endpoint)" (toString .)) -}}
+{{- if not (has (toString .) (list "ausf" "udm" "udsf" "eir" "nrf")) -}}
+{{- fail (printf "global.sbi.nodeLocalServices: %q is not one of ausf, udm, udsf, eir, nrf (a warm-standby NF such as udr, nef, pcf or nssf has one Ready endpoint, the holder: a node-local Service would leave the other node without an endpoint)" (toString .)) -}}
 {{- end -}}
 {{- end -}}
 {{- if has .nf $l -}}
 {{- if eq .nf "udsf" -}}
 {{- if lt (int64 (include "firecell-5gc.udsfReplicas" $root)) 2 -}}
 {{- fail "global.sbi.nodeLocalServices udsf needs udsf.replicas 2 or more (one UDSF per node): with one UDSF a node without it would get no answer" -}}
+{{- end -}}
+{{- else if eq .nf "nrf" -}}
+{{- /* AMF-NRF-DEADBACKEND-F1: nrf.activeActive (every replica serves the one NRF
+       instance on the UDSF shared store) with 2 or more replicas, one per node */ -}}
+{{- if ne (include "firecell-5gc.nfHaMode" (dict "root" $root "nf" "nrf")) "activeActive" -}}
+{{- fail "global.sbi.nodeLocalServices nrf needs nrf.activeActive (a serving NRF replica per node): a node without one would get no answer" -}}
+{{- end -}}
+{{- if lt (int64 (include "firecell-5gc.nfHaReplicas" (dict "root" $root "nf" "nrf"))) 2 -}}
+{{- fail "global.sbi.nodeLocalServices nrf needs 2 or more NRF replicas (one per node): with one NRF a node without it would get no answer" -}}
 {{- end -}}
 {{- else -}}
 {{- $mode := include "firecell-5gc.nfHaMode" (dict "root" $root "nf" .nf) -}}
