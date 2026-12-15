@@ -345,3 +345,24 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "smf.holderStepDown.probeAgeSeconds 28 breaks the CL-2 rule: .* the UDSF grace G \\(5000 ms\\) \\+ 1 s .*\\(28000 ms in all\\)"
+
+  - it: "probeAge: a G from this chart's UDSF above 60000 is refused (the SMF and the UDSF take 2000-60000)"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.redis.layout: statefulset
+      udsf.redis.sentinel.adoptionGraceMs: 60001
+      smf.holderStepDown.mode: probeAge
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.holderStepDown.mode probeAge: the UDSF lease grace G 60001 ms \\(udsf.redis.sentinel.adoptionGraceMs\\) is outside 2000-60000 ms"
+
+  - it: "probeAge: a G of 60000 from this chart's UDSF is taken"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.redis.layout: statefulset
+      udsf.redis.sentinel.adoptionGraceMs: 60000
+      smf.holderStepDown.mode: probeAge
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_ADOPTION_GRACE_MS, value: "60000"}
