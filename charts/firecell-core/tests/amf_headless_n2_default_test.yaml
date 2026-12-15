@@ -1,0 +1,147 @@
+# D-12: the headless N2 Service oai-amf-n2 (the address firecell-cu's default amf.addr
+# points at) renders by default. amf.headlessN2.enabled unset means on, unless the N2
+# front or amf.n2Address (N2D-1) is on; an explicit true is kept and refused there as
+# before; an explicit false turns it off (firecell-5gc.amfHeadlessN2On).
+suite: amf headless n2 default
+templates:
+  - templates/amf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "renders oai-amf-n2 with the default values"
+    asserts:
+      - containsDocument: {kind: Service, apiVersion: v1, name: oai-amf-n2, any: true}
+  - it: "an explicit false turns it off"
+    set: {amf.headlessN2.enabled: false}
+    asserts:
+      # Only the set-level Service oai-amf is left.
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.name, value: oai-amf}
+  - it: "an explicit true renders it"
+    set: {amf.headlessN2.enabled: true}
+    asserts:
+      - containsDocument: {kind: Service, apiVersion: v1, name: oai-amf-n2, any: true}
+  - it: "a custom serviceName is used"
+    set: {amf.headlessN2.serviceName: amf-n2}
+    asserts:
+      - containsDocument: {kind: Service, apiVersion: v1, name: amf-n2, any: true}
+  - it: "is not rendered with amf.n2Address when left unset"
+    set:
+      amf.n2Address.enabled: true
+      amf.n2Address.cidr: 192.168.30.158/24
+      amf.n2Address.masterInterface: eno2
+      amf.readyMarker.enabled: true
+    asserts:
+      # Only the set-level Service oai-amf is left.
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.name, value: oai-amf}
+  - it: "refuses amf.n2Address with an explicit true"
+    set:
+      amf.n2Address.enabled: true
+      amf.n2Address.cidr: 192.168.30.158/24
+      amf.n2Address.masterInterface: eno2
+      amf.readyMarker.enabled: true
+      amf.headlessN2.enabled: true
+    asserts:
+      - failedTemplate: {errorPattern: "amf.n2Address.enabled \\(N2D-1\\) and amf.headlessN2.enabled cannot both be on"}
+---
+suite: amf headless n2 default with the N2 front
+templates:
+  - templates/amf/service.yaml
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+  n2front.preview: true
+  n2front.enabled: true
+  n2front.image.repository: oai-n2-front
+  n2front.image.tag: dev
+  n2front.site: fcha
+  amf.activeActive.site: fcha
+  n2front.amfName: FC-AMF-SET-1
+  n2front.extAddrs:
+    - ["10.31.1.10/24", "10.31.2.10/24"]
+    - ["10.31.1.11/24", "10.31.2.11/24"]
+  n2front.network.masterInterfaces: [enp1s0f0, enp1s0f1]
+tests:
+  - it: "is not rendered with the front when left unset"
+    template: templates/amf/service.yaml
+    asserts:
+      # Only oai-amf and the seats' headless Service oai-amf-aa are left.
+      - hasDocuments: {count: 2}
+      - containsDocument: {kind: Service, apiVersion: v1, name: oai-amf, any: true}
+      - containsDocument: {kind: Service, apiVersion: v1, name: oai-amf-aa, any: true}
+  - it: "the front renders when left unset"
+    template: templates/n2front/statefulset.yaml
+    asserts:
+      - containsDocument: {kind: StatefulSet, apiVersion: apps/v1, name: n2-front, any: true}
+  - it: "refuses the front with an explicit true"
+    template: templates/n2front/statefulset.yaml
+    set: {amf.headlessN2.enabled: true}
+    asserts:
+      - failedTemplate: {errorPattern: "n2front.enabled with amf.headlessN2.enabled"}
+---
+suite: amf headless n2 default with active-active seats
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+tests:
+  - it: "refuses a seat Service named like the default headless N2 Service"
+    template: templates/amf/deployment.yaml
+    set: {amf.activeActive.headlessServiceName: oai-amf-n2}
+    asserts:
+      - failedTemplate: {errorPattern: "the two headless Services need different names"}
+  - it: "accepts that name once headless N2 is off"
+    template: templates/amf/deployment.yaml
+    set: {amf.activeActive.headlessServiceName: oai-amf-n2, amf.headlessN2.enabled: false}
+    asserts:
+      - notFailedTemplate: {}
+---
+suite: post-flight checks the headless N2 Service by default
+templates:
+  - templates/hooks/post-flight-verify.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "waits for oai-amf-n2 DNS by default"
+    documentSelector: {path: "spec.template.spec.containers[0].name", value: service-and-nrf-verify}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'wait_dns_service "oai-amf-n2" "AMF Headless N2 SCTP"'
+  - it: "does not wait for it when turned off"
+    documentSelector: {path: "spec.template.spec.containers[0].name", value: service-and-nrf-verify}
+    set: {amf.headlessN2.enabled: false}
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'AMF Headless N2 SCTP'
+  - it: "does not wait for it with amf.n2Address when left unset"
+    documentSelector: {path: "spec.template.spec.containers[0].name", value: service-and-nrf-verify}
+    set:
+      amf.n2Address.enabled: true
+      amf.n2Address.cidr: 192.168.30.158/24
+      amf.n2Address.masterInterface: eno2
+      amf.readyMarker.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'AMF Headless N2 SCTP'
