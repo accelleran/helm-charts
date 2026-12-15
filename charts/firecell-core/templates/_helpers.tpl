@@ -1034,7 +1034,11 @@ Renders nothing with service, so the default render is unchanged.
 {{- fail (printf "global.kubeApi.endpoint %q: use service (the kubernetes Service, default) or node (the pod's own node API server, K8S-DEADEP-F1)" $mode) -}}
 {{- end -}}
 {{- if eq $mode "node" }}
-{{- $port := get $ka "nodePort" | default 6443 -}}
+{{- /* only an absent or null nodePort takes 6443; 0, false or "" are refused below */ -}}
+{{- $port := 6443 -}}
+{{- if and (hasKey $ka "nodePort") (not (kindIs "invalid" (get $ka "nodePort"))) -}}
+{{- $port = get $ka "nodePort" -}}
+{{- end -}}
 {{- if not (regexMatch "^[1-9][0-9]{0,4}$" (toString $port)) -}}
 {{- fail (printf "global.kubeApi.nodePort %v: a port number 1-65535" $port) -}}
 {{- end -}}
