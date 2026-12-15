@@ -1,0 +1,21 @@
+# ha.arbiter.mode is validated on every render (templates/configmap.yaml), also
+# without AMF seats and without a CAS UDSF. Own suite: only the always-rendered
+# ConfigMap, so the failure is reported on it.
+suite: HA arbiter mode
+templates:
+  - templates/configmap.yaml
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "an invalid ha.arbiter.mode fails the render without seats too"
+    set:
+      ha.arbiter.mode: bogus
+      amf.activeActive.enabled: false
+      amf.activeActive.seats: null
+      n2front.enabled: false
+      udsf.enabled: false
+      coreConfig.amf.enableUdsf: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'ha.arbiter.mode "bogus": lease \(default\) or survival-manager'
+
