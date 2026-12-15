@@ -1,0 +1,72 @@
+# PAIR-PREFLIGHT-HOOK-F1: the pre-upgrade pre-flight Job runs on one node (upf.* then global.*
+# placement). A upf.instances[] item whose own nodeSelector differs runs on another node:
+# its host interfaces and N6 gateway are no longer checked on the Job's node (the fc-ha pair
+# revision failed: the edge UPF's upf-n4 was checked on fc-ha-a, which has only upfc-* after
+# the pair host setup). Items placed like the Job, UPF HA items and the single UPF: as before.
+suite: pre-flight hook and upf.instances placement
+templates:
+  - templates/hooks/pre-flight-check.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  hooks.enabled: true
+tests:
+  - it: "pair + edge on its own node: the pair members are HA items, the edge is skipped, no upf-n4 check"
+    values:
+      - values/upf-pair-edge-preflight.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'skip oai-upf-central-0: UPF HA item'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'skip oai-upf-edge: own nodeSelector, runs on another node'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'N4_IF="upf-n4"'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'N6_GW='
+  - it: "pair + edge, the Job placed like the edge (upf.nodeSelector site: edge): the edge is checked"
+    values:
+      - values/upf-pair-edge-preflight.yaml
+    set:
+      upf.nodeSelector:
+        site: edge
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'N4_IF="upf-n4"'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'N6_GW="192.168.30.254"'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'skip oai-upf-edge'
+  - it: "takeover: the item is an HA item, skipped as before"
+    values:
+      - values/upf-ha-takeover.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'skip oai-upf-central: UPF HA item'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'own nodeSelector'
+  - it: "single UPF (no instances): the global interfaces and gateway are checked as before"
+    set:
+      upf.hostNetwork: true
+      upf.n3IP: 192.168.26.104
+      upf.n4Interface: upf-n4
+      upf.remoteN6Gw: 192.168.30.1
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'N4_IF="upf-n4"'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'N6_GW="192.168.30.1"'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'own nodeSelector'
