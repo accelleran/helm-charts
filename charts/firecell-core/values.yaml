@@ -2035,7 +2035,13 @@ smf:
   sbiInterface: cni0
   # MnS/FCAPS (:9091) bind interface. Empty => falls back to sbiInterface. Set per-instance
   # (e.g. the PFCP macvlan) so N hostNetwork UPFs on one host don't collide on the shared SBI IP.
-  # Requires a FCAPS image that reads nfs.<nf>.mns.interface_name.
+  # PAIR-PORT-F1: when set (here or upf.instances[].mnsInterface) the UPF config gets the
+  # top-level fcaps.mns.interface_name the UPF image reads, and FCAPS_MNS_LISTEN_HOST 0.0.0.0
+  # is not rendered for that UPF (its producer is then not reached through the Service). The
+  # MnS port is fixed (9091) in the UPF. Two hostNetwork upf.instances[] items that can run on
+  # one node are refused when their healthz ports or MnS producers collide; an item placed by
+  # a node label is checked only with upf.instances[].nodes (a list of node names, used by
+  # that check only), e.g. nodes: [fc-ha-b].
   mnsInterface: ""
   # k3s cni0 bridge IP where hostNetwork SMF listens for SBI (Service Endpoints when hostNetwork).
   sbiClusterIP: "10.42.0.1"
