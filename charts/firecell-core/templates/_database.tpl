@@ -216,3 +216,26 @@ lands on the RAN node or (the migration Job) follows the old volume. Context: ro
 mysql
 {{- end -}}
 {{- end -}}
+
+{{/*
+MYSQL-ZOMBIE-CONN-F1: database.waitTimeoutSeconds, the server's wait_timeout and
+interactive_timeout (seconds) in mode single (mysqld arguments) and pxc (configuration,
+[mysqld]). A client pod lost with its node leaves its connections open on the server until
+this timeout (MySQL default 28800 s = 8 h), towards max_connections. Unset or empty: nothing
+rendered (the server default). A whole number 60-28800. The DB clients reconnect after the
+server closes an idle connection (UDR heartbeat ping + background reconnect, PCF pool ping
+before reuse, EIR read retry on a new connection, NMS SQLAlchemy pool_pre_ping, IMS
+cx-gateway); Kamailio db_mysql pings every 300 s (ping_interval default), so keep the value
+well above 300 (for example 900) to avoid reconnect churn.
+Usage: include "firecell-5gc.dbWaitTimeout" . -> "" or the number.
+*/}}
+{{- define "firecell-5gc.dbWaitTimeout" -}}
+{{- $v := (.Values.database | default dict).waitTimeoutSeconds -}}
+{{- if not (or (kindIs "invalid" $v) (eq (toString $v) "")) -}}
+{{- $n := include "firecell-5gc.wholeNumber" $v -}}
+{{- if or (not $n) (lt (int64 $n) 60) (gt (int64 $n) 28800) -}}
+{{- fail (printf "database.waitTimeoutSeconds %v: a whole number of seconds 60-28800 (wait_timeout / interactive_timeout)" $v) -}}
+{{- end -}}
+{{- $n -}}
+{{- end -}}
+{{- end -}}
