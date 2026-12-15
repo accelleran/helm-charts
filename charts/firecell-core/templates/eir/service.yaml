@@ -10,6 +10,10 @@ metadata:
     tier: core-network
 spec:
   type: ClusterIP
+  {{- with include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "eir") }}
+  # global.sbi.nodeLocalServices (B-EPS-F1): only the copy on the caller's node.
+  internalTrafficPolicy: {{ . }}
+  {{- end }}
   ports:
     # The SBI port serves HTTP/2 only (nghttp2); the health port is HTTP/1.1.
     - name: sbi

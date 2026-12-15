@@ -3752,6 +3752,51 @@ SMF-UPF-REASSOC-F1: SMF_UPF_REASSOC_INTERVAL_MS from smf.upfReassocIntervalMs
 {{- end -}}
 {{- end -}}
 
+{{/*
+B-EPS-F1 (P0-SB-2a-r3b-1-1215): global.sbi.nodeLocalServices, a list of NF names (ausf, udm,
+udsf, eir) whose Service gets internalTrafficPolicy Local: a caller reaches only the copy on
+its own node, so while a lost node's pods are still endpoints (until the node controller marks
+them, ~16 s on fc-ha) no SBI call goes to them. Unset or empty (default): nothing rendered,
+the Services stay Cluster as before. Only NFs whose every pod serves: ausf, udm and eir with
+<nf>.ha.mode activeActive, the UDSF with udsf.replicas 2 or more. The warm-standby NFs (udr,
+nef, pcf, nssf) stay Cluster: their one Ready endpoint is the holder, so a node-local Service
+would give the other node no endpoint; in a node loss their holder is on the survivor and no
+dead endpoint is left behind.
+FIXME(SBI-NODE-LOCAL-F1): no fallback. While the local pod of a listed NF is not Ready (its
+rolling update, a crash, or both copies on one node: the activeActive anti-affinity is only
+preferred), calls from that node to it fail until it is Ready. The render cannot check that
+every node with a caller (AMF, AUSF, SMF, UDM, n2front, the post-flight Job, the NMS MnS) also
+runs a copy: a caller on a node without one (for example the witness node, if a pod tolerates
+its taint) gets no answer.
+Usage: include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") -> "Local" or "".
+*/}}
+{{- define "firecell-5gc.sbiNodeLocal" -}}
+{{- $root := .root -}}
+{{- $l := dig "sbi" "nodeLocalServices" list ($root.Values.global | default dict) -}}
+{{- if kindIs "invalid" $l -}}{{- $l = list -}}{{- end -}}
+{{- if not (kindIs "slice" $l) -}}
+{{- fail (printf "global.sbi.nodeLocalServices must be a list of NF names (ausf, udm, udsf, eir), got %v" $l) -}}
+{{- end -}}
+{{- range $l -}}
+{{- if not (has (toString .) (list "ausf" "udm" "udsf" "eir")) -}}
+{{- fail (printf "global.sbi.nodeLocalServices: %q is not one of ausf, udm, udsf, eir (a warm-standby NF such as udr, nef, pcf or nssf has one Ready endpoint, the holder: a node-local Service would leave the other node without an endpoint)" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- if has .nf $l -}}
+{{- if eq .nf "udsf" -}}
+{{- if lt (int64 (include "firecell-5gc.udsfReplicas" $root)) 2 -}}
+{{- fail "global.sbi.nodeLocalServices udsf needs udsf.replicas 2 or more (one UDSF per node): with one UDSF a node without it would get no answer" -}}
+{{- end -}}
+{{- else -}}
+{{- $mode := include "firecell-5gc.nfHaMode" (dict "root" $root "nf" .nf) -}}
+{{- if ne $mode "activeActive" -}}
+{{- fail (printf "global.sbi.nodeLocalServices %s needs %s.ha.mode activeActive (a serving copy per node), not %s: a node without one of its pods would get no answer" .nf .nf $mode) -}}
+{{- end -}}
+{{- end -}}
+Local
+{{- end -}}
+{{- end -}}
+
 {{- define "firecell-5gc.sbiClientRetryEnv" -}}
 {{- $v := dig "sbi" "clientRetry" "off" (.Values.global | default dict) -}}
 {{- if kindIs "bool" $v -}}

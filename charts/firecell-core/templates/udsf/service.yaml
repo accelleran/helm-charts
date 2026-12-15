@@ -10,6 +10,10 @@ metadata:
     tier: udsf
 spec:
   type: ClusterIP
+  {{- with include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "udsf") }}
+  # global.sbi.nodeLocalServices (B-EPS-F1): only the copy on the caller's node.
+  internalTrafficPolicy: {{ . }}
+  {{- end }}
   selector:
     app: {{ .Values.udsf.serviceName }}
   ports:

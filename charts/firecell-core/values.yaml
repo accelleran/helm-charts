@@ -125,6 +125,14 @@ global:
   sbi:
     # -- B-EPS-F1: SBI client retry of the AMF, AUSF, UDM and SMF (env SBI_CLIENT_RETRY; cn5g-common-src http_connect_retry.hpp). "off" (default): one attempt, as before. "once": one retry on a fresh connection after a connect failure (any method), or after no answer to an idempotent request (GET, PUT, DELETE); a POST or PATCH that may have reached the peer is never resent. Needs NF images with that common-src. Quote it ("off"): YAML 1.1 reads an unquoted off as false.
     clientRetry: "off"
+    # B-EPS-F1: Services of these NFs (ausf, udm, udsf, eir) get internalTrafficPolicy
+    # Local, so a caller reaches only the copy on its own node and a lost node's pods
+    # (still endpoints for ~16 s) are never called. Unset (default): Cluster, as before.
+    # Needs ausf/udm/eir ha.mode activeActive and udsf.replicas 2 or more. No fallback:
+    # while the local copy is not Ready (rolling update, crash, both copies on one node),
+    # calls from that node fail; a caller on a node without a copy (an NMS pod there, for
+    # its MnS calls) gets no answer. Warm-standby NFs (udr, nef, pcf, nssf) are refused.
+    # nodeLocalServices: [ausf, udm, udsf, eir]
     tls:
       enabled: true
       # Mutual TLS: a client must present a certificate the CA verifies. verifyPeer: the NFs verify
