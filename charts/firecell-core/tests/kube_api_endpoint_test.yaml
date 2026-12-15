@@ -87,3 +87,12 @@ tests:
           content:
             name: KUBERNETES_SERVICE_PORT
             value: "6443"
+  - it: "K-API-5 node with nodePort 0 is refused (not replaced by 6443)"
+    set:
+      global.kubeApi.endpoint: node
+      global.kubeApi.nodePort: 0
+      pcf.ha.mode: warmStandby
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.kubeApi.nodePort 0: a port number 1-65535"
