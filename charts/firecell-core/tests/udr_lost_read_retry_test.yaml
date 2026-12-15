@@ -41,3 +41,13 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "udr.lostReadRetryMs -1: a whole number 0-10000"
+  - it: "U-UDRLR-5 null: no env (as unset)"
+    set:
+      udr.lostReadRetryMs: null
+    template: templates/udr/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDR_DB_LOST_READ_RETRY_MS
+            value: "0"
