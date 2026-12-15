@@ -227,6 +227,14 @@ nfs:
       {{- end }}
       {{- end }}
       {{- end }}
+{{- with coalesce $inst.mnsInterface $v.upf.mnsInterface }}
+# PAIR-PORT-F1: the MnS producer's bind interface as the UPF reads it (top-level
+# fcaps.mns.interface_name; the image does not read nfs.upf.mns above). Its port is fixed
+# (9091, FIXME(UPF-MNS-PORT-F1)), so two hostNetwork UPFs on one node need two interfaces.
+fcaps:
+  mns:
+    interface_name: {{ . | quote }}
+{{- end }}
 
 snssais:
 {{- range $v.coreConfig.nssai }}
