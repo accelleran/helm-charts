@@ -3673,7 +3673,8 @@ SMF-UPF-REASSOC-F1: SMF_UPF_REASSOC_INTERVAL_MS from smf.upfReassocIntervalMs
 {{- $v := dig "upfReassocIntervalMs" "" (.Values.smf | default dict) -}}
 {{- if and (ne $v nil) (ne (toString $v) "") -}}
 {{- $n := include "firecell-5gc.wholeNumber" $v -}}
-{{- if and (not $n) (kindIs "string" $v) (regexMatch "^[0-9]+$" $v) -}}{{- $n = $v -}}{{- end -}}
+{{- /* A quoted number: decimal digits without a leading zero (int64 would read "02000" as octal). */ -}}
+{{- if and (not $n) (kindIs "string" $v) (regexMatch "^[1-9][0-9]*$" $v) -}}{{- $n = $v -}}{{- end -}}
 {{- if or (not $n) (lt (int64 $n) 1000) (gt (int64 $n) 60000) -}}
 {{- fail (printf "smf.upfReassocIntervalMs %v: a whole number 1000-60000 ms (SMF_UPF_REASSOC_INTERVAL_MS)" $v) -}}
 {{- end -}}
