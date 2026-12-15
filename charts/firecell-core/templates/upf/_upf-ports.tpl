@@ -10,8 +10,8 @@ the same port. Listeners of an item (hostNetwork):
   PFCP (8805) and GTP-U (2152) bind the item's own N4/N3 interface, and the UPF has no SBI
   server (NRF client only); the HA agent's probe port binds the member's own N4/N3 addresses.
 Nodes of an item: an HA item's nodes from ha (pair: its member's node; takeover: both nodes;
-single: its node); a non-HA item's kubernetes.io/hostname nodeSelector, else its optional
-`nodes` hint (a list of node names, used by this check only). FIXME(PAIR-PORT-F1): an item
+single: its node); a non-HA item's kubernetes.io/hostname nodeSelector (which wins), else
+its optional `nodes` hint (a list of node names, used by this check only). FIXME(PAIR-PORT-F1): an item
 placed by a node label (for example site: edge) and without `nodes` is not checked: the
 render cannot see node labels.
 dict: ctx, instances. Renders nothing.
@@ -37,13 +37,16 @@ dict: ctx, instances. Renders nothing.
 {{- if and (eq (toString $h.mode) "takeover") $h.peerNode -}}{{- $nodes = append $nodes $h.peerNode -}}{{- end -}}
 {{- else -}}
 {{- $ns := include "firecell-5gc.upfPlacementValue" (dict "root" $ctx "inst" $inst "key" "nodeSelector") | fromYaml -}}
-{{- with get ($ns | default dict) "kubernetes.io/hostname" -}}{{- $nodes = list (toString .) -}}{{- end -}}
 {{- with $inst.nodes -}}
 {{- if not (kindIs "slice" .) -}}
 {{- fail (printf "upf.instances[%d] (oai-upf%s): nodes must be a list of node names (the nodes this UPF can run on, for the port check), got %v" $idx $suffix .) -}}
 {{- end -}}
-{{- $nodes = list -}}
-{{- range . }}{{ $nodes = append $nodes (toString .) }}{{ end -}}
+{{- end -}}
+{{- with get ($ns | default dict) "kubernetes.io/hostname" -}}
+{{- /* A hostname pin is where the pod runs: it wins over the nodes hint. */ -}}
+{{- $nodes = list (toString .) -}}
+{{- else -}}
+{{- range ($inst.nodes | default list) }}{{ $nodes = append $nodes (toString .) }}{{ end -}}
 {{- end -}}
 {{- end -}}
 {{- $items = append $items (dict "name" (printf "oai-upf%s" $suffix) "hp" (int $hp) "mns" $mnsBind "nodes" $nodes) -}}
