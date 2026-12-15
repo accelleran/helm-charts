@@ -3665,6 +3665,24 @@ copy remains. Renders nothing. Context: root.
   and PDU session chains (AMF, AUSF, UDM, SMF); an image without the strategy ignores
   it. Context: root.
 */ -}}
+{{/*
+SMF-UPF-REASSOC-F1: SMF_UPF_REASSOC_INTERVAL_MS from smf.upfReassocIntervalMs
+(1000-60000 ms; empty or unset renders nothing, the SMF keeps 10 s x 7 then 30 s).
+*/}}
+{{- define "firecell-5gc.smfUpfReassocEnv" -}}
+{{- $v := dig "upfReassocIntervalMs" "" (.Values.smf | default dict) -}}
+{{- if and (ne $v nil) (ne (toString $v) "") -}}
+{{- $n := include "firecell-5gc.wholeNumber" $v -}}
+{{- if and (not $n) (kindIs "string" $v) (regexMatch "^[0-9]+$" $v) -}}{{- $n = $v -}}{{- end -}}
+{{- if or (not $n) (lt (int64 $n) 1000) (gt (int64 $n) 60000) -}}
+{{- fail (printf "smf.upfReassocIntervalMs %v: a whole number 1000-60000 ms (SMF_UPF_REASSOC_INTERVAL_MS)" $v) -}}
+{{- end -}}
+# PFCP reassociation cadence of configured UPFs (smf.upfReassocIntervalMs, SMF-UPF-REASSOC-F1)
+- name: SMF_UPF_REASSOC_INTERVAL_MS
+  value: {{ int64 $n | toString | quote }}
+{{- end -}}
+{{- end -}}
+
 {{- define "firecell-5gc.sbiClientRetryEnv" -}}
 {{- $v := dig "sbi" "clientRetry" "off" (.Values.global | default dict) -}}
 {{- if kindIs "bool" $v -}}
