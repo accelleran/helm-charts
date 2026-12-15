@@ -1949,6 +1949,14 @@ smf:
   # budget + 5000 <= terminationGracePeriodSeconds x 1000, and so does the render: a grace
   # below 25 s also needs a lower budget.
   shutdownDrainBudgetMs: ""
+  # SMF-UPF-REASSOC-F1: upfReassocIntervalMs (not set = the SMF default: 10 s for 7
+  # attempts, then 30 s) is SMF_UPF_REASSOC_INTERVAL_MS (accelleran/cn5g-smf#320), the wait
+  # in ms (1000-60000) between the PFCP reassociation attempts of a configured UPF
+  # (smf.upfs[]) after its association was lost. Below about 4000 the requests overlap
+  # (each answered one sets the association up again at the UPF; PSRI on, no session lost).
+  # 2000 bounds the extra wait after a UPF is back to 2 s. Commented, so the default render
+  # and release.json valuesDigest stay as before.
+  # upfReassocIntervalMs: 2000
   # Explicit PFCP bind IP — must match the Multus secondary NIC IP when Multus is enabled.
   # When set: UPF connects to this IP directly (no ClusterIP SNAT = no PFCP split-peer).
   # When empty: UPF uses ClusterIP DNS (subject to SNAT — known PFCP instability).
