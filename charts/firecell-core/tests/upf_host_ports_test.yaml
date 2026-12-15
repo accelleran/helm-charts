@@ -8,6 +8,8 @@ suite: upf hostNetwork listener ports
 templates:
   - templates/upf/deployment-oai.yaml
   - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
 capabilities:
   majorVersion: "1"
   minorVersion: "35"
@@ -96,3 +98,10 @@ tests:
       - notContains:
           path: spec.template.spec.containers[?(@.name == "upf")].env
           content: {name: FCAPS_MNS_LISTEN_HOST, value: "0.0.0.0"}
+  - it: "a hostname pin wins over the nodes hint: pinned to fc-ha-a (hint fc-ha-b), compared with member 0 there"
+    values:
+      - values/upf-pair-edge-ports-pinned.yaml
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "oai-upf-central-0 and oai-upf-edge are hostNetwork UPFs that can run on node fc-ha-a and collide: both MnS producers"
