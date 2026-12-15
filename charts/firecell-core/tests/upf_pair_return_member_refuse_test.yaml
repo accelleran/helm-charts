@@ -1,0 +1,20 @@
+# PAIR-RETURN-MEMBER: a per-member value other than off / resync fails the render, naming the member.
+suite: upf pair return per member refusal
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-PRM-7 member value 'on' fails"
+    values:
+      - values/upf-pair-return-member1.yaml
+    set:
+      upf.instances[1].ha.agent.pairReturn: "on"
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'upf.instances\[\] \(oai-upf-central-1\).ha.agent.pairReturn "on": off or resync'
