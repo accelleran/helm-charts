@@ -132,7 +132,9 @@ global:
     # while the local copy is not Ready (rolling update, crash, both copies on one node),
     # calls from that node fail; a caller on a node without a copy (an NMS pod there, for
     # its MnS calls) gets no answer. Warm-standby NFs (udr, nef, pcf, nssf) are refused.
-    # nodeLocalServices: [ausf, udm, udsf, eir]
+    # nrf (AMF-NRF-DEADBACKEND-F1) needs nrf.activeActive with 2 or more replicas; every NF
+    # and the NMS (NRF MnS) then call the NRF replica on their own node.
+    # nodeLocalServices: [ausf, udm, udsf, eir, nrf]
     tls:
       enabled: true
       # Mutual TLS: a client must present a certificate the CA verifies. verifyPeer: the NFs verify
