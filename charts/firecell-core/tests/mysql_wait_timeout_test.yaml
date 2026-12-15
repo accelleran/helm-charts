@@ -1,0 +1,44 @@
+# MYSQL-ZOMBIE-CONN-F1: database.waitTimeoutSeconds sets wait_timeout and interactive_timeout
+# of the single MySQL (mysqld arguments). Unset (default): no args, as before.
+suite: database wait timeout, mode single
+templates:
+- templates/mysql/statefulset.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'default: no mysqld arguments'
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[0].args
+- it: 'empty: as the default'
+  set:
+    database.waitTimeoutSeconds: ""
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[0].args
+- it: '900: both timeouts as mysqld arguments'
+  set:
+    database.waitTimeoutSeconds: 900
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].args
+      value: ["--wait-timeout=900", "--interactive-timeout=900"]
+- it: 'below 60 refused'
+  set:
+    database.waitTimeoutSeconds: 59
+  asserts:
+  - failedTemplate:
+      errorPattern: 'database.waitTimeoutSeconds 59: a whole number of seconds 60-28800'
+- it: 'above 28800 refused'
+  set:
+    database.waitTimeoutSeconds: 28801
+  asserts:
+  - failedTemplate:
+      errorPattern: 'database.waitTimeoutSeconds 28801: a whole number of seconds 60-28800'
+- it: 'a fraction refused'
+  set:
+    database.waitTimeoutSeconds: 900.5
+  asserts:
+  - failedTemplate:
+      errorPattern: 'database.waitTimeoutSeconds 900.5: a whole number'

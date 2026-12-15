@@ -382,6 +382,13 @@ mysql:
 
 # --- Subscriber database strategy ---
 database:
+  # MYSQL-ZOMBIE-CONN-F1: wait_timeout and interactive_timeout of the server (single: mysqld
+  # arguments; pxc: configuration [mysqld]), whole seconds 60-28800. A client pod lost with its
+  # node leaves its connections open until then (MySQL default 28800 s). Unset: the server
+  # default, as before. The DB clients reconnect after an idle close (UDR, PCF, EIR, NMS, IMS
+  # cx-gateway); Kamailio pings every 300 s, so keep it well above that. Setting it restarts
+  # the single MySQL pod / rolls the PXC members once.
+  # waitTimeoutSeconds: 900
   # -- The subscriber database strategy: single (the one-copy StatefulSet mysql above), pxc
   # (a three-member Percona XtraDB Cluster through the Percona Operator, database.pxc) or
   # external (a database the site runs; it provides the Secret mysql-secrets and the
