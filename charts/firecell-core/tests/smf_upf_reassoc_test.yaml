@@ -1,0 +1,79 @@
+# SMF-UPF-REASSOC-F1: smf.upfReassocIntervalMs renders SMF_UPF_REASSOC_INTERVAL_MS
+# (accelleran/cn5g-smf#320) on the SMF container, Deployment and A-A seats alike.
+# Not set (the default) renders nothing, as before; a value outside 1000-60000 ms
+# fails the render (refusals in smf_upf_reassoc_refuse_test.yaml).
+suite: smf upf reassociation interval env
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'default: no SMF_UPF_REASSOC_INTERVAL_MS'
+    template: templates/smf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "smf")].env[?(@.name == "SMF_UPF_REASSOC_INTERVAL_MS")]
+  - it: 'empty string: no SMF_UPF_REASSOC_INTERVAL_MS'
+    set:
+      smf.upfReassocIntervalMs: ""
+    template: templates/smf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "smf")].env[?(@.name == "SMF_UPF_REASSOC_INTERVAL_MS")]
+  - it: '2000 renders SMF_UPF_REASSOC_INTERVAL_MS "2000"'
+    set:
+      smf.upfReassocIntervalMs: 2000
+    template: templates/smf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_REASSOC_INTERVAL_MS, value: "2000"}
+  - it: 'a quoted "3000" is taken'
+    set:
+      smf.upfReassocIntervalMs: "3000"
+    template: templates/smf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_REASSOC_INTERVAL_MS, value: "3000"}
+  - it: 'the cap 60000 is taken (the floor 1000 below, on the seats)'
+    set:
+      smf.upfReassocIntervalMs: 60000
+    template: templates/smf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_REASSOC_INTERVAL_MS, value: "60000"}
+  - it: 'A-A seats get it too'
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 2
+      smf.upfReassocIntervalMs: 1000
+    template: templates/smf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: StatefulSet
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_UPF_REASSOC_INTERVAL_MS, value: "1000"}
