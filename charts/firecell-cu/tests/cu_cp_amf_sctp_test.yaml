@@ -1,0 +1,51 @@
+# cuCp.amfSctp.assocMaxRetx -> cu_cp.amf.sctp_assoc_max_retx (N2 SCTP).
+suite: CU-CP N2 SCTP association max retransmissions
+release:
+  name: ran-cu
+  namespace: oran
+templates:
+  - templates/cu-cp/configmap.yaml
+set:
+  global.image: ghcr.io/accelleran/ran:test
+tests:
+  - it: U-CUSCTP-1 unset renders no SCTP key (ocudu default)
+    asserts:
+      - notMatchRegex:
+          path: data["cu_cp.yml"]
+          pattern: sctp_
+  - it: U-CUSCTP-2 assocMaxRetx 80 is rendered under cu_cp.amf
+    set:
+      cuCp.amfSctp.assocMaxRetx: 80
+    asserts:
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "(?m)^  amf:\\n(    .*\\n)*    sctp_assoc_max_retx: 80\\n"
+  - it: U-CUSCTP-3 zero is refused
+    set:
+      cuCp.amfSctp.assocMaxRetx: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "cuCp.amfSctp.assocMaxRetx must be 1-65535"
+  - it: U-CUSCTP-4 above 65535 is refused
+    set:
+      cuCp.amfSctp.assocMaxRetx: 70000
+    asserts:
+      - failedTemplate:
+          errorPattern: "cuCp.amfSctp.assocMaxRetx must be 1-65535"
+  - it: U-CUSCTP-5 a non-number is refused
+    set:
+      cuCp.amfSctp.assocMaxRetx: lots
+    asserts:
+      - failedTemplate:
+          errorPattern: "must be a whole number"
+  - it: U-CUSCTP-6 extraConfig still wins over the key
+    set:
+      cuCp.amfSctp.assocMaxRetx: 80
+      cuCp.extraConfig.cu_cp.amf.sctp_assoc_max_retx: 20
+    asserts:
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "sctp_assoc_max_retx: 20\\n"
+      - notMatchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "sctp_assoc_max_retx: 80"
