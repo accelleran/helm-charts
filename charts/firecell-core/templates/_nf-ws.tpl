@@ -172,7 +172,7 @@ automountServiceAccountToken: true
 - name: NF_STANDBY_ANSWERED_FILE
   value: /run/nf-ready/standby-answered
 {{- if include "firecell-5gc.nfWsHolderLabel" . }}
-{{ include "firecell-5gc.leaseLabelEnv" (dict "app" .app) }}
+{{ include "firecell-5gc.leaseLabelEnv" (dict "app" .app "root" .root) }}
 {{- end }}
 {{- end -}}
 {{- end -}}

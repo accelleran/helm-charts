@@ -211,6 +211,15 @@ global:
   #       - name: ndots
   #         value: "2"
   dnsConfig: {}
+  # K8S-DEADEP-F1: the API server the warm-standby holder-label clients (AMF, SMF,
+  # UDR, PCF, NEF) call (templates/_helpers.tpl firecell-5gc.kubeApiEnv).
+  # service (default): the kubernetes Service, whose endpoints keep a lost server's
+  # API server for a while; node: the pod's own node (status.hostIP) on nodePort,
+  # which needs an API server on every node that runs these pods and the node IPs
+  # in the API server certificate. node has no fallback to another server.
+  # kubeApi:
+  #   endpoint: service            # service | node
+  #   nodePort: 6443               # with node; the k3s server port
 
 # --- Node survival: placement across servers and node-loss eviction (AD-547) ---
 # Two strategy keys; the defaults render exactly what the chart rendered before.
