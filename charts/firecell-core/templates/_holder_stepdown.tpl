@@ -60,7 +60,13 @@ Usage: include "firecell-5gc.holderStepDownGraceMs" (dict "root" $ "nf" "smf" "c
 {{- end -}}
 {{- $nfCfg := (index $root.Values.coreConfig .nf) | default dict -}}
 {{- $usesUdsf := or $root.Values.udsf.enabled (eq ($nfCfg.enableUdsf | default "no" | toString | lower) "yes") -}}
-{{- include "firecell-5gc.seatGraceMs" (dict "root" $root "nf" .nf "explicit" $g "usesUdsf" $usesUdsf "what" (printf "%s.holderStepDown.mode probeAge" .nf) "key" $key) -}}
+{{- $r := include "firecell-5gc.seatGraceMs" (dict "root" $root "nf" .nf "explicit" $g "usesUdsf" $usesUdsf "what" (printf "%s.holderStepDown.mode probeAge" .nf) "key" $key) -}}
+{{- /* A G from this chart's UDSF (udsf.redis.sentinel.adoptionGraceMs) has a floor there but
+       no cap: the SMF (and the UDSF) take 2000-60000 only. */ -}}
+{{- if and $r (or (lt (int64 $r) 2000) (gt (int64 $r) 60000)) -}}
+{{- fail (printf "%s.holderStepDown.mode probeAge: the UDSF lease grace G %s ms (udsf.redis.sentinel.adoptionGraceMs) is outside 2000-60000 ms, the range of UDSF_ADOPTION_GRACE_MS and SMF_UDSF_ADOPTION_GRACE_MS" .nf $r) -}}
+{{- end -}}
+{{- $r -}}
 {{- end -}}
 
 {{/*
