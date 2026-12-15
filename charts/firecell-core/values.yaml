@@ -1509,9 +1509,14 @@ amf:
   # Anything but LoadBalancer drops the MetalLB annotations below — a pool/VIP
   # annotation on a ClusterIP Service is dead config.
   serviceType: ""
-  # Optional in-chart headless SCTP Service (oai-amf-n2) for pod-networked RANs
+  # Headless SCTP Service (oai-amf-n2): the N2 address of a pod-networked RAN.
+  # firecell-cu's default amf.addr is oai-amf-n2.firecell-core.svc.cluster.local,
+  # so without this Service a default install of both charts cannot do NG Setup
+  # (D-12). enabled unset (the default): on, unless n2front.enabled or
+  # amf.n2Address.enabled is on (each gives the gNB another N2 address). true:
+  # always on, and the render fails with either of those. false: off.
   headlessN2:
-    enabled: false
+    # enabled: true
     serviceName: oai-amf-n2
     # Unset: true, or false with amf.warmStandby.enabled (W3H: a pod that still
     # has the holder label but is not Ready must leave the N2 DNS answer).
@@ -1557,7 +1562,7 @@ amf:
   # LoadBalancer address, no NGAP port; amf.serviceType and
   # network.amfServiceType are not used), and the post-flight hook skips its
   # NGAP endpoint check. The chart refuses it without the UDSF, with
-  # amf.headlessN2.enabled and with the N2 front (n2front.enabled).
+  # an explicit amf.headlessN2.enabled true and with the N2 front (n2front.enabled).
   # Limits: net1 bypasses Cilium NetworkPolicy; in macvlan bridge mode a gNB
   # on the AMF's own node cannot reach the address.
   # Needs AMF images with the lease-gated N2 address (FIXME: link the

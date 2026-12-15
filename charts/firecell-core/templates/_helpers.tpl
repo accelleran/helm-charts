@@ -2114,7 +2114,7 @@ amf.activeActive.headlessServiceName, instead of Deployment oai-amf.
 {{- if dig "n2Address" "enabled" false .Values.amf -}}
 {{- fail "amf.activeActive.enabled with amf.n2Address.enabled: seats cannot be used with amf.n2Address (N2D-1); each seat is reached on its pod address through the headless Service (AD-152)" -}}
 {{- end -}}
-{{- if and (dig "headlessN2" "enabled" false .Values.amf) (eq (toString (dig "headlessN2" "serviceName" "oai-amf-n2" .Values.amf)) $svc) -}}
+{{- if and (include "firecell-5gc.amfHeadlessN2On" .) (eq (toString (dig "headlessN2" "serviceName" "oai-amf-n2" .Values.amf)) $svc) -}}
 {{- fail (printf "amf.headlessN2.serviceName %q is amf.activeActive.headlessServiceName: the two headless Services need different names (AD-152)" $svc) -}}
 {{- end -}}
 {{- if and .Values.amf.fcaps.enabled (ne (toString .Values.amf.fcaps.intentMode) "configmap") -}}
@@ -2192,6 +2192,19 @@ Called only with n2front.enabled.
 "true" when the N2 front renders (n2front.enabled with the per-seat AMF). Then N2 goes
 only through the front: Service oai-amf carries no NGAP port (AD-152).
 */}}
+{{/*
+D-12: "true" when the headless N2 Service (amf.headlessN2.serviceName) renders. Unset
+amf.headlessN2.enabled (the default) means on, unless the N2 front (n2front.enabled) or the N2
+address on the AMF pod (amf.n2Address.enabled, N2D-1) is on: each gives the gNB another N2 address
+and refuses a headless NGAP Service. An explicit true is kept, and those two modes then fail the
+render as before; an explicit false turns it off.
+*/}}
+{{- define "firecell-5gc.amfHeadlessN2On" -}}
+{{- $e := index (.Values.amf.headlessN2 | default dict) "enabled" -}}
+{{- if kindIs "invalid" $e -}}
+{{- if not (or (dig "enabled" false (.Values.n2front | default dict)) (dig "enabled" false (.Values.amf.n2Address | default dict))) -}}true{{- end -}}
+{{- else if $e -}}true{{- end -}}
+{{- end -}}
 {{- define "firecell-5gc.n2frontOn" -}}
 {{- if and .Values.amf.enabled (dig "enabled" false (.Values.n2front | default dict)) (include "firecell-5gc.amfAaWorkload" .) -}}true{{- end -}}
 {{- end -}}
