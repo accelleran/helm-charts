@@ -2232,15 +2232,37 @@ false and coreConfig.amf.enableUdsf not yes) have no seat leases: "" (unused).
 */}}
 {{- define "firecell-5gc.amfSeatGraceMs" -}}
 {{- $aa := .Values.amf.activeActive | default dict -}}
-{{- if not (kindIs "invalid" $aa.adoptionGraceMs) -}}
-{{- include "firecell-5gc.wholeNumber" $aa.adoptionGraceMs -}}
-{{- else if or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") -}}
-{{- $us := .Values.udsf | default dict -}}
+{{- include "firecell-5gc.seatGraceMs" (dict "root" . "nf" "amf" "explicit" $aa.adoptionGraceMs "usesUdsf" (or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes"))) -}}
+{{- end -}}
+
+{{/*
+SMF_UDSF_ADOPTION_GRACE_MS of the SMF seats (accelleran/cn5g-smf#311): the UDSF's G, which
+the SMF uses for its park hold cap (seat TTL + G + 1 s). Same rule as amfSeatGraceMs, from
+smf.activeActive.adoptionGraceMs and coreConfig.smf.enableUdsf. Rendered with the seats only.
+FIXME(SMF-STEPDOWN-GRACE-ENV): the warm standby's holder step-down (probe-age mode) also
+reads SMF_UDSF_ADOPTION_GRACE_MS; this chart does not give it to the Deployment SMF.
+*/}}
+{{- define "firecell-5gc.smfSeatGraceMs" -}}
+{{- $aa := .Values.smf.activeActive | default dict -}}
+{{- include "firecell-5gc.seatGraceMs" (dict "root" . "nf" "smf" "explicit" $aa.adoptionGraceMs "usesUdsf" (or .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes"))) -}}
+{{- end -}}
+
+{{/*
+The seats' adoption grace G for amfSeatGraceMs and smfSeatGraceMs. dict: root, nf ("amf" or
+"smf", for the key and the message), explicit (<nf>.activeActive.adoptionGraceMs), usesUdsf
+(the NF's seats use the UDSF). Rule as described at amfSeatGraceMs.
+*/}}
+{{- define "firecell-5gc.seatGraceMs" -}}
+{{- $root := .root -}}
+{{- if not (kindIs "invalid" .explicit) -}}
+{{- include "firecell-5gc.wholeNumber" .explicit -}}
+{{- else if .usesUdsf -}}
+{{- $us := $root.Values.udsf | default dict -}}
 {{- $svc := $us.serviceName | default "oai-udsf" -}}
 {{- $uhost := toString ($us.host | default $svc) -}}
-{{- $ownUdsf := regexMatch (printf "^%s(\\.%s(\\.svc(\\..+)?)?)?$" (regexQuoteMeta (lower $svc)) (regexQuoteMeta (lower .Values.global.namespace))) (lower $uhost) -}}
+{{- $ownUdsf := regexMatch (printf "^%s(\\.%s(\\.svc(\\..+)?)?)?$" (regexQuoteMeta (lower $svc)) (regexQuoteMeta (lower $root.Values.global.namespace))) (lower $uhost) -}}
 {{- if not $ownUdsf -}}
-{{- fail (printf "amf.activeActive with udsf.host %q (not this chart's UDSF Service %s): set amf.activeActive.adoptionGraceMs to that UDSF's UDSF_ADOPTION_GRACE_MS; the AMF cannot read it" $uhost $svc) -}}
+{{- fail (printf "%s.activeActive with udsf.host %q (not this chart's UDSF Service %s): set %s.activeActive.adoptionGraceMs to that UDSF's UDSF_ADOPTION_GRACE_MS; the %s cannot read it" .nf $uhost $svc .nf (upper .nf)) -}}
 {{- else if $us.enabled -}}
 {{- $ur := $us.redis | default dict -}}
 {{- if or (eq (toString $ur.mode) "sentinel-sidecar") (eq (toString $ur.layout) "statefulset") -}}
@@ -2786,6 +2808,18 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- end -}}
 {{- if not (or .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes")) -}}
 {{- fail "smf.activeActive.enabled needs the UDSF (udsf.enabled or coreConfig.smf.enableUdsf yes): each seat holds its own seat lease and owns its records there (AD-214)" -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $aa.leaseTtlSeconds) -}}
+{{- $t := include "firecell-5gc.wholeNumber" $aa.leaseTtlSeconds -}}
+{{- if or (not $t) (lt (int64 $t) 3) (gt (int64 $t) 15) -}}
+{{- fail (printf "smf.activeActive.leaseTtlSeconds %v: a whole number of seconds 3-15 (SMF_AA_SEAT_LEASE_TTL_S; the SMF does not start with another value)" $aa.leaseTtlSeconds) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $aa.adoptionGraceMs) -}}
+{{- $g := include "firecell-5gc.wholeNumber" $aa.adoptionGraceMs -}}
+{{- if or (not $g) (lt (int64 $g) 2000) (gt (int64 $g) 60000) -}}
+{{- fail (printf "smf.activeActive.adoptionGraceMs %v: a whole number of milliseconds 2000-60000, the UDSF's UDSF_ADOPTION_GRACE_MS (SMF_UDSF_ADOPTION_GRACE_MS; the SMF does not start with another value)" $aa.adoptionGraceMs) -}}
+{{- end -}}
 {{- end -}}
 {{- if not $aa.preview -}}
 {{- fail "smf.activeActive.enabled needs smf.activeActive.preview: the SMF seats (per-SUPI owner, SCID partitions, lookup and forward of a miss, adoption, UE IP reservations) are not lab-tested and the seat drain (S-5) is not built, so seat mode is not for production (AD-214, AD-287). More than one seat needs a cn5g-smf image that gates seat >= 1 on the UDSF ownerMarker (accelleran/cn5g-smf#281)" -}}

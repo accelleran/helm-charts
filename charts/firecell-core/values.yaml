@@ -2045,6 +2045,10 @@ smf:
     mpas: false
     # -- AD-490 (1): SMF_AA_UPF_HOLD_S, the UPF hold duration in seconds (0-86400) for a lost SMF's sessions (matching upf.support_features.smf_unreachable_hold_s). Unset/null: not set (SMF uses its default).
     upfHoldS: null
+    # -- (int) accelleran/cn5g-smf#311: SMF_AA_SEAT_LEASE_TTL_S, the seat lease TTL in seconds (3-15); a lost seat becomes adoptable after TTL + the UDSF's adoption grace. Empty: not rendered (the SMF default 15 s).
+    leaseTtlSeconds: null
+    # -- (int) accelleran/cn5g-smf#311: SMF_UDSF_ADOPTION_GRACE_MS on every seat, the UDSF's UDSF_ADOPTION_GRACE_MS (2000-60000), which the SMF cannot read from the UDSF and uses for its park hold cap (TTL + G + 1 s). Empty: this chart's UDSF value on a Sentinel or statefulset Redis layout (udsf.redis.sentinel.adoptionGraceMs), else not rendered (the SMF default 2000, the cn5g-udsf default). Required when udsf.host names another UDSF (not this chart's UDSF Service): that UDSF's UDSF_ADOPTION_GRACE_MS; the render fails without it. Same rule as amf.activeActive.adoptionGraceMs.
+    adoptionGraceMs: null
     # -- AD-214: SMF_AA_DRAIN_TIMEOUT_S, the bound of a seat's drain (S-D6), 1-3600 s. The preStop hook waits at most this + 5 s.
     drainTimeoutS: 120
     # -- AD-214; accelleran/cn5g-smf#198: terminationGracePeriodSeconds of the seats (also SMF_TERMINATION_GRACE_SECONDS); empty = drainTimeoutS + 5 (preStop wait) + ceil(smf.shutdownDrainBudgetMs / 1000) + 5, 150 s at the defaults, and a smaller value is refused (§3.3).
