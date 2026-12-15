@@ -1,0 +1,14 @@
+{{- /*
+PXC-HAPROXY-ENV-F1: outside database.mode pxc (single or external), the HAProxy env Secret
+stays rendered (and so owned by the release, unchanged) while the PerconaXtraDBCluster of
+this chart still exists: that object is kept on a mode switch, its HAProxy pods keep
+running and reference the Secret. In pxc mode database/pxc-cluster.yaml renders it. No
+cluster object, or the PXC API not served (helm template): nothing, as before.
+*/ -}}
+{{- if ne (include "firecell-5gc.dbMode" .) "pxc" }}
+{{- if .Capabilities.APIVersions.Has "pxc.percona.com/v1/PerconaXtraDBCluster" }}
+{{- if lookup "pxc.percona.com/v1" "PerconaXtraDBCluster" .Values.global.namespace (include "firecell-5gc.pxcClusterName" .) }}
+{{ include "firecell-5gc.pxcHaproxyEnvSecret" . }}
+{{- end }}
+{{- end }}
+{{- end }}

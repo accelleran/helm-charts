@@ -1,0 +1,73 @@
+# PXC-HAPROXY-ENV-F1: outside database.mode pxc the HAProxy env Secret stays rendered while
+# this chart's PerconaXtraDBCluster still exists (kept on a mode switch), so a switch between
+# single and pxc neither deletes nor re-creates it (each did roll both HAProxy pods).
+# The fake client (helm-unittest kubernetesProvider) lists a kind only when an object of that
+# kind is given.
+suite: database pxc haproxy env Secret across a mode switch
+templates:
+- templates/database/pxc-haproxy-env.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+  apiVersions:
+  - pxc.percona.com/v1/PerconaXtraDBCluster
+tests:
+- it: 'single, the cluster object exists: the Secret is rendered, same name and data, kept'
+  set:
+    database.mode: single
+  kubernetesProvider:
+    scheme:
+      "pxc.percona.com/v1/PerconaXtraDBCluster":
+        gvr: {group: "pxc.percona.com", version: "v1", resource: "perconaxtradbclusters"}
+        namespaced: true
+    objects:
+    - apiVersion: pxc.percona.com/v1
+      kind: PerconaXtraDBCluster
+      metadata:
+        name: firecell-db
+        namespace: firecell-core
+  asserts:
+  - hasDocuments:
+      count: 1
+  - isKind:
+      of: Secret
+  - equal:
+      path: metadata.name
+      value: firecell-db-haproxy-env
+  - equal:
+      path: metadata.annotations["helm.sh/resource-policy"]
+      value: keep
+  - equal:
+      path: stringData.HA_CONNECTION_TIMEOUT
+      value: "1"
+- it: 'single, another cluster name exists only: nothing'
+  set:
+    database.mode: single
+  kubernetesProvider:
+    scheme:
+      "pxc.percona.com/v1/PerconaXtraDBCluster":
+        gvr: {group: "pxc.percona.com", version: "v1", resource: "perconaxtradbclusters"}
+        namespaced: true
+    objects:
+    - apiVersion: pxc.percona.com/v1
+      kind: PerconaXtraDBCluster
+      metadata:
+        name: other-db
+        namespace: firecell-core
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'single, no cluster object: nothing (as before)'
+  set:
+    database.mode: single
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'pxc: nothing here (database/pxc-cluster.yaml renders it)'
+  set:
+    database.mode: pxc
+    database.pxc.nodes: [fc-ha-a, fc-ha-b, fc-ha-c]
+    database.pxc.haproxy.nodes: [fc-ha-a, fc-ha-b]
+  asserts:
+  - hasDocuments:
+      count: 0

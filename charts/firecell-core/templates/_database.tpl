@@ -218,6 +218,36 @@ mysql
 {{- end -}}
 
 {{/*
+PXC-HAPROXY-ENV-F1: Secret <cluster>-haproxy-env, the HAProxy env of the PXC cluster
+(spec.haproxy.envVarsSecret): the server line options of every data member and the health
+check timeout. Kept (helm.sh/resource-policy keep) like the PerconaXtraDBCluster itself, and
+also rendered outside database.mode pxc while that cluster object still exists
+(database/pxc-haproxy-env.yaml): before, a switch between single and pxc created or deleted
+it, and each time the operator rolled both HAProxy pods (W2 migration cut mid-copy, 15 Dec).
+Usage: include "firecell-5gc.pxcHaproxyEnvSecret" .
+*/}}
+{{- define "firecell-5gc.pxcHaproxyEnvSecret" -}}
+{{- $hap := ((.Values.database | default dict).pxc | default dict).haproxy | default dict -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "firecell-5gc.pxcClusterName" . }}-haproxy-env
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+  annotations:
+    # Kept on uninstall and on a mode switch, as the cluster object that references it: a
+    # delete and re-create rolls both HAProxy pods (PXC-HAPROXY-ENV-F1).
+    helm.sh/resource-policy: keep
+type: Opaque
+stringData:
+  # Server line options of every data member in each HAProxy (operator haproxy_add_pxc_nodes.sh)
+  # and the timeout of one health check (operator haproxy_check_pxc.sh).
+  HA_SERVER_OPTIONS: {{ $hap.serverOptions | default "resolvers kubernetes check inter 1000 rise 3 fall 2 weight 1 on-marked-down shutdown-sessions" | quote }}
+  HA_CONNECTION_TIMEOUT: {{ toString ($hap.checkTimeoutSeconds | default 1) | quote }}
+{{- end -}}
+
+{{/*
 MYSQL-ZOMBIE-CONN-F1: database.waitTimeoutSeconds, the server's wait_timeout and
 interactive_timeout (seconds) in mode single (mysqld arguments) and pxc (configuration,
 [mysqld]). A client pod lost with its node leaves its connections open on the server until

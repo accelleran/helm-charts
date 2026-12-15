@@ -33,19 +33,7 @@ selects these HAProxy pods.
 {{- fail (printf "database.pxc.resources.limits.cpu %s is a whole number of CPUs: under the static CPU manager a Guaranteed member with whole CPUs takes exclusive CPUs (on the RAN node, out of the DU's range); use a fractional value such as 1500m" $cpu) }}
 {{- end }}
 {{- $tls := eq (include "firecell-5gc.flag" (list $pxc.tls true)) "true" }}
-apiVersion: v1
-kind: Secret
-metadata:
-  name: {{ $name }}-haproxy-env
-  namespace: {{ .Values.global.namespace }}
-  labels:
-    {{- include "firecell-5gc.labels" . | nindent 4 }}
-type: Opaque
-stringData:
-  # Server line options of every data member in each HAProxy (operator haproxy_add_pxc_nodes.sh)
-  # and the timeout of one health check (operator haproxy_check_pxc.sh).
-  HA_SERVER_OPTIONS: {{ $hap.serverOptions | default "resolvers kubernetes check inter 1000 rise 3 fall 2 weight 1 on-marked-down shutdown-sessions" | quote }}
-  HA_CONNECTION_TIMEOUT: {{ toString ($hap.checkTimeoutSeconds | default 1) | quote }}
+{{ include "firecell-5gc.pxcHaproxyEnvSecret" . }}
 ---
 apiVersion: pxc.percona.com/v1
 kind: PerconaXtraDBCluster
