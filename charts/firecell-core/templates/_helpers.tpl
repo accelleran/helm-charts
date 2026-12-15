@@ -1006,7 +1006,50 @@ The Services select only that pod. Input: dict app (oai-amf, oai-smf).
   value: firecell.io/lease
 - name: NF_LEASE_SELECTOR
   value: {{ printf "app=%s" .app | quote }}
+{{- with .root }}{{ include "firecell-5gc.kubeApiEnv" . }}{{ end }}
 {{- end }}
+
+{{/*
+K8S-DEADEP-F1: which API server the W3H holder-label clients (AMF, SMF, PCF,
+UDR, NEF) call. Input: the root context. global.kubeApi.endpoint:
+  - service (default): the kubelet's KUBERNETES_SERVICE_HOST/PORT, i.e. the
+    kubernetes Service. Its endpoints list every API server, and a lost
+    server's one stays listed until its apiserver lease expires and a live
+    apiserver removes it, so a relabel right after a server loss can go to
+    the dead one (PCF 15 Dec 13:08:00.83 "curl: Timeout was reached").
+  - node: KUBERNETES_SERVICE_HOST = the pod's own node IP (status.hostIP) and
+    KUBERNETES_SERVICE_PORT = global.kubeApi.nodePort (default 6443, the k3s
+    server port). An explicit container env wins over the kubelet's
+    service-link variables. Needs an API server on every node that can run
+    these pods (every k3s server runs one) and the node IPs in the API
+    server certificate's SANs (the clients check the host name, CURLOPT_SSL_VERIFYHOST 2).
+  FIXME(K8S-DEADEP-F1): node has no fallback: while the pod's own API server
+  is down, the relabel waits for it (it does not try another server).
+Renders nothing with service, so the default render is unchanged.
+*/}}
+{{- define "firecell-5gc.kubeApiEnv" -}}
+{{- $ka := .Values.global.kubeApi | default dict -}}
+{{- $mode := get $ka "endpoint" | default "service" | toString -}}
+{{- if not (has $mode (list "service" "node")) -}}
+{{- fail (printf "global.kubeApi.endpoint %q: use service (the kubernetes Service, default) or node (the pod's own node API server, K8S-DEADEP-F1)" $mode) -}}
+{{- end -}}
+{{- if eq $mode "node" }}
+{{- $port := get $ka "nodePort" | default 6443 -}}
+{{- if not (regexMatch "^[1-9][0-9]{0,4}$" (toString $port)) -}}
+{{- fail (printf "global.kubeApi.nodePort %v: a port number 1-65535" $port) -}}
+{{- end -}}
+{{- if gt (int $port) 65535 -}}
+{{- fail (printf "global.kubeApi.nodePort %v: a port number 1-65535" $port) -}}
+{{- end }}
+# K8S-DEADEP-F1: the holder label goes to this node's API server
+- name: KUBERNETES_SERVICE_HOST
+  valueFrom:
+    fieldRef:
+      fieldPath: status.hostIP
+- name: KUBERNETES_SERVICE_PORT
+  value: {{ toString $port | quote }}
+{{- end -}}
+{{- end -}}
 
 {{/*
 Warm standby W3H: ServiceAccount, Role and RoleBinding for the NF that sets
