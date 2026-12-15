@@ -1,0 +1,89 @@
+# K8S-DEADEP-F1: global.kubeApi.endpoint selects the API server the W3H holder-label
+# clients call. service (default): no extra env (the kubelet's kubernetes Service
+# variables). node: KUBERNETES_SERVICE_HOST = status.hostIP, KUBERNETES_SERVICE_PORT =
+# global.kubeApi.nodePort (default 6443), on the AMF, SMF, UDR, PCF and NEF.
+suite: kube api endpoint for the holder label
+templates:
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/udr/deployment.yaml
+  - templates/pcf/deployment.yaml
+  - templates/nef/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "K-API-1 default (service): the warm-standby NFs carry no KUBERNETES_SERVICE_HOST"
+    set:
+      udr.ha.mode: warmStandby
+      pcf.ha.mode: warmStandby
+      nef.ha.mode: warmStandby
+    templates:
+      - templates/udr/deployment.yaml
+      - templates/pcf/deployment.yaml
+      - templates/nef/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NF_LEASE_LABEL
+            value: firecell.io/lease
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBERNETES_SERVICE_PORT
+            value: "6443"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBERNETES_SERVICE_HOST
+            valueFrom:
+              fieldRef:
+                fieldPath: status.hostIP
+  - it: "K-API-2 node: UDR, PCF and NEF get the node IP and port 6443"
+    set:
+      global.kubeApi.endpoint: node
+      udr.ha.mode: warmStandby
+      pcf.ha.mode: warmStandby
+      nef.ha.mode: warmStandby
+    templates:
+      - templates/udr/deployment.yaml
+      - templates/pcf/deployment.yaml
+      - templates/nef/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBERNETES_SERVICE_HOST
+            valueFrom:
+              fieldRef:
+                fieldPath: status.hostIP
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBERNETES_SERVICE_PORT
+            value: "6443"
+  - it: "K-API-3 node with nodePort 16443"
+    set:
+      global.kubeApi.endpoint: node
+      global.kubeApi.nodePort: 16443
+      pcf.ha.mode: warmStandby
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBERNETES_SERVICE_PORT
+            value: "16443"
+  - it: "K-API-4 node without warm standby: no API env (no holder label)"
+    set:
+      global.kubeApi.endpoint: node
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBERNETES_SERVICE_PORT
+            value: "6443"
