@@ -34,6 +34,13 @@ spec:
         - name: mysql
           image: {{ .Values.mysql.imageOverride | default (printf "%s/%s" .Values.global.imageRegistry .Values.mysql.image) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- with include "firecell-5gc.dbWaitTimeout" . }}
+          # database.waitTimeoutSeconds (MYSQL-ZOMBIE-CONN-F1): idle connections of a lost
+          # client close after this many seconds (mysqld default 28800).
+          args:
+            - --wait-timeout={{ . }}
+            - --interactive-timeout={{ . }}
+          {{- end }}
           env:
             - name: MYSQL_ROOT_PASSWORD
               valueFrom:
