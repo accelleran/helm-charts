@@ -281,7 +281,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | amf.fcaps.datastore.mountPath | string | `"/openair-amf/state"` |  |
 | amf.fcaps.datastore.size | string | `"128Mi"` |  |
 | amf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| amf.fcaps.enabled | bool | `false` |  |
+| amf.fcaps.enabled | bool | `true` |  |
 | amf.fcaps.intentConfigMap.name | string | `"oai-amf-cm-intent"` |  |
 | amf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | amf.fcaps.intentMode | string | `"configmap"` |  |
@@ -335,7 +335,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | ausf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | ausf.fcaps.datastore.size | string | `"128Mi"` |  |
 | ausf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| ausf.fcaps.enabled | bool | `false` |  |
+| ausf.fcaps.enabled | bool | `true` |  |
 | ausf.fcaps.intentConfigMap.name | string | `"oai-ausf-cm-intent"` |  |
 | ausf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | ausf.fcaps.intentMode | string | `"configmap"` |  |
@@ -853,7 +853,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | nrf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | nrf.fcaps.datastore.size | string | `"128Mi"` |  |
 | nrf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| nrf.fcaps.enabled | bool | `false` |  |
+| nrf.fcaps.enabled | bool | `true` |  |
 | nrf.fcaps.intentConfigMap.name | string | `"oai-nrf-cm-intent"` |  |
 | nrf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | nrf.fcaps.intentMode | string | `"configmap"` |  |
@@ -900,7 +900,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | pcf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | pcf.fcaps.datastore.size | string | `"128Mi"` |  |
 | pcf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| pcf.fcaps.enabled | bool | `false` |  |
+| pcf.fcaps.enabled | bool | `true` |  |
 | pcf.fcaps.intentConfigMap.name | string | `"oai-pcf-cm-intent"` |  |
 | pcf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | pcf.fcaps.intentMode | string | `"configmap"` |  |
@@ -949,7 +949,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | smf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | smf.fcaps.datastore.size | string | `"128Mi"` |  |
 | smf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| smf.fcaps.enabled | bool | `false` |  |
+| smf.fcaps.enabled | bool | `true` |  |
 | smf.fcaps.intentConfigMap.name | string | `"oai-smf-cm-intent"` |  |
 | smf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | smf.fcaps.intentMode | string | `"configmap"` |  |
@@ -1007,7 +1007,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | udm.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | udm.fcaps.datastore.size | string | `"128Mi"` |  |
 | udm.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| udm.fcaps.enabled | bool | `false` |  |
+| udm.fcaps.enabled | bool | `true` |  |
 | udm.fcaps.intentConfigMap.name | string | `"oai-udm-cm-intent"` |  |
 | udm.fcaps.intentConfigMap.optional | bool | `true` |  |
 | udm.fcaps.intentMode | string | `"configmap"` |  |
@@ -1038,7 +1038,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | udr.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | udr.fcaps.datastore.size | string | `"128Mi"` |  |
 | udr.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| udr.fcaps.enabled | bool | `false` |  |
+| udr.fcaps.enabled | bool | `true` |  |
 | udr.fcaps.intentConfigMap.name | string | `"oai-udr-cm-intent"` |  |
 | udr.fcaps.intentConfigMap.optional | bool | `true` |  |
 | udr.fcaps.intentMode | string | `"configmap"` |  |
@@ -1154,7 +1154,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | upf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | upf.fcaps.datastore.size | string | `"128Mi"` |  |
 | upf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| upf.fcaps.enabled | bool | `false` |  |
+| upf.fcaps.enabled | bool | `true` |  |
 | upf.fcaps.intentConfigMap.name | string | `"oai-upf-cm-intent"` |  |
 | upf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | upf.fcaps.intentMode | string | `"configmap"` |  |
