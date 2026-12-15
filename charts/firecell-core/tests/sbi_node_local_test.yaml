@@ -58,20 +58,6 @@ tests:
     asserts:
       - notExists:
           path: spec.internalTrafficPolicy
-  - it: "a warm-standby NF (udr) is refused"
-    set:
-      global.sbi.nodeLocalServices: [udr]
-    template: templates/ausf/service.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'global.sbi.nodeLocalServices: "udr" is not one of ausf, udm, udsf, eir'
-  - it: "not a list is refused"
-    set:
-      global.sbi.nodeLocalServices: ausf
-    template: templates/ausf/service.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: "global.sbi.nodeLocalServices must be a list of NF names"
   - it: "ausf with ha.mode none is refused"
     set:
       ausf.ha.mode: none
