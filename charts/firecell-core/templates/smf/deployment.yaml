@@ -404,15 +404,18 @@ spec:
             {{- end }}
             {{- /* smf.writerLease (accelleran/cn5g-smf#310, #311): the NF-wide writer
                    lease smf-control-plane. Each key empty or null renders nothing (the
-                   SMF keeps today's 15 s TTL / the HTTP request timeout); a set value
-                   must be a whole number in range with no leading zero, else the render fails. */}}
+                   SMF keeps today's 15 s TTL / the HTTP request timeout / one restore
+                   listing); a set value must be a whole number in range with no leading
+                   zero, else the render fails. restoreRetryMs (cn5g-smf#328,
+                   PCF-START-READ-EXIT-F1): the start-up UDSF restore listing is retried
+                   this long while the lease is held (0-20000 ms). */}}
             {{- $wl := .Values.smf.writerLease | default dict }}
-            {{- range $k, $env := dict "ttlSeconds" "SMF_UDSF_WRITER_LEASE_TTL_S" "rpcTimeoutMs" "SMF_UDSF_LEASE_RPC_TIMEOUT_MS" }}
+            {{- range $k, $env := dict "ttlSeconds" "SMF_UDSF_WRITER_LEASE_TTL_S" "rpcTimeoutMs" "SMF_UDSF_LEASE_RPC_TIMEOUT_MS" "restoreRetryMs" "SMF_UDSF_RESTORE_RETRY_MS" }}
             {{- $v := get $wl $k }}
             {{- if not (or (kindIs "invalid" $v) (eq (toString $v) "")) }}
-            {{- $lo := ternary 7 200 (eq $k "ttlSeconds") }}
-            {{- $hi := ternary 15 5000 (eq $k "ttlSeconds") }}
-            {{- if or (kindIs "bool" $v) (not (regexMatch "^[1-9][0-9]*$" (toString $v))) (lt (int64 (toString $v)) (int64 $lo)) (gt (int64 (toString $v)) (int64 $hi)) }}
+            {{- $lo := get (dict "ttlSeconds" 7 "rpcTimeoutMs" 200 "restoreRetryMs" 0) $k }}
+            {{- $hi := get (dict "ttlSeconds" 15 "rpcTimeoutMs" 5000 "restoreRetryMs" 20000) $k }}
+            {{- if or (kindIs "bool" $v) (not (regexMatch "^(0|[1-9][0-9]*)$" (toString $v))) (lt (int64 (toString $v)) (int64 $lo)) (gt (int64 (toString $v)) (int64 $hi)) }}
             {{- fail (printf "smf.writerLease.%s %v: a whole number %d-%d, no leading zero (%s; empty = the SMF default)" $k $v $lo $hi $env) }}
             {{- end }}
             - name: {{ $env }}

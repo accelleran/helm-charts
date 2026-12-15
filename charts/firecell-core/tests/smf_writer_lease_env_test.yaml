@@ -118,3 +118,44 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'smf.writerLease.rpcTimeoutMs 0500: a whole number 200-5000, no leading zero'
+  - it: 'U-SMFRR-1 default: no SMF_UDSF_RESTORE_RETRY_MS (one restore listing, as before)'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_RESTORE_RETRY_MS}
+          any: true
+  - it: 'U-SMFRR-2 restoreRetryMs 8000 renders SMF_UDSF_RESTORE_RETRY_MS'
+    set:
+      smf.writerLease.restoreRetryMs: 8000
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content:
+            name: SMF_UDSF_RESTORE_RETRY_MS
+            value: "8000"
+  - it: 'U-SMFRR-3 restoreRetryMs 0 renders 0 (one try)'
+    set:
+      smf.writerLease.restoreRetryMs: 0
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content:
+            name: SMF_UDSF_RESTORE_RETRY_MS
+            value: "0"
+  - it: 'U-SMFRR-4 restoreRetryMs 20001 fails'
+    set:
+      smf.writerLease.restoreRetryMs: 20001
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.restoreRetryMs 20001: a whole number 0-20000, no leading zero'
+  - it: 'U-SMFRR-5 quoted "08000" fails (leading zero)'
+    set:
+      smf.writerLease.restoreRetryMs: "08000"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.restoreRetryMs 08000: a whole number 0-20000, no leading zero'
