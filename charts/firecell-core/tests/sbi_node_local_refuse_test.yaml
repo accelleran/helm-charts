@@ -1,0 +1,25 @@
+# B-EPS-F1: global.sbi.nodeLocalServices refusals of the list itself. One template only, so
+# the render failure is reported on it (each listed Service checks the whole list).
+suite: sbi node-local services refusals
+templates:
+  - templates/ausf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  global.sbi.tls.enabled: false
+  global.sbi.oauth2.enabled: false
+  ausf.ha.mode: activeActive
+tests:
+  - it: "a warm-standby NF (udr) is refused"
+    set:
+      global.sbi.nodeLocalServices: [udr]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'global.sbi.nodeLocalServices: "udr" is not one of ausf, udm, udsf, eir'
+  - it: "not a list is refused"
+    set:
+      global.sbi.nodeLocalServices: ausf
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.nodeLocalServices must be a list of NF names"
