@@ -1557,6 +1557,27 @@ amf:
     switchMode: immediate
     # -- WS1-F1: seconds (0..30) a standby that was Ready and has just become the lease holder stays Ready, with its ready marker published, while the sidecar's check.sh still fails (fc-ha 12 Dec: the new holder dropped out of the endpoints for ~3 s right after takeover, so SBI calls to it failed). 0 (default): no grace, the sidecar renders as before. A holder without the marker is never kept Ready.
     takeoverReadyGraceS: 0
+  # Holder step-down (AD-556 O1, LLD-HOLDER-STEP-DOWN), one strategy key. "off": as
+  # before. "probeAge" (needs warmStandby.enabled): the healthz sidecar records every
+  # kubelet probe; the holder gives its writer lease up when it has not been probed
+  # for probeAgeSeconds and a standby advertises itself healthy in the UDSF (k3s
+  # stopped on the holder's node while the API is up elsewhere); a standby whose
+  # kubelet is silent or that cannot reach the K8s API does not take the lease. The
+  # CL-2 rule: advertProbeAgeSeconds (and apiFreshSeconds) + advertTtlSeconds + 3
+  # (UDSF lease grace 2 s, probe skew 1 s) + coreConfig.httpRequestTimeoutMs (a
+  # standby's last advert renew can land that late) below probeAgeSeconds. Unset
+  # probeAgeSeconds is the larger of 20 and the smallest whole number that keeps
+  # the rule (26 with httpRequestTimeoutMs 10000); a set value that breaks it
+  # fails the render. Quote "off".
+  # Unset = off (the template defaults below), so the release values stay as before.
+  # holderStepDown:
+  #   mode: "off"
+  #   probeAgeSeconds: 20  # unset: from the CL-2 rule (above)
+  #   confirmChecks: 2
+  #   advertProbeAgeSeconds: 6
+  #   advertTtlSeconds: 6
+  #   # 0: no API check (probe age only)
+  #   apiFreshSeconds: 5
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -1897,6 +1918,27 @@ smf:
     switchMode: immediate
     # -- WS1-F1: seconds (0..30) a standby that was Ready and has just become the lease holder stays Ready, with its ready marker published, while the sidecar's check.sh still fails (fc-ha 12 Dec: the new holder dropped out of the endpoints for ~3 s right after takeover, so SBI calls to it failed). 0 (default): no grace, the sidecar renders as before. A holder without the marker is never kept Ready.
     takeoverReadyGraceS: 0
+  # Holder step-down (AD-556 O1, LLD-HOLDER-STEP-DOWN), one strategy key. "off": as
+  # before. "probeAge" (needs warmStandby.enabled): the healthz sidecar records every
+  # kubelet probe; the holder gives its writer lease up when it has not been probed
+  # for probeAgeSeconds and a standby advertises itself healthy in the UDSF (k3s
+  # stopped on the holder's node while the API is up elsewhere); a standby whose
+  # kubelet is silent or that cannot reach the K8s API does not take the lease. The
+  # CL-2 rule: advertProbeAgeSeconds (and apiFreshSeconds) + advertTtlSeconds + 3
+  # (UDSF lease grace 2 s, probe skew 1 s) + coreConfig.httpRequestTimeoutMs (a
+  # standby's last advert renew can land that late) below probeAgeSeconds. Unset
+  # probeAgeSeconds is the larger of 20 and the smallest whole number that keeps
+  # the rule (26 with httpRequestTimeoutMs 10000); a set value that breaks it
+  # fails the render. Quote "off".
+  # Unset = off (the template defaults below), so the release values stay as before.
+  # holderStepDown:
+  #   mode: "off"
+  #   probeAgeSeconds: 20  # unset: from the CL-2 rule (above)
+  #   confirmChecks: 2
+  #   advertProbeAgeSeconds: 6
+  #   advertTtlSeconds: 6
+  #   # 0: no API check (probe age only)
+  #   apiFreshSeconds: 5
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
