@@ -466,6 +466,17 @@ spec:
             - name: SMF_AA_UPF_HOLD_S
               value: {{ $aa.upfHoldS | toString | quote }}
             {{- end }}
+            {{- if not (kindIs "invalid" $aa.leaseTtlSeconds) }}
+            # cn5g-smf#311: the seat lease TTL (3-15 s; unset = the SMF default 15 s).
+            - name: SMF_AA_SEAT_LEASE_TTL_S
+              value: {{ include "firecell-5gc.wholeNumber" $aa.leaseTtlSeconds | quote }}
+            {{- end }}
+            {{- with (include "firecell-5gc.smfSeatGraceMs" $) }}
+            # cn5g-smf#311: the UDSF's adoption grace G for the park hold cap TTL + G + 1 s
+            # (firecell-5gc.smfSeatGraceMs; not rendered = the SMF default 2000).
+            - name: SMF_UDSF_ADOPTION_GRACE_MS
+              value: {{ . | quote }}
+            {{- end }}
             # FIXME(owner: lane1, S-5): not read before S-5; the preStop wait below runs to
             # this bound until then.
             - name: SMF_AA_DRAIN_TIMEOUT_S
