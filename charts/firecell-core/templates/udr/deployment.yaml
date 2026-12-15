@@ -74,8 +74,8 @@ spec:
             {{- end }}
             {{- /* UDR-MYSQL-STALE-F1 (cn5g-udr#82): a read that lost its MySQL
                    connection waits up to this long for the reconnect and runs
-                   once more. Unset: no env (no retry, as before). */}}
-            {{- if hasKey .Values.udr "lostReadRetryMs" }}
+                   once more. Unset or null: no env (no retry, as before). */}}
+            {{- if and (hasKey .Values.udr "lostReadRetryMs") (not (kindIs "invalid" .Values.udr.lostReadRetryMs)) }}
             {{- $lr := include "firecell-5gc.wholeNumber" .Values.udr.lostReadRetryMs }}
             {{- if or (not $lr) (lt (int64 $lr) 0) (gt (int64 $lr) 10000) }}
             {{- fail (printf "udr.lostReadRetryMs %v: a whole number 0-10000 (ms)" .Values.udr.lostReadRetryMs) }}
