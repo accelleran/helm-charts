@@ -102,6 +102,15 @@ Check these before `helm upgrade`. Each one changes what an existing install get
 - **UE-AMBR default** (`coreConfig.amf.ueAmbrDefault`) is 10 Gbps. It applies when neither the PCF nor the subscription gives one; `"1 Gbps"` restores the AMF default.
 - **UPF SNAT** (`upf.enableSnat`, default `true`) now also applies to the Multus UPF. A Kamailio IMS DNN needs it `false`, plus a route back to the UE subnet (`ims.upfN6Gateway`).
 
+#### Check the settings the NMS stored
+The settings the NMS applied to each NF are in the ConfigMaps `<workload>-cm-intent`, and they win over the values of the chart. Check them before an upgrade that turns on SBI TLS or OAuth2: with a stored HTTP version 1 the UDM and the UDR do not start, and with a stored `http://` address an NF goes on calling without TLS. This lists such values:
+```bash
+for c in $(kubectl get configmap -n firecell-core -o name | grep -- '-cm-intent$'); do
+  kubectl get -n firecell-core "$c" -o jsonpath='{.data.cm\.json}' | grep -oE '"httpVersion": *1|"[A-Za-z]+": *"http://[^"]*"' | sed "s|^|$c |"
+done
+```
+Correct them in the NMS directly before the upgrade: HTTP version `2`, and `https://` in the `nrfHost` and the N11 `remoteAddress` of the AMF. These values take effect at the next start of the NF. Apply them without a restart, and do not restart the NF before the upgrade: with the new values it cannot work with the core that still runs without TLS. Another address in the list can take effect at once, so do not change it before the upgrade without checking that. The NMS keeps its own copy, so a change only in the ConfigMap is lost with the next change from the NMS.
+
 ### 3.4 IMS (Kamailio default) / Asterisk option
 Default IMS is **Kamailio** P/I/S-CSCF + Cx gateway (`CX_SOT=udr`). MySQL init applies `sql/ims_subscribers.sql` and `sql/cx_scscf_binding.sql`.
 
@@ -129,14 +138,6 @@ The settings the NMS applied to each NF are in the ConfigMaps `<workload>-cm-int
 ```bash
 kubectl get configmap -n firecell-core -o name | grep -- '-cm-intent$' | xargs -r kubectl delete -n firecell-core
 ```
-
-Before an upgrade that turns on SBI TLS or OAuth2, check them too. The stored settings win over the values of the chart: with a stored HTTP version 1 the UDM and the UDR do not start, and with a stored `http://` address an NF goes on calling without TLS. This lists such values:
-```bash
-for c in $(kubectl get configmap -n firecell-core -o name | grep -- '-cm-intent$'); do
-  kubectl get -n firecell-core "$c" -o jsonpath='{.data.cm\.json}' | grep -oE '"httpVersion": *1|"[A-Za-z]+": *"http://[^"]*"' | sed "s|^|$c |"
-done
-```
-Correct them in the NMS directly before the upgrade: HTTP version `2`, and `https://` in the `nrfHost` and the N11 `remoteAddress` of the AMF. These values take effect at the next start of the NF. Apply them without a restart, and do not restart the NF before the upgrade: with the new values it cannot work with the core that still runs without TLS. Another address in the list can take effect at once, so do not change it before the upgrade without checking that. The NMS keeps its own copy, so a change only in the ConfigMap is lost with the next change from the NMS.
 
 ### 3.5 NMS Access
 With `nms.rbac` (the default), the chart grants ServiceAccount `nms` of the [`firecell-nms`](../firecell-nms) release in `nms.namespace` (default `firecell-nms`) what the NMS needs in this namespace:
