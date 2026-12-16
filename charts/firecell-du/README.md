@@ -219,6 +219,7 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 - An O-RU that calls home after the DU has activated its cell over F1 keeps its carriers INACTIVE. Restart the DU once the O-RU is up.
 - A DU that was killed (not stopped) leaves `/dev/hugepages/<name>map_*` behind. DPDK only reclaims files with its own prefix, so remove stale files of a DU that no longer exists while no DU on the node is running.
 - O1 state (host key, overlay) persists under `o1.statePath` on the node (default `/var/lib/firecell/ocudu/<name>`).
+- The settings the NMS applied to the DU are in `o1-overlay.yml` under `o1.statePath` on the node. `helm uninstall` leaves them, and a new install with the same path starts with them. Keep them when the same NMS goes on managing it. For a clean install, or one with another NMS, uninstall the release, then delete them on the node: `sudo rm -f <path>/o1-overlay.yml*`. The NETCONF host key next to them can stay.
 - Set `preflight.enabled=false` on clusters where hook Jobs cannot use `hostNetwork`.
 
 ----------------------------------------------

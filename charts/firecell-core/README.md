@@ -123,6 +123,12 @@ helm uninstall firecell-core --namespace firecell-core
 
 With `mysql.keepSecretOnUninstall: true`, the Secrets `mysql-secrets` and `ims-db-credentials` stay after `helm uninstall`. A new install under the same release name and namespace takes them over; delete them first to install under another release name.
 
+#### Settings the NMS stored
+The settings the NMS applied to each NF are in the ConfigMaps `<workload>-cm-intent`. The NMS creates them, so `helm uninstall` leaves them, and a new install in the same namespace starts with them. Keep them when the same NMS goes on managing the core. For a clean install, or one with another NMS, delete them after the uninstall:
+```bash
+kubectl get configmap -n firecell-core -o name | grep -- '-cm-intent$' | xargs -r kubectl delete -n firecell-core
+```
+
 ### 3.5 NMS Access
 With `nms.rbac` (the default), the chart grants ServiceAccount `nms` of the [`firecell-nms`](../firecell-nms) release in `nms.namespace` (default `firecell-nms`) what the NMS needs in this namespace:
 
