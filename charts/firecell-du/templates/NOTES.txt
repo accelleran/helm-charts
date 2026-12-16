@@ -6,6 +6,12 @@ firecell-du {{ .Chart.Version }} installed as "{{ .Release.Name }}" in namespace
 
 O1 NETCONF endpoint for NMS element registration:
   netconf://{{ $i.name }}.{{ include "firecell-du.namespace" . }}.svc.cluster.local:{{ $i.o1.port }}
+{{- $n := $i.o1.netconf | default dict }}
+{{- $img := include "firecell-du.image" (dict "root" $ "image" $i.image) }}
+{{- if and (not (include "firecell-du.o1NetconfPreSecretImage" $img)) (not (include "firecell-du.o1NetconfSecret" (dict "netconf" $n "name" $i.name "path" "o1.netconf" "image" $img))) (not (include "firecell-du.isSet" $n.requireSecret)) }}
+
+NOTE: {{ $i.name }} NETCONF needs a Secret (o1.netconf.existingSecret; lab: o1.netconf.requireSecret: false for the netconf/netconf login). Without either, NETCONF stays off and the NMS shows {{ $i.name }} UNREACHABLE. See README 2.3 O1 NETCONF Login.
+{{- end }}
 {{- end }}
 
 Check:
