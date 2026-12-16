@@ -1,0 +1,133 @@
+# ha.arbiter.mode (LLD-SURVIVAL-MANAGER section 5): lease (default) renders nothing;
+# survival-manager gives the AMF seats HA_ARBITER, AMF_AA_ADOPT_TRIGGER=lease+revoke,
+# NODE_NAME and the /run/survmgr hostPath, and this chart's UDSF UDSF_SERVER_EPOCH=on.
+# Base: examples/fc-ha-setup3.yaml (AMF seats, chart UDSF).
+suite: HA arbiter
+templates:
+  - templates/amf/deployment.yaml
+  - templates/udsf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "lease (default): no arbiter env, no socket volume on the seats"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_ARBITER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_AA_ADOPT_TRIGGER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: NODE_NAME}
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: survmgr-socket}
+          any: true
+
+  - it: "lease (default): no UDSF_SERVER_EPOCH on the chart's UDSF"
+    template: templates/udsf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_SERVER_EPOCH}
+          any: true
+
+  - it: "survival-manager: the seats get the adopt trigger env and the socket directory"
+    template: templates/amf/deployment.yaml
+    set:
+      ha.arbiter.mode: survival-manager
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_ARBITER, value: survival-manager}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_AA_ADOPT_TRIGGER, value: lease+revoke}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: NODE_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: spec.nodeName
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].volumeMounts
+          content: {name: survmgr-socket, mountPath: /run/survmgr}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: survmgr-socket
+            hostPath:
+              path: /run/survmgr
+              type: DirectoryOrCreate
+
+  - it: "survival-manager: the chart's UDSF gets UDSF_SERVER_EPOCH=on"
+    template: templates/udsf/deployment.yaml
+    set:
+      ha.arbiter.mode: survival-manager
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_SERVER_EPOCH, value: "on"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_CAS_ALLOWED, value: "true"}
+
+  - it: "survival-manager without AMF seats: nothing on the AMF"
+    template: templates/amf/deployment.yaml
+    set:
+      ha.arbiter.mode: survival-manager
+      amf.activeActive.enabled: false
+      amf.activeActive.seats: null
+      n2front.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_ARBITER}
+          any: true
+
+  - it: "survival-manager without AMF seats and without the UDSF: renders, nothing on the AMF"
+    template: templates/amf/deployment.yaml
+    set:
+      ha.arbiter.mode: survival-manager
+      amf.activeActive.enabled: false
+      amf.activeActive.seats: null
+      n2front.enabled: false
+      udsf.enabled: false
+      coreConfig.amf.enableUdsf: "no"
+    asserts:
+      - notFailedTemplate: {}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: HA_ARBITER}
+          any: true
+
+  - it: "an invalid ha.arbiter.mode fails the render"
+    # helm-unittest reports the failure on the longer template path (the UDSF's)
+    template: templates/udsf/deployment.yaml
+    set:
+      ha.arbiter.mode: bogus
+    asserts:
+      - failedTemplate:
+          errorPattern: 'ha.arbiter.mode "bogus": lease \(default\) or survival-manager'
+
+  - it: "survival-manager with AMF seats but no UDSF fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      ha.arbiter.mode: survival-manager
+      udsf.enabled: false
+      coreConfig.amf.enableUdsf: "no"
+      n2front.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "ha.arbiter.mode survival-manager with amf.activeActive needs the UDSF"

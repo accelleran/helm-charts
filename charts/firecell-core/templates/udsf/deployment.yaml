@@ -95,6 +95,12 @@ spec:
             # fences). The mode itself is switched on once with `udsf mode cas-on`.
             - name: UDSF_CAS_ALLOWED
               value: "true"
+            {{- if eq (include "firecell-5gc.haArbiter" .) "survival-manager" }}
+            # ha.arbiter.mode survival-manager: server records and revoke-by-server
+            # (cn5g-udsf UDSF_SERVER_EPOCH, needs UDSF_CAS_ALLOWED).
+            - name: UDSF_SERVER_EPOCH
+              value: "on"
+            {{- end }}
             {{- end }}
             {{- if .Values.udsf.cmInRedis }}
             # LLD-REDIS-HA C-10 / RH-31: the ProvMnS CM overlay in Redis (udsf-meta:cm),

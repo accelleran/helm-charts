@@ -2319,6 +2319,52 @@ false and coreConfig.amf.enableUdsf not yes) have no seat leases: "" (unused).
 {{- end -}}
 
 {{/*
+ha.arbiter.mode (LLD-SURVIVAL-MANAGER section 5): who may tell an NF to stop serving.
+"survival-manager" or "" (lease, the default: the chart renders nothing for it). Another
+value fails the render.
+FIXME(SM-7): the full ha.arbiter / ha.survival key set, the manager's socket group and
+the socket directory as a key come with SM-7; this is the arbiter switch only.
+*/}}
+{{- define "firecell-5gc.haArbiter" -}}
+{{- $m := dig "arbiter" "mode" "lease" (.Values.ha | default dict) | toString -}}
+{{- if eq $m "survival-manager" -}}survival-manager
+{{- else if ne $m "lease" -}}
+{{- fail (printf "ha.arbiter.mode %q: lease (default) or survival-manager" $m) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The AMF seats' adopt trigger env with ha.arbiter.mode survival-manager (accelleran/cn5g-amf
+amf_aa_adopt_trigger.hpp): HA_ARBITER, AMF_AA_ADOPT_TRIGGER lease+revoke and NODE_NAME, so
+the seat lease carries the server claim and the manager's fence of a server makes its
+seats adoptable at once. "" with lease (nothing rendered). The AMF refuses lease+revoke
+without the UDSF, so the render does too.
+FIXME(S3-UDSF-EXTERNAL): with udsf.host not this chart's UDSF, that UDSF needs
+UDSF_SERVER_EPOCH=on (this chart sets it only on its own UDSF); without it the seats wait,
+not Ready.
+*/}}
+{{- define "firecell-5gc.amfSeatArbiter" -}}
+{{- if eq (include "firecell-5gc.haArbiter" .) "survival-manager" -}}
+{{- if not (or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes")) -}}
+{{- fail "ha.arbiter.mode survival-manager with amf.activeActive needs the UDSF (udsf.enabled or coreConfig.amf.enableUdsf): the AMF refuses AMF_AA_ADOPT_TRIGGER=lease+revoke without it" -}}
+{{- end -}}
+survival-manager
+{{- end -}}
+{{- end -}}
+
+{{/*
+The survival manager's control socket directory, a hostPath (LLD-SURVIVAL-MANAGER section 5:
+/run/survmgr, created by the manager; DirectoryOrCreate so a pod still starts on a server
+without the manager, where the NF behaves as lease).
+*/}}
+{{- define "firecell-5gc.survmgrSocketVolume" -}}
+- name: survmgr-socket
+  hostPath:
+    path: /run/survmgr
+    type: DirectoryOrCreate
+{{- end -}}
+
+{{/*
 SMF_UDSF_ADOPTION_GRACE_MS of the SMF seats (accelleran/cn5g-smf#311): the UDSF's G, which
 the SMF uses for its park hold cap (seat TTL + G + 1 s). Same rule as amfSeatGraceMs, from
 smf.activeActive.adoptionGraceMs and coreConfig.smf.enableUdsf. Rendered with the seats only.

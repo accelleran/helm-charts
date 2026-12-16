@@ -229,6 +229,17 @@ global:
 # Deployment/StatefulSet that uses it. Never on MySQL, the UDSF Redis (both
 # layouts) or the UPF (its own placement keys); n2front only through ha.placement.
 ha:
+  arbiter:
+    # -- Who may tell an NF to stop serving (LLD-SURVIVAL-MANAGER section 5; one key, two
+    # strategies). lease (default): the UDSF lease only, as before; the chart renders
+    # nothing for it. survival-manager: the server survival manager (installed on each
+    # server outside this chart, galaxy) may in addition fence a server: the AMF seats get
+    # HA_ARBITER, AMF_AA_ADOPT_TRIGGER=lease+revoke and NODE_NAME and mount the manager's
+    # control socket directory /run/survmgr (hostPath), and this chart's UDSF gets
+    # UDSF_SERVER_EPOCH=on, so a fenced server's seats are adoptable at once instead of
+    # at TTL + G. Needs amf.activeActive with the UDSF. An external UDSF (udsf.host) needs
+    # UDSF_SERVER_EPOCH=on set there. Other NFs follow when their side exists.
+    mode: lease
   placement:
     # -- single-site: the values decide (global.*, <nf>.*), as before. spread: every
     # core workload gets the core-node nodeAffinity of coreNodes (unless its affinity
