@@ -100,7 +100,8 @@ Check these before `helm upgrade`. Each one changes what an existing install get
 - **IMS addresses.** `ims.{pcscf,icscf,scscf,cxGateway}.ip` have no defaults any more; an install that relied on `192.168.31.205`–`.208` must set them. Without `ims.pcscf.ip` or `coreConfig.ims.pcscfIpv4` the SMF gives UEs no IPv4 P-CSCF (`0.0.0.0`), and the chart prints a warning.
 - **Database.** With the chart's MySQL, the pre-upgrade Job `<release>-db-upgrade` (`hooks.dbUpgrade`) widens the callback URI columns of older schemas to `varchar(255)`, creates `MbsSubscriptionData`, creates the SIM lock table `OperatorSpecificData`, creates the two `SliceDnnPolicyDecision` tables (new in 0.3.0; with their keys, before an older PCF image creates them without one) and adds `PRIMARY KEY (<object id columns>, index)` to the 12 PCF ODB container tables (`*_PccRuleIds`, `PccRuleODB_Ref*`) that older schemas created without one (Percona XtraDB Cluster strict mode refuses DML on tables without a primary key; `hooks.dbUpgrade.pcfPrimaryKeys: false` skips only this step). If one of these tables holds two rows with the same key, the Job stops before it adds any primary key (the URI widening, `MbsSubscriptionData`, `OperatorSpecificData` and the SliceDnn tables have run by then), names the tables in its log and deletes nothing. The Helm upgrade then fails; the failed Job is kept, so `kubectl -n <namespace> logs job/<release>-db-upgrade` shows the tables. Remove the extra rows, then upgrade again. Its statements change nothing on a database that already has them. With an external database, a Percona XtraDB Cluster or `hooks.dbUpgrade.enabled=false`, run the same changes by hand: `sql/oai_db-5mbs.sql`, `sql/oai_db-sim-lock.sql`, the URI `ALTER TABLE`s in `templates/hooks/pre-upgrade-db.yaml`, and `sql/upgrade/pcf-odb-primary-keys.sql` (plain SQL, run step by step: the two SliceDnn tables when missing (`sql/upgrade/pcf-slicednn-tables.sql`), list, duplicate check, then the keys; on Percona XtraDB Cluster add the keys before ENFORCING is turned on, through one writer, and use a maintenance window, because each `ALTER TABLE` holds all cluster writes while it runs).
 - **SIM lock table.** A UDM with SIM lock support (accelleran/cn5g-udm#53) reads the UE's operator-specific data from the UDR (accelleran/cn5g-udr#56) before every authentication. Without the table `OperatorSpecificData` the UDR answers 500 and the UDM refuses the authentication, so no UE can register. A UE without a row counts as unlocked. With the chart's MySQL, a fresh install gets the table from the init scripts and an upgrade from the pre-upgrade Job, before the NFs change. The post-flight Job (`hooks.postFlight`) also creates it when missing, after the NFs have started: this covers an install over a kept MySQL volume and an upgrade with `hooks.dbUpgrade.enabled` false. Until then no UE registers. In every other case create the table before that UDM starts: with an external database, a Percona XtraDB Cluster, `hooks.enabled` false, or both Jobs off, run `sql/oai_db-sim-lock.sql` by hand (`CREATE TABLE IF NOT EXISTS`, so subscriber data is kept). `helm install` and `helm upgrade` print a warning when no step of the chart reaches the database: on an upgrade when neither Job runs, on an install when the post-flight Job does not run (the init scripts skip a kept volume).
-- **SBI TLS and OAuth2 are on** (`global.sbi.tls.enabled`, `global.sbi.oauth2.enabled`). Turning TLS on in a running core needs a maintenance window in which the UEs register again. The released Firecell NMS provisions over cleartext HTTP/1.1 without a token, so a core it manages needs both set to `false`.
+- **SIM lock: table, then UDR, then UDM.** When the images are upgraded one by one, keep this order. With the new UDR and the old UDM a lock is stored but not enforced; with the old UDR and the new UDM every SIM counts as unlocked. Lock SIMs only after both are upgraded. SIM lock needs `coreConfig.database.type: mysql`: with another database type the new UDM refuses every registration.
+- **SBI TLS and OAuth2 are on** (`global.sbi.tls.enabled`, `global.sbi.oauth2.enabled`). Turning TLS on in a running core needs a maintenance window in which the UEs register again. An NMS from firecell-nms 0.2.2 or older provisions over cleartext HTTP/1.1 without a token, so a core it manages needs both set to `false`. Turn them on after that NMS is upgraded, which comes last: see *Upgrades and Rollbacks* in the [`firecell-nms`](../firecell-nms) README.
 - **EIR and NEF are enabled** (`eir.enabled`, `nef.enabled`). Set them to `false` to keep the earlier set of NFs.
 - **Ciphering preference.** The AMF now prefers NEA2, NEA1, then NEA0 (`coreConfig.amf.supportedEncryptionAlgorithms`). Earlier it offered NEA0 first.
 - **UE-AMBR default** (`coreConfig.amf.ueAmbrDefault`) is 10 Gbps. It applies when neither the PCF nor the subscription gives one; `"1 Gbps"` restores the AMF default.
@@ -132,7 +133,7 @@ UPF HA items (`upf.instances[].ha`): the post-delete hook leaves their nodes alo
 With `mysql.keepSecretOnUninstall: true`, the Secrets `mysql-secrets` and `ims-db-credentials` stay after `helm uninstall`. A new install under the same release name and namespace takes them over; delete them first to install under another release name.
 
 ### 3.5 NMS Access
-With `nms.rbac` (the default), the chart grants ServiceAccount `nms` of the [`firecell-nms`](../firecell-nms) release in `nms.namespace` (default `firecell-nms`) what the NMS needs in this namespace:
+With `nms.rbac` (the default), the chart grants ServiceAccounts `nms` and `nms-control-plane` of the [`firecell-nms`](../firecell-nms) release in `nms.namespace` (default `firecell-nms`) what the NMS needs in this namespace:
 
 - RoleBinding `<release>-nms` to the firecell-nms chart's ClusterRole `nms-core-<nms namespace>`: reads of pods and their logs, events, and Deployments, ReplicaSets, StatefulSets and DaemonSets; ConfigMaps (read and the intent writes).
 - Role and RoleBinding `<release>-nms-lifecycle`: get, patch and update on `deployments` and `deployments/scale` for the NF Deployments this release renders (`oai-amf`, `oai-smf`, `oai-pcf`, `oai-udr`, `oai-udm`, `oai-nrf`, `oai-ausf`, `udsf.serviceName`, `oai-upf<suffix>` per UPF instance, and `oai-upf<suffix>-takeover` for a UPF HA takeover item), so the NMS can restart, stop and start them.
@@ -280,7 +281,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | amf.fcaps.datastore.mountPath | string | `"/openair-amf/state"` |  |
 | amf.fcaps.datastore.size | string | `"128Mi"` |  |
 | amf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| amf.fcaps.enabled | bool | `false` |  |
+| amf.fcaps.enabled | bool | `true` |  |
 | amf.fcaps.intentConfigMap.name | string | `"oai-amf-cm-intent"` |  |
 | amf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | amf.fcaps.intentMode | string | `"configmap"` |  |
@@ -334,7 +335,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | ausf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | ausf.fcaps.datastore.size | string | `"128Mi"` |  |
 | ausf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| ausf.fcaps.enabled | bool | `false` |  |
+| ausf.fcaps.enabled | bool | `true` |  |
 | ausf.fcaps.intentConfigMap.name | string | `"oai-ausf-cm-intent"` |  |
 | ausf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | ausf.fcaps.intentMode | string | `"configmap"` |  |
@@ -852,7 +853,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | nrf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | nrf.fcaps.datastore.size | string | `"128Mi"` |  |
 | nrf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| nrf.fcaps.enabled | bool | `false` |  |
+| nrf.fcaps.enabled | bool | `true` |  |
 | nrf.fcaps.intentConfigMap.name | string | `"oai-nrf-cm-intent"` |  |
 | nrf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | nrf.fcaps.intentMode | string | `"configmap"` |  |
@@ -899,7 +900,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | pcf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | pcf.fcaps.datastore.size | string | `"128Mi"` |  |
 | pcf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| pcf.fcaps.enabled | bool | `false` |  |
+| pcf.fcaps.enabled | bool | `true` |  |
 | pcf.fcaps.intentConfigMap.name | string | `"oai-pcf-cm-intent"` |  |
 | pcf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | pcf.fcaps.intentMode | string | `"configmap"` |  |
@@ -948,7 +949,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | smf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | smf.fcaps.datastore.size | string | `"128Mi"` |  |
 | smf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| smf.fcaps.enabled | bool | `false` |  |
+| smf.fcaps.enabled | bool | `true` |  |
 | smf.fcaps.intentConfigMap.name | string | `"oai-smf-cm-intent"` |  |
 | smf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | smf.fcaps.intentMode | string | `"configmap"` |  |
@@ -1006,7 +1007,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | udm.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | udm.fcaps.datastore.size | string | `"128Mi"` |  |
 | udm.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| udm.fcaps.enabled | bool | `false` |  |
+| udm.fcaps.enabled | bool | `true` |  |
 | udm.fcaps.intentConfigMap.name | string | `"oai-udm-cm-intent"` |  |
 | udm.fcaps.intentConfigMap.optional | bool | `true` |  |
 | udm.fcaps.intentMode | string | `"configmap"` |  |
@@ -1037,7 +1038,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | udr.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | udr.fcaps.datastore.size | string | `"128Mi"` |  |
 | udr.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| udr.fcaps.enabled | bool | `false` |  |
+| udr.fcaps.enabled | bool | `true` |  |
 | udr.fcaps.intentConfigMap.name | string | `"oai-udr-cm-intent"` |  |
 | udr.fcaps.intentConfigMap.optional | bool | `true` |  |
 | udr.fcaps.intentMode | string | `"configmap"` |  |
@@ -1153,7 +1154,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | upf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | upf.fcaps.datastore.size | string | `"128Mi"` |  |
 | upf.fcaps.datastore.storageClassName | string | `"local-path"` |  |
-| upf.fcaps.enabled | bool | `false` |  |
+| upf.fcaps.enabled | bool | `true` |  |
 | upf.fcaps.intentConfigMap.name | string | `"oai-upf-cm-intent"` |  |
 | upf.fcaps.intentConfigMap.optional | bool | `true` |  |
 | upf.fcaps.intentMode | string | `"configmap"` |  |

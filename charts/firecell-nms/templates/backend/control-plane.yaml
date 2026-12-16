@@ -46,7 +46,7 @@ spec:
       annotations:
         {{- include "firecell-nms.backend.checksum" . | nindent 8 }}
     spec:
-      serviceAccountName: nms
+      serviceAccountName: nms-control-plane
       securityContext:
         {{- include "firecell-nms.backend.podSecurityContext" . | nindent 8 }}
       terminationGracePeriodSeconds: {{ $be.terminationGracePeriodSeconds }}
@@ -111,6 +111,7 @@ spec:
             - {name: kubeconfig, mountPath: /etc/firecell-nms/kubeconfig, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             {{- include "firecell-nms.acs.clientMount" . | nindent 12 }}
+            {{- include "firecell-nms.backend.sbiMount" . | nindent 12 }}
       volumes:
         - name: kubeconfig
           configMap:
@@ -118,3 +119,4 @@ spec:
             defaultMode: 0444
         - {name: tmp, emptyDir: {}}
         {{- include "firecell-nms.acs.clientVolume" . | nindent 8 }}
+        {{- include "firecell-nms.backend.sbiVolume" . | nindent 8 }}
