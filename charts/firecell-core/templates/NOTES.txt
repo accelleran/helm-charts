@@ -27,6 +27,23 @@ created: namespace {{ include "firecell-5gc.nmsNamespace" . }} does not exist. C
 the NMS), then run helm upgrade again. Without it the NMS-NG cannot reach the core over mutual TLS.
 {{- end }}
 
+{{- $hooks := .Values.hooks | default dict }}
+{{- $dbu := $hooks.dbUpgrade | default dict }}
+{{- $dbUpgradeJob := and ($hooks.enabled | default false) (eq (include "firecell-5gc.flag" (list $dbu.enabled true)) "true") }}
+{{- if or (not .Values.mysql.enabled) (and .Release.IsUpgrade (not $dbUpgradeJob)) }}
+
+WARNING: this release does not create the SIM lock table OperatorSpecificData in the core database
+({{ if not .Values.mysql.enabled }}mysql.enabled=false{{ else }}the pre-upgrade database Job is off: hooks.enabled or hooks.dbUpgrade.enabled is false{{ end }}).
+Without the table, a UDM with SIM lock support refuses every registration. If it is missing,
+create it before that UDM starts (no-op when it exists, subscriber data is kept):
+
+  CREATE TABLE IF NOT EXISTS OperatorSpecificData (
+    ueid varchar(15) NOT NULL, data json NOT NULL, PRIMARY KEY (ueid)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+The same statement is in the chart: sql/oai_db-sim-lock.sql.
+{{- end }}
+
 Ensure Secret dockerhub-regcred (or your configured imagePullSecrets) is pre-created
 in namespace {{ .Values.global.namespace }} before installation.
 

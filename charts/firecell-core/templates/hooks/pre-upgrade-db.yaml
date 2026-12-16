@@ -4,7 +4,8 @@ scripts run only on an empty data directory, so an existing oai_db misses what l
 versions add. Before the NFs of the new release start, this Job:
 - widens the callback URI columns of older schemas to varchar(255) (only columns still narrower;
   the post-flight hook keeps the same step as a fallback when this Job is off);
-- creates MbsSubscriptionData (sql/oai_db-5mbs.sql, CREATE TABLE IF NOT EXISTS).
+- creates MbsSubscriptionData (sql/oai_db-5mbs.sql, CREATE TABLE IF NOT EXISTS);
+- creates OperatorSpecificData (sql/oai_db-sim-lock.sql, CREATE TABLE IF NOT EXISTS).
 Every statement is a no-op on a database that already has them. Upgrades only (an install
 gets a fresh data directory and the init scripts), and only with the chart's MySQL.
 */}}
@@ -75,6 +76,10 @@ spec:
               echo "[db-upgrade] Creating MbsSubscriptionData if missing"
               mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
 {{ .Files.Get "sql/oai_db-5mbs.sql" | replace "USE oai_db;" "-- (database: mysql.database, selected on the command line)" | indent 14 }}
+              FIRECELL_DB_UPGRADE_SQL
+              echo "[db-upgrade] Creating OperatorSpecificData if missing"
+              mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
+{{ .Files.Get "sql/oai_db-sim-lock.sql" | replace "USE oai_db;" "-- (database: mysql.database, selected on the command line)" | indent 14 }}
               FIRECELL_DB_UPGRADE_SQL
               echo "[db-upgrade] OK"
 {{- end }}
