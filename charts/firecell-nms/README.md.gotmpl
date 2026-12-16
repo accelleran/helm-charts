@@ -135,7 +135,7 @@ subjects:
 
 Until a chart carries these, the NMS sees no pods in that namespace (element readiness is unknown), and its CM writes, support bundles and lifecycle operations there fail with Forbidden.
 
-The control plane runs as its own ServiceAccount, `nms-control-plane`; nms-api and nms-worker run as `nms`. Both accounts are bound in the core and RAN namespaces. In the NMS namespace only `nms-control-plane` has a Role: it can create Secrets (Kubernetes cannot narrow `create` by name) and read the one Secret `nms-snmp-keys`. The control plane creates that Secret, immutable, the first time the SNMP northbound module is switched on: the private sealing keys and the SNMP engine ID suffix. nms-api seals the SNMP credentials with the public key in the database, and cannot read the private key.
+The control plane runs as its own ServiceAccount, `nms-control-plane`; nms-api and nms-worker run as `nms`. The core, CU, DU and Domain Proxy charts bind both accounts in their namespaces; before upgrading from 0.2.2 or older, see the order in section 4. In the NMS namespace `nms` has the Role `nms-self` and, with `backend.branding.configMap`, `nms-branding`, and it alone reads the nodes; the control plane builds no support bundles and serves no branding, so it has none of these. Its one Role there, `nms-control-plane-snmp-keys`, can create Secrets (Kubernetes cannot narrow `create` by name) and read the one Secret `nms-snmp-keys`. The control plane creates that Secret, immutable, the first time the SNMP northbound module is switched on: the private sealing keys and the SNMP engine ID suffix. nms-api seals the SNMP credentials with the public key in the database, and cannot read the private key.
 
 ## 3. Installation
 
@@ -171,6 +171,7 @@ File names, sizes and checks: nms-frontend `docs/LOGO_CUSTOMIZATION.md`.
 
 ## 4. Upgrades and Rollbacks
 
+- **From 0.2.2 or older: upgrade the core, CU, DU and Domain Proxy charts first, this chart last.** The control plane now runs as `nms-control-plane`, and only those charts' new versions give that account its rights in their namespaces. With this chart upgraded first, the control plane gets Forbidden there: the NMS no longer knows whether the elements' pods are ready and does not write the Domain Proxy's allowlist, until each of those releases is upgraded too. The other order is safe: the new versions still bind `nms`, and a binding may name an account that does not exist yet. If you set `nms.rbac: false` there, add `nms-control-plane` to your own bindings instead. Keep the core's SBI TLS and OAuth2 as they are during this upgrade, and turn them on after the NMS is upgraded: 0.2.2 does not mount the client certificate and cannot reach a core that requires it.
 - **Migrations run once, before new pods serve.** On an upgrade that changes the backend image, the old control plane stops first. That takes up to `backend.terminationGracePeriodSeconds` (660s by default), while it finishes in-flight work. The new control plane then migrates. New API and worker pods wait for the migrated schema; until then the old pods keep serving.
 - **Timeouts.** New API and worker pods can wait for the grace period plus the migration, so their rollout deadline (`backend.progressDeadlineSeconds`, 1200s) must exceed the grace period; the chart refuses to render otherwise. Give `helm upgrade --timeout`, or the HelmRelease `spec.timeout`, at least 20m with the defaults, and more if you raise either value.
 - **Rolling the image back across a migration needs a manual schema downgrade.** The backend starts only on exactly its own head revision. An older image on a newer schema stops in `check-schema` / `wait-for-schema`, with `database is at migration <rev>, ahead of this image (head <old head>)`, and stays down. The API pods of the newer image keep serving: with two replicas, the rollout cannot take one away. Downgrade the schema with the newer image, from one of those pods; the older pods then start on their next retry:
@@ -222,6 +223,14 @@ Roles come only from `X-Forwarded-Groups`. The backend reads it as a JSON object
 
 The alarm webhook token Secret (`backend.alarmWebhookToken.secretName`, default `nms-alarm-webhook-token`, key `token`) is created by the installer, never by the chart. It is mounted into nms-api only, at `/var/run/secrets/nms/alarm-webhook/token` (mode 0440 with the pod's fsGroup), with `optional: true`, so a release without it starts unchanged and the webhook takes posts without a token. Once the file exists every webhook post needs `Authorization: Bearer <token>` (one token per line, for rotation); the backend reads it again without a restart. Grafana's contact point must send the same token.
 
+The Galaxy recipe creates the Secret before the NMS. Without Galaxy, create it yourself and give Grafana's contact point the same value:
+
+```sh
+kubectl -n firecell-nms create secret generic nms-alarm-webhook-token --from-literal=token="$(openssl rand -hex 24)"
+```
+
+Until the Secret exists, and with `networkPolicy.enabled: false` (the default), any pod in the cluster can post alarms to `/api/alarms/webhook` through the `nms-api` Service; the 404s of `nms-front` do not cover that path. The token does not protect `/api/fcaps/`, where the NFs post without one. Only `networkPolicy.enabled: true` limits who reaches it.
+
 ### SBI security towards the core
 
 firecell-core (0.3.0 on) serves its SBI over mutual TLS and HTTP/2 and checks OAuth2 tokens by default. With `nms.sbiClientCert` on and `tls.source: helm` (its defaults), it writes the NMS's client certificate into this namespace as Secret `sbi-tls-nms` (`ca.crt`, `tls.crt`, `tls.key`, signed by the core's CA). The chart mounts that Secret, with `optional: true` and mode 0440, at `/etc/firecell/sbi-tls` in nms-api, the worker and the control plane (`backend.sbi.clientCertSecret`). The backend always follows it, so there is nothing to set for either kind of core:
@@ -231,7 +240,41 @@ firecell-core (0.3.0 on) serves its SBI over mutual TLS and HTTP/2 and checks OA
 
 To refuse a core without TLS or OAuth2 tokens, set the NMS setting `FIRECELL_NMS_NG_SBI_POLICY` to `require-secure` in nms-cm Settings (SI, audited). The NMS then sends that core nothing, raises `nms-sbi-policy-blocked` and says why in `GET /api/sbi/status`; it still starts.
 
-The core can write the Secret only into a namespace that already exists (it uses a lookup, which `helm template` never runs). Install in this order: the namespace (the platform recipe's `namespaces` stage), then the core, then the NMS. If the core was installed first, run `helm upgrade` on it once the namespace exists. With `tls.source: certManager` the core makes no NMS certificate: create `sbi-tls-nms` from its CA yourself.
+The core can write the Secret only into a namespace that already exists (it uses a lookup, which `helm template` never runs). Install in this order: the namespace (the platform recipe's `namespaces` stage), then the core, then the NMS. If the core was installed first, run `helm upgrade` on it once the namespace exists. With `tls.source: certManager` the core makes no NMS certificate, so create `sbi-tls-nms` yourself, with all three keys. With only some of them (`kubectl create secret tls` writes no `ca.crt`) nms-api, the worker and the control plane stop at start with `the SBI TLS files are incomplete`.
+
+The core's Issuer `sbi-ca` works in the core namespace only. Let it sign the certificate there:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: sbi-tls-nms
+  namespace: firecell-core
+spec:
+  secretName: sbi-tls-nms
+  commonName: firecell-nms
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  usages:
+    - client auth
+  issuerRef:
+    name: sbi-ca
+    kind: Issuer
+```
+
+Then copy the Secret, which cert-manager writes with `ca.crt`, into the NMS namespace:
+
+```sh
+kubectl -n firecell-core wait --for=condition=Ready certificate/sbi-tls-nms
+kubectl -n firecell-core get secret sbi-tls-nms -o json \
+  | jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' \
+  | kubectl -n firecell-nms apply --server-side -f -
+```
+
+cert-manager renews only the Secret in the core namespace: copy it again after each renewal of the certificate or of the CA `sbi-ca` (the alarm `nms-sbi-cert-expiring` reminds you). For a certificate that renews in place, use a ClusterIssuer backed by the same CA and create the Certificate in the NMS namespace.
 
 The backend picks up changes while it runs. A renewed certificate is loaded without a restart. A new CA, the Secret appearing or going away (still missing about 150 s after a check first found it gone, so a Secret the core deletes and writes again is not a change), or a new SBI policy makes each backend process restart within about two minutes, one at a time (alarm `nms-sbi-trust-changed`). Certificate expiry and token failures raise `nms-sbi-cert-expiring` and `nms-sbi-auth-failed`. `GET /api/sbi/status` (SI) shows the state. Details: nms-backend `docs/sbi-security.md`.
 
