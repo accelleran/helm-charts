@@ -8,6 +8,22 @@ Secret {{ .Values.backend.existingSecret }} must exist in that namespace with ke
   database-root-password, database-password, database-url, network-name, op,
   api-tokens-json, default-admin-user, default-admin-password
 A changed Secret rolls no pod: restart them yourself.
+{{- with (.Values.backend.o1 | default dict).netconf }}{{ $opt := .optional }}{{ with .existingSecret }}
+Secret {{ . }} must exist there too with keys username and password: the
+O1 NETCONF login of the RAN elements, the same as their Secret in the RAN
+namespace (see the README, O1 NETCONF Login). Helm does not check that it
+exists: {{ if $opt }}with optional: true a missing or mistyped Secret leaves the backend on
+netconf/netconf and the elements show nms-o1-auth-failed (UNREACHABLE on a
+backend before nms-backend#286){{ else }}a missing or mistyped Secret, or a missing key, keeps the API,
+worker and control plane pods from starting (CreateContainerConfigError){{ end }}.
+{{- end }}{{ with .keySecret }}
+Secret {{ . }} must exist there too with key private-key (unencrypted
+ed25519 or ECDSA): the NMS's O1 key, whose public key is in the RAN
+Secrets' authorized_keys. {{ if $opt }}With optional: true a missing Secret{{ else }}A missing Secret keeps the pods in
+ContainerCreating; a Secret{{ end }} whose key is unusable is skipped
+with an ERROR in the backend log ("O1 NETCONF key file ...") and the
+password logins are tried: check it with kubectl get secret and the log.
+{{- end }}{{ end }}
 The core chart (in {{ .Values.rbac.coreNamespace }}) and the CU-CP, CU-UP and DU charts
 must bind ServiceAccount nms to ClusterRole nms-core-{{ .Release.Namespace }} or
 nms-ran-{{ .Release.Namespace }} and grant their own Deployments (see the README).
