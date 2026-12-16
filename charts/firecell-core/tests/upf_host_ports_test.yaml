@@ -21,13 +21,22 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "PAIR-PORT-F1: oai-upf-central-1 and oai-upf-edge are hostNetwork UPFs that can run on node fc-ha-b and collide: oai-upf-central-1 healthz on port 9091"
-  - it: "pair + edge, member 1 healthPort 9093 only: both MnS on eno8303:9091, refused"
+  - it: "pair + edge, member 1 healthPort 9093 only, fcaps off: both MnS on eno8303:9091, refused"
+    values:
+      - values/upf-pair-edge-ports-hp.yaml
+    set:
+      upf.fcaps.enabled: false
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "both MnS producers on port 9091 \\(eno8303, eno8303"
+  - it: "pair + edge, member 1 healthPort 9093 only, fcaps on (default): both MnS on every address, refused"
     values:
       - values/upf-pair-edge-ports-hp.yaml
     template: templates/upf/deployment-oai.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "both MnS producers on port 9091 \\(eno8303, eno8303"
+          errorPattern: "both MnS producers on port 9091 \\(\\*, \\*;"
   - it: "pair + edge, member 1 healthPort 9093 + mnsInterface upfc-n4, edge mnsInterface upf-n4: renders"
     values:
       - values/upf-pair-edge-ports-fixed.yaml
