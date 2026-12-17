@@ -695,6 +695,16 @@ pcf:
     {{- end }}
   {{- end }}
   {{- end }}
+  {{- with $v.coreConfig.pcf.simSuspension }}
+  sim_suspension:
+    block_ims: {{ ternary "yes" "no" (ne .blockIms false) }}
+    {{- with .imsDnns }}
+    ims_dnns: {{ toJson . }}
+    {{- end }}
+    {{- with .emergencyDnns }}
+    emergency_dnns: {{ toJson . }}
+    {{- end }}
+  {{- end }}
   {{- with $v.coreConfig.pcf.trace }}
   trace:
     dir: {{ include "firecell-5gc.pcfTraceDir" . | quote }}

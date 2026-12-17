@@ -1828,6 +1828,15 @@ coreConfig:
     policyAuthorization:
       afEvents: true
       pcscfRestoration: true
+    # SIM suspension (cn5g-pcf pcf.sim_suspension, cn5g-pcf#66): which PDU sessions of a SUPI
+    # the NMS suspended are gated (TS 23.503 4.3.3.1: every flow DISABLED, the SMF closes the
+    # gates in the UPF; the device stays registered). blockIms: sessions on imsDnns are gated
+    # too. Emergency calls are not affected: they use their own emergency PDU session, on
+    # emergencyDnns, which is never gated. Empty lists keep the PCF defaults ([ims], [sos]).
+    simSuspension:
+      blockIms: true
+      imsDnns: []
+      emergencyDnns: []
     # Subscription trace (cn5g-pcf pcf.trace; TS 29.507 4.2.2.1, TS 32.422): for a UE whose
     # subscription has traceData naming the PCF, the PCF writes the AM and SM policy messages
     # of its associations as JSON lines to <dir>/<traceRef>_<TRSR>.jsonl. Empty (default): the

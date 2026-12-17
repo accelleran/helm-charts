@@ -267,6 +267,9 @@ The following table lists the configurable parameters of the Firecell Core chart
 | coreConfig.pcf.enablePolicyProvisioningApi | string | `"yes"` |  |
 | coreConfig.pcf.policyAuthorization.afEvents | bool | `true` |  |
 | coreConfig.pcf.policyAuthorization.pcscfRestoration | bool | `true` |  |
+| coreConfig.pcf.simSuspension.blockIms | bool | `true` |  |
+| coreConfig.pcf.simSuspension.emergencyDnns | list | `[]` |  |
+| coreConfig.pcf.simSuspension.imsDnns | list | `[]` |  |
 | coreConfig.pcf.trace | object | `{}` |  |
 | coreConfig.registerNf | string | `"yes"` |  |
 | coreConfig.smf.enableDlPdrInPfcpSessionEstablishment | string | `"yes"` |  |
