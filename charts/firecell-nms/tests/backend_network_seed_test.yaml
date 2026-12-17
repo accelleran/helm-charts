@@ -1,0 +1,33 @@
+suite: backend config, the network a new NMS starts with
+release:
+  name: t
+  namespace: firecell-nms
+templates:
+  - templates/backend/configmap.yaml
+tests:
+  - it: gives no PLMN, DNN and slice by default, so the NMS reads them from the core
+    documentIndex: 0
+    asserts:
+      - notExists:
+          path: data.FIRECELL_NMS_NG_DEFAULT_PLMN
+      - notExists:
+          path: data.FIRECELL_NMS_NG_SEED_DNNS_JSON
+      - notExists:
+          path: data.FIRECELL_NMS_NG_SEED_SLICE_JSON
+
+  - it: passes the values a deployment gives
+    set:
+      backend.config.defaultPlmn: "99970"
+      backend.config.seedDnnsJson: '[{"dnn":"oai","ipv4Subnet":"12.1.1.0/25","pduSessionType":"IPV4"}]'
+      backend.config.seedSliceJson: '{"sst":1,"sd":"000001"}'
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: data.FIRECELL_NMS_NG_DEFAULT_PLMN
+          value: "99970"
+      - equal:
+          path: data.FIRECELL_NMS_NG_SEED_DNNS_JSON
+          value: '[{"dnn":"oai","ipv4Subnet":"12.1.1.0/25","pduSessionType":"IPV4"}]'
+      - equal:
+          path: data.FIRECELL_NMS_NG_SEED_SLICE_JSON
+          value: '{"sst":1,"sd":"000001"}'
