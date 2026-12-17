@@ -145,7 +145,7 @@ The install completes in one pass, with or without `--wait`, which also makes it
 - The API and worker can start between `migrate` and `bootstrap`, before the catalogue is seeded. On a first install they briefly serve an empty network.
 - While the database is unreachable, the init containers log the error class and the MySQL error number: 1045 is a wrong user or password, 2003 or 2005 a server that cannot be reached yet. They never log the URL or the password.
 
-Bootstrap seeds the catalogue only when it is empty: `backend.config.seedDnnsJson` and `seedSliceJson` matter on the first install only.
+A new NMS has no PLMN, slice or DNN. It reads them from the core once the AMF, SMF and UPF are registered, and refuses SIMs until then. To start with given values instead, set `backend.config.defaultPlmn`, `seedSliceJson` and `seedDnnsJson`. They matter on the first install only: an upgrade does not touch the PLMN, slices and DNNs that are there.
 
 ### 3.1 Site Logos
 
