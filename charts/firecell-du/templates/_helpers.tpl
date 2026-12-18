@@ -223,6 +223,25 @@ Name of the Secret holding the M-plane SSH password. Pass the DU.
 {{- end }}
 
 {{/*
+Salt of the checksum/mplane-secret pod annotation, for the chart's own M-plane Secret. The
+annotation rolls the DU when mplane.sshPassword changes; hashed with a salt that only Secret
+readers see, it gives a reader of the Deployment nothing to test password guesses against.
+Random on the first install, kept in the Secret (key checksum-salt) and read back from the live
+Secret on every later render, so the annotation changes only with the password. lookup finds
+nothing under helm template or a client-side dry run: those render a fresh salt. Kept on the
+root context so the Secret and the Deployment of one render use the same salt. Pass the root.
+*/}}
+{{- define "firecell-du.mplaneSalt" -}}
+{{- if not (hasKey . "firecellDuMplaneSalt") }}
+{{- $i := include "firecell-du.inst" . | fromJson }}
+{{- $live := lookup "v1" "Secret" (include "firecell-du.namespace" .) (include "firecell-du.mplaneSecretName" $i) }}
+{{- $salt := index ($live.data | default dict) "checksum-salt" | default "" | b64dec }}
+{{- $_ := set . "firecellDuMplaneSalt" ($salt | default (randAlphaNum 32)) }}
+{{- end }}
+{{- get . "firecellDuMplaneSalt" -}}
+{{- end }}
+
+{{/*
 Node the DU is pinned to (kubernetes.io/hostname in its nodeSelector), or "".
 Only two DUs pinned to the same hostname are known to share a node; any other
 selector may match several nodes, so it gives no key.

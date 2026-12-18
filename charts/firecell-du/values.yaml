@@ -235,7 +235,10 @@ mplane:
   duCidr: ""
   callHomePort: 4334
   sshUser: oranbenetel
-  # -- SSH password rendered into a chart Secret. Ignored when existingSecret is set.
+  # -- SSH password rendered into a chart Secret. Ignored when existingSecret is set. The Secret also holds a
+  # random salt (checksum-salt) for the pod annotation that restarts the DU when the password changes.
+  # helm install/upgrade reads the salt back; helm template (Argo CD, kubectl apply) cannot, so each
+  # render has a new salt and restarts the DU: use existingSecret there.
   sshPassword: ""
   # -- Existing Secret holding the password under key ssh-password. The DU reads it
   # at start, so restart the DU after changing that Secret.
