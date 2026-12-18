@@ -381,7 +381,7 @@ extraConfig:
     port: 9090
 
 preflight:
-  # -- Pre-install/pre-upgrade Job on the DU node: VF on vfio-pci and hugepages (dpdk), the OFH netdev (socket), or the Swallow host libraries (the image device library must resolve against them), the Swallow XML and the RMU socket (aw2s); F1-U bridge, M-plane parent NIC.
+  # -- Pre-install/pre-upgrade Job on the DU node: VF on vfio-pci and hugepages (dpdk), the OFH netdev (socket), or the Swallow host libraries (the image device library must resolve against them), the Swallow XML and the RMU socket (aw2s); F1-U bridge, M-plane parent NIC. The Job gets the DU's nodeSelector: when that matches several schedulable nodes (no kubernetes.io/hostname pin), the install or upgrade fails, because the Job could check another node. Without a hostname pin, the check lists the cluster's Nodes, so Helm needs permission to list them.
   enabled: true
   # -- Image for the check (needs bash and, for aw2s, ldd and the DU's /usr/local/lib/aw2s). Empty uses the DU image.
   image: ""

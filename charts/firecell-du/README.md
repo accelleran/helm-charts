@@ -171,7 +171,7 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 | ofh.vfPciAddr | string | `""` | PCI address of the SR-IOV VF bound to vfio-pci. Required with mode dpdk. |
 | ofh.vlanCp | int | `0` | C-plane VLAN tag. 0 sends untagged. |
 | ofh.vlanUp | int | `0` | U-plane VLAN tag. 0 sends untagged. |
-| preflight.enabled | bool | `true` | Pre-install/pre-upgrade Job on the DU node: VF on vfio-pci and hugepages (dpdk), the OFH netdev (socket), or the Swallow host libraries (the image device library must resolve against them), the Swallow XML and the RMU socket (aw2s); F1-U bridge, M-plane parent NIC. |
+| preflight.enabled | bool | `true` | Pre-install/pre-upgrade Job on the DU node: VF on vfio-pci and hugepages (dpdk), the OFH netdev (socket), or the Swallow host libraries (the image device library must resolve against them), the Swallow XML and the RMU socket (aw2s); F1-U bridge, M-plane parent NIC. The Job gets the DU's nodeSelector: when that matches several schedulable nodes (no kubernetes.io/hostname pin), the install or upgrade fails, because the Job could check another node. Without a hostname pin, the check lists the cluster's Nodes, so Helm needs permission to list them. |
 | preflight.image | string | `""` | Image for the check (needs bash and, for aw2s, ldd and the DU's /usr/local/lib/aw2s). Empty uses the DU image. |
 | preflight.timeoutSeconds | int | `120` |  |
 | resources | object | `{}` |  |
