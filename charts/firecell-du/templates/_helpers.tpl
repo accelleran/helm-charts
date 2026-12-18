@@ -172,12 +172,19 @@ DU binary: `binary` when set, else odu_split_7_2 (split 7.2) or the dynamic odu 
 {{- end }}
 
 {{/*
-All CPUs the DU uses (timing, txrx or ru, pool) as a comma list, for taskset and the clash check.
+All CPUs the DU uses (timing, txrx or ru, pool, and ealLcores with ofh.mode dpdk) as a comma list,
+for taskset and the clash check. rte_eal_init pins the DU's main thread to ealLcores and starts
+the EAL threads there; the launcher moves them to the pool only once ru_timing runs, so the DU
+uses those CPUs at start-up. Pass the DU.
 */}}
 {{- define "firecell-du.allCpus" -}}
 {{- $c := .cpus -}}
+{{- $sets := list $c.timing $c.txrx $c.ru $c.pool -}}
+{{- if eq (include "firecell-du.dpdk" .) "true" }}
+{{- $sets = append $sets $c.ealLcores -}}
+{{- end }}
 {{- $all := list -}}
-{{- range (list $c.timing $c.txrx $c.ru $c.pool) }}
+{{- range $sets }}
 {{- $all = concat $all (include "firecell-du.cpuList" . | fromJsonArray) }}
 {{- end }}
 {{- $strs := list -}}
@@ -491,8 +498,16 @@ they run on install/upgrade against a cluster and are skipped by helm template.
 {{- fail (printf "%s: device %s is already used by DU %s (%s)" $n (get $mine "firecell.io/vf") $other (get $a "firecell.io/vf")) }}
 {{- end }}
 {{- $theirs := splitList "," (get $a "firecell.io/cpus" | default "") }}
-{{- range $myCpus }}
-{{- if has . $theirs }}{{ fail (printf "%s: CPU %s is already used by DU %s" $n . $other) }}{{ end }}
+{{- range $cpu := $myCpus }}
+{{- if has $cpu $theirs }}
+{{- $from := list }}
+{{- $keys := list "timing" "txrx" "ru" "pool" }}
+{{- if eq (include "firecell-du.dpdk" $i) "true" }}{{ $keys = append $keys "ealLcores" }}{{ end }}
+{{- range $k := $keys }}
+{{- if has $cpu (include "firecell-du.cpuList" (get ($i.cpus | default dict) $k) | fromJsonArray | toStrings) }}{{ $from = append $from (printf "cpus.%s" $k) }}{{ end }}
+{{- end }}
+{{- fail (printf "%s: CPU %s (%s) is already used by DU %s" $n $cpu (join ", " $from) $other) }}
+{{- end }}
 {{- end }}
 {{- with (get $mine "firecell.io/o1-state") }}
 {{- if eq (get $a "firecell.io/o1-state" | default "") . }}
