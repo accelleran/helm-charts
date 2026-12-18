@@ -442,6 +442,39 @@ they run on install/upgrade against a cluster and are skipped by helm template.
 {{- fail (printf "%s: o1.ueMetrics.maxUes must be 1-1024 (got %v)" $n $mu) }}
 {{- end }}
 {{- end }}
+{{- /* The pre-flight Job gets the DU's nodeSelector, but the scheduler places it on its own: when
+       the selector matches several nodes, it may check another node than the one the DU runs on.
+       A kubernetes.io/hostname pin needs no lookup; else count the nodes the selector matches. */}}
+{{- if and .Values.preflight.enabled (not (include "firecell-du.nodeKey" .)) }}
+{{- $sel := $i.nodeSelector | default .Values.global.nodeSelector | default dict }}
+{{- $tols := $i.tolerations | default .Values.global.tolerations | default list }}
+{{- $nodes := list }}
+{{- range ((lookup "v1" "Node" "" "").items | default list) }}
+{{- $labels := .metadata.labels | default dict }}
+{{- /* Cordoned nodes, and nodes with a NoSchedule/NoExecute taint the DU does not tolerate, take neither pod. */}}
+{{- $match := not (dig "unschedulable" false (.spec | default dict)) }}
+{{- range $k, $v := $sel }}
+{{- if or (not (hasKey $labels $k)) (ne (toString (get $labels $k)) (toString $v)) }}{{ $match = false }}{{ end }}
+{{- end }}
+{{- range $t := (dig "taints" list (.spec | default dict)) }}
+{{- if has (toString $t.effect) (list "NoSchedule" "NoExecute") }}
+{{- $tolerated := false }}
+{{- range $tol := $tols }}
+{{- $op := toString ($tol.operator | default "Equal") }}
+{{- $keyOk := or (eq (toString ($tol.key | default "")) (toString $t.key)) (and (not $tol.key) (eq $op "Exists")) }}
+{{- $valOk := or (eq $op "Exists") (eq (toString ($tol.value | default "")) (toString ($t.value | default ""))) }}
+{{- $effOk := or (not $tol.effect) (eq (toString $tol.effect) (toString $t.effect)) }}
+{{- if and $keyOk $valOk $effOk }}{{ $tolerated = true }}{{ end }}
+{{- end }}
+{{- if not $tolerated }}{{ $match = false }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if $match }}{{ $nodes = append $nodes .metadata.name }}{{ end }}
+{{- end }}
+{{- if gt (len $nodes) 1 }}
+{{- fail (printf "%s: preflight.enabled checks the node its Job lands on, one of %d nodes (%s) that the DU's nodeSelector matches, not necessarily the DU's node. Pin the DU with nodeSelector kubernetes.io/hostname, or set preflight.enabled false" $n (len $nodes) (join ", " $nodes)) }}
+{{- end }}
+{{- end }}
 {{- $mine := include "firecell-du.claims" . | fromYaml }}
 {{- $myCpus := splitList "," (get $mine "firecell.io/cpus") }}
 {{- $existing := lookup "apps/v1" "Deployment" (include "firecell-du.namespace" .) "" }}
