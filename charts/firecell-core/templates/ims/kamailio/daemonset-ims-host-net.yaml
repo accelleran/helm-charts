@@ -1,0 +1,181 @@
+{{- if include "firecell-5gc.imsColdMove" . }}
+{{- /* ims.ha.mode coldMove: the host pieces of the IMS path, declared instead of a script run
+       by hand on each server. On every node it runs on, every 30 s (idempotent):
+         - the macvlan child ims.ha.coldMove.macvlanName (bridge mode) on a node whose device is
+           macvlan; it is never removed;
+         - the route to ims.ueImsSubnet: via the node's upfN6Gateway, dev <device> onlink. It is
+           harmless on a node without the P-CSCF (only the P-CSCF address sends to the UE subnet
+           from the host);
+         - host sysctls (hostNet.sysctls);
+         - in netns hostNet.netns.name when /run/netns/<name> exists: routes, sysctls and, when
+           its first table is missing, the nft ruleset.
+       Ready once a pass ran without an error. Privileged (netns, sysctls, nft). */}}
+{{- $v := .Values -}}
+{{- $cm := $v.ims.ha.coldMove -}}
+{{- $hn := $cm.hostNet | default dict -}}
+{{- $ns := dig "netns" dict $hn -}}
+{{- /* Only the placement keys hostNet sets with a value: an empty hostNet.nodeSelector (the
+       default) must fall back to ims.nodeSelector and global.nodeSelector, and
+       firecell-5gc.placement takes a key that is present but empty as set. */ -}}
+{{- $hnPlacement := dict -}}
+{{- range $k := list "nodeSelector" "tolerations" "affinity" "topologySpreadConstraints" -}}
+{{- with (index $hn $k) }}{{- $_ := set $hnPlacement $k . -}}{{- end -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: ims-host-net
+  namespace: {{ $v.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: ims-host-net
+    tier: core-network
+spec:
+  selector:
+    matchLabels:
+      app: ims-host-net
+  template:
+    metadata:
+      labels:
+        app: ims-host-net
+        tier: core-network
+    spec:
+      priorityClassName: {{ $v.ims.priorityClassName }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $hnPlacement "parent" $v.ims "indent" 6) }}
+      containers:
+        - name: host-net
+          image: {{ $hn.image | default $v.ims.imageOverride | default (printf "%s/%s:%s" $v.global.imageRegistry $v.ims.image ($v.ims.imageTag | default $v.global.pkgVersion)) }}
+          imagePullPolicy: {{ $v.global.imagePullPolicy }}
+          securityContext:
+            privileged: true
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: IMS_HA_PARENT
+              value: {{ $cm.interface | quote }}
+            - name: IMS_HA_DEVICE
+              value: {{ $cm.device | default "parent" | quote }}
+            - name: IMS_HA_MACVLAN
+              value: {{ $cm.macvlanName | default "ims0" | quote }}
+            - name: IMS_HA_NODES
+              value: {{ include "firecell-5gc.imsHaNodeTable" . | quote }}
+            - name: IMS_HA_GW
+              value: {{ $cm.upfN6Gateway | default $v.ims.upfN6Gateway | quote }}
+            - name: UE_IMS_SUBNET
+              value: {{ $v.ims.ueImsSubnet | quote }}
+            - name: HOST_SYSCTLS
+              value: {{ join " " ($hn.sysctls | default list) | quote }}
+            - name: NETNS_NAME
+              value: {{ $ns.name | default "" | quote }}
+            - name: NETNS_SYSCTLS
+              value: {{ join " " ($ns.sysctls | default list) | quote }}
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              # ims-host-net (ims.ha.mode coldMove). No set -e: one failed piece must not stop the others.
+              set -u
+              log() { echo "ims-host-net ${NODE_NAME}: $*"; }
+              DEV_MODE="${IMS_HA_DEVICE}"; GW="${IMS_HA_GW}"
+              for _e in ${IMS_HA_NODES}; do
+                [[ "${_e%%=*}" == "${NODE_NAME}" ]] || continue
+                _v="${_e#*=}"; _d="${_v%%,*}"; _g="${_v#*,}"
+                [[ -n "${_d}" ]] && DEV_MODE="${_d}"
+                [[ -n "${_g}" ]] && GW="${_g}"
+              done
+              DEV="${IMS_HA_PARENT}"
+              [[ "${DEV_MODE}" == macvlan ]] && DEV="${IMS_HA_MACVLAN}"
+              log "device ${DEV} (${DEV_MODE}), ${UE_IMS_SUBNET} via ${GW}"
+              trap 'exit 0' TERM INT
+              pass() {
+                local err=0 kv r
+                if [[ "${DEV_MODE}" == macvlan ]]; then
+                  if ! ip link show dev "${DEV}" >/dev/null 2>&1; then
+                    ip link add "${DEV}" link "${IMS_HA_PARENT}" type macvlan mode bridge && log "created macvlan ${DEV} on ${IMS_HA_PARENT}" || err=1
+                  fi
+                  ip link set dev "${DEV}" up || err=1
+                fi
+                if ip link show dev "${DEV}" >/dev/null 2>&1; then
+                  ip route replace "${UE_IMS_SUBNET}" via "${GW}" dev "${DEV}" onlink || { log "route ${UE_IMS_SUBNET} via ${GW} dev ${DEV} failed"; err=1; }
+                else
+                  log "${DEV} missing"; err=1
+                fi
+                for kv in ${HOST_SYSCTLS}; do sysctl -qw "${kv}" || { log "sysctl ${kv} failed"; err=1; }; done
+                if [[ -n "${NETNS_NAME}" ]]; then
+                  if [[ -e "/run/netns/${NETNS_NAME}" ]]; then
+                    while IFS= read -r r; do
+                      [[ -n "${r}" ]] || continue
+                      # shellcheck disable=SC2086
+                      ip -n "${NETNS_NAME}" route replace ${r} || { log "netns ${NETNS_NAME}: route ${r} failed"; err=1; }
+                    done < /etc/ims-host-net/netns-routes
+                    for kv in ${NETNS_SYSCTLS}; do
+                      ip netns exec "${NETNS_NAME}" sysctl -qw "${kv}" || { log "netns ${NETNS_NAME}: sysctl ${kv} failed"; err=1; }
+                    done
+                    if [[ -s /etc/ims-host-net/netns-nft ]]; then
+                      _t=$(awk '$1 == "table" { print $2, $3; exit }' /etc/ims-host-net/netns-nft)
+                      if ! command -v nft >/dev/null 2>&1; then
+                        log "nftRules set but this image has no nft (set ims.ha.coldMove.hostNet.image)"; err=1
+                      elif ! ip netns exec "${NETNS_NAME}" nft list table ${_t} >/dev/null 2>&1; then
+                        ip netns exec "${NETNS_NAME}" nft -f /etc/ims-host-net/netns-nft && log "netns ${NETNS_NAME}: nft table ${_t} loaded" || err=1
+                      fi
+                    fi
+                  else
+                    log "no netns ${NETNS_NAME} on this node: skipped"
+                  fi
+                fi
+                return "${err}"
+              }
+              while :; do
+                if pass; then touch /tmp/ims-host-net-ok; else rm -f /tmp/ims-host-net-ok; fi
+                sleep 30 &
+                wait $!
+              done
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "test -f /tmp/ims-host-net-ok"]
+            periodSeconds: 10
+          volumeMounts:
+            - name: netns
+              mountPath: /run/netns
+              mountPropagation: HostToContainer
+            - name: config
+              mountPath: /etc/ims-host-net
+              readOnly: true
+          resources:
+            requests:
+              memory: 16Mi
+              cpu: 5m
+            limits:
+              memory: 64Mi
+              cpu: 100m
+      volumes:
+        - name: netns
+          hostPath:
+            path: /run/netns
+            type: DirectoryOrCreate
+        - name: config
+          configMap:
+            name: ims-host-net
+      {{- with $v.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ims-host-net
+  namespace: {{ $v.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: ims-host-net
+data:
+  netns-routes: |
+    {{- range ($ns.routes | default list) }}
+    {{ . }}
+    {{- end }}
+  netns-nft: {{ $ns.nftRules | default "" | quote }}
+{{- end }}
