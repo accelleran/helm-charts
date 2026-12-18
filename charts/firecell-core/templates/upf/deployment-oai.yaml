@@ -6,6 +6,33 @@
 {{- fail (printf "upf.configSchema=%q is invalid; must be one of %v (legacy=v5.1.0.x release, mr97=develop+MR97). SMF/UPF PFCP will silently fail on mismatch." .Values.upf.configSchema $validSchemas) }}
 {{- end }}
 {{- end }}
+{{- /* upf.smfs and upf.smfUnreachableHoldS (and the instance keys) are written only into the
+       hostNetwork UPF configuration (upf/_oai-upf-hostnet-config.tpl, where they are checked).
+       A pod-network UPF reads the common configuration, which has neither key, so they are
+       refused there instead of being ignored. A hold time of 0 (the UPF default) passes. */}}
+{{- if not .Values.upf.hostNetwork }}
+{{- $hostnetOnly := list }}
+{{- range $i, $src := prepend (.Values.upf.instances | default list) .Values.upf }}
+{{- $where := ternary "upf" (printf "upf.instances[%d]" (sub $i 1)) (eq $i 0) }}
+{{- if and (hasKey $src "smfs") (get $src "smfs") }}
+{{- $hostnetOnly = append $hostnetOnly (printf "%s.smfs" $where) }}
+{{- end }}
+{{- $h := get $src "smfUnreachableHoldS" }}
+{{- if and (hasKey $src "smfUnreachableHoldS") (not (kindIs "invalid" $h)) (not (has (toString $h) (list "" "0"))) }}
+{{- $hostnetOnly = append $hostnetOnly (printf "%s.smfUnreachableHoldS" $where) }}
+{{- end }}
+{{- end }}
+{{- with $hostnetOnly }}
+{{- fail (printf "%s: needs upf.hostNetwork true; the pod-network UPF reads the common configuration, which has no smfs and no smf_unreachable_hold_s, so the UPF would ignore them" (join ", " .)) }}
+{{- end }}
+{{- end }}
+{{- include "firecell-5gc.upfHaCheck" . }}
+{{- /* UPF HA rollout guard and pod template fingerprints (firecell-5gc.upfHaRolloutGuard).
+       It renders this file once more with upfHaFingerprintPass set, which skips it there. */}}
+{{- $haFp := dict }}
+{{- if and (include "firecell-5gc.upfHaAny" .) (not (get . "upfHaFingerprintPass")) }}
+{{- $haFp = include "firecell-5gc.upfHaRolloutGuard" . | fromJson }}
+{{- end }}
 {{- $instances := .Values.upf.instances }}
 {{- if not $instances }}
 {{- $instances = list (dict
@@ -20,13 +47,21 @@
 ) }}
 {{- end }}
 {{- $omitKubePorts := .Values.upf.hostNetwork }}
+{{- if .Values.upf.hostNetwork }}{{ include "firecell-5gc.upfHostPortCheck" (dict "ctx" $ "instances" $instances) }}{{ end }}
 {{- range $idx, $inst := $instances }}
 {{- $suffix := ($inst.suffix | default "" | toString) }}
 {{- $healthPort := add 9090 $idx }}
+{{- /* Per-instance healthz port: on hostNetwork the default 9090+idx gives the second
+       instance 9091, which is the MnS port (FCAPS_MNS_LISTEN_HOST 0.0.0.0). */}}
+{{- with $inst.healthPort }}{{ $healthPort = int . }}{{ end }}
 {{- $appName := printf "oai-upf%s" $suffix }}
 {{- $cmName := printf "firecell-oai-upf%s-hostnet" $suffix }}
 {{- $fcaps := $.Values.upf.fcaps | default dict }}
-{{- $fcapsOn := $fcaps.enabled | default false }}
+{{- /* Instance fcaps.enabled wins over upf.fcaps.enabled; the other fcaps settings stay UPF-wide. */}}
+{{- $fcapsOn := include "firecell-5gc.upfFcapsOn" (dict "ctx" $ "inst" $inst) }}
+{{- if and $fcapsOn (hasKey ($inst.fcaps | default dict) "enabled") (eq ($fcaps.intentMode | default "configmap") "pvc") (or $suffix (not $fcaps.enabled)) }}
+{{- fail (printf "%s: fcaps.enabled per instance is not supported with upf.fcaps.intentMode pvc: the chart creates only oai-upf-cm-state (templates/upf/pvc.yaml), for the single UPF with upf.fcaps.enabled" $appName) }}
+{{- end }}
 {{- $cmIntent := dig "intentConfigMap" "name" (printf "%s-cm-intent" $appName) $fcaps }}
 {{- if $suffix }}
 {{- $cmIntent = printf "%s-cm-intent" $appName }}
@@ -43,21 +78,78 @@
 {{- $upfMultusN3 := $.Values.upf.multus.n3 | default dict }}
 {{- $upfMultusN6 := $.Values.upf.multus.n6 | default dict }}
 {{- include "firecell-5gc.upfN4N3Check" (dict "ctx" $ "inst" $inst "appName" $appName) }}
+{{- /* UPF HA (LLD-UPF-SEAMLESS-FAILOVER, HC-1): $h is {} when the item has no ha.mode. */}}
+{{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ "inst" $inst "idx" $idx) | fromJson }}
+{{- $haOn := hasKey $h "mode" }}
+{{- if and $haOn (not $n6cidr) }}
+{{- $n6cidr = $h.vips.n6.cidr }}
+{{- end }}
+{{- /* UPF HA takeover (UF-25, LLD §15.7): a second Deployment of the same UPF, same config,
+       pinned to the other node; its agent waits fenced and claims only while it holds the
+       witness grant at epoch n+1 for the UPF identity (§15.7 rev 3a item 2).
+       single and takeover: the UPF process starts only after the agent's claim ($haClaim).
+       FIXME(limitation): the UPF Service (service.yaml) still selects app=oai-upf<suffix>,
+       the first instance only; after a takeover the MnS Service and DNS name do not follow
+       it (the waiting pod is Ready, so selecting both would send it traffic). */}}
+{{- $haClaim := and $haOn (has ($h.mode | default "") (list "single" "takeover")) }}
+{{- $roles := list "primary" }}
+{{- if and $haOn (eq $h.mode "takeover") }}
+{{- $roles = list "primary" "takeover" }}
+{{- end }}
+{{- range $role := $roles }}
+{{- $depName := $appName }}
+{{- $haNode := "" }}
+{{- $haPeer := "" }}
+{{- /* UPF HA: $pin holds this pod at its live values (ha.pin; ha.takeoverPin for the
+       takeover pod), {} when not pinned; $podCm is the pod's hostnet ConfigMap. */}}
+{{- $pin := dict }}
+{{- $podCm := $cmName }}
+{{- if $haOn }}
+{{- $haNode = $h.node }}
+{{- $haPeer = $h.peerNode }}
+{{- $pin = get ($h.pins | default dict) $role | default dict }}
+{{- end }}
+{{- if eq $role "takeover" }}
+{{- $depName = printf "%s-takeover" $appName }}
+{{- $haNode = $h.peerNode }}
+{{- $haPeer = $h.node }}
+{{- $podCm = printf "firecell-oai-upf%s-takeover-hostnet" $suffix }}
+{{- end }}
 ---
+{{- if and $haOn (has $h.mode (list "pair" "takeover")) }}
+# UPF HA group {{ $h.group }} ({{ $h.mode }}): a change of the pod template of every pod
+# of the group in one release would restart them at the same time (no order between
+# Deployments); the render refuses it unless one pod is pinned (ha.pin/takeoverPin) or
+# upf.ha.allowPairRestart is true (chart NOTES, firecell-5gc.upfHaRolloutNote; LLD §15.7).
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ $appName }}
+  name: {{ $depName }}
   namespace: {{ $.Values.global.namespace }}
   labels:
     {{- include "firecell-5gc.labels" $ | nindent 4 }}
-    app: {{ $appName }}
+    app: {{ $depName }}
     tier: core-network
+  {{- with get $haFp $depName }}
+  annotations:
+    # sha256 of spec.template as rendered: the UPF HA rollout guard compares it with
+    # the live Deployment's (firecell-5gc.upfHaRolloutGuard).
+    firecell.io/upf-ha-pod-template: {{ .fp | quote }}
+    {{- with .pinned }}
+    # Held at its live values by {{ . }} (two-release upgrade).
+    firecell.io/upf-ha-pinned: {{ . | quote }}
+    {{- end }}
+    {{- if .allow }}
+    # upf.ha.allowPairRestart is true: the rollout guard is off for this release.
+    firecell.io/upf-ha-allow-pair-restart: "true"
+    {{- end }}
+  {{- end }}
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: {{ $appName }}
+      app: {{ $depName }}
   {{- if or $.Values.upf.hostNetwork $upfMultus }}
   # Per-Deployment Recreate: required for hostNetwork (host ports/netdevs) and
   # Multus (host-device PFs and static IPAM must be released before replacement starts).
@@ -76,55 +168,105 @@ spec:
   template:
     metadata:
       labels:
-        app: {{ $appName }}
+        app: {{ $depName }}
         tier: core-network
         firecell.io/role: core-nf
         firecell.io/upf-instance: {{ $appName }}
         firecell.io/upf-n3-dev: {{ $n3if | quote }}
         firecell.io/upf-n6-dev: {{ $n6if | quote }}
+        {{- if $haOn }}
+        firecell.io/upf-ha-group: {{ $h.group | quote }}
+        firecell.io/upf-ha-mode: {{ $h.mode | quote }}
+        firecell.io/upf-ha-member: {{ int $h.member | toString | quote }}
+        firecell.io/upf-ha-role: {{ ternary "member" $role (eq $h.mode "pair") | quote }}
+        {{- end }}
         role: active
       annotations:
+        {{- if $haOn }}
+        {{- /* UPF HA (lane12 M-C): only what this pod reads. Not checksum/config or
+               checksum/healthz: they hash every NF's config and the chart labels, so an
+               AMF-only change or a chart version bump would restart both pods of a group
+               (and the rollout guard would refuse it). The hostNetwork UPF pod does not
+               mount firecell-common-config; it mounts healthz-scripts as a directory,
+               which kubelet refreshes in place (the sidecar runs check.sh every 2 s), so
+               a script change needs no restart. checksum/oai-upf-hostnet is the hash of
+               this pod's own ConfigMap data only, so a change of another UPF's config
+               (or of the chart labels) does not restart it, and a pinned config
+               (ha.pin.config) gives back the live value. Every value the UPF config is
+               rendered from reaches this pod through that ConfigMap or the pod
+               template itself (images, env, init scripts). */}}
+        checksum/oai-upf-hostnet: {{ include "firecell-5gc.upfHostnetData" (dict "ctx" $ "inst" $inst "idx" $idx "role" $role) | trim | sha256sum }}
+        {{- else }}
         {{- include "firecell-5gc.configChecksum" $ | nindent 8 }}
         {{- if $.Values.upf.hostNetwork }}
-        checksum/oai-upf-hostnet: {{ include (print $.Template.BasePath "/upf/configmap-oai-hostnet.yaml") $ | sha256sum }}
+        checksum/oai-upf-hostnet: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" $ "text" (include (print $.Template.BasePath "/upf/configmap-oai-hostnet.yaml") $)) }}
+        {{- end }}
         {{- end }}
         {{- if $upfMultus }}
         # eth0 = pod CNI (SBI/N4). Multus order → net1=N3, net2=N6.
         k8s.v1.cni.cncf.io/networks: '[{"name":"{{ $upfMultusN3.nadName | default "upf-n3-net" }}","namespace":"{{ $.Values.global.namespace }}","interface":"net1"},{"name":"{{ $upfMultusN6.nadName | default "upf-n6-net" }}","namespace":"{{ $.Values.global.namespace }}","interface":"net2"}]'
         {{- end }}
     spec:
-      priorityClassName: firecell-prio-high
+      priorityClassName: {{ $.Values.upf.priorityClassName | default "firecell-prio-high" }}
       terminationGracePeriodSeconds: 30
-      {{- with $.Values.upf.nodeSelector }}
+      {{- /* FIXME(UP-7, LLD §15.14 item 6, UF-54): the agent's ha_agent.yield_timeout_s
+             (default 60) must stay above this grace period; when the chart renders that
+             key, assert it is greater. Template comment: no render change. */}}
+      {{- /* An instance's own placement replaces the UPF-level one, which replaces the global
+             one (firecell-5gc.upfPlacementValue, shared with the hostNetwork hook Jobs). An HA
+             item is pinned by firecell-5gc.upfHaPlacement instead (nodeSelector and
+             affinity); its tolerations follow the same chain. */}}
+      {{- if $haOn }}
+      {{- include "firecell-5gc.upfHaPlacement" (dict "ctx" $ "h" $h "node" $haNode "role" $role) | nindent 6 }}
+      {{- else }}
+      {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "inst" $inst "key" "nodeSelector")) }}
       nodeSelector:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with $.Values.upf.tolerations }}
+      {{- end }}
+      {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "inst" $inst "key" "tolerations")) }}
       tolerations:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with $.Values.upf.affinity }}
+      {{- if and (not $haOn) (eq (include "firecell-5gc.upfAntiAffinity" $) "primaries") }}
+      {{- /* upf.ha.antiAffinity primaries: this pod stays apart from the other UPF pods
+             that are not takeover pods (firecell-5gc.upfPrimariesApartTerm). */}}
+      {{- $aff := deepCopy ($inst.affinity | default $.Values.upf.affinity | default dict) }}
+      {{- $paa := get $aff "podAntiAffinity" | default dict }}
+      {{- $_ := set $paa "requiredDuringSchedulingIgnoredDuringExecution" (append (get $paa "requiredDuringSchedulingIgnoredDuringExecution" | default list) (include "firecell-5gc.upfPrimariesApartTerm" $ | fromJson)) }}
+      {{- $_ := set $aff "podAntiAffinity" $paa }}
+      affinity:
+        {{- toYaml $aff | nindent 8 }}
+      {{- else if not $haOn }}
+      {{- with ($inst.affinity | default $.Values.upf.affinity) }}
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- end }}
+      {{- /* hostNetwork: ClusterFirstWithHostNet gives the pod the cluster DNS (ClusterFirst alone
+             falls back to the node's resolv.conf). upf.dnsServers / upf.dnsSearchDomains and
+             ndots:2 are the chart's base dnsConfig here; global.dnsConfig / upf.dnsConfig are
+             merged over it (firecell-5gc.podDnsConfig). */}}
+      {{- $upfDnsBase := dict }}
       {{- if $.Values.upf.hostNetwork }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       {{- if $.Values.upf.dnsServers }}
-      dnsConfig:
-        nameservers:
-          {{- toYaml $.Values.upf.dnsServers | nindent 10 }}
-        {{- if $.Values.upf.dnsSearchDomains }}
-        searches:
-          {{- toYaml $.Values.upf.dnsSearchDomains | nindent 10 }}
-        {{- end }}
-        options:
-          - name: ndots
-            value: "2"
+      {{- $upfDnsBase = dict "nameservers" $.Values.upf.dnsServers "options" (list (dict "name" "ndots" "value" "2")) }}
+      {{- with $.Values.upf.dnsSearchDomains }}{{ $_ := set $upfDnsBase "searches" . }}{{ end }}
       {{- end }}
       {{- end }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.upf "base" $upfDnsBase "indent" 6) }}
       initContainers:
+        {{- if $haOn }}
+        {{- include "firecell-5gc.upfHaCleanupInit" (dict "ctx" $ "h" $h "appName" $appName) | nindent 8 }}
+        {{- end }}
+        {{- /* An instance with registerNf "no" never calls the NRF: no wait-for-nrf
+               (a hostNetwork UPF on another node cannot reach the NRF pod unless
+               upf-hostnet-remote-node.yaml opens it). */}}
+        {{- if or (not (hasKey ($inst | default dict) "registerNf")) (eq (include "firecell-5gc.flag" (list $inst.registerNf true)) "true") }}
         {{- include "firecell-5gc.waitForNrf" $ | nindent 8 }}
+        {{- end }}
         {{- if $upfMultus }}
         {{- $n6gwMultus := coalesce $inst.remoteN6Gw $.Values.upf.remoteN6Gw "" | toString | trim }}
         {{- $n3ArpList := $upfMultusN3.arpWarmIPs | default list }}
@@ -188,8 +330,9 @@ spec:
               {{- end }}
               echo "[multus-datapath-init] {{ $appName }}: OK"
         {{- end }}
-        {{- /* Multus static IPAM owns net1/net2 addresses — skip host-style n3-ip-init */}}
-        {{- if and $n3ip (not $upfMultus) }}
+        {{- /* Multus static IPAM owns net1/net2 addresses — skip host-style n3-ip-init.
+               UPF HA: the N3 address is the VIP, which only the HA agent adds (lease mode). */}}
+        {{- if and $n3ip (not $upfMultus) (not $haOn) }}
         {{- $n6gwInit := coalesce $inst.remoteN6Gw $.Values.upf.remoteN6Gw "" | toString | trim }}
         {{- $autoN3Macvlan := coalesce $inst.autoCreateN3Macvlan $.Values.upf.autoCreateN3Macvlan false }}
         - name: n3-ip-init
@@ -254,7 +397,9 @@ spec:
               _IFACE="{{ $n6if }}"
               echo "[n6-init] {{ $appName }}: bringing up ${_IFACE}"
               ip link set "${_IFACE}" up
-              {{- if $n6cidr }}
+              {{- if $haOn }}
+              # UPF HA: {{ $n6cidr }} is the N6 VIP; only the HA agent adds it (lease mode).
+              {{- else if $n6cidr }}
               _CIDR="{{ $n6cidr }}"
               echo "[n6-init] {{ $appName }}: ${_IFACE} ${_CIDR}"
               _IP="${_CIDR%/*}"
@@ -300,6 +445,15 @@ spec:
               TABLE="{{ $tableId }}"
               RULE_PRIO_N3="{{ $ruleBase }}"
               RULE_PRIO_N6="{{ add $ruleBase 1 }}"
+              {{- if $haOn }}
+              # UPF HA (LLD §4.1, §4.6): N3_IP and N6_IP are the VIPs, which only the HA agent
+              # adds, under its lease. ARP and next-hop discovery use this node's own address.
+              N6_OWN=$(ip -4 -o addr show dev "${N6_DEV}" | awk -v vip="${N6_IP}" '{split($4, a, "/"); if (a[1] != vip) {print a[1]; exit}}')
+              if [ -z "${N6_OWN}" ]; then
+                echo "[datapath-init] ${UPF_APP}: FATAL: no own address on ${N6_DEV} (galaxy host_macvlans own_address)"
+                exit 1
+              fi
+              {{- end }}
 
               echo "[datapath-init] ${UPF_APP}: table ${TABLE} N3=${N3_IP}@${N3_DEV} N6=${N6_IP}@${N6_DEV} gw=${N6_GW}"
 
@@ -339,8 +493,17 @@ spec:
               # When N6_DEV carries a /32 (e.g. macvlan VIP), ensure N6_GW is on-link first.
               ip route replace "${N6_GW}/32" dev "${N6_DEV}" 2>/dev/null || true
               ip route replace "${N6_GW}/32" dev "${N6_DEV}" table "${TABLE}" 2>/dev/null || true
+              {{- if $haOn }}
+              # UPF HA: no preferred source. The kernel refuses one the node does not hold, and
+              # the N6 VIP is on this node only while this member holds the lease.
+              # FIXME(limitation): host-originated packets from the VIP set their source
+              # themselves (GTP-U socket bound to the VIP, UP-11).
+              ip route replace default via "${N6_GW}" dev "${N6_DEV}" table "${TABLE}" || \
+                ip route replace default via "${N6_GW}" dev "${N6_DEV}" onlink table "${TABLE}"
+              {{- else }}
               ip route add default via "${N6_GW}" dev "${N6_DEV}" src "${N6_IP}" table "${TABLE}" || \
                 ip route replace default via "${N6_GW}" dev "${N6_DEV}" src "${N6_IP}" onlink table "${TABLE}"
+              {{- end }}
 
               # Cilium host-network pod reachability: traffic sourced from N3/N6 VIP uses
               # table ${TABLE}; inject the more-specific cilium_host pod CIDR route so GTP/SNAT
@@ -395,6 +558,12 @@ spec:
                 echo "[datapath-init] {{ $appName }}: FATAL: upf.remoteN6Gw must be set when upf.n6Cidr is configured"
                 exit 1
               fi
+              {{- if $haOn }}
+              _wait_neigh "${N6_DEV}" "${N6_GW}" "${N6_OWN}" "N6 gateway" {{ $n6ArpRetries }} {{ $n6ArpInterval }}
+
+              # UPF HA: no gratuitous ARP for the VIPs here; the agent sends it when it adds
+              # them (ha_agent.garp_ms, LLD §4.6).
+              {{- else }}
               _wait_neigh "${N6_DEV}" "${N6_GW}" "${N6_IP}" "N6 gateway" {{ $n6ArpRetries }} {{ $n6ArpInterval }}
 
               # Gratuitous ARP: ensure gateway uses N6 VF MAC (not eno1 MAC)
@@ -402,6 +571,7 @@ spec:
                 arping -U -I "${N6_DEV}" -c 2 -s "${N6_IP}" "${N6_IP}" || true
                 arping -U -I "${N3_DEV}" -c 2 -s "${N3_IP}" "${N3_IP}" || true
               fi
+              {{- end }}
 
               mkdir -p "${LEASE_DIR}"
               echo "${UPF_APP}" > "${LEASE_DIR}/${UPF_APP}@${N3_DEV}"
@@ -549,15 +719,72 @@ spec:
                 ip route del "${_SMF_IP}/32" dev "${_MAC}" 2>/dev/null || true
               {{- end }}
         {{- end }}
+        {{- if $haOn }}
+        {{- include "firecell-5gc.upfHaAgentSidecar" (dict "ctx" $ "inst" $inst "h" $h "appName" $appName "role" (ternary "member" $role (eq $h.mode "pair")) "keyRole" $role "peerNode" $haPeer "image" ($pin.agentImage | default "")) | nindent 8 }}
+        {{- end }}
       containers:
         - name: upf
-          image: {{ $.Values.upf.oaiImageOverride | default (include "firecell-5gc.nfImage" (dict "registry" $.Values.global.imageRegistry "image" $.Values.upf.oaiImage "imageTag" $.Values.upf.oaiImageTag "pkgVersion" $.Values.global.pkgVersion)) }}
+          image: {{ $pin.upfImage | default $.Values.upf.oaiImageOverride | default (include "firecell-5gc.nfImage" (dict "registry" $.Values.global.imageRegistry "image" $.Values.upf.oaiImage "imageTag" $.Values.upf.oaiImageTag "pkgVersion" $.Values.global.pkgVersion)) }}
           imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
           command:
+            {{- if $haClaim }}
+            # UPF HA, single/takeover: the process starts only after the agent has claimed the
+            # service addresses under its lease (LLD §15.7 step 3: DAD, add, then start; the
+            # agent writes /run/upf-ha/claimed). Until then the pod waits, fenced, with no
+            # address and no XDP. The startup and liveness probes see this shell (its command
+            # line names oai_upf); readiness is the agent while unclaimed.
+            # claimed counts only with a CLOCK_BOOTTIME value at or after agent.start (the
+            # current agent's start; agent contract in firecell-5gc.upfHaAgentSidecar), so a
+            # claimed file left by an agent container that was restarted does not let a
+            # restarted UPF skip the wait; a value more than 2 s in the future (or an epoch
+            # value) does not count either. A marker without a trailing newline is read
+            # like one with it. FIXME(limitation): until the new agent has removed claimed
+            # and rewritten agent.start (its first step), the old pair of files still
+            # passes; readiness below still tests only that claimed exists. The wait also
+            # needs the N4 service address on the N4 device (UF-48 / AD-85 second guard; the UPF
+            # checks the same at load, UP-1c #142), so a claimed left after a lease loss
+            # cannot start a second UPF with the same Node ID.
+            - /bin/sh
+            - -c
+            - |
+              # PID 1 of the container: without a handler SIGTERM is ignored and a fenced
+              # pod would wait the whole grace period; exec below gives oai_upf its own.
+              # Claim-wait contract (AD-156-upd2 (f), UF-60 LLD §5.7 item 1): this loop has
+              # no counter and no timeout, and leaves only by exec oai_upf (below) or exit 0
+              # on TERM/INT. A failed read or command just goes round again. Each round
+              # writes /run/upf-ha/claim-waiting (CLOCK_BOOTTIME s), and the startup and
+              # liveness probes pass on "that marker is fresh (< 30 s) OR the oai_upf binary
+              # runs": a hung wait is restarted, a healthy waiting one never is, so no
+              # kubelet back-off builds up while the pod waits for its claim.
+              trap 'exit 0' TERM INT
+              w=0
+              while :; do
+                c=; s=; n=
+                read -r c _ 2>/dev/null < /run/upf-ha/claimed
+                read -r s _ 2>/dev/null < /run/upf-ha/agent.start
+                read -r n _ < /proc/uptime
+                c=${c%.*}; s=${s%.*}; n=${n%.*}
+                echo "${n}" > /run/upf-ha/claim-waiting.tmp 2>/dev/null && mv -f /run/upf-ha/claim-waiting.tmp /run/upf-ha/claim-waiting 2>/dev/null
+                case "${c}:${s}:${n}" in
+                  :*|*::*|*:|*[!0-9:]*) ;;
+                  *) [ "${c}" -ge "${s}" ] && [ "${c}" -le $(( n + 2 )) ] && \
+                     ip -4 -o addr show dev {{ $h.devs.n4 | quote }} 2>/dev/null | grep -q " {{ $h.pfcpAddr }}/" && break ;;
+                esac
+                w=$((w + 1))
+                if [ $((w % 50)) -eq 1 ]; then
+                  ip -4 -o addr show dev {{ $h.devs.n4 | quote }} 2>/dev/null | grep -q " {{ $h.pfcpAddr }}/" && a=on || a=missing
+                  echo "[upf-ha] waiting for the claim: claimed=${c:-none} agent.start=${s:-none} now=${n}, N4 {{ $h.pfcpAddr }} on {{ $h.devs.n4 }}: ${a}"
+                fi
+                sleep 0.2
+              done
+              rm -f /run/upf-ha/claim-waiting
+              exec /openair-upf/bin/oai_upf -c /openair-upf/etc/config.yaml -o
+            {{- else }}
             - /openair-upf/bin/oai_upf
             - -c
             - /openair-upf/etc/config.yaml
             - -o
+            {{- end }}
           env:
             - name: TZ
               value: {{ $.Values.global.timezone }}
@@ -568,9 +795,26 @@ spec:
             - name: UPF_N6_IF
               value: {{ $n6if | quote }}
             - name: UPF_BPF_PIN_PREFIX
-              value: {{ printf "/sys/fs/bpf/%s" $appName | quote }}
+              value: {{ ternary $h.pinRoot (printf "/sys/fs/bpf/%s" $appName) $haOn | quote }}
             - name: UPF_XDP_ATTACH_MODE
               value: {{ coalesce $inst.xdpAttachMode $.Values.upf.xdpAttachMode "auto" | quote }}
+            {{- /* upf.errorIndicationReport (an item's own value wins): unset or null is
+                   ignore; every other value but ignore or report fails the render. */}}
+            {{- $erir := "ignore" }}
+            {{- if and (hasKey $.Values.upf "errorIndicationReport") (not (kindIs "invalid" $.Values.upf.errorIndicationReport)) }}
+            {{- $erir = $.Values.upf.errorIndicationReport | toString }}
+            {{- end }}
+            {{- if and (hasKey $inst "errorIndicationReport") (not (kindIs "invalid" (index $inst "errorIndicationReport"))) }}
+            {{- $erir = index $inst "errorIndicationReport" | toString }}
+            {{- end }}
+            {{- if not (has $erir (list "ignore" "report")) }}
+            {{- fail (printf "upf.errorIndicationReport (or upf.instances[].errorIndicationReport) must be ignore or report, not %q (UPF %s)" $erir $appName) }}
+            {{- end }}
+            {{- if eq $erir "report" }}
+            # GTP-U Error Indication reported to the SMF (upf.errorIndicationReport).
+            - name: UPF_ERROR_INDICATION_REPORT
+              value: "report"
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" $fcaps.datastore.mountPath $fcaps.datastore.file | quote }}
             {{- if $fcapsOn }}
@@ -587,10 +831,13 @@ spec:
             - name: {{ $env }}
               value: {{ $sec | quote }}
             {{- end }}
-            {{- if $.Values.upf.hostNetwork }}
+            {{- if and $.Values.upf.hostNetwork (not (coalesce $inst.mnsInterface $.Values.upf.mnsInterface)) }}
             # hostNetwork + bind on sbi/cni0 makes kube-proxy's DNAT to the
             # node IP miss the producer. Listen on every interface; advertise
             # the Service DNS the NMS is seeded with.
+            {{- /* Not with an own mnsInterface (PAIR-PORT-F1): 0.0.0.0:9091 would collide with
+                   another UPF on the node. FIXME(PAIR-PORT-F1): the producer on that
+                   interface's IP is not reached through the Service (DNAT to the node IP). */}}
             - name: FCAPS_MNS_LISTEN_HOST
               value: "0.0.0.0"
             - name: FCAPS_MNS_ROOT
@@ -635,6 +882,11 @@ spec:
               {{- if and $fcapsOn (eq ($fcaps.intentMode | default "configmap") "configmap") }}
               readOnly: true
               {{- end }}
+            {{- if $haOn }}
+            # UPF HA: control socket /run/upf-ha/ctl.sock to the agent (LLD §7.3)
+            - name: upf-ha-run
+              mountPath: /run/upf-ha
+            {{- end }}
           securityContext:
             privileged: true
             capabilities:
@@ -653,6 +905,31 @@ spec:
                   - /bin/sh
                   - -c
                   - |
+                    {{- if $haOn }}
+                    # UPF HA (LLD §15.14 item 6, UF-47, AD-84): ask the agent to yield first (pair: a
+                    # planned switch, FENCED then YIELD and DELEGATION to the peer, VIPs off;
+                    # single/takeover: lease released, claimed unlinked, addresses off), and
+                    # detach the data path only once no service address is on its device, at
+                    # most 3 s. On timeout detach anyway: the UPF exit is then a ctl.sock
+                    # disconnect, which fences (UF-46).
+                    # FIXME(limitation, UP-7 daemon): the agent does not read yield yet; until
+                    # it does, the wait times out and the VIPs stay up with no data path until
+                    # the UPF exits or the lease expires.
+                    read -r now _ < /proc/uptime
+                    echo "${now%.*}" > /run/upf-ha/.yield.tmp && mv -f /run/upf-ha/.yield.tmp /run/upf-ha/yield
+                    i=0
+                    while [ "${i}" -lt 15 ]; do
+                      up=0
+                      {{- range (include "firecell-5gc.upfHaAddrLines" (dict "h" $h) | trim | splitList "\n") }}
+                      {{- $f := splitList " " . }}
+                      {{- if eq (len $f) 3 }}
+                      ip -4 -o addr show dev {{ index $f 1 | quote }} 2>/dev/null | grep -q " {{ index (splitList "/" (index $f 2)) 0 }}/" && up=1
+                      {{- end }}
+                      {{- end }}
+                      [ "${up}" -eq 0 ] && break
+                      i=$((i + 1)); sleep 0.2
+                    done
+                    {{- end }}
                     LEASE_DIR=/run/firecell/upf-leases
                     for dev in "${UPF_N3_IF}" "${UPF_N6_IF}"; do
                       [ -n "${dev}" ] || continue
@@ -675,19 +952,32 @@ spec:
               command:
                 - /bin/sh
                 - -c
+                {{- if $haClaim }}
+                # Claim-wait contract (AD-156-upd2 (f)): the oai_upf binary runs, or the
+                # claim wait's marker is less than 30 s old (it waits, healthy).
+                - {{ include "firecell-5gc.upfHaAliveCheck" . | quote }}
+                {{- else }}
                 - pgrep -f '[o]ai_upf' >/dev/null
-            initialDelaySeconds: 15
-            periodSeconds: 5
-            failureThreshold: 36
-            timeoutSeconds: 3
+                {{- end }}
+            # fast-recovery R2: every 1 s from 0 s (was 15 s + 5 s period); same 180 s budget.
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            failureThreshold: 180
+            timeoutSeconds: 1
           readinessProbe:
             exec:
               command:
                 - /bin/sh
                 - -c
+                {{- if $haClaim }}
+                # Unclaimed: ready while the agent is up and waiting (the Deployment stays
+                # Available for helm --wait and Flux). Claimed: as without HA.
+                - if [ -e /run/upf-ha/claimed ]; then pgrep -f '^/openair-upf/bin/oai_upf' >/dev/null && grep -qE ':2265 ' /proc/net/udp /proc/net/udp6 2>/dev/null; else test -e /run/upf-ha/agent.ready; fi
+                {{- else }}
                 - pgrep -f '[o]ai_upf' >/dev/null && grep -qE ':2265 ' /proc/net/udp /proc/net/udp6 2>/dev/null
-            initialDelaySeconds: 10
-            periodSeconds: 5
+                {{- end }}
+            initialDelaySeconds: 0
+            periodSeconds: 2
             failureThreshold: 6
             timeoutSeconds: 3
           livenessProbe:
@@ -695,25 +985,31 @@ spec:
               command:
                 - /bin/sh
                 - -c
+                {{- if $haClaim }}
+                # Claim-wait contract (AD-156-upd2 (f)), as the startup probe.
+                - {{ include "firecell-5gc.upfHaAliveCheck" . | quote }}
+                {{- else }}
                 - pgrep -f '[o]ai_upf' >/dev/null
-            initialDelaySeconds: 60
+                {{- end }}
+            initialDelaySeconds: 0
             periodSeconds: 20
             failureThreshold: 10
             timeoutSeconds: 5
           {{- else }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $healthPort "failureThreshold" 180) | nindent 10 }}
           readinessProbe:
             httpGet:
               path: /health
               port: {{ $healthPort }}
-            initialDelaySeconds: 30
-            periodSeconds: 5
+            initialDelaySeconds: 0
+            periodSeconds: 2
             failureThreshold: 3
-            timeoutSeconds: 3
+            timeoutSeconds: 2
           livenessProbe:
             httpGet:
               path: /health
               port: {{ $healthPort }}
-            initialDelaySeconds: 60
+            initialDelaySeconds: 0
             periodSeconds: 20
             failureThreshold: 10
             timeoutSeconds: 5
@@ -726,7 +1022,7 @@ spec:
         {{- if $.Values.upf.hostNetwork }}
         - name: oai-upf-hostnet-config
           configMap:
-            name: {{ $cmName }}
+            name: {{ $podCm }}
         {{- else }}
         - name: common-config
           configMap:
@@ -753,9 +1049,13 @@ spec:
             claimName: {{ printf "%s-cm-state" $appName }}
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" $ | nindent 8 }}
+        {{- if $haOn }}
+        {{- include "firecell-5gc.upfHaVolumes" (dict "ctx" $ "h" $h "appName" $appName "keyRole" $role) | nindent 8 }}
+        {{- end }}
       {{- with $.Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}

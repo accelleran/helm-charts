@@ -1,32 +1,109 @@
 {{- if .Values.smf.enabled }}
+{{- $witnessApi := include "firecell-5gc.upfWitnessApi" . | fromJson }}
 {{- $smfHostNet := .Values.smf.hostNetwork | default false }}
 {{- $smfPfcpMac := .Values.smf.hostPfcpMacvlan | default "smf-n4-mac" }}
 {{- $smfPfcpIP := coalesce .Values.smf.hostPfcpIP .Values.smf.n4IP "" }}
 {{- $smfPfcpParent := coalesce .Values.smf.pfcpParentInterface .Values.smf.multus.masterInterface "eno1" }}
 {{- $smfMultus := and (not $smfHostNet) .Values.smf.multus.enabled .Values.smf.n4IP }}
+{{- /*
+  AD-214: with smf.activeActive.enabled the SMF runs as StatefulSet
+  smf.activeActive.statefulSetName, one pod per seat (the SMF takes its seat from the
+  hostname <statefulSetName>-<n>), instead of Deployment oai-smf. One pod spec serves both
+  kinds; off, the Deployment is rendered exactly as before.
+*/}}
+{{- $aaOn := include "firecell-5gc.smfAaWorkload" . }}
+{{- $aa := .Values.smf.activeActive | default dict }}
+{{- $aaDrain := int ($aa.drainTimeoutS | default 120) }}
+{{- $smfShutdown := include "firecell-5gc.smfShutdown" . | fromJson }}
+{{- if and (not $aaOn) (not $aa.allowDirectSwitch) }}
+{{- $seatPods := false }}
+{{- range (lookup "v1" "Pod" .Values.global.namespace "").items | default list }}
+{{- if eq (dig "metadata" "labels" "app" "" .) "oai-smf" }}
+{{- range (.metadata.ownerReferences | default list) }}
+{{- if eq .kind "StatefulSet" }}{{- $seatPods = true }}{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if or (lookup "apps/v1" "StatefulSet" .Values.global.namespace ($aa.statefulSetName | default "oai-smf-aa")) $seatPods }}
+{{- fail "smf.activeActive.enabled is off while the SMF seat StatefulSet or one of its pods still exists: the move from the seats back to the single SMF Deployment is not supported (AD-214; PLAN-HA-SWITCH §9 scales the seats to 1 instead). In one apply the seats would run their grace period next to the new Deployment. Use a maintenance window (smf.enabled false first; this stops the SMF service and does not meet R-1), or smf.activeActive.allowDirectSwitch (preview)" }}
+{{- end }}
+{{- end }}
+{{- $smfUdsf := or .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes") }}
+{{- $smfWarm := (.Values.smf.warmStandby | default dict).enabled | default false }}
+{{- $smfStepDown := eq (include "firecell-5gc.holderStepDownMode" (dict "nf" "smf" "cfg" .Values.smf.holderStepDown "warm" $smfWarm)) "probeAge" }}
+{{- if and $smfWarm (not $smfUdsf) }}
+{{- fail "smf.warmStandby.enabled needs the UDSF (udsf.enabled or coreConfig.smf.enableUdsf yes): the writer lease decides which replica serves" }}
+{{- end }}
+{{- if and $smfWarm (not ((.Values.smf.readyMarker | default dict).enabled)) }}
+{{- fail "smf.warmStandby.enabled needs smf.readyMarker.enabled: a pod labelled firecell.io/lease=holder is Ready only while the SMF's ready marker exists, so a stale holder label never sends SBI/N4 traffic to a pod that does not serve" }}
+{{- end }}
+{{- if and $smfWarm (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "smf.warmStandby.enabled needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered UDSF lease attempt of the standby blocks for up to this timeout, and its standby and answered files go stale after 30 s, so a healthy standby would turn not-Ready (and fail its liveness probe)" }}
+{{- end }}
+{{- if and $smfWarm $smfHostNet }}
+{{- fail "smf.warmStandby.enabled with smf.hostNetwork: the oai-smf Service then has fixed Endpoints (no selector), so it cannot follow the lease holder (W3H); use the pod network" }}
+{{- end }}
+{{- if and $smfWarm (or (and $smfHostNet $smfPfcpIP) $smfMultus) }}
+{{- fail "smf.warmStandby.enabled with a fixed N4 address (smf.hostPfcpIP with hostNetwork, or smf.multus with smf.n4IP) would put the same IP on two nodes; use the pod network for N4" }}
+{{- end }}
 apiVersion: apps/v1
+{{- if $aaOn }}
+kind: StatefulSet
+metadata:
+  name: {{ $aa.statefulSetName | default "oai-smf-aa" }}
+{{- else }}
 kind: Deployment
 metadata:
   name: oai-smf
+{{- end }}
   namespace: {{ .Values.global.namespace }}
   labels:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
     app: oai-smf
     tier: core-network
 spec:
-  replicas: 1
+  {{- if $aaOn }}
+  replicas: {{ int $aa.replicas }}
+  serviceName: {{ $aa.headlessServiceName | default "oai-smf-aa" }}
+  # The seats are peers: no start order. Seats 1 and up wait for the migration marker
+  # themselves (LLD-SMF-SEATS-DELTA §3.8 step 4).
+  podManagementPolicy: Parallel
+  # One seat at a time: each drains from preStop (§3.2), then starts again (§3.1, S-D6).
+  updateStrategy:
+    type: RollingUpdate
+  {{- else }}
+  replicas: {{ ternary 2 1 $smfWarm }}
   progressDeadlineSeconds: {{ .Values.smf.progressDeadlineSeconds | default 1200 }}
+  {{- end }}
   selector:
     matchLabels:
       app: oai-smf
+  {{- if $smfWarm }}
+  # W3H (M2): a new pod counts as available only after it has been Ready this
+  # long, so a rollout deletes the old holder only after the new standby has
+  # stayed alive. 40 s covers the 30 s /alive window: a standby that touched
+  # its standby file once (after a UDSF answer) and then hung goes not Ready
+  # at about 34 s.
+  minReadySeconds: {{ int (dig "minReadySeconds" 40 (.Values.smf.warmStandby | default dict)) }}
+  {{- end }}
+  {{- if not $aaOn }}
   strategy:
-    {{- if or $smfHostNet .Values.udsf.enabled (eq (.Values.coreConfig.smf.enableUdsf | default "no" | toString | lower) "yes") }}
+    {{- if $smfWarm }}
+    # Warm standby (WS-6, W3H): replace one pod at a time, never a third pod. Both
+    # pods are Ready while alive, so the rollout progresses; the Services follow
+    # the lease holder.
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    {{- else if or $smfHostNet $smfUdsf }}
     # hostNetwork binds 80/8080/8805/9090 on the node; UDSF holds an exclusive writer lease per SMF.
     # RollingUpdate cannot schedule a second pod or deadlocks waiting for the old pod's UDSF lease.
     type: Recreate
     {{- else }}
     type: RollingUpdate
     {{- end }}
+  {{- end }}
   template:
     metadata:
       labels:
@@ -41,10 +118,32 @@ spec:
         {{- end }}
     spec:
       priorityClassName: {{ .Values.smf.priorityClassName }}
+      # accelleran/cn5g-smf#198: the same value as SMF_TERMINATION_GRACE_SECONDS. Seats: at least the preStop
+      # wait (drainTimeoutS + 5 s) + the SMF shutdown budget + 5 s (LLD-SMF-SEATS-DELTA §3.3).
+      terminationGracePeriodSeconds: {{ $smfShutdown.grace | int }}
+      {{- /* WS-F2: both ServiceAccount fields in every mode ("default" without warm
+           standby). The API server keeps the deprecated serviceAccount next to
+           serviceAccountName and fills the name back from it when a patch only
+           removes the name. A switch away from warm standby (or a rollback to such
+           a revision) that just dropped serviceAccountName therefore left the
+           Deployment on the deleted oai-smf-lease ServiceAccount: FailedCreate, no
+           SMF pod (fc-ha 9 Dec, 70.5 min). With both fields in every render, Helm's
+           patch always rewrites them. */}}
+      {{- $podSa := "default" }}
+      {{- if $smfWarm }}
+      {{- $podSa = "oai-smf-lease" }}
+      # W3H: the SMF patches the holder label on its pods (lease-rbac.yaml).
+      {{- end }}
+      serviceAccountName: {{ $podSa }}
+      serviceAccount: {{ $podSa }}
+      {{- if $smfWarm }}
+      automountServiceAccountToken: true
+      {{- end }}
       {{- if $smfHostNet }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       {{- end }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.smf "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
         {{- if .Values.udsf.enabled }}
@@ -84,22 +183,59 @@ spec:
               ip addr show dev "${_MAC}" || true
               echo "[smf-pfcp-init] done"
         {{- end }}
+      {{- $smfPlacementNf := $.Values.smf }}
+      {{- if $smfWarm }}
+      {{- $smfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.smf "app" "oai-smf") | fromYaml }}
+      {{- else if $aaOn }}
+      {{- /* AD-214: spread the seats over the nodes when possible, as the AMF seats (a preferred
+             term added to smf.affinity or global.affinity, so placement renders one affinity). */}}
+      {{- $smfPlacementNf = include "firecell-5gc.seatSpreadPlacementNf" (dict "root" $ "nf" $.Values.smf "app" "oai-smf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $smfPlacementNf "nodeLossClass" (ternary "fenced" "stateless" (or $smfWarm (not (empty $aaOn)))) "indent" 6) }}
+      {{- $readyMarker := (.Values.smf.readyMarker | default dict).enabled | default false }}
       containers:
         - name: smf
           image: {{ .Values.smf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.smf.image "imageTag" .Values.smf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
           {{- if and (not (.Values.upf.hostNetwork | default false)) ((.Values.upf.multus).enabled | default false) .Values.upf.n3IP }}
+          {{- /* The UPF's PFCP Node ID is an FQDN (upf.pfcpNodeIdFqdn, by default the headless Service
+                 name on this path): the SMF matches it with its upfs[] entry, which carries
+                 n3_local_ipv4 already, so no pod-IP entry is injected (KI-1 is the pod-IP Node ID case). */}}
+          {{- $upfNodeIdFqdn := include "firecell-5gc.upfPfcpNodeIdFqdn" .Values }}
           command:
             - /bin/sh
             - -c
             - |
               set -e
+              UPF_NAME="oai-upf-pod.{{ .Values.global.namespace }}.svc.cluster.local"
+              # Every IPv4 address of the UPF's headless Service, sorted, space-separated. The Service
+              # publishes not-ready addresses (publishNotReadyAddresses), so while a replaced UPF pod
+              # terminates (30 s on .30.11, 9 Dec) the name has the old and the new pod IP, in any
+              # order. Only a single address is taken as the UPF's.
+              upf_addrs() { getent ahostsv4 "${UPF_NAME}" 2>/dev/null | awk '{print $1}' | sort -u | paste -sd ' ' -; }
               UPF_POD_IP=""
+              _a=""
               for _i in $(seq 1 30); do
-                UPF_POD_IP=$(getent hosts oai-upf-pod.{{ .Values.global.namespace }}.svc.cluster.local | awk '{print $1; exit}')
-                [ -n "${UPF_POD_IP}" ] && break
+                _a=$(upf_addrs)
+                case "${_a}" in
+                  ""|*" "*) ;;
+                  *) UPF_POD_IP="${_a}"; break ;;
+                esac
                 sleep 1
               done
+              # The watchdog restarts the SMF when the name settles on another single address than this one
+              # ("" when the UPF had none, or still had more than one, after 30 s).
+              WATCH_IP="${UPF_POD_IP}"
+              if [ -z "${UPF_POD_IP}" ] && [ -n "${_a}" ]; then
+                echo "[smf-init] ${UPF_NAME} still has more than one address after 30 s (${_a}): a replaced UPF pod is terminating"
+                {{- if not $upfNodeIdFqdn }}
+                UPF_POD_IP="${_a%% *}"
+                {{- end }}
+              fi
+              {{- if $upfNodeIdFqdn }}
+              echo "[smf-init] UPF PFCP Node ID {{ $upfNodeIdFqdn }}: the SMF resolves it, no n3_local_ipv4 entry injected (KI-1 is the pod-IP Node ID case)"
+              cp {{ .Values.smf.configMountPath }} /tmp/smf-config.yaml
+              {{- else }}
               if [ -n "${UPF_POD_IP}" ]; then
                 echo "[smf-init] resolved oai-upf pod IP ${UPF_POD_IP}; injecting n3_local_ipv4={{ .Values.upf.n3IP }} entry (KI-1)"
                 awk -v ip="${UPF_POD_IP}" -v n3="{{ .Values.upf.n3IP }}" '
@@ -118,15 +254,30 @@ spec:
               else
                 cp {{ .Values.smf.configMountPath }} /tmp/smf-config.yaml
               fi
-              # Watchdog: detect if oai-upf pod restarts and receives a new pod IP.
-              # When UPF pod IP changes, restart SMF so it re-resolves and injects the new IP.
+              {{- end }}
+              # Watchdog: the UPF pod was replaced when the name settles on a single address other than
+              # WATCH_IP. It restarts the SMF once then, not while the terminating pod's address is still
+              # published (that gave two restarts and a CrashLoop back-off on .30.11, 9 Dec).
+              {{- if $upfNodeIdFqdn }}
+              # FQDN Node ID: the sessions survive the restart (the restore matches the same Node ID).
+              # The restart stays as a fallback: the SMF finds the new pod by itself only when its PFCP
+              # Heartbeats fail (10 s period, 5 s timeout, 2 retries: 15 to 25 s after the UPF stops
+              # answering). It then resolves the name once and takes the first address, which can still
+              # be the terminating pod's, and resolves it again only minutes later.
+              {{- else }}
+              # Pod-IP Node ID: the restart re-runs the KI-1 injection with the new pod IP.
+              {{- end }}
               (
-                OLD_IP="${UPF_POD_IP}"
+                OLD_IP="${WATCH_IP}"
                 while true; do
-                  sleep 5
-                  CUR_IP=$(getent hosts oai-upf-pod.{{ .Values.global.namespace }}.svc.cluster.local 2>/dev/null | awk '{print $1; exit}')
-                  if [ -n "${CUR_IP}" ] && [ "${CUR_IP}" != "${OLD_IP}" ]; then
-                    echo "[smf-watchdog] oai-upf pod IP changed (${OLD_IP} -> ${CUR_IP}), restarting SMF to rebind n3_local_ipv4"
+                  sleep 2
+                  CUR_IP=$(upf_addrs)
+                  case "${CUR_IP}" in
+                    ""|*" "*) continue ;;
+                  esac
+                  if [ "${CUR_IP}" != "${OLD_IP}" ]; then
+                    echo "[smf-watchdog] oai-upf pod IP changed (${OLD_IP:-none} -> ${CUR_IP}), restarting SMF"
+                    OLD_IP="${CUR_IP}"
                     kill -TERM 1 2>/dev/null || pkill -TERM oai_smf 2>/dev/null || exit 1
                   fi
                 done
@@ -139,6 +290,138 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            {{- with include "firecell-5gc.sbiClientRetryEnv" . }}{{ . | nindent 12 }}{{ end }}
+            {{- with include "firecell-5gc.smfUpfReassocEnv" . }}{{ . | nindent 12 }}{{ end }}
+            # accelleran/cn5g-smf#198: the SMF refuses to start unless its shutdown
+            # budget + 5 s fits in the pod's grace period; both come from the chart.
+            - name: SMF_TERMINATION_GRACE_SECONDS
+              value: {{ $smfShutdown.grace | int | quote }}
+            {{- if $smfShutdown.budgetSet }}
+            - name: SMF_SHUTDOWN_DRAIN_BUDGET_MS
+              value: {{ $smfShutdown.budget | int | quote }}
+            {{- end }}
+            # Pod UID for the SMF's UDSF writer-lease owner (accelleran/cn5g-smf#178):
+            # a process restarted in the same pod keeps its lease instead of
+            # waiting for the lease TTL. Older SMF images ignore it.
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            {{- if $readyMarker }}
+            # Q2 ready marker (accelleran/cn5g-smf#180): the SMF publishes this file only
+            # while it serves; the readiness probe reads the sidecar's /ready.
+            - name: NF_READY_FILE
+              value: /run/nf-ready/ready
+            {{- end }}
+            {{- if $smfWarm }}
+            # WS-6 liveness: touched while waiting for the writer lease
+            # (accelleran/cn5g-smf#181); the sidecar's /alive reads it.
+            - name: NF_STANDBY_FILE
+              value: /run/nf-ready/standby
+            # M1 (B), two signals: touched only after a lease attempt answered "held by
+            # another"; the sidecar's non-holder /ready needs it at most 30 s old.
+            # NF side: accelleran/cn5g-smf#198 (30bb659a); the NF reads the path from this env.
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: /run/nf-ready/standby-answered
+            # W3H: the lease holder labels its own pod firecell.io/lease=holder
+            # (NF images with the holder-label handling); the Services select it.
+            {{- include "firecell-5gc.leaseLabelEnv" (dict "app" "oai-smf" "root" $) | nindent 12 }}
+            {{- end }}
+            {{- if $smfStepDown }}
+            {{- include "firecell-5gc.holderStepDownEnv" (dict "root" $ "nf" "smf" "cfg" .Values.smf.holderStepDown "timeoutMs" .Values.coreConfig.httpRequestTimeoutMs) | nindent 12 }}
+            {{- end }}
+            {{- with include "firecell-5gc.upfContinuity" . }}{{ if ne . "none" }}
+            # UPF continuity provider (upf.ha.strategy / upf.instances[].ha.mode), read
+            # once at start; SMF images without the provider ignore it.
+            - name: SMF_UPF_CONTINUITY
+              value: {{ . | quote }}
+            {{- end }}{{ end }}
+            {{- with ((.Values.smf.upfPair | default dict).syncDone | default "off" | toString) }}
+            {{- if not (has . (list "off" "sessions")) }}
+            {{- fail (printf "smf.upfPair.syncDone must be off or sessions, not %q" .) }}
+            {{- end }}
+            {{- /* UPF-PAIR-SYNCDONE-OFF: with off the SMF never sends SYNC_DONE, so a
+                   pair member never leaves SYNCING, the witness never grants it and
+                   the pair never fails over. Refused, not silently switched. */}}
+            {{- if and (eq . "off") (eq (include "firecell-5gc.upfContinuity" $) "pair") }}
+            {{- fail "a UPF pair (upf.ha.strategy pair, or upf.instances[].ha.mode pair) needs smf.upfPair.syncDone: sessions. With off the SMF never sends SYNC_DONE in the mirror heartbeats, the standby member never leaves SYNCING and the pair never fails over." }}
+            {{- end }}
+            {{- if eq . "sessions" }}
+            # UPF pair: SYNC_DONE in the mirror heartbeats (smf.upfPair.syncDone).
+            - name: SMF_UPF_PAIR_SYNC_DONE
+              value: "sessions"
+            {{- end }}
+            {{- end }}
+            {{- /* smf.upfPair.orphan: unset or null is keep; every other value but
+                   keep or release (false, 0, "" included) fails the render. */}}
+            {{- $upfPairOrphan := "keep" }}
+            {{- $upfPairValues := .Values.smf.upfPair | default dict }}
+            {{- if and (hasKey $upfPairValues "orphan") (not (kindIs "invalid" (index $upfPairValues "orphan"))) }}
+            {{- $upfPairOrphan = index $upfPairValues "orphan" | toString }}
+            {{- end }}
+            {{- if not (has $upfPairOrphan (list "keep" "release")) }}
+            {{- fail (printf "smf.upfPair.orphan must be keep or release, not %q" $upfPairOrphan) }}
+            {{- end }}
+            {{- if eq $upfPairOrphan "release" }}
+            # UPF pair: #39 release of the sessions a promotion cannot redirect
+            # (smf.upfPair.orphan).
+            - name: SMF_UPF_PAIR_ORPHAN
+              value: "release"
+            {{- end }}
+            {{- /* smf.errorIndicationReport: unset or null is ignore; every other value
+                   but ignore or restore (false, 0, "" included) fails the render. */}}
+            {{- $erir := "ignore" }}
+            {{- if and (hasKey .Values.smf "errorIndicationReport") (not (kindIs "invalid" .Values.smf.errorIndicationReport)) }}
+            {{- $erir = .Values.smf.errorIndicationReport | toString }}
+            {{- end }}
+            {{- if not (has $erir (list "ignore" "restore")) }}
+            {{- fail (printf "smf.errorIndicationReport must be ignore or restore, not %q" $erir) }}
+            {{- end }}
+            {{- if eq $erir "restore" }}
+            # GTP-U Error Indication report from the UPF: #39 release so the UE gets a
+            # new N3 tunnel (smf.errorIndicationReport).
+            - name: SMF_ERROR_INDICATION_REPORT
+              value: "restore"
+            {{- end }}
+            {{- /* smf.upfReturnRedrive: unset, null, off, or an unquoted off (YAML 1.1
+                   reads it as false) is off; every other value but off or page
+                   (true, 0, "" included) fails the render. */}}
+            {{- $upfReturnRedrive := "off" }}
+            {{- if hasKey .Values.smf "upfReturnRedrive" }}
+            {{- $urr := .Values.smf.upfReturnRedrive }}
+            {{- if not (or (kindIs "invalid" $urr) (and (kindIs "bool" $urr) (not $urr))) }}
+            {{- $upfReturnRedrive = $urr | toString }}
+            {{- end }}
+            {{- end }}
+            {{- if not (has $upfReturnRedrive (list "off" "page")) }}
+            {{- fail (printf "smf.upfReturnRedrive must be off or page, not %q" $upfReturnRedrive) }}
+            {{- end }}
+            {{- if eq $upfReturnRedrive "page" }}
+            # A session refused while its UPF had no PFCP association is paged / set
+            # up again when the UPF is back (smf.upfReturnRedrive).
+            - name: SMF_UPF_RETURN_REDRIVE
+              value: "page"
+            {{- end }}
+            {{- /* smf.writerLease (accelleran/cn5g-smf#310, #311): the NF-wide writer
+                   lease smf-control-plane. Each key empty or null renders nothing (the
+                   SMF keeps today's 15 s TTL / the HTTP request timeout / one restore
+                   listing); a set value must be a whole number in range with no leading
+                   zero, else the render fails. restoreRetryMs (cn5g-smf#328,
+                   PCF-START-READ-EXIT-F1): the start-up UDSF restore listing is retried
+                   this long while the lease is held (0-20000 ms). */}}
+            {{- $wl := .Values.smf.writerLease | default dict }}
+            {{- range $k, $env := dict "ttlSeconds" "SMF_UDSF_WRITER_LEASE_TTL_S" "rpcTimeoutMs" "SMF_UDSF_LEASE_RPC_TIMEOUT_MS" "restoreRetryMs" "SMF_UDSF_RESTORE_RETRY_MS" }}
+            {{- $v := get $wl $k }}
+            {{- if not (or (kindIs "invalid" $v) (eq (toString $v) "")) }}
+            {{- $lo := get (dict "ttlSeconds" 7 "rpcTimeoutMs" 200 "restoreRetryMs" 0) $k }}
+            {{- $hi := get (dict "ttlSeconds" 15 "rpcTimeoutMs" 5000 "restoreRetryMs" 20000) $k }}
+            {{- if or (kindIs "bool" $v) (not (regexMatch "^(0|[1-9][0-9]*)$" (toString $v))) (lt (int64 (toString $v)) (int64 $lo)) (gt (int64 (toString $v)) (int64 $hi)) }}
+            {{- fail (printf "smf.writerLease.%s %v: a whole number %d-%d, no leading zero (%s; empty = the SMF default)" $k $v $lo $hi $env) }}
+            {{- end }}
+            - name: {{ $env }}
+              value: {{ toString $v | quote }}
+            {{- end }}
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.smf.fcaps.datastore.mountPath .Values.smf.fcaps.datastore.file | quote }}
             {{- if .Values.smf.fcaps.enabled }}
@@ -146,6 +429,74 @@ spec:
             - name: FCAPS_SEED_CONFIG
               value: {{ . | quote }}
             {{- end }}
+            {{- end }}
+            {{- if $aaOn }}
+            # AD-214, SMF seats: the SMF reads SMF_ACTIVE_ACTIVE, STATEFULSET_NAME,
+            # SMF_AA_NODE_ID_DOMAIN, SMF_SET_ID, SMF_ADVERTISE_NF_SET, SMF_AA_MPAS and
+            # SMF_AA_UPF_HOLD_S. Seat drain (S-5) not built; not for production
+            # (smf.activeActive.preview, AD-287).
+            - name: SMF_ACTIVE_ACTIVE
+              value: "true"
+            # The seat number comes from <STATEFULSET_NAME>-<n> in the hostname (as the AMF,
+            # amf_app.cpp); NF_SEAT, an override, is not set.
+            - name: STATEFULSET_NAME
+              value: {{ $aa.statefulSetName | default "oai-smf-aa" | quote }}
+            # The site of the seat leases smf.<site>.seat-<n> (cs udsf/nf_seat.cpp; default
+            # site0): amf.activeActive.site when set, else site0 (AD-337b, firecell-5gc.nfSite;
+            # a site change needs the SMF seats drained first).
+            - name: NF_SITE
+              value: {{ include "firecell-5gc.nfSite" . | quote }}
+            # Seat n >= 1: PFCP Node ID <hostname>.<SMF_AA_NODE_ID_DOMAIN>; seat 0 keeps
+            # today's Node ID, so the UPF sees no new SMF when A-A is switched on (GS-5).
+            - name: SMF_AA_NODE_ID_DOMAIN
+              value: {{ include "firecell-5gc.smfAaDomain" . | quote }}
+            # Service oai-smf (Ready seats only), also smf.location_api_root (GS-11).
+            # FIXME(owner: lane1, S-5): not read before S-5 (the seat drain).
+            - name: SMF_AA_SBI_SET_URI
+              value: {{ include "firecell-5gc.smfAaSetUri" . | quote }}
+            - name: SMF_SET_ID
+              {{- /* TS 23.003 §28.12: MNC and MCC with 3 digits, a 2-digit MNC with a "0" on the
+                     left. The digit strings come from firecell-5gc.mcc / mnc (no int on a quoted
+                     value: "08" would parse as octal; lane12 #1992 R2-I1). */}}
+              {{- $mnc := include "firecell-5gc.mnc" . }}
+              {{- if eq (len $mnc) 2 }}{{- $mnc = printf "0%s" $mnc }}{{- end }}
+              value: {{ printf "set%s.smfset.5gc.mnc%s.mcc%s" (toString ($aa.setId | default "1")) $mnc (include "firecell-5gc.mcc" .) | quote }}
+            - name: SMF_ADVERTISE_NF_SET
+              value: {{ ternary "true" "false" (eq (toString $aa.advertiseNfSet) "true") | quote }}
+            {{- if eq (toString $aa.mpas) "true" }}
+            # AD-220: off by default; not supported before cn5g-smf P3.
+            - name: SMF_AA_MPAS
+              value: "true"
+            {{- end }}
+            {{- if and (hasKey $aa "upfHoldS") (ne $aa.upfHoldS nil) (ne (toString $aa.upfHoldS) "") }}
+            # AD-490 (1): UPF hold duration for a lost SMF's sessions (0-86400 s).
+            - name: SMF_AA_UPF_HOLD_S
+              value: {{ $aa.upfHoldS | toString | quote }}
+            {{- end }}
+            {{- if not (kindIs "invalid" $aa.leaseTtlSeconds) }}
+            # cn5g-smf#311: the seat lease TTL (3-15 s; unset = the SMF default 15 s).
+            - name: SMF_AA_SEAT_LEASE_TTL_S
+              value: {{ include "firecell-5gc.wholeNumber" $aa.leaseTtlSeconds | quote }}
+            {{- end }}
+            {{- with (include "firecell-5gc.smfSeatGraceMs" $) }}
+            # cn5g-smf#311: the UDSF's adoption grace G for the park hold cap TTL + G + 1 s
+            # (firecell-5gc.smfSeatGraceMs; not rendered = the SMF default 2000).
+            - name: SMF_UDSF_ADOPTION_GRACE_MS
+              value: {{ . | quote }}
+            {{- end }}
+            # FIXME(owner: lane1, S-5): not read before S-5; the preStop wait below runs to
+            # this bound until then.
+            - name: SMF_AA_DRAIN_TIMEOUT_S
+              value: {{ $aaDrain | quote }}
+            # File markers (lane1): the SMF writes NF_READY_FILE when it serves and removes it
+            # at drain step 1 (readiness); preStop creates NF_DRAIN_FILE, and the SMF writes
+            # NF_DRAINED_FILE when the drain ends (complete or at the timeout).
+            - name: NF_READY_FILE
+              value: /tmp/nf-ready
+            - name: NF_DRAIN_FILE
+              value: /tmp/nf-drain
+            - name: NF_DRAINED_FILE
+              value: /tmp/nf-drained
             {{- end }}
           {{- if not $smfHostNet }}
           ports:
@@ -169,6 +520,23 @@ spec:
             - name: common-config
               mountPath: {{ .Values.smf.configMountPath }}
               subPath: {{ if $smfHostNet }}basic_nrf_config_ebpf_smf_hostnet.yaml{{ else }}basic_nrf_config_ebpf_qos.yaml{{ end }}
+            {{- if $readyMarker }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
+            {{- if $witnessApi.enabled }}
+            # W-3 (LLD-UPF-SEAMLESS-FAILOVER §15.16): whole directories, never subPath, so
+            # the SMF sees each certificate renewal and key change.
+            - name: smf-witness-tls
+              mountPath: /run/smf-witness-tls
+              readOnly: true
+            - name: smf-witness-key
+              mountPath: /run/smf-witness-key
+              readOnly: true
+            - name: smf-witness-public-keys
+              mountPath: /run/smf-witness-public-keys
+              readOnly: true
+            {{- end }}
             - name: cm-state
               mountPath: {{ .Values.smf.fcaps.datastore.mountPath }}
               {{- if and .Values.smf.fcaps.enabled (eq .Values.smf.fcaps.intentMode "configmap") }}
@@ -177,16 +545,56 @@ spec:
           resources:
             {{- toYaml .Values.smf.resources | nindent 12 }}
           {{- $smfHealthPort := .Values.smf.healthPort | default (ternary 9099 9090 $smfHostNet) }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm)) | nindent 10 }}
+          {{- if $aaOn }}
+          # AD-214 (S-D7, §3.8 step 9): Ready only while NF_READY_FILE exists; the SMF removes
+          # it at drain step 1, so Service oai-smf stops sending new connections within 1 s.
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "test -f \"$NF_READY_FILE\""]
+            periodSeconds: 1
+            failureThreshold: 1
+            timeoutSeconds: 1
+          # preStop runs the seat drain (§3.2): it creates NF_DRAIN_FILE and waits for
+          # NF_DRAINED_FILE. The kubelet sends SIGTERM (the normal shutdown, which releases the
+          # seat lease) only after it returns. The wait is bounded by the drain timeout + 5 s:
+          # until S-5 the SMF never writes NF_DRAINED_FILE (AD-214 S4). The seat grace period
+          # is at least drainTimeoutS + 5 + ceil(SMF shutdown budget / 1000) + 5 s, so the
+          # SIGTERM path (HTTP stop, the NRF deregistration, the seat lease release) keeps its
+          # whole budget after the longest preStop wait; the render check in
+          # templates/smf/_smf-shutdown.tpl is the only guard for that (accelleran/cn5g-smf#198).
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - 'touch "$NF_DRAIN_FILE"; t=0; while [ ! -e "$NF_DRAINED_FILE" ] && [ "$t" -lt $((SMF_AA_DRAIN_TIMEOUT_S + 5)) ]; do sleep 1; t=$((t + 1)); done'
+          {{- else }}
           readinessProbe:
             httpGet:
-              path: /health
+              path: {{ ternary "/ready" "/health" $readyMarker }}
               port: {{ $smfHealthPort }}
-            initialDelaySeconds: 5
-            periodSeconds: 5
-            failureThreshold: 5
-            timeoutSeconds: 3
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "initialDelaySeconds" 45 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
-        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet) | nindent 8 }}
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            {{- /* W3H: <nf>.warmStandby.readinessFailureThreshold (default 2). 1 dropped a
+                   healthy holder on one failed check.sh run (the sidecar runs it every
+                   1 s on 10m CPU; lane12 L8); 2 still takes a holder that clears its
+                   ready marker on a lease loss (no SIGTERM) out of the endpoints
+                   in about 2-3 s typically, 3.5 s worst case (sidecar loop <= 1 s,
+                   2 probes at 1 s, EndpointSlice propagation). */}}
+            {{- $rft := 2 }}
+            {{- if and $smfWarm (hasKey (.Values.smf.warmStandby | default dict) "readinessFailureThreshold") }}
+            {{- $rft = (.Values.smf.warmStandby.readinessFailureThreshold | int) }}
+            {{- if lt $rft 1 }}
+            {{- fail "smf.warmStandby.readinessFailureThreshold must be 1 or more (Kubernetes failureThreshold minimum)" }}
+            {{- end }}
+            {{- end }}
+            failureThreshold: {{ ternary $rft 3 $smfWarm }}
+            timeoutSeconds: 1
+          {{- end }}
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $smfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $smfWarm) "takeoverReadyGraceS" (ternary (dig "warmStandby" "takeoverReadyGraceS" 0 (.Values.smf | default dict)) 0 $smfWarm) "probeFile" (ternary "/run/nf-ready/probed" "" $smfStepDown)) | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}
 {{ . | indent 8 }}
@@ -194,6 +602,18 @@ spec:
         - name: common-config
           configMap:
             name: firecell-common-config
+        {{- if $witnessApi.enabled }}
+        - name: smf-witness-tls
+          secret:
+            secretName: smf-witness-client-tls
+        - name: smf-witness-key
+          secret:
+            secretName: {{ $witnessApi.keySecret }}
+            defaultMode: 0400
+        - name: smf-witness-public-keys
+          configMap:
+            name: {{ $witnessApi.publicKeysConfigMap }}
+        {{- end }}
         - name: cm-state
           {{- if not .Values.smf.fcaps.enabled }}
           # fcaps off: the image may still serve MnS. Keep its CM datastore across a
@@ -211,6 +631,12 @@ spec:
             claimName: oai-smf-cm-state
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- if $readyMarker }}
+        {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
+        {{- end }}
+        {{- if $smfWarm }}
+        {{- include "firecell-5gc.podLabelsVolume" . | nindent 8 }}
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

@@ -1,0 +1,74 @@
+# amf.smfCreateRetry: AMF_SMF_CREATE_RETRY on the AMF container. The default
+# (none) renders no env item, as before the key existed.
+suite: amf smf create retry env
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default none: no AMF_SMF_CREATE_RETRY"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SMF_CREATE_RETRY
+          any: true
+
+  - it: "a null map is none"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.smfCreateRetry: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SMF_CREATE_RETRY
+          any: true
+
+  - it: "an empty mode is none"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.smfCreateRetry.mode: ""
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SMF_CREATE_RETRY
+          any: true
+
+  - it: "other-seat renders AMF_SMF_CREATE_RETRY=other-seat"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.smfCreateRetry.mode: other-seat
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SMF_CREATE_RETRY
+            value: "other-seat"
+
+  - it: "other-seat with warm standby too"
+    template: templates/amf/deployment.yaml
+    set:
+      udsf.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.enabled: true
+      amf.smfCreateRetry.mode: other-seat
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SMF_CREATE_RETRY
+            value: "other-seat"
+
+  - it: "an unknown mode fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.smfCreateRetry.mode: always
+    asserts:
+      - failedTemplate:
+          errorMessage: 'amf.smfCreateRetry.mode must be one of [none other-seat] (got "always")'

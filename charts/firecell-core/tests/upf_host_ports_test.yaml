@@ -1,0 +1,107 @@
+# PAIR-PORT-F1: two hostNetwork UPFs on one node must not share a listener port.
+# - upf.instances[].mnsInterface renders the top-level fcaps.mns.interface_name the UPF image
+#   reads (the MnS port is fixed at 9091), and drops FCAPS_MNS_LISTEN_HOST 0.0.0.0.
+# - The render refuses items that can run on one node (ha nodes, a hostname nodeSelector or
+#   the nodes hint) whose healthz ports or MnS producers collide.
+# Unset mnsInterface: the config and env as before.
+suite: upf hostNetwork listener ports
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "pair + edge on fc-ha-b, defaults: member 1 healthz 9091 vs the MnS producers: refused"
+    values:
+      - values/upf-pair-edge-ports.yaml
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "PAIR-PORT-F1: oai-upf-central-1 and oai-upf-edge are hostNetwork UPFs that can run on node fc-ha-b and collide: oai-upf-central-1 healthz on port 9091"
+  - it: "pair + edge, member 1 healthPort 9093 only: both MnS on eno8303:9091, refused"
+    values:
+      - values/upf-pair-edge-ports-hp.yaml
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "both MnS producers on port 9091 \\(eno8303, eno8303"
+  - it: "pair + edge, member 1 healthPort 9093 + mnsInterface upfc-n4, edge mnsInterface upf-n4: renders"
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    template: templates/upf/configmap-oai-hostnet.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: "(?m)^fcaps:\n  mns:\n    interface_name: \"upf-n4\"$"
+        documentSelector:
+          path: metadata.name
+          value: firecell-oai-upf-edge-hostnet
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: "(?m)^fcaps:\n  mns:\n    interface_name: \"upfc-n4\"$"
+        documentSelector:
+          path: metadata.name
+          value: firecell-oai-upf-central-1-hostnet
+  - it: "member 0 (no mnsInterface): no top-level fcaps block, as before"
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: "(?m)^fcaps:"
+  - it: "edge without the nodes hint (label placement only): not checked, renders"
+    values:
+      - values/upf-pair-edge-ports-nohint.yaml
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-edge
+    asserts:
+      - isKind:
+          of: Deployment
+  - it: "nodes hint that is not a list: refused"
+    values:
+      - values/upf-pair-edge-ports-badhint.yaml
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "nodes must be a list of node names"
+  - it: "single hostNetwork UPF with fcaps on: FCAPS_MNS_LISTEN_HOST 0.0.0.0 as before"
+    set:
+      upf.hostNetwork: true
+      upf.fcaps.enabled: true
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: FCAPS_MNS_LISTEN_HOST, value: "0.0.0.0"}
+  - it: "single hostNetwork UPF with fcaps on and mnsInterface: no 0.0.0.0, fcaps.mns in the config"
+    set:
+      upf.hostNetwork: true
+      upf.fcaps.enabled: true
+      upf.mnsInterface: upf-n4
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: FCAPS_MNS_LISTEN_HOST, value: "0.0.0.0"}
+  - it: "a hostname pin wins over the nodes hint: pinned to fc-ha-a (hint fc-ha-b), compared with member 0 there"
+    values:
+      - values/upf-pair-edge-ports-pinned.yaml
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "oai-upf-central-0 and oai-upf-edge are hostNetwork UPFs that can run on node fc-ha-a and collide: both MnS producers"

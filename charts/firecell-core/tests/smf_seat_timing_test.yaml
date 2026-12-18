@@ -1,0 +1,129 @@
+# SMF seat timing keys (accelleran/cn5g-smf#311): smf.activeActive.leaseTtlSeconds
+# (SMF_AA_SEAT_LEASE_TTL_S) and smf.activeActive.adoptionGraceMs / the UDSF's G
+# (SMF_UDSF_ADOPTION_GRACE_MS, firecell-5gc.smfSeatGraceMs, the same rule as the AMF's).
+# Base: examples/fc-ha-setup3.yaml (SMF seats on, standalone Redis = G 2000, no SMF key set).
+suite: SMF seat timing
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "seats: neither env without the keys and with the chart's standalone Redis (SMF defaults 15 s, 2000)"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_SEAT_LEASE_TTL_S}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_ADOPTION_GRACE_MS}
+          any: true
+
+  - it: "seats: TTL and G rendered when set (bounds 3 and 60000)"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.leaseTtlSeconds: 3
+      smf.activeActive.adoptionGraceMs: 60000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_SEAT_LEASE_TTL_S, value: "3"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_ADOPTION_GRACE_MS, value: "60000"}
+
+  - it: "seats: the UDSF's G of a statefulset Redis layout (udsf.redis.sentinel.adoptionGraceMs)"
+    template: templates/smf/deployment.yaml
+    values:
+      - ../examples/fc-ha-setup3.yaml
+      - ../examples/values-redis-w4-u4.yaml
+    set:
+      udsf.redis.persistence.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_ADOPTION_GRACE_MS, value: "4500"}
+
+  - it: "seats: another UDSF (udsf.host) with the SMF G set renders it"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.host: udsf.other.svc
+      smf.activeActive.adoptionGraceMs: 3000
+      amf.activeActive.adoptionGraceMs: 3000
+      n2front.compat.adoptionGraceMs: 3000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_ADOPTION_GRACE_MS, value: "3000"}
+
+  - it: "no seats: the keys render nothing"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.enabled: false
+      smf.activeActive.leaseTtlSeconds: 5
+      smf.activeActive.adoptionGraceMs: 4500
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_SEAT_LEASE_TTL_S}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_ADOPTION_GRACE_MS}
+          any: true
+
+  - it: "refused: another UDSF (udsf.host) without the SMF G"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.host: udsf.other.svc
+      amf.activeActive.adoptionGraceMs: 3000
+      n2front.compat.adoptionGraceMs: 3000
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.activeActive with udsf.host "udsf.other.svc" \(not this chart''s UDSF Service oai-udsf\): set smf.activeActive.adoptionGraceMs'
+
+  - it: "refused: leaseTtlSeconds 2"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.leaseTtlSeconds: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.activeActive.leaseTtlSeconds 2: a whole number of seconds 3-15'
+
+  - it: "refused: leaseTtlSeconds 16"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.leaseTtlSeconds: 16
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.activeActive.leaseTtlSeconds 16: a whole number of seconds 3-15'
+
+  - it: "refused: leaseTtlSeconds as a string (\"010\")"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.leaseTtlSeconds: "010"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.activeActive.leaseTtlSeconds 010: a whole number of seconds 3-15'
+
+  - it: "refused: adoptionGraceMs 1999"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.adoptionGraceMs: 1999
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.activeActive.adoptionGraceMs 1999: a whole number of milliseconds 2000-60000'
+
+  - it: "refused: adoptionGraceMs 60001"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.adoptionGraceMs: 60001
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.activeActive.adoptionGraceMs 60001: a whole number of milliseconds 2000-60000'

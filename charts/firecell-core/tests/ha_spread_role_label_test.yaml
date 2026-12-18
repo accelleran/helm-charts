@@ -1,0 +1,69 @@
+# Node survival (AD-547): with ha.placement.mode spread a single copy (class stateless) gets a
+# topologySpreadConstraints on firecell.io/role: core-nf, so its pod must carry that label for
+# the scheduler to count it. The IMS Cx gateway (pod network) and the ACS agent carry it only
+# in spread mode, so the default render (and the pod template) is unchanged.
+suite: ha spread role label
+templates:
+  - templates/ims/kamailio/deployment-cx-gateway.yaml
+  - templates/fc-acs-agent/deployment.yaml
+  - templates/fc-acs-agent/configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default: the Cx gateway pod has no role label"
+    template: templates/ims/kamailio/deployment-cx-gateway.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ims.cxGateway.hostNetwork: false
+    asserts:
+      - notExists:
+          path: spec.template.metadata.labels["firecell.io/role"]
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+
+  - it: "spread: the pod-network Cx gateway is labelled core-nf, the label its spread constraint selects"
+    template: templates/ims/kamailio/deployment-cx-gateway.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ims.cxGateway.hostNetwork: false
+      ha.placement.mode: spread
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["firecell.io/role"]
+          value: core-nf
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints[0].labelSelector.matchLabels
+          value: {firecell.io/role: core-nf}
+
+  - it: "spread: the hostNetwork Cx gateway (nodeBound) keeps its pin, no spread constraint"
+    template: templates/ims/kamailio/deployment-cx-gateway.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      ha.placement.mode: spread
+    asserts:
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+      - notExists:
+          path: spec.template.spec.affinity
+
+  - it: "default: the ACS agent pod has no role label"
+    template: templates/fc-acs-agent/deployment.yaml
+    set:
+      fcAcsAgent.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.metadata.labels["firecell.io/role"]
+
+  - it: "spread: the ACS agent is labelled core-nf, the label its spread constraint selects"
+    template: templates/fc-acs-agent/deployment.yaml
+    set:
+      fcAcsAgent.enabled: true
+      ha.placement.mode: spread
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["firecell.io/role"]
+          value: core-nf
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints[0].labelSelector.matchLabels
+          value: {firecell.io/role: core-nf}

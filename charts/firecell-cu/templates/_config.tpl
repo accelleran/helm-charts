@@ -12,6 +12,20 @@ CU-CP Ocudu config (YAML).
   "supported_tracking_areas" (list (dict
     "tac" $v.gnb.tac
     "plmn_list" (list (dict "plmn" (toString $v.gnb.plmn) "tai_slice_support_list" $slices)))) -}}
+{{- /* cuCp.amfSctp.assocMaxRetx: N2 SCTP association max retransmissions (ocudu cu_cp.amf.sctp_assoc_max_retx,
+       SCTP_ASSOCINFO). Unset: nothing rendered, ocudu's default (10) applies, about 4 s to abort with no answer.
+       cuCp.extraConfig.cu_cp.amf.sctp_assoc_max_retx still wins over it (merged last). */ -}}
+{{- $amfSctp := $v.cuCp.amfSctp | default dict -}}
+{{- $retx := index $amfSctp "assocMaxRetx" -}}
+{{- if and (hasKey $amfSctp "assocMaxRetx") (not (kindIs "invalid" $retx)) }}
+{{- if not (regexMatch "^[0-9]+$" (toString $retx)) }}
+{{- fail (printf "cuCp.amfSctp.assocMaxRetx must be a whole number 1-65535 (got %v)" $retx) }}
+{{- end }}
+{{- if or (lt ($retx | int) 1) (gt ($retx | int) 65535) }}
+{{- fail (printf "cuCp.amfSctp.assocMaxRetx must be 1-65535 (got %v)" $retx) }}
+{{- end }}
+{{- $_ := set $amf "sctp_assoc_max_retx" ($retx | int) -}}
+{{- end }}
 {{- $base := dict
   "gnb_id" $v.gnb.gnbId
   "gnb_id_bit_length" $v.gnb.gnbIdBitLength

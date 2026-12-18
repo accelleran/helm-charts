@@ -1,6 +1,10 @@
 {{- if .Values.smf.enabled }}
 {{- $smfHostNet := .Values.smf.hostNetwork | default false }}
 {{- $smfSbiIP := .Values.smf.sbiClusterIP | default "10.42.0.1" }}
+{{- /* W3H: with warm standby both SMF pods are Ready; only the pod the SMF
+       labels firecell.io/lease=holder serves (SBI, N4, MnS), so both Services
+       select it. smf/deployment.yaml refuses warm standby with hostNetwork. */}}
+{{- $smfWarm := (.Values.smf.warmStandby | default dict).enabled | default false }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -38,6 +42,9 @@ spec:
   {{- if not $smfHostNet }}
   selector:
     app: oai-smf
+    {{- if $smfWarm }}
+    firecell.io/lease: holder
+    {{- end }}
   {{- end }}
 {{- if $smfHostNet }}
 ---
@@ -76,6 +83,8 @@ subsets:
 ---
 # Headless service for PFCP N4 — DNS resolves directly to SMF pod IP (no ClusterIP SNAT).
 # UPF connects here so PFCP peer identity is stable and consistent.
+{{- /* publishNotReadyAddresses is not set (false): with warm standby only the
+       Ready lease holder is in the DNS answer. */}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -104,4 +113,49 @@ spec:
     {{- end }}
   selector:
     app: oai-smf
+    {{- if $smfWarm }}
+    firecell.io/lease: holder
+    {{- end }}
+{{- /* AD-214: with the SMF seats, oai-smf-pfcp resolves to every seat's pod IP. Nothing in
+       the chart dials it; an external UPF configured with this name would reach any seat.
+       Each seat sets up its own PFCP associations (LLD-SMF-SEATS-DELTA §3.1 step 5). */}}
+{{- if include "firecell-5gc.smfAaWorkload" . }}
+---
+# AD-214: the governing Service of the SMF seat StatefulSet. Each seat's own FQDN
+# <statefulSetName>-<n>.<this Service>.<namespace>.svc.<clusterDomain> is its PFCP Node ID
+# (seats 1 and up), the host of its seat-channel internalApiRoot, and its MnS address for
+# the NMS. publishNotReadyAddresses: a starting or draining seat (not Ready on purpose)
+# keeps resolving. Nothing uses this Service's own name as an SBI target: SBI to the set
+# goes only through Service oai-smf, which lists Ready seats.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ (.Values.smf.activeActive).headlessServiceName | default "oai-smf-aa" }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-smf
+    tier: core-network
+    firecell.io/purpose: smf-aa-seats
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: oai-smf
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+    - name: n4
+      port: 8805
+      targetPort: 8805
+      protocol: UDP
+    {{- /* The SMF serves its MnS on 9091 only (oai::fcaps::kDefaultManagementPort; AD-138),
+           so the seat port is fixed (lane12 #1992 n2, as #1988 n1). */}}
+    - name: mns
+      port: 9091
+      targetPort: 9091
+      protocol: TCP
+{{- end }}
 {{- end }}

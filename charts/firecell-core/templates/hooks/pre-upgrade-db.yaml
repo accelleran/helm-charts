@@ -4,13 +4,26 @@ scripts run only on an empty data directory, so an existing oai_db misses what l
 versions add. Before the NFs of the new release start, this Job:
 - widens the callback URI columns of older schemas to varchar(255) (only columns still narrower;
   the post-flight hook keeps the same step as a fallback when this Job is off);
-- creates MbsSubscriptionData (sql/oai_db-5mbs.sql, CREATE TABLE IF NOT EXISTS).
+- creates MbsSubscriptionData (sql/oai_db-5mbs.sql, CREATE TABLE IF NOT EXISTS);
+- creates OperatorSpecificData, the SIM lock table (sql/oai_db-sim-lock.sql, CREATE TABLE IF
+  NOT EXISTS): without it the UDR answers 500 to the UDM's SIM lock read and the UDM refuses
+  every authentication;
+- creates the SliceDnnPolicyDecision tables (chart 0.3.0) with their keys when they are missing,
+  and adds PRIMARY KEY (object id columns, `index`) to the 12 PCF ODB container tables that older
+  schemas created without one (sql/pcf-provisioning, cn5g-pcf database/*.sql since
+  accelleran/cn5g-pcf#69; Percona XtraDB Cluster strict mode refuses DML on tables without a
+  primary key). Only tables that exist and have no primary key are altered. If any of them holds
+  two rows with the same key, the Job stops before it adds any primary key and names the tables; it
+  never deletes rows (the choice of which PCC rule reference to keep is the operator's). The failed
+  Job is kept (hook-delete-policy), so its log shows them. The same steps as plain SQL, for a
+  database this Job does not reach: sql/upgrade/pcf-odb-primary-keys.sql. hooks.dbUpgrade.pcfPrimaryKeys
+  false skips this step only.
 Every statement is a no-op on a database that already has them. Upgrades only (an install
 gets a fresh data directory and the init scripts), and only with the chart's MySQL.
 */}}
 {{- $hooks := .Values.hooks | default dict }}
 {{- $dbu := $hooks.dbUpgrade | default dict }}
-{{- if and ($hooks.enabled | default false) .Values.mysql.enabled (eq (include "firecell-5gc.flag" (list $dbu.enabled true)) "true") }}
+{{- if and ($hooks.enabled | default false) (eq (include "firecell-5gc.dbMode" .) "single") (eq (include "firecell-5gc.flag" (list $dbu.enabled true)) "true") }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -64,17 +77,6 @@ spec:
                 fi
                 sleep 3
               done
-              for tc in Amf3GppAccessRegistration.deregCallbackUri Amf3GppAccessRegistration.pcscfRestorationCallbackUri SdmSubscriptions.callbackReference SmfRegistrations.deregCallbackUri SmfRegistrations.pcscfRestorationCallbackUri; do
-                t="${tc%%.*}"; c="${tc#*.}"
-                COL=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema='${MYSQL_DB}' AND table_name='${t}' AND column_name='${c}' AND character_maximum_length < 255;")
-                [ -n "${COL}" ] || continue
-                NN=""; [ "${COL}" = "NO" ] && NN=" NOT NULL"
-                echo "[db-upgrade] Widening ${t}.${c} to varchar(255)"
-                mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "ALTER TABLE \`${t}\` MODIFY \`${c}\` varchar(255)${NN};"
-              done
-              echo "[db-upgrade] Creating MbsSubscriptionData if missing"
-              mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
-{{ .Files.Get "sql/oai_db-5mbs.sql" | replace "USE oai_db;" "-- (database: mysql.database, selected on the command line)" | indent 14 }}
-              FIRECELL_DB_UPGRADE_SQL
+              {{- include "firecell-5gc.dbUpgradeSteps" (dict "root" . "host" "mysql") }}
               echo "[db-upgrade] OK"
 {{- end }}

@@ -1,0 +1,20 @@
+{{- /*
+NRF-7: the one NRF instance ID of all NRF replicas (NRF_INSTANCE_ID). Kept on uninstall and
+re-read on upgrade (firecell-5gc.nrfInstanceId), so the ID does not change while its
+registry stays in the UDSF.
+*/ -}}
+{{- if and .Values.nrf.enabled (include "firecell-5gc.nrfAa" .) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oai-nrf-instance
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-nrf
+    tier: core-network
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  NRF_INSTANCE_ID: {{ include "firecell-5gc.nrfInstanceId" . | quote }}
+{{- end }}

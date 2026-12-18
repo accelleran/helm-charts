@@ -16,6 +16,8 @@ CREATE TABLE `SupiPolicyDecision_PccRuleIds` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`,
+               `index`),
   CONSTRAINT `SupiPolicyDecision_PccRuleIds_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `SupiPolicyDecision` (`Supi`)

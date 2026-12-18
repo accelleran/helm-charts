@@ -1,0 +1,76 @@
+# B-EPS-F1 (P0-SB-2a-r3b-1-1215): global.sbi.nodeLocalServices gives the listed NFs'
+# Services internalTrafficPolicy Local, so after a node loss no SBI call goes to that
+# node's pods while they are still endpoints. Unset (default): nothing rendered (Cluster).
+suite: sbi node-local services
+templates:
+  - templates/ausf/service.yaml
+  - templates/udm/service.yaml
+  - templates/udsf/service.yaml
+  - templates/eir/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  global.sbi.tls.enabled: false
+  global.sbi.oauth2.enabled: false
+  ausf.ha.mode: activeActive
+  udm.ha.mode: activeActive
+  eir.ha.mode: activeActive
+  udsf.replicas: 2
+  udsf.cmInRedis: true
+tests:
+  - it: "default: no internalTrafficPolicy on any of the four Services"
+    asserts:
+      - notExists:
+          path: spec.internalTrafficPolicy
+  - it: "empty list: as the default"
+    set:
+      global.sbi.nodeLocalServices: []
+    asserts:
+      - notExists:
+          path: spec.internalTrafficPolicy
+  - it: "all four listed: Local on each"
+    set:
+      global.sbi.nodeLocalServices: [ausf, udm, udsf, eir]
+    asserts:
+      - equal:
+          path: spec.internalTrafficPolicy
+          value: Local
+  - it: "only ausf listed: AUSF Local"
+    set:
+      global.sbi.nodeLocalServices: [ausf]
+    template: templates/ausf/service.yaml
+    asserts:
+      - equal:
+          path: spec.internalTrafficPolicy
+          value: Local
+  - it: "only ausf listed: UDM unchanged (per Service)"
+    set:
+      global.sbi.nodeLocalServices: [ausf]
+    template: templates/udm/service.yaml
+    asserts:
+      - notExists:
+          path: spec.internalTrafficPolicy
+  - it: "only udsf listed: EIR unchanged"
+    set:
+      global.sbi.nodeLocalServices: [udsf]
+    template: templates/eir/service.yaml
+    asserts:
+      - notExists:
+          path: spec.internalTrafficPolicy
+  - it: "ausf with ha.mode none is refused"
+    set:
+      ausf.ha.mode: none
+      global.sbi.nodeLocalServices: [ausf]
+    template: templates/ausf/service.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.nodeLocalServices ausf needs ausf.ha.mode activeActive"
+  - it: "udsf with one replica is refused"
+    set:
+      udsf.replicas: 1
+      global.sbi.nodeLocalServices: [udsf]
+    template: templates/udsf/service.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.nodeLocalServices udsf needs udsf.replicas 2 or more"

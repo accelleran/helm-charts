@@ -1,3 +1,4 @@
+{{- /* FIXME(PERF-H2c-F1): ClusterIP with no local-first routing; with one copy per server an SBI call (AMF->AUSF->UDM->UDR) can cross servers (+42 ms core registration p50 on fc-ha H2c). */ -}}
 {{- if .Values.ausf.enabled }}
 apiVersion: v1
 kind: Service
@@ -10,6 +11,10 @@ metadata:
     tier: core-network
 spec:
   type: ClusterIP
+  {{- with include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") }}
+  # global.sbi.nodeLocalServices (B-EPS-F1): only the copy on the caller's node.
+  internalTrafficPolicy: {{ . }}
+  {{- end }}
   ports:
     - name: sbi
       port: 80

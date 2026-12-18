@@ -1,0 +1,85 @@
+# WS1-F1: <nf>.warmStandby.takeoverReadyGraceS keeps a just-promoted standby Ready for a
+# bounded time while check.sh catches up (templates/_helpers.tpl healthzSidecar,
+# takeoverReadyGraceS). 0 (default) renders the sidecar loop as before.
+suite: healthz sidecar takeover grace
+templates:
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.enabled: true
+  amf.readyMarker.enabled: true
+  smf.readyMarker.enabled: true
+tests:
+  - it: "AMF warm standby, default 0: no grace lines"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.warmStandby.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: "_hsince"
+
+  - it: "AMF warm standby, grace 5: holder transition recorded and a bounded /ready rule"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.warmStandby.enabled: true
+      amf.warmStandby.takeoverReadyGraceS: 5
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'if \[ -e /tmp/www/ready \]; then _hsince=\$\(date \+%s\); fi'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'elif \[ "\$\{_nh\}" = 0 \] && \[ -e "\$\{READY_FILE\}" \] && \[ "\$\{_hsince\}" -gt 0 \] && \[ \$\(\( \$\(date \+%s\) - _hsince \)\) -le 5 \]; then'
+
+  - it: "SMF warm standby, grace 3"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.warmStandby.enabled: true
+      smf.warmStandby.takeoverReadyGraceS: 3
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '-le 3 \]; then'
+
+  - it: "AMF without warm standby: the key renders nothing"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.warmStandby.takeoverReadyGraceS: 5
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: "_hsince"
+
+  - it: "grace above 30 fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.warmStandby.enabled: true
+      amf.warmStandby.takeoverReadyGraceS: 31
+    asserts:
+      - failedTemplate:
+          errorPattern: "takeoverReadyGraceS must be whole seconds 0..30"
+
+  - it: "grace that is not whole seconds fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.warmStandby.enabled: true
+      amf.warmStandby.takeoverReadyGraceS: "5s"
+    asserts:
+      - failedTemplate:
+          errorPattern: "takeoverReadyGraceS must be whole seconds 0..30"
+
+  - it: "null warmStandby maps still render (warm standby off)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.warmStandby: null
+      smf.warmStandby: null
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: "_hsince"

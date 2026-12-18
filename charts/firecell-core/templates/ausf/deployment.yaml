@@ -1,4 +1,6 @@
 {{- if .Values.ausf.enabled }}
+{{- /* AD-550: ausf.ha.mode (templates/_nf-ha.tpl): none (default) or activeActive. */}}
+{{- $nfHa := dict "root" $ "nf" "ausf" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +11,15 @@ metadata:
     app: oai-ausf
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ include "firecell-5gc.nfHaReplicas" $nfHa }}
   selector:
     matchLabels:
       app: oai-ausf
   strategy:
     type: RollingUpdate
+    {{- with (include "firecell-5gc.nfHaRollingUpdate" $nfHa) }}
+    {{- . | nindent 4 }}
+    {{- end }}
   template:
     metadata:
       labels:
@@ -26,8 +31,15 @@ spec:
         {{- include "firecell-5gc.configChecksum" . | nindent 8 }}
     spec:
       priorityClassName: {{ .Values.ausf.priorityClassName }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.ausf "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
+      {{- $haPlacementNf := $.Values.ausf }}
+      {{- if ne (include "firecell-5gc.nfHaMode" $nfHa) "none" }}
+      {{- /* AD-550: the copies spread over the core servers (ausf.ha.spread) */}}
+      {{- $haPlacementNf = include "firecell-5gc.nfHaPlacementNf" (dict "root" $ "nf" "ausf" "app" "oai-ausf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $haPlacementNf "nodeLossClass" (include "firecell-5gc.nfHaNodeLossClass" $nfHa) "indent" 6) }}
       containers:
         - name: ausf
           image: {{ .Values.ausf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.ausf.image "imageTag" .Values.ausf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -37,6 +49,7 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
+            {{- with include "firecell-5gc.sbiClientRetryEnv" . }}{{ . | nindent 12 }}{{ end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" .Values.ausf.fcaps.datastore.mountPath .Values.ausf.fcaps.datastore.file | quote }}
             {{- if .Values.ausf.fcaps.enabled }}
@@ -66,15 +79,16 @@ spec:
               {{- end }}
           resources:
             {{- toYaml .Values.ausf.resources | nindent 12 }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
             httpGet:
               path: /health
               port: 9090
-            initialDelaySeconds: 5
-            periodSeconds: 5
+            initialDelaySeconds: 0
+            periodSeconds: 2
             failureThreshold: 3
-            timeoutSeconds: 3
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 30 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
+            timeoutSeconds: 2
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 5 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "ausf" "healthPath" "/nausf-auth/v1/health") | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "ausf")) }}

@@ -1,0 +1,71 @@
+# Node survival (AD-547): spread the core workloads over the core servers and evict from a
+# lost node by node-loss class. Layer it on top of the site values:
+#
+#   helm template firecell-core ./charts/firecell-core -n firecell-core \
+#     -f <site values> -f examples/values-ha-spread.yaml
+#
+# Core nodes (ha.placement.coreNodes): this file uses label, which needs the node labels
+# below first (or every core NF pod stays Pending):
+#   core servers (fc-ha-a, fc-ha-b)   firecell.io/core=true
+#   RAN / witness node (fc-ha-c)      no core label (quorum and data members only)
+# Without node labels use coreNodes any (the chart default: no node selection; the RAN
+# node's NoSchedule taint node-role.firecell/ran keeps the core off it), or notLabel with
+# ranNodeLabel set to a label only the RAN node carries (for example site: ran).
+#
+# Remove global.nodeSelector from the site values (for example site: central): Helm merges
+# maps across -f files, and a single-node selector keeps every core NF on that node.
+#
+# The UDSF front runs two replicas, one per node (AD-557, finding L1b-F1): with one
+# replica on the lost server, an NF taking over on the other server cannot renew its UDSF
+# lease. Two replicas need udsf.cmInRedis (the replicas share the ProvMnS CM overlay in
+# Redis; CM values set through the MnS before the switch fall back to the seed unless set
+# again) and udsf.casOnJob.replicas 2 when the cas-on Job is on. The UDSF Redis behind them
+# stays one copy unless the site values use the StatefulSet layout (udsf.redis.layout).
+#
+# What it does NOT do otherwise: give a second copy to a single-copy workload. NOTES.txt lists the
+# node-bound single copies that remain (MySQL, the standalone UDSF Redis, a hostNetwork UPF
+# without HA, the hostNetwork IMS pods); strict: true turns that list into a render failure,
+# for the "any one server lost" acceptance once those have their own strategies.
+#
+# The tolerationSeconds below assume the R7 node-detection timings (NotReady in about 16 s
+# instead of 50 s); without them a node loss still takes about 50 s to detect.
+#
+# global.dnsConfig (fast-recovery review R12, test AA-DNS-02): until the lost node is NotReady
+# its CoreDNS replica stays a kube-dns endpoint; these options cut each lookup sent to it to 1 s
+# (glibc default 5 s). MySQL and the UDSF Redis keep their pod template unchanged (a change
+# restarts them, and the standalone Redis starts empty): their dnsConfig is turned off here.
+
+ha:
+  placement:
+    mode: spread
+    coreNodes: label
+    coreNodeLabel:
+      firecell.io/core: "true"
+    strict: false
+  nodeLoss:
+    tolerationSeconds:
+      # Lease-fenced pairs: the other copy already serves; evict only for re-protection.
+      fenced: 30
+      # Single copies: restart elsewhere fast (cold reschedule).
+      stateless: 10
+      # Tied to one node: evicting gains nothing.
+      nodeBound: never
+
+global:
+  dnsConfig:
+    options:
+      - name: timeout
+        value: "1"
+      - name: attempts
+        value: "2"
+      - name: ndots
+        value: "2"
+mysql:
+  dnsConfig: {}
+udsf:
+  replicas: 2
+  cmInRedis: true
+  casOnJob:
+    replicas: 2
+  redis:
+    dnsConfig: {}

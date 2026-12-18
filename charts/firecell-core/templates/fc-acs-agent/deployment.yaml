@@ -9,7 +9,7 @@ metadata:
     app: fc-acs-agent
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ include "firecell-5gc.dbClientReplicas" (dict "root" . "n" 1) }}
   selector:
     matchLabels:
       app: fc-acs-agent
@@ -21,12 +21,18 @@ spec:
         app: fc-acs-agent
         tier: core-network
         role: active
+        {{- /* AD-547: the ha.placement.mode spread constraint of a single copy selects this label. */}}
+        {{- if eq (include "firecell-5gc.haSettings" $ | fromJson).mode "spread" }}
+        firecell.io/role: core-nf
+        {{- end }}
       annotations:
-        checksum/acs-config: {{ include (print $.Template.BasePath "/fc-acs-agent/configmap.yaml") . | sha256sum }}
+        checksum/acs-config: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" . "text" (include (print $.Template.BasePath "/fc-acs-agent/configmap.yaml") .)) }}
     spec:
       priorityClassName: {{ .Values.fcAcsAgent.priorityClassName }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.fcAcsAgent "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForMysql" . | nindent 8 }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.fcAcsAgent "indent" 6) }}
       containers:
         - name: fc-acs-agent
           image: {{ .Values.fcAcsAgent.imageOverride | default (include "firecell-5gc.image" (dict "registry" .Values.global.imageRegistry "image" .Values.fcAcsAgent.image "tag" (.Values.fcAcsAgent.imageTag | default .Values.global.pkgVersion))) }}

@@ -1,0 +1,14 @@
+# UDSF Redis, W-4 step U4b: templateRevision 2, the stage-0 agent (on-mode rules for
+# failover true; without a Sentinel monitor it decides as revision 1). Its own release
+# after U4: a templateRevision change rolls every copy (a planned Redis roll; the
+# primary's restart moves no role while failover is false, it restarts as ordinal 0).
+# Not needed when U1 already ran with templateRevision 2 (no extra roll there).
+# See values-redis-w4-u1.yaml for the rules of the steps.
+udsf:
+  redis:
+    layout: statefulset
+    instances: 3
+    durability: b
+    templateRevision: 2
+    sentinel:
+      writeFenceAcknowledged: true

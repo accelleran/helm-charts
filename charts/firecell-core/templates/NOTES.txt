@@ -27,6 +27,44 @@ created: namespace {{ include "firecell-5gc.nmsNamespace" . }} does not exist. C
 the NMS), then run helm upgrade again. Without it the NMS-NG cannot reach the core over mutual TLS.
 {{- end }}
 
+{{- /* AD-378: the SIM lock table (sql/oai_db-sim-lock.sql). The chart creates it only with its
+       own MySQL: init scripts on install, the pre-upgrade Job (same condition as
+       templates/hooks/pre-upgrade-db.yaml) on upgrade, and the post-flight Job (same condition
+       as templates/hooks/post-flight-verify.yaml) after either. */}}
+{{- $hooks := .Values.hooks | default dict }}
+{{- $dbu := $hooks.dbUpgrade | default dict }}
+{{- $post := $hooks.postFlight | default dict }}
+{{- $dbUpgradeJob := and ($hooks.enabled | default false) (eq (include "firecell-5gc.flag" (list $dbu.enabled true)) "true") }}
+{{- $postFlightJob := and ($hooks.enabled | default false) (eq (include "firecell-5gc.flag" (list $post.enabled true)) "true") }}
+{{- /* An install over a kept MySQL volume skips the init scripts, and the pre-upgrade Job runs
+       on upgrades only: on an install, only the post-flight Job reaches such a database. */}}
+{{- $dbOwned := eq (include "firecell-5gc.dbOwned" .) "true" }}
+{{- /* database.mode pxc: the schema Job (a Job of each revision, the hook on the copy revision) creates the table. */}}
+{{- $pxcSchemaJob := and (eq (include "firecell-5gc.dbMode" .) "pxc") ($hooks.enabled | default false) (eq (include "firecell-5gc.flag" (list (((.Values.database | default dict).schemaJob | default dict).enabled) true)) "true") }}
+{{- if and (not $pxcSchemaJob) (or (not $dbOwned) (and .Release.IsUpgrade (not $dbUpgradeJob) (not $postFlightJob)) (and (not .Release.IsUpgrade) (not $postFlightJob))) }}
+
+WARNING: this release {{ if and $dbOwned (not .Release.IsUpgrade) }}creates the SIM lock table OperatorSpecificData only on an empty
+MySQL data directory (the init scripts), not on a volume kept from an earlier release
+(hooks.enabled or hooks.postFlight.enabled is false, so the post-flight Job does not run){{ else }}does not create the SIM lock table OperatorSpecificData
+({{ if not $dbOwned }}{{ if (.Values.database | default dict).mode }}database.mode is external{{ else }}mysql.enabled is false{{ end }}{{ else }}hooks.enabled is false, or hooks.dbUpgrade.enabled and hooks.postFlight.enabled are, so neither database Job runs{{ end }}){{ end }}.
+Without it the UDR answers 500 to the UDM's SIM lock read and no UE can register.
+Create it before the UDM starts; it keeps existing data and changes nothing if the table exists:
+  sql/oai_db-sim-lock.sql in this chart (CREATE TABLE IF NOT EXISTS OperatorSpecificData).
+{{- end }}
+{{- if eq (include "firecell-5gc.dbMode" .) "pxc" }}
+{{- $hap := (((.Values.database | default dict).pxc | default dict).haproxy | default dict) }}
+{{- if eq ($hap.internalTrafficPolicy | default "Local") "Local" }}
+
+NOTE (database.mode pxc): the Service mysql is node-local (internalTrafficPolicy Local): a
+database client (UDR, PCF, EIR, fc-acs-agent, the Kamailio CSCFs, the Cx gateway) reaches the
+database only on a node that runs a HAProxy pod of cluster {{ include "firecell-5gc.pxcClusterName" . }}
+{{- with $hap.nodes }} ({{ join ", " . }}){{ else }} (database.pxc.haproxy.nodes is empty: the scheduler picks the nodes){{ end }}.
+Place those clients on the same nodes (their nodeSelector or affinity, or ha.placement), or a
+client elsewhere waits at wait-for-mysql. The chart's own Jobs use the writer Service
+{{ include "firecell-5gc.dbJobHost" . }}, which any node reaches.
+{{- end }}
+{{- end }}
+
 Ensure Secret dockerhub-regcred (or your configured imagePullSecrets) is pre-created
 in namespace {{ .Values.global.namespace }} before installation.
 
@@ -57,6 +95,23 @@ WARNING: ims.upfN6Gateway is empty. The P-CSCF adds no route to ims.ueImsSubnet
 that subnet. Set ims.upfN6Gateway to the next hop on the UPF's N6 side. Older kamailio-ims
 images stop at start-up without it.
 {{- end }}
+{{- end }}
+
+{{- if include "firecell-5gc.amfN2Address" . }}
+
+N2 address on the AMF pod (N2D-1, amf.n2Address): on.
+  - The gNBs connect to {{ .Values.amf.n2Address.cidr | regexFind "[^/]+" }} (SCTP 38412). It sits on net1 (macvlan on
+    {{ .Values.amf.n2Address.masterInterface }}, NetworkAttachmentDefinition {{ .Values.amf.n2Address.nadName | default "oai-amf-n2" }}) of the AMF pod that holds the
+    UDSF writer lease. Service oai-amf is ClusterIP, without an NGAP port.
+  - RAN: point the gNB/CU at this address; firecell-cu's default amf.addr
+    (the headless Service oai-amf-n2) does not exist in this mode.
+  - Needs AMF images with the lease-gated N2 address: an older AMF image does not
+    start (its config validation reads the address of net1 before it holds the
+    lease, and net1 has none).
+{{- if eq (.Values.amf.n2Address.mode | default "bridge") "bridge" }}
+  - macvlan bridge mode: a gNB on the AMF's own node cannot reach the address.
+{{- end }}
+  - net1 bypasses Cilium NetworkPolicy: the chart's network policies do not apply to N2.
 {{- end }}
 
 {{- if include "firecell-5gc.ipv6UserPlane" . }}
@@ -91,5 +146,88 @@ IPv6 user plane: on (a DNN in coreConfig.dnns has an IPv6 pool).
 {{- end }}
 {{- end }}
 {{- end }}
+{{- with include "firecell-5gc.upfHaRolloutNote" . }}
+
+{{ . | trim }}
+{{- end }}
+
+{{- if include "firecell-5gc.amfAaWorkload" . }}
+{{- $aa := .Values.amf.activeActive }}
+{{- $aaSeats := include "firecell-5gc.amfAaSeats" . | fromYaml }}
+
+Per-seat AMF (AD-152, draft): StatefulSet {{ $aa.statefulSetName | default "oai-amf-aa" }}, one pod per seat
+(AMF Pointers {{ $aaSeats.pointers }}), headless Service {{ $aa.headlessServiceName | default "oai-amf-aa" }}. Service oai-amf
+stays over all seats; Deployment oai-amf is not rendered.
+{{- if or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") }}
+WARNING: amf.activeActive.preview with the UDSF on. The seats are not lab-tested (the new
+GUTI after an adoption, A-G4, is amf.activeActive.reguti): not for production.
+{{- end }}
+Not there yet:
+  - [P] (L3-A1) AMF_AA_SEAT0_INSTANCE_ID / _NAME are not read by the AMF yet; no per-seat SBI host.
+  - [P] readiness stays /health: no ready marker per seat (accelleran/helm-charts#1969).
+{{- end }}
+{{- if (.Values.n2front).enabled }}
+
+N2 front (AD-152, draft): StatefulSet n2-front, {{ .Values.n2front.replicas }} endpoints, site {{ .Values.n2front.site }},
+image {{ .Values.n2front.image.repository }}:{{ .Values.n2front.image.tag }}. No Service for N2; the gNBs use n2front.extAddrs.
+  - PREVIEW: the front serves no N2 on a cluster until N2-6 (it cannot yet add its own
+    N2 addresses; the NADs have IPAM none). Service oai-amf carries no NGAP port now.
+Not there yet ([P], owner: lane8):
+  - a published image (GHCR cn5g-n2-front).
+  - the UDSF lease settings and N2F_COMPAT_ADDR (N2-6/N2-8).
+  - NET_ADMIN on sctp-holder and the holder adding its N2 addresses under the
+    endpoint lease (N2-6/N2-8). Until then nothing puts n2front.extAddrs on
+    net1/net2 (IPAM none): the holder cannot bind them, so N2 is not served.
+  - probes: startup (holder socket present, n2f connected) and liveness (the
+    logic heartbeat, accelleran/cn5g-n2-front#8). No probe may depend on the
+    lease-gated SCTP listener, so none is rendered.
+  - MnS :9091 (LLD-N2-FRONT section 12).
+{{- end }}
 
 ################################################################################
+{{- if and .Values.networkPolicies.enabled .Values.smf.enabled .Values.smf.hostNetwork }}
+
+WARNING (AD-138): smf.hostNetwork is true, so the SMF NetworkPolicy smf-mns is not rendered: a
+NetworkPolicy does not apply to host-network pods. The SMF's MnS on port 9091 of its SBI
+address (smf.sbiInterface, default cni0, or the FCAPS MnS interface when one is set; an
+FCAPS-built SMF image serves it, and its UPF give-back write has no MnS authentication in v1)
+is not limited to the NMS. Run the SMF on the pod network, or limit 9091 on that address.
+{{- end }}
+{{- $haS := include "firecell-5gc.haSettings" . | fromJson }}
+{{- if eq $haS.mode "spread" }}
+
+{{- if eq $haS.coreNodes "label" }}
+ha.placement.mode spread (AD-547): core workloads run on the nodes labelled
+{{ range $k, $val := $haS.coreNodeLabel }}{{ $k }}={{ $val }} {{ end }}(label the core servers, not the RAN/witness node).
+{{- else if eq $haS.coreNodes "notLabel" }}
+ha.placement.mode spread (AD-547): core workloads run on every node without the label
+{{ range $k, $val := $haS.ranNodeLabel }}{{ $k }}={{ $val }} {{ end }}(label the RAN/witness node with it).
+{{- else }}
+ha.placement.mode spread (AD-547), ha.placement.coreNodes any: the chart selects no nodes;
+the RAN/witness node's NoSchedule taint (node-role.firecell/ran) keeps every core pod
+that does not tolerate it off that node.
+{{- range (.Values.global.tolerations | default list) }}
+{{- if and (kindIs "map" .) (or (eq (toString (.key | default "")) "node-role.firecell/ran") (and (not .key) (eq (toString (.operator | default "")) "Exists"))) }}
+WARNING: global.tolerations {{ toJson . }} tolerates the RAN node taint, so core NF pods
+may be placed on the RAN/witness node. Remove it, or set ha.placement.coreNodes label
+(ha.placement.coreNodeLabel on the core servers) or notLabel (ha.placement.ranNodeLabel
+on the RAN node).
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $haSingles := include "firecell-5gc.haNodeBoundSingles" . | fromJsonArray }}
+{{- if $haSingles }}
+Node-bound single copies (the loss of their node stops their service until it
+returns; ha.placement.strict true fails the render while any remain):
+{{- range $haSingles }}
+  - {{ . }}
+{{- end }}
+{{- else }}
+No node-bound single copy remains.
+{{- end }}
+{{- with .Values.global.nodeSelector }}
+WARNING: global.nodeSelector {{ toJson . }} still applies to every core NF pod on top of
+ha.placement.coreNodes; a single-node value (for example site: central) keeps
+them all on one node. Clear it for spread.
+{{- end }}
+{{- end }}

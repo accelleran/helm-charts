@@ -1,0 +1,124 @@
+# amf.n2Stall (cn5g-amf#336): AMF_N2_STALL_ACTION / AMF_N2_STALL_TIMEOUT_S on the AMF
+# container. The default (off) renders no env item, as before the key existed.
+suite: amf n2 stall env
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default off: no AMF_N2_STALL_* env"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_ACTION
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_TIMEOUT_S
+          any: true
+
+  - it: "a bare YAML off (false) is off too"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_ACTION
+          any: true
+
+  - it: "abort with the default timeout"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: abort
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_ACTION
+            value: "abort"
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_TIMEOUT_S
+            value: "30"
+
+  - it: "log with timeoutS 10"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: log
+      amf.n2Stall.timeoutS: 10
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_ACTION
+            value: "log"
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_TIMEOUT_S
+            value: "10"
+
+  - it: "an unknown action fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: restart
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.n2Stall.action must be one of"
+
+  - it: "a timeout below 5 s fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: abort
+      amf.n2Stall.timeoutS: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.n2Stall.timeoutS must be whole seconds 5..600"
+
+  - it: "a timeout that is not whole seconds fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: abort
+      amf.n2Stall.timeoutS: "30s"
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.n2Stall.timeoutS must be whole seconds 5..600"
+
+  - it: "timeoutS 0 fails the render (not taken as the default)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: abort
+      amf.n2Stall.timeoutS: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.n2Stall.timeoutS must be whole seconds 5..600"
+
+  - it: "an empty timeoutS fails the render (not taken as the default)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: abort
+      amf.n2Stall.timeoutS: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.n2Stall.timeoutS must be whole seconds 5..600"
+
+  - it: "a null timeoutS takes the default 30"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: abort
+      amf.n2Stall.timeoutS: null
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_TIMEOUT_S
+            value: "30"

@@ -1,0 +1,18 @@
+{{- if include "firecell-5gc.smfAaWorkload" . }}
+# AD-214: at most one SMF seat down for a voluntary disruption (a node drain), as in a
+# rolling update (S-D6): each seat drains from preStop, and the others take its UEs.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ (.Values.smf.activeActive).statefulSetName | default "oai-smf-aa" }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-smf
+    tier: core-network
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: oai-smf
+{{- end }}

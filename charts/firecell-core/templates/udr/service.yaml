@@ -1,3 +1,4 @@
+{{- /* FIXME(PERF-H2c-F1): ClusterIP with no local-first routing; with one copy per server an SBI call (AMF->AUSF->UDM->UDR) can cross servers (+42 ms core registration p50 on fc-ha H2c). */ -}}
 {{- if .Values.udr.enabled }}
 apiVersion: v1
 kind: Service
@@ -36,4 +37,7 @@ spec:
     {{- end }}
   selector:
     app: oai-udr
+    {{- with (include "firecell-5gc.nfWsSelector" (dict "root" $ "nf" "udr")) }}
+    {{- . | nindent 4 }}
+    {{- end }}
 {{- end }}

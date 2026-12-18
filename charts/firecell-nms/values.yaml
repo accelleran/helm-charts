@@ -19,6 +19,28 @@ global:
   storageClass: "local-path"
 
 # --- Backend ---
+# -- Spread of nms-api, nms-worker and nms-front over the servers
+# (LLD-MGMT-PLANE-HA M1, MG-2, MG-18). "preferred" renders as before: nms-api
+# prefers other servers, the others have no rule, so after a node loss both
+# nms-api pods can stay on the surviving server. "required": never two pods of
+# the same Deployment revision on one server (matchLabelKeys pod-template-hash,
+# Kubernetes 1.33+), plus a PodDisruptionBudget minAvailable 1 for each of them
+# with 2 or more replicas. With "required", each workload needs as many servers
+# that take management pods as it has replicas, or its extra pods stay Pending.
+# "required" fails the render below Kubernetes 1.33 (offline helm template or
+# lint: pass --kube-version). While one of two servers is down, a rollout of a
+# workload with 2 replicas cannot finish (its second new pod has no free
+# server), so do not upgrade then. The PDBs let unready pods be evicted, but
+# they keep the last ready pod: while one of two servers is down, a drain of the
+# other one (for example a k3s upgrade) waits until the first server returns,
+# or until the operator accepts the NMS outage (kubectl drain
+# --disable-eviction). Kept on purpose (MG-2: x2 + PDB); recorded as AD-27, to
+# discuss.
+# FIXME(limitation): 2 nms-worker replicas (backend.worker.replicas) assume the
+# worker's job claims (DB lease, skip_locked) are safe with two workers; not yet
+# proven (LLD-MGMT-PLANE-HA NI-3, product question in accelleran/helm-charts#1979).
+spread: preferred
+
 backend:
   # -- Backend image (API, worker, control plane, migration and bootstrap).
   image:
@@ -296,6 +318,9 @@ victoriaMetrics:
 
 # --- nginx frontend ---
 front:
+  # -- nms-front replicas (stateless nginx). 2 with spread "required" on a site
+  # with two servers that take management pods.
+  replicas: 1
   # -- NMS frontend (nginx) image. Needs a CM-enabled build that talks to
   # the new backend.
   image:

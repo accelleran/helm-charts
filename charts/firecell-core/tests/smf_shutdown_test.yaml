@@ -1,0 +1,111 @@
+# accelleran/cn5g-smf#198 (05167aea): the SMF pod's terminationGracePeriodSeconds
+# and SMF_TERMINATION_GRACE_SECONDS are one value; SMF_SHUTDOWN_DRAIN_BUDGET_MS only when set.
+suite: smf shutdown budget and grace
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default: grace 30 s on the Deployment, the same in the env, no budget env"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 30
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_TERMINATION_GRACE_SECONDS, value: "30"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: SMF_SHUTDOWN_DRAIN_BUDGET_MS}
+
+  - it: "Deployment: grace and budget set, both in the env"
+    set:
+      smf.terminationGracePeriodSeconds: 45
+      smf.shutdownDrainBudgetMs: 30000
+    template: templates/smf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 45
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_TERMINATION_GRACE_SECONDS, value: "45"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_SHUTDOWN_DRAIN_BUDGET_MS, value: "30000"}
+
+  - it: "Deployment: budget + 5 s equal to the grace renders (the SMF's bound is inclusive)"
+    set:
+      smf.terminationGracePeriodSeconds: 20
+      smf.shutdownDrainBudgetMs: 15000
+    template: templates/smf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 20
+
+  - it: "seats: default grace = drainTimeoutS + 5 + 20 (default budget) + 5 = 150, also in the env"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 150
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_TERMINATION_GRACE_SECONDS, value: "150"}
+
+  - it: "seats: drainTimeoutS 30 and budget 8000 ms give 30 + 5 + 8 + 5 = 48; smf.terminationGracePeriodSeconds is not used"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.drainTimeoutS: 30
+      smf.shutdownDrainBudgetMs: 8000
+      smf.terminationGracePeriodSeconds: 5
+    template: templates/smf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 48
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_SHUTDOWN_DRAIN_BUDGET_MS, value: "8000"}
+
+  - it: "seats: a budget of 1 ms rounds up to 1 s (30 + 5 + 1 + 5 = 41)"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.drainTimeoutS: 30
+      smf.shutdownDrainBudgetMs: 1
+    template: templates/smf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 41
+
+  - it: "seats: an explicit grace at or above the minimum is kept"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.terminationGracePeriodSeconds: 200
+    template: templates/smf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 200
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SMF_TERMINATION_GRACE_SECONDS, value: "200"}

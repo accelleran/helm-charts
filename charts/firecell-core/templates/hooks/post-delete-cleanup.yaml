@@ -25,13 +25,18 @@ spec:
       restartPolicy: Never
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
-      {{- with .Values.upf.nodeSelector }}
+      {{- /* I1 (lane12 #1966): the same chain as the UPF pods, upf.* then global.*
+             (firecell-5gc.upfPlacementValue), so the Job lands where the UPF does.
+             FIXME(chart): one Job for all upf.instances[], so an instance placed on another
+             node by its own nodeSelector is not checked or cleaned there; the fix is one Job
+             per instance with that instance's placement. */}}
+      {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "key" "nodeSelector")) }}
       nodeSelector:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.upf.tolerations }}
+      {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "key" "tolerations")) }}
       tolerations:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
       {{- with .Values.upf.affinity }}
       affinity:
@@ -82,6 +87,22 @@ spec:
               ) }}
               {{- end }}
               {{- range $idx, $inst := $instances }}
+              {{- if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst) }}
+              # UPF HA item: its macvlans are the host's (galaxy host_macvlans; HA refuses
+              # hostPfcpMacvlan), its VIPs belong to the agent's lease and its pods ran on
+              # ha.nodes, not on this node, so nothing here is removed for it.
+              # FIXME(limitation): on each ha.nodes node these stay after an uninstall (README
+              # 3.4): the BPF pins under ha.pinRoot (the /sys/fs/bpf/oai-upf* clean-up below
+              # still runs on this hook's node, so a default HA pin root goes if this is
+              # one of the ha.nodes); the agent state under
+              # upf.ha.agent.stateHostPath (with the relocated mark, which keeps the service
+              # addresses off on a reinstall until a give-back); the N6 policy rule and table
+              # (from the N6 VIP) and the N6 gateway route, which a later install replaces;
+              # and VIPs on the active node's macvlans if the agent exits without removing
+              # them (agent stop behaviour is UP-7's), which upf-ha-addr-cleanup removes on a
+              # reinstall.
+              echo "[post-delete]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item; on its ha.nodes the BPF pins, agent state, N6 policy routes and any VIP left by the agent stay (README 3.4)"
+              {{- else }}
               N3_IF="{{ coalesce $inst.n3Interface $.Values.upf.n3Interface }}"
               N4_IF="{{ coalesce $inst.n4Interface $.Values.upf.n4Interface }}"
               N6_IF="{{ coalesce $inst.n6Interface $.Values.upf.n6Interface $inst.n3Interface $.Values.upf.n3Interface }}"
@@ -148,14 +169,23 @@ spec:
                     echo "[post-delete] Removing N3 VIP ${N3_IP}/32 from ${N3_IF}..."
                     ip addr del "${N3_IP}/32" dev "${N3_IF}" 2>/dev/null || true
                   fi
+                {{- if eq (include "firecell-5gc.flag" (list $cleanup.deleteHostN3Macvlan true)) "true" }}
                 elif [ "${AUTO_N3_MAC}" = "true" ] || [ "${N3_IF}" = "upf-n3" ] || ( ip -d link show "${N3_IF}" 2>/dev/null | grep -q "macvlan" ); then
                   echo "[post-delete] Deleting N3 macvlan interface ${N3_IF}..."
                   ip link del "${N3_IF}" 2>/dev/null || true
+                {{- else }}
+                elif [ "${AUTO_N3_MAC}" = "true" ]; then
+                  echo "[post-delete] Deleting N3 macvlan interface ${N3_IF}..."
+                  ip link del "${N3_IF}" 2>/dev/null || true
+                elif [ "${N3_IF}" = "upf-n3" ] || ( ip -d link show "${N3_IF}" 2>/dev/null | grep -q "macvlan" ); then
+                  echo "[post-delete] Keeping N3 macvlan ${N3_IF} and its addresses: autoCreateN3Macvlan is false and hooks.postDelete.deleteHostN3Macvlan is false (host-provisioned netdev)"
+                {{- end }}
                 elif [ -n "${N3_IP}" ]; then
                   echo "[post-delete] Removing N3 VIP ${N3_IP}/32 from ${N3_IF}..."
                   ip addr del "${N3_IP}/32" dev "${N3_IF}" 2>/dev/null || true
                 fi
               fi
+              {{- end }}
               {{- end }}
 
               # Remove SMF PFCP macvlan interfaces

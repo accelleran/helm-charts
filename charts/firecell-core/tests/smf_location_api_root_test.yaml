@@ -1,0 +1,136 @@
+# smf.location_api_root (accelleran/cn5g-smf#49): with the UDSF on, the SMF Deployment (one pod
+# or the smf.warmStandby pair) puts the apiRoot of Service oai-smf in the Location of a new SM context, so the AMF's UDSF record
+# survives an SMF pod replace (P0-R-3q, 9 Dec: the stored pod IP of a replaced SMF stalled the
+# UE data 23 s after an AMF restart). The SMF seats keep their set URI (AD-214); the UDSF off
+# keeps the SMF default (no key); an explicit value wins.
+suite: smf location_api_root
+templates:
+  - templates/configmap.yaml
+  - templates/smf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "UDSF on, one SMF, TLS off: http://oai-smf:8080"
+    set:
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '\n  location_api_root: "http://oai-smf:8080"\n'
+
+  - it: "UDSF on, one SMF, TLS on (the default): https://oai-smf:8080"
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '\n  location_api_root: "https://oai-smf:8080"\n'
+
+  - it: "UDSF on through coreConfig.smf.enableUdsf only: https://oai-smf:8080"
+    set:
+      udsf.enabled: false
+      coreConfig.smf.enableUdsf: "yes"
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '\n  location_api_root: "https://oai-smf:8080"\n'
+
+  - it: "UDSF off: no location_api_root (SMF default, unchanged)"
+    set:
+      udsf.enabled: false
+      coreConfig.smf.enableUdsf: "no"
+    template: templates/configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'location_api_root'
+
+  - it: "UDSF off, TLS off: no location_api_root"
+    set:
+      udsf.enabled: false
+      coreConfig.smf.enableUdsf: "no"
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+    template: templates/configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'location_api_root'
+
+  - it: "SMF seats (A-A): the set URI, unchanged"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '\n  location_api_root: "https://oai-smf\.firecell-core\.svc\.cluster\.local:8080"\n'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'location_api_root: "https://oai-smf:8080"'
+
+  - it: "SMF seats (A-A), TLS off: the http set URI, unchanged"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '\n  location_api_root: "http://oai-smf\.firecell-core\.svc\.cluster\.local:8080"\n'
+
+  - it: "warm standby (UDSF on): https://oai-smf:8080, Service oai-smf still selects the lease holder only"
+    set:
+      udsf.enabled: true
+      coreConfig.smf.enableUdsf: "yes"
+      smf.warmStandby.enabled: true
+      smf.readyMarker.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '\n  location_api_root: "https://oai-smf:8080"\n'
+        template: templates/configmap.yaml
+      - equal:
+          path: spec.selector
+          value:
+            app: oai-smf
+            firecell.io/lease: holder
+        documentIndex: 0
+        template: templates/smf/service.yaml
+
+  - it: "explicit coreConfig.smf.locationApiRoot wins over the default"
+    set:
+      coreConfig.smf.locationApiRoot: "https://smf.example:8443"
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '\n  location_api_root: "https://smf\.example:8443"\n'
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: 'oai-smf:8080'
+
+  - it: "explicit http:// with TLS on is still refused"
+    set:
+      coreConfig.smf.locationApiRoot: "http://oai-smf:8080"
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "coreConfig.smf.locationApiRoot must start with https://"
+
+  - it: "SMF hostNetwork: the SMF's own config file has the oai-smf apiRoot too"
+    set:
+      smf.hostNetwork: true
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_smf_hostnet.yaml"]
+          pattern: '\n  location_api_root: "https://oai-smf:8080"\n'

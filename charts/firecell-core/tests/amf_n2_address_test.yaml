@@ -1,0 +1,50 @@
+# N2D-1 (rc-03 port of accelleran/helm-charts#1985): the lease-gated N2 address on the AMF
+# pod (amf.n2Address). The refusals run in firecell-5gc.amfN2Address, which
+# amf/service.yaml includes first in this suite.
+suite: amf lease-gated n2 address
+templates:
+  - templates/amf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.n2Address.enabled: true
+  amf.n2Address.cidr: 192.168.30.158/24
+  amf.n2Address.masterInterface: eno2
+  amf.readyMarker.enabled: true
+tests:
+  - it: "oai-amf is ClusterIP with no NGAP port"
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - notExists:
+          path: spec.ports[?(@.port == 38412)]
+      - notExists:
+          path: metadata.annotations
+  - it: "refuses n2Address without the UDSF"
+    set:
+      udsf.enabled: false
+      coreConfig.amf.enableUdsf: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.n2Address.enabled \\(N2D-1\\) needs the UDSF"
+  - it: "refuses n2Address without a cidr"
+    set:
+      amf.n2Address.cidr: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs amf.n2Address.cidr"
+  - it: "refuses a cidr with an octet above 255"
+    set:
+      amf.n2Address.cidr: 192.168.30.256/24
+    asserts:
+      - failedTemplate:
+          errorPattern: "has an octet above 255"
+  - it: "refuses n2Address without masterInterface"
+    set:
+      amf.n2Address.masterInterface: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs amf.n2Address.masterInterface"

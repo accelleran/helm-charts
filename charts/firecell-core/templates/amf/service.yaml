@@ -1,5 +1,20 @@
 {{- if .Values.amf.enabled }}
 {{- $amfSvcType := coalesce .Values.amf.serviceType .Values.network.amfServiceType "LoadBalancer" }}
+{{- /* AD-152: with the N2 front, N2 goes only through the front to the seats' headless
+       DNS, so the set-level Service carries no NGAP port and needs no LB. Without the
+       front (preview only), the current N2 path stays. */}}
+{{- $frontOn := include "firecell-5gc.n2frontOn" . }}
+{{- /* N2D-1 (CH-5): with the N2 address on the AMF pod, oai-amf carries SBI
+       (and MnS) only: ClusterIP, no LoadBalancer address, no NGAP port. The
+       gNB reaches amf.n2Address.cidr on the pod's net1. */}}
+{{- $amfN2 := include "firecell-5gc.amfN2Address" . }}
+{{- if or $frontOn $amfN2 }}
+{{- $amfSvcType = "ClusterIP" }}
+{{- end }}
+{{- /* W3H: with warm standby both AMF pods are Ready; only the pod the AMF
+       labels firecell.io/lease=holder serves (SBI, N2, MnS), so both Services
+       select it. */}}
+{{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -9,10 +24,18 @@ metadata:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
     app: oai-amf
     tier: core-network
-  {{- if eq $amfSvcType "LoadBalancer" }}
+  {{- /* L2 (lane12 #1966): an empty lbipam.cilium.io/ips is refused by Cilium LB-IPAM, so with
+         the Cilium provider and no network.amfExternalIP no annotation is rendered and the
+         address comes from the pool. */}}
+  {{- $ciliumLb := eq (include "firecell-5gc.lbProvider" .) "cilium" }}
+  {{- if and (eq $amfSvcType "LoadBalancer") (or (not $ciliumLb) .Values.network.amfExternalIP) }}
   annotations:
+    {{- if $ciliumLb }}
+    lbipam.cilium.io/ips: {{ .Values.network.amfExternalIP | quote }}
+    {{- else }}
     metallb.universe.tf/address-pool: firecell-cp-pool
     metallb.universe.tf/loadBalancerIPs: {{ .Values.network.amfExternalIP }}
+    {{- end }}
   {{- end }}
 spec:
   {{- /*
@@ -24,7 +47,7 @@ spec:
   */}}
   type: {{ $amfSvcType }}
   {{- if eq $amfSvcType "LoadBalancer" }}
-  externalTrafficPolicy: {{ .Values.network.amfExternalTrafficPolicy | default "Local" }}
+  externalTrafficPolicy: {{ .Values.network.amfExternalTrafficPolicy | default (ternary "Cluster" "Local" (eq (include "firecell-5gc.lbProvider" .) "cilium")) }}
   {{- end }}
   ports:
     - name: sbi
@@ -35,10 +58,12 @@ spec:
       port: 8080
       targetPort: 8080
       protocol: TCP
+    {{- if not (or $frontOn $amfN2) }}
     - name: ngap
       port: 38412
       targetPort: 38412
       protocol: SCTP
+    {{- end }}
     {{- if .Values.amf.fcaps.enabled }}
     - name: mns
       port: {{ .Values.amf.fcaps.mnsPort }}
@@ -47,6 +72,9 @@ spec:
     {{- end }}
   selector:
     app: oai-amf
+    {{- if $amfWarm }}
+    firecell.io/lease: holder
+    {{- end }}
 {{- if dig "headlessN2" "enabled" false .Values.amf }}
 ---
 apiVersion: v1
@@ -61,13 +89,70 @@ metadata:
     firecell.io/purpose: n2-ngap
 spec:
   clusterIP: None
-  publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}true{{ end }}
+  {{- if and $amfWarm (hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses") }}
+  # W3H: amf.headlessN2.publishNotReadyAddresses is set explicitly, so it is kept.
+  # With true, a pod that still has the holder label but is not Ready (stale
+  # label, or the 1-2 s between clearing the ready marker and the label PATCH)
+  # stays in the N2 DNS answer.
+  {{- end }}
+  {{- /* Unset: true without warm standby (as before), false with it (W3H: a
+         labelled pod that is not Ready must leave the N2 DNS answer). */}}
+  publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}{{ not $amfWarm }}{{ end }}
   selector:
     app: oai-amf
+    {{- if $amfWarm }}
+    firecell.io/lease: holder
+    {{- end }}
   ports:
     - name: ngap
       port: 38412
       targetPort: 38412
       protocol: SCTP
+{{- end }}
+{{- if include "firecell-5gc.amfAaWorkload" . }}
+---
+# AD-152: the headless Service of the per-seat AMF StatefulSet (its serviceName).
+# Each seat <statefulSetName>-<n>.<this>.<namespace>.svc is the N2 front's internal
+# SCTP peer (N2F_SEATS default addresses). Service oai-amf above stays the set-level
+# Service over all seats. AD-199-upd: not-Ready seats are published too. The front
+# re-resolves a seat at every reconnect, and a draining seat (not Ready from drain
+# start) keeps its UEs until drain step 2 (LLD-N2-FRONT §7.14); new UEs are steered
+# by the front's admission, not by DNS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ (.Values.amf.activeActive).headlessServiceName | default "oai-amf-aa" }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-amf
+    tier: core-network
+    firecell.io/purpose: amf-aa-seats
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: oai-amf
+  ports:
+    - name: sbi
+      port: 80
+      targetPort: 80
+      protocol: TCP
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+    - name: ngap
+      port: 38412
+      targetPort: 38412
+      protocol: SCTP
+{{- /* AD-199-upd2 (NMSD N-15): the NMS reads each seat's MnS at
+       <statefulSetName>-<n>.<this Service>.<namespace>.svc:9091; with not-Ready seats
+       published, that works while a seat drains. No extra MnS Services: per-pod records
+       exist only under the StatefulSet's own Service. */}}
+    - name: mns
+      port: {{ .Values.amf.fcaps.mnsPort | default 9091 }}
+      targetPort: {{ .Values.amf.fcaps.mnsPort | default 9091 }}
+      protocol: TCP
 {{- end }}
 {{- end }}

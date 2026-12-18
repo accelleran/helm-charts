@@ -1,0 +1,86 @@
+# upf.smfUnreachableHoldS / upf.instances[].smfUnreachableHoldS: cn5g-upf
+# upf.support_features.smf_unreachable_hold_s (0..86400; outside it the UPF configuration
+# does not load). Above 0 it needs smfs: the UPF holds sessions only for an SMF it sends
+# heartbeats to.
+suite: upf smf unreachable hold
+templates:
+  - templates/upf/configmap-oai-hostnet.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: writes no hold key by default
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: 'smf_unreachable_hold_s'
+  - it: writes the hold under support_features with smfs set
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+      upf.smfUnreachableHoldS: 1800
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  support_features:\n(?:    .*\n)*?    smf_unreachable_hold_s: 1800\n'
+  - it: writes 0 without smfs
+    set:
+      upf.smfUnreachableHoldS: 0
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    smf_unreachable_hold_s: 0$'
+  - it: writes the upper bound
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+      upf.smfUnreachableHoldS: 86400
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    smf_unreachable_hold_s: 86400$'
+  - it: an instance's hold replaces the UPF-wide one
+    set:
+      upf.smfUnreachableHoldS: 0
+      upf.instances:
+        - suffix: -edge
+          hostPfcpIP: 10.0.4.21
+          registerNf: "no"
+          smfs: ["10.0.4.10"]
+          smfUnreachableHoldS: 600
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    smf_unreachable_hold_s: 600$'
+  - it: refuses a hold above 0 without smfs
+    set:
+      upf.smfUnreachableHoldS: 60
+    asserts:
+      - failedTemplate:
+          errorPattern: 'oai-upf: smfUnreachableHoldS 60 needs smfs'
+  - it: refuses a value above 86400
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+      upf.smfUnreachableHoldS: 86401
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smfUnreachableHoldS must be a whole number 0 to 86400'
+  - it: refuses a negative value
+    set:
+      upf.smfUnreachableHoldS: -1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smfUnreachableHoldS must be a whole number 0 to 86400'
+  - it: refuses a quoted number
+    set:
+      upf.smfUnreachableHoldS: "60"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smfUnreachableHoldS must be a whole number 0 to 86400'
+  - it: refuses a fraction
+    set:
+      upf.smfUnreachableHoldS: 1.5
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smfUnreachableHoldS must be a whole number 0 to 86400'
