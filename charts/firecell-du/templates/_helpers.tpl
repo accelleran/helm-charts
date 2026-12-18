@@ -172,12 +172,19 @@ DU binary: `binary` when set, else odu_split_7_2 (split 7.2) or the dynamic odu 
 {{- end }}
 
 {{/*
-All CPUs the DU uses (timing, txrx or ru, pool) as a comma list, for taskset and the clash check.
+All CPUs the DU uses (timing, txrx or ru, pool, and ealLcores with ofh.mode dpdk) as a comma list,
+for taskset and the clash check. rte_eal_init pins the DU's main thread to ealLcores and starts
+the EAL threads there; the launcher moves them to the pool only once ru_timing runs, so the DU
+uses those CPUs at start-up. Pass the DU.
 */}}
 {{- define "firecell-du.allCpus" -}}
 {{- $c := .cpus -}}
+{{- $sets := list $c.timing $c.txrx $c.ru $c.pool -}}
+{{- if eq (include "firecell-du.dpdk" .) "true" }}
+{{- $sets = append $sets $c.ealLcores -}}
+{{- end }}
 {{- $all := list -}}
-{{- range (list $c.timing $c.txrx $c.ru $c.pool) }}
+{{- range $sets }}
 {{- $all = concat $all (include "firecell-du.cpuList" . | fromJsonArray) }}
 {{- end }}
 {{- $strs := list -}}
