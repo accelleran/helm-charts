@@ -74,7 +74,9 @@ cpus:
   ru: ""
   # -- Main pool CPUs (comma list, ranges allowed). Required. The build reserves 3 CPUs in the mask.
   pool: ""
-  # -- DPDK EAL lcores CPU set (hal.eal_args --lcores (0-1)@(...)). Required with ofh.mode dpdk.
+  # -- DPDK EAL lcores CPU set (hal.eal_args --lcores (0-1)@(...)). Required with ofh.mode dpdk. The DU's main
+  # thread and the EAL threads start here; once the OFH threads run, the launcher moves them to `pool`.
+  # Counts as a CPU of the DU (taskset mask, clash check): keep it within `pool`.
   ealLcores: ""
   # -- Main pool worker threads. Ocudu starts min(nofThreads, len(pool) - 3).
   nofThreads: 3

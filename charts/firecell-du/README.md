@@ -121,7 +121,7 @@ kubectl -n <namespace> create secret generic o1-netconf --from-literal=authorize
 | cell.dlArfcn | int | `663680` |  |
 | cell.pci | int | `1` |  |
 | cell.sectorId | int | `1` |  |
-| cpus.ealLcores | string | `""` |  |
+| cpus.ealLcores | string | `""` | DPDK EAL lcores CPU set (hal.eal_args --lcores (0-1)@(...)). Required with ofh.mode dpdk. The DU's main thread and the EAL threads start here; once the OFH threads run, the launcher moves them to `pool`. Counts as a CPU of the DU (taskset mask, clash check): keep it within `pool`. |
 | cpus.nofThreads | int | `3` | Main pool worker threads. Ocudu starts min(nofThreads, len(pool) - 3). |
 | cpus.pool | string | `""` | Main pool CPUs (comma list, ranges allowed). Required. The build reserves 3 CPUs in the mask. |
 | cpus.ru | string | `""` | Radio (lower PHY) thread CPUs, comma list (cell_affinities ru_cpus). Required with ru.split "8". |
