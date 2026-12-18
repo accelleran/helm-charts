@@ -135,7 +135,7 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 | mplane.existingSecret | string | `""` | Existing Secret holding the password under key ssh-password. The DU reads it at start, so restart the DU after changing that Secret. |
 | mplane.extra | object | `{"cache_path":"/tmp/logs/mplane_cache","copy_to_startup_after_provision":false,"log_xml":false,"mplane_log_filename":"/tmp/logs/mplane.log","ptp_lock_timeout_ms":60000,"radiate_gate_bypass_on_timeout":false,"require_oper_state_enabled":false,"supervision_enabled":true,"supervision_watchdog_period_s":23}` | Raw mplane keys merged over the generated mplane section. |
 | mplane.parentInterface | string | `""` | Host interface the M-plane macvlan sits on. One O-RU per interface. |
-| mplane.sshPassword | string | `""` | SSH password rendered into a chart Secret. Ignored when existingSecret is set. |
+| mplane.sshPassword | string | `""` | SSH password rendered into a chart Secret. Ignored when existingSecret is set. The Secret also holds a random salt (checksum-salt) for the pod annotation that restarts the DU when the password changes. helm install/upgrade reads the salt back; helm template (Argo CD, kubectl apply) cannot, so each render has a new salt and restarts the DU: use existingSecret there. |
 | mplane.sshUser | string | `"oranbenetel"` |  |
 | mplane.txArrayGainDb | float | `27` |  |
 | name | string | `""` | DU name: Deployment, Service (O1), ConfigMaps, DPDK file prefix. Empty uses the release name. |
