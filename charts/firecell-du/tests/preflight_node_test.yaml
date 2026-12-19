@@ -1,0 +1,136 @@
+# accelleran/ocudu#474: the pre-flight Job checks the node it lands on. When the DU's
+# nodeSelector matches several nodes, that may not be the node the DU runs on.
+suite: pre-flight on the DU's node
+release:
+  name: du
+  namespace: oran
+templates:
+  - templates/validate.yaml
+values:
+  - ../ci/ci-values.yaml
+tests:
+  - it: refuses the pre-flight when the DU can run on several nodes
+    kubernetesProvider: &twoNodes
+      scheme: &scheme
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata:
+            name: node-a
+            labels: {kubernetes.io/hostname: node-a, kubernetes.io/os: linux, firecell.io/du: "yes"}
+        - kind: Node
+          apiVersion: v1
+          metadata:
+            name: node-b
+            labels: {kubernetes.io/hostname: node-b, kubernetes.io/os: linux}
+        # Not a DU; lets the fake client list Deployments for the clash checks.
+        - &other
+          kind: Deployment
+          apiVersion: apps/v1
+          metadata: {name: other, namespace: oran}
+    asserts:
+      - failedTemplate:
+          errorPattern: "du-2: preflight.enabled checks the node its Job lands on, one of 2 nodes \\(node-a, node-b\\)"
+
+  - it: refuses it with a global nodeSelector that matches several nodes
+    kubernetesProvider: *twoNodes
+    set:
+      global.nodeSelector: {kubernetes.io/os: linux}
+    asserts:
+      - failedTemplate:
+          errorPattern: "one of 2 nodes \\(node-a, node-b\\)"
+
+  - it: accepts a DU pinned with kubernetes.io/hostname
+    kubernetesProvider: *twoNodes
+    set:
+      nodeSelector: {kubernetes.io/hostname: node-a}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: accepts a global kubernetes.io/hostname pin
+    kubernetesProvider: *twoNodes
+    set:
+      global.nodeSelector: {kubernetes.io/hostname: node-b}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: accepts another selector that matches one node
+    kubernetesProvider: *twoNodes
+    set:
+      nodeSelector: {firecell.io/du: "yes"}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: accepts a DU that can run on several nodes when the pre-flight is off
+    kubernetesProvider: *twoNodes
+    set:
+      preflight.enabled: false
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: accepts an unpinned DU on a single-node cluster
+    kubernetesProvider:
+      scheme: *scheme
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: node-a, labels: {kubernetes.io/hostname: node-a}}
+        - *other
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: does not count a cordoned node or a node with a taint the DU does not tolerate
+    kubernetesProvider: &tainted
+      scheme: *scheme
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: node-a, labels: {kubernetes.io/hostname: node-a}}
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: control-plane, labels: {kubernetes.io/hostname: control-plane}}
+          spec:
+            taints:
+              - {key: node-role.kubernetes.io/control-plane, effect: NoSchedule}
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: cordoned, labels: {kubernetes.io/hostname: cordoned}}
+          spec: {unschedulable: true}
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: prefer, labels: {kubernetes.io/hostname: prefer}}
+          spec:
+            taints:
+              - {key: busy, effect: PreferNoSchedule}
+        - *other
+    asserts:
+      - failedTemplate:
+          errorPattern: "one of 2 nodes \\(node-a, prefer\\)"
+
+  - it: counts a tainted node the DU tolerates
+    kubernetesProvider: *tainted
+    set:
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+    asserts:
+      - failedTemplate:
+          errorPattern: "one of 3 nodes \\(control-plane, node-a, prefer\\)"
+
+  - it: accepts a single node once the taint is not tolerated and the soft taint is pinned away
+    kubernetesProvider: *tainted
+    set:
+      global.tolerations:
+        - {key: other, operator: Equal, value: x, effect: NoSchedule}
+      nodeSelector: {kubernetes.io/hostname: node-a}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: does not check without a cluster (helm template)
+    asserts:
+      - notFailedTemplate: {}

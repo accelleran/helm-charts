@@ -172,12 +172,19 @@ DU binary: `binary` when set, else odu_split_7_2 (split 7.2) or the dynamic odu 
 {{- end }}
 
 {{/*
-All CPUs the DU uses (timing, txrx or ru, pool) as a comma list, for taskset and the clash check.
+All CPUs the DU uses (timing, txrx or ru, pool, and ealLcores with ofh.mode dpdk) as a comma list,
+for taskset and the clash check. rte_eal_init pins the DU's main thread to ealLcores and starts
+the EAL threads there; the launcher moves them to the pool only once ru_timing runs, so the DU
+uses those CPUs at start-up. Pass the DU.
 */}}
 {{- define "firecell-du.allCpus" -}}
 {{- $c := .cpus -}}
+{{- $sets := list $c.timing $c.txrx $c.ru $c.pool -}}
+{{- if eq (include "firecell-du.dpdk" .) "true" }}
+{{- $sets = append $sets $c.ealLcores -}}
+{{- end }}
 {{- $all := list -}}
-{{- range (list $c.timing $c.txrx $c.ru $c.pool) }}
+{{- range $sets }}
 {{- $all = concat $all (include "firecell-du.cpuList" . | fromJsonArray) }}
 {{- end }}
 {{- $strs := list -}}
@@ -220,6 +227,25 @@ Name of the Secret holding the M-plane SSH password. Pass the DU.
 */}}
 {{- define "firecell-du.mplaneSecretName" -}}
 {{- .mplane.existingSecret | default (printf "%s-mplane" .name) -}}
+{{- end }}
+
+{{/*
+Salt of the checksum/mplane-secret pod annotation, for the chart's own M-plane Secret. The
+annotation rolls the DU when mplane.sshPassword changes; hashed with a salt that only Secret
+readers see, it gives a reader of the Deployment nothing to test password guesses against.
+Random on the first install, kept in the Secret (key checksum-salt) and read back from the live
+Secret on every later render, so the annotation changes only with the password. lookup finds
+nothing under helm template or a client-side dry run: those render a fresh salt. Kept on the
+root context so the Secret and the Deployment of one render use the same salt. Pass the root.
+*/}}
+{{- define "firecell-du.mplaneSalt" -}}
+{{- if not (hasKey . "firecellDuMplaneSalt") }}
+{{- $i := include "firecell-du.inst" . | fromJson }}
+{{- $live := lookup "v1" "Secret" (include "firecell-du.namespace" .) (include "firecell-du.mplaneSecretName" $i) }}
+{{- $salt := index ($live.data | default dict) "checksum-salt" | default "" | b64dec }}
+{{- $_ := set . "firecellDuMplaneSalt" ($salt | default (randAlphaNum 32)) }}
+{{- end }}
+{{- get . "firecellDuMplaneSalt" -}}
 {{- end }}
 
 {{/*
@@ -421,6 +447,39 @@ they run on install/upgrade against a cluster and are skipped by helm template.
 {{- $mu := dig "maxUes" 256 $uePm | int }}
 {{- if or (lt $mu 1) (gt $mu 1024) }}
 {{- fail (printf "%s: o1.ueMetrics.maxUes must be 1-1024 (got %v)" $n $mu) }}
+{{- end }}
+{{- end }}
+{{- /* The pre-flight Job gets the DU's nodeSelector, but the scheduler places it on its own: when
+       the selector matches several nodes, it may check another node than the one the DU runs on.
+       A kubernetes.io/hostname pin needs no lookup; else count the nodes the selector matches. */}}
+{{- if and .Values.preflight.enabled (not (include "firecell-du.nodeKey" .)) }}
+{{- $sel := $i.nodeSelector | default .Values.global.nodeSelector | default dict }}
+{{- $tols := $i.tolerations | default .Values.global.tolerations | default list }}
+{{- $nodes := list }}
+{{- range ((lookup "v1" "Node" "" "").items | default list) }}
+{{- $labels := .metadata.labels | default dict }}
+{{- /* Cordoned nodes, and nodes with a NoSchedule/NoExecute taint the DU does not tolerate, take neither pod. */}}
+{{- $match := not (dig "unschedulable" false (.spec | default dict)) }}
+{{- range $k, $v := $sel }}
+{{- if or (not (hasKey $labels $k)) (ne (toString (get $labels $k)) (toString $v)) }}{{ $match = false }}{{ end }}
+{{- end }}
+{{- range $t := (dig "taints" list (.spec | default dict)) }}
+{{- if has (toString $t.effect) (list "NoSchedule" "NoExecute") }}
+{{- $tolerated := false }}
+{{- range $tol := $tols }}
+{{- $op := toString ($tol.operator | default "Equal") }}
+{{- $keyOk := or (eq (toString ($tol.key | default "")) (toString $t.key)) (and (not $tol.key) (eq $op "Exists")) }}
+{{- $valOk := or (eq $op "Exists") (eq (toString ($tol.value | default "")) (toString ($t.value | default ""))) }}
+{{- $effOk := or (not $tol.effect) (eq (toString $tol.effect) (toString $t.effect)) }}
+{{- if and $keyOk $valOk $effOk }}{{ $tolerated = true }}{{ end }}
+{{- end }}
+{{- if not $tolerated }}{{ $match = false }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if $match }}{{ $nodes = append $nodes .metadata.name }}{{ end }}
+{{- end }}
+{{- if gt (len $nodes) 1 }}
+{{- fail (printf "%s: preflight.enabled checks the node its Job lands on, one of %d nodes (%s) that the DU's nodeSelector matches, not necessarily the DU's node. Pin the DU with nodeSelector kubernetes.io/hostname, or set preflight.enabled false" $n (len $nodes) (join ", " $nodes)) }}
 {{- end }}
 {{- end }}
 {{- $mine := include "firecell-du.claims" . | fromYaml }}
