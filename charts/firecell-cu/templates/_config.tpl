@@ -84,6 +84,21 @@ CU-CP Ocudu config (YAML).
 {{- end }}
 {{- $_ := set $base "o1" $o1 -}}
 {{- end }}
+{{- /* cuCp.mobility.triggerHandoverFromMeasurements: handover on a measurement report naming a better neighbour.
+       Unset or null keeps true; an explicit false renders false. An O1 write of the leaf lives in the overlay, which
+       is applied over this file at boot, so a stored choice survives a chart upgrade. extraConfig still wins. */ -}}
+{{- $mob := $v.cuCp.mobility | default dict -}}
+{{- $trigger := true -}}
+{{- if and (hasKey $mob "triggerHandoverFromMeasurements") (not (kindIs "invalid" (index $mob "triggerHandoverFromMeasurements"))) }}
+{{- $trigger = index $mob "triggerHandoverFromMeasurements" -}}
+{{- if not (kindIs "bool" $trigger) }}
+{{- fail (printf "cuCp.mobility.triggerHandoverFromMeasurements must be true or false (got %v)" $trigger) }}
+{{- end }}
+{{- end }}
+{{- if not (hasKey $base.cu_cp "mobility") }}
+{{- $_ := set $base.cu_cp "mobility" dict -}}
+{{- end }}
+{{- $_ := set $base.cu_cp.mobility "trigger_handover_from_measurements" $trigger -}}
 {{- include "firecell-cu.merge" (dict "dst" $base "src" $v.cuCp.extraConfig) | fromJson | toYaml -}}
 {{- end }}
 
