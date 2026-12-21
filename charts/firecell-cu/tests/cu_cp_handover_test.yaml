@@ -1,0 +1,63 @@
+# cuCp.mobility.triggerHandoverFromMeasurements -> cu_cp.mobility.trigger_handover_from_measurements.
+suite: CU-CP handover from measurement reports
+release:
+  name: ran-cu
+  namespace: oran
+templates:
+  - templates/cu-cp/configmap.yaml
+set:
+  global.image: ghcr.io/accelleran/ran:test
+tests:
+  - it: U-CUHO-1 on by default
+    asserts:
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "(?m)^  mobility:\\n(    .*\\n)*    trigger_handover_from_measurements: true\\n"
+  - it: U-CUHO-2 an explicit false renders false
+    set:
+      cuCp.mobility.triggerHandoverFromMeasurements: false
+    asserts:
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "(?m)^    trigger_handover_from_measurements: false\\n"
+      - notMatchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "trigger_handover_from_measurements: true"
+  - it: U-CUHO-3 null keeps the default
+    set:
+      cuCp.mobility.triggerHandoverFromMeasurements: null
+    asserts:
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "trigger_handover_from_measurements: true\\n"
+  - it: U-CUHO-4 a non-boolean is refused
+    set:
+      cuCp.mobility.triggerHandoverFromMeasurements: "yes"
+    asserts:
+      - failedTemplate:
+          errorPattern: "must be true or false"
+  - it: U-CUHO-5 sits beside the measurement report block
+    set:
+      cuCp.o1.enabled: true
+      cuCp.o1.ueContext.measReport.sectorIds: [1]
+      cuCp.mobility.triggerHandoverFromMeasurements: false
+    asserts:
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "(?m)^  mobility:\\n(    .*\\n)*    report_configs:\\n"
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "(?m)^  mobility:\\n(    .*\\n)*    trigger_handover_from_measurements: false\\n"
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "(?m)^    cells:\\n"
+  - it: U-CUHO-6 extraConfig still wins over the key
+    set:
+      cuCp.extraConfig.cu_cp.mobility.trigger_handover_from_measurements: false
+    asserts:
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "trigger_handover_from_measurements: false\\n"
+      - notMatchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "trigger_handover_from_measurements: true"
