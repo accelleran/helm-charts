@@ -62,6 +62,10 @@ spec:
             {{- end }}
           ports:
             - {name: http, containerPort: 8080}
+            # MnS notifications over mutual TLS from the core NFs whose MnS
+            # answers over TLS. The backend opens it only when Secret
+            # sbi-tls-nms is mounted.
+            - {name: mns-tls, containerPort: 8443}
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
@@ -108,7 +112,8 @@ spec:
         {{- end }}
 ---
 # The API, the FCAPS notification receiver and the Grafana alert webhook
-# (/api/alarms/webhook) all listen here.
+# (/api/alarms/webhook) all listen on 8080. 8443 is the same receiver over
+# mutual TLS, for core NFs that serve their MnS over TLS.
 apiVersion: v1
 kind: Service
 metadata:
@@ -124,5 +129,6 @@ spec:
     app: nms-api
   ports:
     - {name: http, port: 8080, targetPort: http}
+    - {name: mns-tls, port: 8443, targetPort: mns-tls}
 
 {{- include "firecell-nms.spreadPdb" (dict "root" . "app" "nms-api" "replicas" .Values.backend.api.replicas) }}
