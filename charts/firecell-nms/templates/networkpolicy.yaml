@@ -42,6 +42,15 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    # MnS notifications over mutual TLS: core NFs only. The backend checks
+    # each client certificate against the NF it pinned.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.rbac.coreNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 8443
 ---
 # nms-front forwards the identity headers too, so it is closed the same way:
 # oauth2-proxy and the listed peers only.
