@@ -29,14 +29,20 @@ tests:
     template: templates/upf/deployment-oai.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "both MnS producers on port 9091 \\(eno8303, eno8303"
-  - it: "pair + edge, member 1 healthPort 9093 only, fcaps on (default): both MnS on every address, refused"
+          errorPattern: "both MnS producers on port 9091 of interface eno8303"
+  - it: "pair + edge, member 1 healthPort 9093 only, fcaps on (default): both MnS on the node IP, refused"
     values:
       - values/upf-pair-edge-ports-hp.yaml
     template: templates/upf/deployment-oai.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "both MnS producers on port 9091 \\(\\*, \\*;"
+          errorPattern: "both MnS producers on port 9091 of the node IP"
+  - it: "pair + edge, fcaps on, mnsInterface on the edge only: member 1 on the node IP, edge on upf-n4, renders"
+    values:
+      - values/upf-pair-edge-ports-edge-mns.yaml
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - notFailedTemplate: {}
   - it: "pair + edge, member 1 healthPort 9093 + mnsInterface upfc-n4, edge mnsInterface upf-n4: renders"
     values:
       - values/upf-pair-edge-ports-fixed.yaml
