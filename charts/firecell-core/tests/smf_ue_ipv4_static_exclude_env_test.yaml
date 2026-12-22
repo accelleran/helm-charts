@@ -2,7 +2,8 @@
 # STATIC-IN-DYNAMIC-POOL-F1, LIM-74). Unset, null or empty renders nothing, as
 # before; a map of DNN to items (one string or a list) renders the env once,
 # DNNs sorted, a DNN with no items skipped; another shape, DNN name or item fails
-# the render. U-SXCLCH-1..9.
+# the render (an octet above 255, a prefix above 32 or a reversed range
+# included). U-SXCLCH-1..12.
 suite: smf ue ipv4 static exclude env
 templates:
   - templates/smf/deployment.yaml
@@ -86,3 +87,37 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'smf.ueIpv4StaticExclude.oai: 12 is not a string \(quote it\)'
+  - it: 'U-SXCLCH-10 an octet above 255 fails'
+    set:
+      smf.ueIpv4StaticExclude:
+        oai: ["12.1.1.256"]
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.ueIpv4StaticExclude.oai: "12.1.1.256" is not an IPv4 address, a-b range or CIDR'
+  - it: 'U-SXCLCH-11 a prefix above 32 fails'
+    set:
+      smf.ueIpv4StaticExclude:
+        oai: ["12.1.1.0/33"]
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.ueIpv4StaticExclude.oai: "12.1.1.0/33" is not an IPv4 address, a-b range or CIDR'
+  - it: 'U-SXCLCH-11b /0 and /32 render'
+    set:
+      smf.ueIpv4StaticExclude:
+        oai: ["12.1.1.7/32", "0.0.0.0/0"]
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UE_IPV4_STATIC_EXCLUDE, value: "oai=12.1.1.7/32,0.0.0.0/0"}
+          count: 1
+  - it: 'U-SXCLCH-12 a reversed range fails'
+    set:
+      smf.ueIpv4StaticExclude:
+        oai: ["12.1.1.9-12.1.1.2"]
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.ueIpv4StaticExclude.oai: "12.1.1.9-12.1.1.2" is a reversed range \(low end first\)'
