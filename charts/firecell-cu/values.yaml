@@ -78,7 +78,7 @@ cuCp:
         # -- Report interval in ms (120, 240, 480, 640, 1024 or 2048). Must stay below ocudu's ue_meas_max_age_ms (3000), or every report is dropped as stale.
         intervalMs: 1024
   mobility:
-    # -- Hand a UE over when its measurement report names a better neighbour (ocudu cu_cp.mobility.trigger_handover_from_measurements; ocudu's own default is false). An O1 write to mobility/trigger-handover-from-measurements is kept in the O1 overlay and wins over this value across upgrades.
+    # -- Hand a UE over when its measurement report names a better neighbour (ocudu cu_cp.mobility.trigger_handover_from_measurements; ocudu's own default is false). Only event reports (A3 and the like, with the offset, hysteresis and time to trigger of their report configuration) can trigger it: the periodic report of cuCp.o1.ueContext.measReport is rendered with periodic_ho_rsrp_offset_db -1 and never does. Without neighbour cells nothing happens. An O1 write to mobility/trigger-handover-from-measurements is kept in the O1 overlay and wins over this value across upgrades.
     triggerHandoverFromMeasurements: true
   resources: {}
   # N2 (CU-CP to AMF) SCTP. Unset renders nothing and ocudu's defaults apply
