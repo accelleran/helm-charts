@@ -145,7 +145,7 @@ The install completes in one pass, with or without `--wait`, which also makes it
 - The API and worker can start between `migrate` and `bootstrap`, before the catalogue is seeded. On a first install they briefly serve an empty network.
 - While the database is unreachable, the init containers log the error class and the MySQL error number: 1045 is a wrong user or password, 2003 or 2005 a server that cannot be reached yet. They never log the URL or the password.
 
-A new NMS has no PLMN, slice or DNN. It reads them from the core once the AMF, SMF and UPF are registered, and refuses SIMs until then. To start with given values instead, set `backend.config.defaultPlmn`, `seedSliceJson` and `seedDnnsJson`. They matter on the first install only: an upgrade does not touch the PLMN, slices and DNNs that are there.
+A new NMS starts with the PLMN, slice and DNNs in `backend.config.defaultPlmn`, `seedSliceJson` and `seedDnnsJson`; the defaults are firecell-core's defaults. With an nms-backend image that has accelleran/nms-backend#497, set the three to `""` to start without them: the NMS then reads them from the core once the AMF, SMF and UPF are registered, and refuses SIMs until then. Do not set them empty with the pinned 6.0.1, which seeds 00101, slice 1/000001 and a DNN called "default" instead. They matter on the first install only: an upgrade does not touch the PLMN, slices and DNNs that are there.
 
 ### 3.1 Site Logos
 

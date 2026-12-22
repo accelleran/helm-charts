@@ -144,7 +144,7 @@ The install completes in one pass, with or without `--wait`, which also makes it
 - The API and worker can start between `migrate` and `bootstrap`, before the catalogue is seeded. On a first install they briefly serve an empty network.
 - While the database is unreachable, the init containers log the error class and the MySQL error number: 1045 is a wrong user or password, 2003 or 2005 a server that cannot be reached yet. They never log the URL or the password.
 
-A new NMS has no PLMN, slice or DNN. It reads them from the core once the AMF, SMF and UPF are registered, and refuses SIMs until then. To start with given values instead, set `backend.config.defaultPlmn`, `seedSliceJson` and `seedDnnsJson`. They matter on the first install only: an upgrade does not touch the PLMN, slices and DNNs that are there.
+A new NMS starts with the PLMN, slice and DNNs in `backend.config.defaultPlmn`, `seedSliceJson` and `seedDnnsJson`; the defaults are firecell-core's defaults. With an nms-backend image that has accelleran/nms-backend#497, set the three to `""` to start without them: the NMS then reads them from the core once the AMF, SMF and UPF are registered, and refuses SIMs until then. Do not set them empty with the pinned 6.0.1, which seeds 00101, slice 1/000001 and a DNN called "default" instead. They matter on the first install only: an upgrade does not touch the PLMN, slices and DNNs that are there.
 
 ### 3.1 Site Logos
 
@@ -253,7 +253,7 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.branding.configMap | string | `"nms-branding"` | ConfigMap where the NMS keeps the site's logos and colours (CM console Branding, /api/branding); the console's sidebar reads them through the API, and the Flux recipe's OIDC ensure loop copies them to Zitadel's sign-in pages. The chart never creates it, so upgrades keep it. nms-api may get, update and delete it, and create ConfigMaps in the namespace (Kubernetes cannot narrow create by name). Empty turns the feature off. |
 | backend.config.allowedWsOriginsJson | string | `"[]"` | JSON string array of allowed WebSocket origins. |
 | backend.config.cmConfigMapKey | string | `"cm.json"` |  |
-| backend.config.defaultPlmn | string | `""` | PLMN (MCC+MNC, for example "00101") a new NMS starts with. Empty: the NMS has none until it reads it from the AMF, and refuses SIMs until then. |
+| backend.config.defaultPlmn | string | `"00101"` | PLMN (MCC+MNC) a new NMS starts with. Empty is not passed: an nms-backend with accelleran/nms-backend#497 then reads it from the AMF and refuses SIMs until then; the pinned 6.0.1 has no #497 and seeds "00101". |
 | backend.config.defaultSnssaisJson | string | `"[]"` | JSON object array of extra S-NSSAIs given to new subscribers. |
 | backend.config.jobRetentionSeconds | int | `604800` | Finished jobs older than this are deleted. 0 keeps everything. |
 | backend.config.observationRetentionSeconds | int | `3600` | nf_observed rows older than this are deleted (the newest 50 per instance always stay). One row per element per reconcile pass: a week was 1.2 GB on a 14-element lab. 0 keeps everything. |
@@ -261,8 +261,8 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.config.qosReconcileIntervalSeconds | int | `30` | How often the operator's PCC rules are re-asserted on the PCF. 0 disables it. |
 | backend.config.reconcileTimeoutSeconds | int | `15` |  |
 | backend.config.retentionIntervalSeconds | int | `3600` |  |
-| backend.config.seedDnnsJson | string | `""` | DNNs a new NMS starts with, as a JSON array of `dnn`, `ipv4Subnet` and `pduSessionType`, in the order of firecell-core `coreConfig.dnns` (the order numbers them on the SMF and UPF). Empty: they are read from the core. |
-| backend.config.seedSliceJson | string | `""` | Slice a new NMS starts with, for example `{"sst":1,"sd":"000001"}`. Empty: the slices are read from the core. |
+| backend.config.seedDnnsJson | string | `"[{\"dnn\":\"oai\",\"ipv4Subnet\":\"12.1.1.0/25\",\"pduSessionType\":\"IPV4\"},{\"dnn\":\"ims\",\"ipv4Subnet\":\"14.1.1.0/25\",\"pduSessionType\":\"IPV4V6\"}]"` | DNNs a new NMS starts with, as a JSON array of `dnn`, `ipv4Subnet` and `pduSessionType`, in the order of firecell-core `coreConfig.dnns` (the order numbers them on the SMF and UPF). The default is firecell-core's default. Empty is not passed: an nms-backend with #497 then reads them from the core; 6.0.1 seeds a DNN called "default". |
+| backend.config.seedSliceJson | string | `"{\"sst\":1,\"sd\":\"000001\"}"` | Slice a new NMS starts with: firecell-core's default `coreConfig.nssai[0]` and the RAN charts' `gnb.slices[0]`. Empty is not passed: an nms-backend with #497 then reads the slices from the core. |
 | backend.config.southboundTimeoutSeconds | int | `6` |  |
 | backend.config.trustGatewayHeaders | bool | `false` | Believe X-Forwarded-User / -Groups from oauth2-proxy. Requires networkPolicy.enabled: the backend does not check tokens on this path. |
 | backend.controlPlane.minReadySeconds | int | `20` | Seconds the control plane must stay up before it counts as available (its probes only check that the process lives). |
