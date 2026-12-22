@@ -2344,6 +2344,17 @@ upf:
   # Unset or null is ignore; another value fails the render. UPF images without #202
   # ignore it.
   errorIndicationReport: ignore
+  # UDP source port of the PFCP Requests the UPF sends (LIM-69,
+  # UPF_PFCP_REQUEST_SOURCE_PORT), for every upf.instances[] item that sets no
+  # pfcpRequestSourcePort of its own (an item's value wins):
+  # - allocated (default): nothing rendered, today's UPF (an ephemeral port).
+  # - 8805: Requests leave from the PFCP port. With the SMF pod masqueraded to its node
+  #   IP towards the UPF N4 subnet, a Request from 8805 matches the conntrack entry of the
+  #   SMF's own pod:8805 <-> UPF:8805 flow and reaches the SMF; from an ephemeral port it
+  #   does not, and the UPF's Heartbeats are never answered (LIM-54).
+  # Unset or null is allocated; another value fails the render. UPF images without the
+  # strategy ignore it.
+  # pfcpRequestSourcePort: "8805"
   autoCreateN3Macvlan: false
   # When true and cilium_host exists on the node, datapath-init injects the
   # cilium_host pod-CIDR route into the UPF policy routing table so traffic from
