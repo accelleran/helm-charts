@@ -51,6 +51,17 @@ tests:
       - matchRegex:
           path: data["cu_cp.yml"]
           pattern: "(?m)^    cells:\\n"
+  - it: U-CUHO-7 the periodic report never triggers a handover (periodic_ho_rsrp_offset_db -1)
+    set:
+      cuCp.o1.enabled: true
+      cuCp.o1.ueContext.measReport.sectorIds: [1]
+    asserts:
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "(?m)^    - periodic_ho_rsrp_offset_db: -1\\n      report_cfg_id: 1\\n"
+      - matchRegex:
+          path: data["cu_cp.yml"]
+          pattern: "trigger_handover_from_measurements: true\\n"
   - it: U-CUHO-6 extraConfig still wins over the key
     set:
       cuCp.extraConfig.cu_cp.mobility.trigger_handover_from_measurements: false
