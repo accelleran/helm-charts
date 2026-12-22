@@ -1,6 +1,6 @@
 # PAIR-PORT-F1: two hostNetwork UPFs on one node must not share a listener port.
 # - upf.instances[].mnsInterface renders the top-level fcaps.mns.interface_name the UPF image
-#   reads (the MnS port is fixed at 9091), and drops FCAPS_MNS_LISTEN_HOST 0.0.0.0.
+#   reads (the MnS port is fixed at 9091), and drops FCAPS_MNS_LISTEN_HOST (the node IP).
 # - The render refuses items that can run on one node (ha nodes, a hostname nodeSelector or
 #   the nodes hint) whose healthz ports or MnS producers collide.
 # Unset mnsInterface: the config and env as before.
@@ -82,7 +82,7 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "nodes must be a list of node names"
-  - it: "single hostNetwork UPF with fcaps on: FCAPS_MNS_LISTEN_HOST 0.0.0.0 as before"
+  - it: "single hostNetwork UPF with fcaps on: the MnS listens on the node IP (pod IP), not on every address"
     set:
       upf.hostNetwork: true
       upf.fcaps.enabled: true
@@ -93,8 +93,20 @@ tests:
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: FCAPS_MNS_LISTEN_HOST, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
           content: {name: FCAPS_MNS_LISTEN_HOST, value: "0.0.0.0"}
-  - it: "single hostNetwork UPF with fcaps on and mnsInterface: no 0.0.0.0, fcaps.mns in the config"
+  - it: "the chart defaults (hostNetwork UPF, fcaps on): the MnS listens on the node IP"
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: FCAPS_MNS_LISTEN_HOST, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+  - it: "single hostNetwork UPF with fcaps on and mnsInterface: no FCAPS_MNS_LISTEN_HOST, fcaps.mns in the config"
     set:
       upf.hostNetwork: true
       upf.fcaps.enabled: true
@@ -106,7 +118,7 @@ tests:
     asserts:
       - notContains:
           path: spec.template.spec.containers[?(@.name == "upf")].env
-          content: {name: FCAPS_MNS_LISTEN_HOST, value: "0.0.0.0"}
+          content: {name: FCAPS_MNS_LISTEN_HOST, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
   - it: "a hostname pin wins over the nodes hint: pinned to fc-ha-a (hint fc-ha-b), compared with member 0 there"
     values:
       - values/upf-pair-edge-ports-pinned.yaml
