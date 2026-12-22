@@ -402,6 +402,52 @@ spec:
             - name: SMF_UPF_RETURN_REDRIVE
               value: "page"
             {{- end }}
+            {{- /* smf.ueIpv4StaticExclude (accelleran/cn5g-smf#356,
+                   STATIC-IN-DYNAMIC-POOL-F1): a map of DNN to the IPv4 addresses of its
+                   dynamic pool kept for static subscribers, each item a.b.c.d,
+                   a.b.c.d-e.f.g.h or a.b.c.d/nn (one string or a list). Unset, null or
+                   empty renders nothing (as before); a DNN with no items is skipped;
+                   another shape, DNN name or item fails the render. Rendered as
+                   SMF_UE_IPV4_STATIC_EXCLUDE "<dnn>=<item>,...;<dnn>=...", DNNs sorted.
+                   FIXME(STATIC-IN-DYNAMIC-POOL-F1): IPv4 only (LIM-74). */}}
+            {{- $sx := .Values.smf.ueIpv4StaticExclude }}
+            {{- if not (kindIs "invalid" $sx) }}
+            {{- if not (kindIs "map" $sx) }}
+            {{- fail (printf "smf.ueIpv4StaticExclude must be a map of DNN to IPv4 addresses, ranges or CIDRs, not a %s" (kindOf $sx)) }}
+            {{- end }}
+            {{- $sxParts := list }}
+            {{- range $dnn := keys $sx | sortAlpha }}
+            {{- if not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$" $dnn) }}
+            {{- fail (printf "smf.ueIpv4StaticExclude: %q is not a DNN name (letters, digits, '-' and '.')" $dnn) }}
+            {{- end }}
+            {{- $items := index $sx $dnn }}
+            {{- if kindIs "invalid" $items }}{{ $items = list }}{{ end }}
+            {{- if kindIs "string" $items }}{{ $items = list $items }}{{ end }}
+            {{- if not (kindIs "slice" $items) }}
+            {{- fail (printf "smf.ueIpv4StaticExclude.%s must be a string or a list of IPv4 addresses, ranges or CIDRs, not a %s" $dnn (kindOf $items)) }}
+            {{- end }}
+            {{- $sxItems := list }}
+            {{- range $items }}
+            {{- if not (kindIs "string" .) }}
+            {{- fail (printf "smf.ueIpv4StaticExclude.%s: %v is not a string (quote it)" $dnn .) }}
+            {{- end }}
+            {{- $i := trim . }}
+            {{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}(-([0-9]{1,3}\\.){3}[0-9]{1,3}|/[0-9]{1,2})?$" $i) }}
+            {{- fail (printf "smf.ueIpv4StaticExclude.%s: %q is not an IPv4 address, a-b range or CIDR" $dnn $i) }}
+            {{- end }}
+            {{- $sxItems = append $sxItems $i }}
+            {{- end }}
+            {{- if $sxItems }}
+            {{- $sxParts = append $sxParts (printf "%s=%s" $dnn (join "," $sxItems)) }}
+            {{- end }}
+            {{- end }}
+            {{- if $sxParts }}
+            # IPv4 addresses kept out of the dynamic pool for static subscribers
+            # (smf.ueIpv4StaticExclude).
+            - name: SMF_UE_IPV4_STATIC_EXCLUDE
+              value: {{ join ";" $sxParts | quote }}
+            {{- end }}
+            {{- end }}
             {{- /* smf.writerLease (accelleran/cn5g-smf#310, #311): the NF-wide writer
                    lease smf-control-plane. Each key empty or null renders nothing (the
                    SMF keeps today's 15 s TTL / the HTTP request timeout / one restore
