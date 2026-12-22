@@ -1,0 +1,79 @@
+# upf.pfcpRequestSourcePort / upf.instances[].pfcpRequestSourcePort
+# (UPF_PFCP_REQUEST_SOURCE_PORT, LIM-69). allocated (the default) renders nothing,
+# as before; 8805 renders the env once; unset or null is allocated; another value
+# fails the render. U-REQPORTCH-1..7.
+suite: upf pfcp request source port env
+templates:
+  - templates/upf/deployment-oai.yaml
+  # deployment-oai.yaml includes it (config checksum): without it every render fails
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'U-REQPORTCH-1 default: no UPF_PFCP_REQUEST_SOURCE_PORT (as before)'
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: UPF_PFCP_REQUEST_SOURCE_PORT, value: "8805"}
+  - it: 'U-REQPORTCH-2 allocated: nothing rendered'
+    set:
+      upf.pfcpRequestSourcePort: allocated
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: UPF_PFCP_REQUEST_SOURCE_PORT, value: "8805"}
+  - it: 'U-REQPORTCH-3 8805 (single UPF): env rendered'
+    set:
+      upf.pfcpRequestSourcePort: "8805"
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: UPF_PFCP_REQUEST_SOURCE_PORT, value: "8805"}
+  - it: 'U-REQPORTCH-4 an unquoted 8805 (a number) is the same'
+    set:
+      upf.pfcpRequestSourcePort: 8805
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: UPF_PFCP_REQUEST_SOURCE_PORT, value: "8805"}
+  - it: 'U-REQPORTCH-5 8805 on every pair member without its own value'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      upf.pfcpRequestSourcePort: "8805"
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: UPF_PFCP_REQUEST_SOURCE_PORT, value: "8805"}
+  - it: 'U-REQPORTCH-6 item value wins: item allocated under a global 8805 renders nothing for it'
+    values:
+      - values/upf-ha-pair.yaml
+      - values/upf-ha-pair-reqport-item.yaml
+    set:
+      upf.pfcpRequestSourcePort: "8805"
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "upf")].env
+          content: {name: UPF_PFCP_REQUEST_SOURCE_PORT, value: "8805"}
+  - it: 'U-REQPORTCH-7 unknown value fails'
+    set:
+      upf.pfcpRequestSourcePort: ephemeral
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'must be allocated or 8805, not "ephemeral"'
