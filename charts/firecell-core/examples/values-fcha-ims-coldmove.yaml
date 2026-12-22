@@ -1,0 +1,73 @@
+# Three-server HA lab (fc-ha): the IMS moves to the surviving server when its server is lost
+# (ims.ha.mode coldMove). Overlay on the site values that already run the IMS on the central
+# server with the host addresses of the hand-run host script (P-CSCF .167, I-CSCF .168,
+# S-CSCF .169, Cx gateway .170 on eno8303 of the central server).
+#
+# Before the first install with this overlay, remove the four /32s that the host script put on
+# the central server (its "down" step for the addresses only): ims-addr refuses to add an address
+# that another interface on the LAN already answers for, and a stale /32 left there would keep
+# the IMS addresses on the central server after a move. The dn-edge netns itself (the edge N6
+# router of the UL CL setup) is still created outside the chart.
+#
+# Placement: the IMS may run on the central or the edge server (never on the witness), prefers the
+# central one, and every IMS pod prefers the P-CSCF's node (added by the chart in coldMove).
+# After a loss of the central server the pods start on the edge server after
+# ims.ha.coldMove.tolerationSeconds plus the node-loss detection time; they stay there when the
+# central server returns.
+#
+# Edge server specifics: the IMS DNN's UPF (edge UPF) has its N6 address 192.168.30.164 on a
+# macvlan of eno8303 there, so a P-CSCF on that server cannot route the UE subnet via .164 (a local
+# address). On that node the IMS addresses go on the macvlan child ims0 and the route goes via the
+# dn-edge router 192.168.30.165 (a sibling macvlan), which routes 14.1.1.0/25 back to .164.
+ims:
+  nodeSelector: {}
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - {key: site, operator: In, values: [central, edge]}
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 50
+          preference:
+            matchExpressions:
+              - {key: site, operator: In, values: [central]}
+  upfN6Gateway: 192.168.30.164
+  pcscf:
+    ip: 192.168.30.167
+  icscf:
+    ip: 192.168.30.168
+  scscf:
+    ip: 192.168.30.169
+  cxGateway:
+    ip: 192.168.30.170
+  rxN5Iwf:
+    state:
+      # a node-local claim would keep the IWF on the lost server (the chart refuses pvc in coldMove)
+      volume: emptyDir
+  ha:
+    mode: coldMove
+    coldMove:
+      interface: eno8303
+      device: parent
+      nodes:
+        fc-ha-b:
+          device: macvlan
+          upfN6Gateway: 192.168.30.165
+      tolerationSeconds: 30
+      hostNet:
+        # the redirect settings of the host script, on every IMS node
+        sysctls:
+          - net.ipv4.conf.all.accept_redirects=0
+          - net.ipv4.conf.eno8303.accept_redirects=0
+        netns:
+          name: dn-edge
+          routes:
+            - "14.1.1.0/25 via 192.168.30.164 dev dnedge0"
+          sysctls:
+            - net.ipv4.conf.all.send_redirects=0
+            - net.ipv4.conf.dnedge0.send_redirects=0
+          # The edge NAT table of the host script (fcha_edge_nat, masquerade of the UL CL and IMS
+          # pools towards the internet) is not IMS-specific and needs an image with nft; until one
+          # is set in hostNet.image, keep loading it with the host script ("up" step, dn-edge part).
+          nftRules: ""

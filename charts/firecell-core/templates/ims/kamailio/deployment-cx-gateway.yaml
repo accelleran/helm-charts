@@ -2,6 +2,7 @@
 {{- $imsDomain := include "firecell-5gc.imsDomain" . }}
 {{- $image := .Values.ims.cxGateway.imageOverride | default (printf "%s/%s:%s" .Values.global.imageRegistry .Values.ims.cxGateway.image (.Values.ims.cxGateway.imageTag | default .Values.global.pkgVersion)) }}
 {{- $split := eq (.Values.ims.cxGateway.mode | default "split") "split" }}
+{{- $coldMove := include "firecell-5gc.imsColdMove" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -34,6 +35,9 @@ spec:
         # The image runs as uid 10001; the group lets it read the 0440 secret files.
         fsGroup: 10001
       initContainers:
+        {{- if and $coldMove (eq (include "firecell-5gc.flag" (list $.Values.ims.cxGateway.hostNetwork true)) "true") }}
+        {{- include "firecell-5gc.imsAddrSidecar" (dict "root" $ "ip" .Values.ims.cxGateway.ip) | nindent 8 }}
+        {{- end }}
         {{- include "firecell-5gc.waitForImsMysql" . | nindent 8 }}
         {{- if $split }}
         # CX_MODE=provision: the only step that needs the MySQL root password. It
@@ -56,7 +60,11 @@ spec:
               mountPath: /run/secrets/ims
               readOnly: true
         {{- end }}
+      {{- if $coldMove }}
+      {{- include "firecell-5gc.imsColdMovePlacement" (dict "root" $ "nf" (dig "cxGateway" dict $.Values.ims) "follow" true) }}
+      {{- else }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "cxGateway" dict $.Values.ims) "parent" $.Values.ims "nodeLossClass" (ternary "nodeBound" "stateless" (eq (include "firecell-5gc.flag" (list $.Values.ims.cxGateway.hostNetwork true)) "true")) "indent" 6) }}
+      {{- end }}
       containers:
         - name: cx-gateway
           # Diameter Cx peer for S-CSCF SAR/MAR. CX_SOT=udr hydrates from oai_db on Cx lookup.
