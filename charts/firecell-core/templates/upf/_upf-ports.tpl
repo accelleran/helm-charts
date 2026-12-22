@@ -7,7 +7,10 @@ the same port. Listeners of an item (hostNetwork):
     (FIXME(UPF-MNS-PORT-F1)), bound to: the node IP when fcaps is on and the item has no own
     mnsInterface (FCAPS_MNS_LISTEN_HOST from the pod IP, which is the node IP on the host
     network); else the item's mnsInterface (top-level fcaps.mns.interface_name); else its SBI
-    interface.
+    interface. Two producers collide when they bind the same: two on the node IP, or two on
+    one interface. FIXME(UPF-MNS-NODE-IP): an mnsInterface that carries the node IP (the
+    node's own NIC) next to a node-IP producer is not seen here: the render does not know
+    which interface holds the node IP.
   PFCP (8805) and GTP-U (2152) bind the item's own N4/N3 interface, and the UPF has no SBI
   server (NRF client only); the HA agent's probe port binds the member's own N4/N3 addresses.
 Nodes of an item: an HA item's nodes from ha (pair: its member's node; takeover: both nodes;
@@ -29,7 +32,7 @@ dict: ctx, instances. Renders nothing.
 {{- $mnsIf := coalesce $inst.mnsInterface $ctx.Values.upf.mnsInterface "" -}}
 {{- $mnsBind := printf "if:%s" $sbi -}}
 {{- if $mnsIf -}}{{- $mnsBind = printf "if:%s" $mnsIf -}}
-{{- else if include "firecell-5gc.upfFcapsOn" (dict "ctx" $ctx "inst" $inst) -}}{{- $mnsBind = "*" -}}
+{{- else if include "firecell-5gc.upfFcapsOn" (dict "ctx" $ctx "inst" $inst) -}}{{- $mnsBind = "node-ip" -}}
 {{- end -}}
 {{- $nodes := list -}}
 {{- $h := include "firecell-5gc.upfHa" (dict "ctx" $ctx "inst" $inst "idx" $idx) | fromJson -}}
@@ -62,7 +65,7 @@ dict: ctx, instances. Renders nothing.
 {{- if eq $a.hp $b.hp -}}{{- $why = printf "both healthz on port %d" $a.hp -}}
 {{- else if eq $a.hp 9091 -}}{{- $why = printf "%s healthz on port 9091 (every address) and %s's MnS on 9091" $a.name $b.name -}}
 {{- else if eq $b.hp 9091 -}}{{- $why = printf "%s healthz on port 9091 (every address) and %s's MnS on 9091" $b.name $a.name -}}
-{{- else if or (eq $a.mns "*") (eq $b.mns "*") (eq $a.mns $b.mns) -}}{{- $why = printf "both MnS producers on port 9091 (%s, %s; the port is fixed in the UPF): give each its own upf.instances[].mnsInterface" (trimPrefix "if:" $a.mns) (trimPrefix "if:" $b.mns) -}}
+{{- else if eq $a.mns $b.mns -}}{{- $why = printf "both MnS producers on port 9091 of %s (the port is fixed in the UPF): give each its own upf.instances[].mnsInterface" (ternary "the node IP" (printf "interface %s" (trimPrefix "if:" $a.mns)) (eq $a.mns "node-ip")) -}}
 {{- end -}}
 {{- if $why -}}
 {{- fail (printf "PAIR-PORT-F1: %s and %s are hostNetwork UPFs that can run on node %s and collide: %s. Set upf.instances[].healthPort (not 9091) and a distinct upf.instances[].mnsInterface" $a.name $b.name $shared $why) -}}
