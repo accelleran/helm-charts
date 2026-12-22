@@ -90,7 +90,8 @@ backend:
   # Whether the NMS accepts a core without TLS or OAuth2 is the NMS setting
   # FIRECELL_NMS_NG_SBI_POLICY (nms-cm Settings, audited), not a chart value.
   sbi:
-    # -- The Secret firecell-core writes (its nms.sbiClientCert.secretName).
+    # -- The Secret firecell-core writes (its nms.sbiClientCert.secretName). Minimum image: the first
+    # nms-backend release after 6.0.1 (accelleran/nms-backend#401; no tag yet). 6.0.1 ignores the mount.
     clientCertSecret: sbi-tls-nms
 
   api:
@@ -154,7 +155,7 @@ backend:
   endpoints:
     # -- UDR provisioning API. Empty: `http://oai-udr.<rbac.coreNamespace>.svc.cluster.local:8080`.
     udr: ""
-    # -- UDM API (Nudm_UECM dereg-amf: a locked or deleted SIM is deregistered from the AMF). Empty: `http://oai-udm.<rbac.coreNamespace>.svc.cluster.local:8080`.
+    # -- UDM API (Nudm_UECM dereg-amf: a locked or deleted SIM is deregistered from the AMF). Empty: `http://oai-udm.<rbac.coreNamespace>.svc.cluster.local:8080`. Minimum image: the first nms-backend release after 6.0.1 (accelleran/nms-backend#297; no tag yet); 6.0.1 ignores it.
     udm: ""
     # -- PCF API. Empty: `http://oai-pcf.<rbac.coreNamespace>.svc.cluster.local:8080`.
     pcf: ""
@@ -228,7 +229,7 @@ backend:
   # signature, issuer, project audience and client, then introspects it for
   # the current roles. Only the API pods get these settings and keys.
   auth:
-    # -- Turn JWT mode on. Cannot be combined with backend.config.trustGatewayHeaders.
+    # -- Turn JWT mode on. Cannot be combined with backend.config.trustGatewayHeaders. Minimum image: the first nms-backend release after 6.0.1 (accelleran/nms-backend#139 and #284; no tag yet). 6.0.1 has no JWT mode: keep it off with 6.0.1.
     enabled: false
     # -- Zitadel issuer, e.g. `https://auth.<domain>`. Required when enabled.
     issuer: ""
@@ -301,7 +302,8 @@ acs:
   logLevel: info
   # -- Base URL CPEs upload PM files to (FC_ACS_PM_UPLOAD_BASE_URL), the CPE-facing address of the
   # plain-HTTP or CWMP listener, e.g. http://<node-ip>:<NodePort>. Empty: fc-acs builds it from each CPE's
-  # Host header, which lacks the port on some CPEs (the Askey) behind a non-default port.
+  # Host header, which lacks the port on some CPEs (the Askey) behind a non-default port. Minimum image: the
+  # first fc-acs release after v6.0.1 (accelleran/nms-agents#54; no tag yet); v6.0.1 ignores it.
   pmUploadBaseUrl: ""
   resources:
     requests: {cpu: 100m, memory: 256Mi}
