@@ -5,7 +5,24 @@ release:
 templates:
   - templates/backend/configmap.yaml
 tests:
-  - it: gives no PLMN, DNN and slice by default, so the NMS reads them from the core
+  - it: gives firecell-core's PLMN, DNNs and slice by default (the pinned 6.0.1 cannot read them from the core)
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: data.FIRECELL_NMS_NG_DEFAULT_PLMN
+          value: "00101"
+      - equal:
+          path: data.FIRECELL_NMS_NG_SEED_DNNS_JSON
+          value: '[{"dnn":"oai","ipv4Subnet":"12.1.1.0/25","pduSessionType":"IPV4"},{"dnn":"ims","ipv4Subnet":"14.1.1.0/25","pduSessionType":"IPV4V6"}]'
+      - equal:
+          path: data.FIRECELL_NMS_NG_SEED_SLICE_JSON
+          value: '{"sst":1,"sd":"000001"}'
+
+  - it: passes none when a deployment sets them empty, so the NMS reads them from the core
+    set:
+      backend.config.defaultPlmn: ""
+      backend.config.seedDnnsJson: ""
+      backend.config.seedSliceJson: ""
     documentIndex: 0
     asserts:
       - notExists:
@@ -19,7 +36,7 @@ tests:
     set:
       backend.config.defaultPlmn: "99970"
       backend.config.seedDnnsJson: '[{"dnn":"oai","ipv4Subnet":"12.1.1.0/25","pduSessionType":"IPV4"}]'
-      backend.config.seedSliceJson: '{"sst":1,"sd":"000001"}'
+      backend.config.seedSliceJson: '{"sst":1,"sd":"000002"}'
     documentIndex: 0
     asserts:
       - equal:
@@ -30,4 +47,4 @@ tests:
           value: '[{"dnn":"oai","ipv4Subnet":"12.1.1.0/25","pduSessionType":"IPV4"}]'
       - equal:
           path: data.FIRECELL_NMS_NG_SEED_SLICE_JSON
-          value: '{"sst":1,"sd":"000001"}'
+          value: '{"sst":1,"sd":"000002"}'
