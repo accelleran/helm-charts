@@ -158,16 +158,20 @@ backend:
     allowedWsOriginsJson: "[]"
     # -- JSON object array of extra S-NSSAIs given to new subscribers.
     defaultSnssaisJson: "[]"
-    # -- PLMN (MCC+MNC, for example "00101") a new NMS starts with. Empty: the
-    # NMS has none until it reads it from the AMF, and refuses SIMs until then.
-    defaultPlmn: ""
+    # -- PLMN (MCC+MNC) a new NMS starts with. Empty is not passed: an
+    # nms-backend with accelleran/nms-backend#497 then reads it from the AMF and
+    # refuses SIMs until then; the pinned 6.0.1 has no #497 and seeds "00101".
+    defaultPlmn: "00101"
     # -- DNNs a new NMS starts with, as a JSON array of `dnn`, `ipv4Subnet` and
     # `pduSessionType`, in the order of firecell-core `coreConfig.dnns` (the
-    # order numbers them on the SMF and UPF). Empty: they are read from the core.
-    seedDnnsJson: ""
-    # -- Slice a new NMS starts with, for example `{"sst":1,"sd":"000001"}`.
-    # Empty: the slices are read from the core.
-    seedSliceJson: ""
+    # order numbers them on the SMF and UPF). The default is firecell-core's
+    # default. Empty is not passed: an nms-backend with #497 then reads them
+    # from the core; 6.0.1 seeds a DNN called "default".
+    seedDnnsJson: '[{"dnn":"oai","ipv4Subnet":"12.1.1.0/25","pduSessionType":"IPV4"},{"dnn":"ims","ipv4Subnet":"14.1.1.0/25","pduSessionType":"IPV4V6"}]'
+    # -- Slice a new NMS starts with: firecell-core's default
+    # `coreConfig.nssai[0]` and the RAN charts' `gnb.slices[0]`. Empty is not
+    # passed: an nms-backend with #497 then reads the slices from the core.
+    seedSliceJson: '{"sst":1,"sd":"000001"}'
     cmConfigMapKey: cm.json
     southboundTimeoutSeconds: 6
     reconcileTimeoutSeconds: 15
