@@ -77,9 +77,11 @@ CU-CP Ocudu config (YAML).
 {{- $ncis = append $ncis $nci -}}
 {{- $cells = append $cells (dict "nr_cell_id" $nci "periodic_report_cfg_id" 1) -}}
 {{- end }}
+{{- /* periodic_ho_rsrp_offset_db -1: this report only feeds ue-context, it never triggers a handover
+       (ocudu's default, written out so the handover default below cannot turn it into one). */ -}}
 {{- $_ := set $base.cu_cp "mobility" (dict
   "cells" $cells
-  "report_configs" (list (dict "report_cfg_id" 1 "report_type" "periodical" "report_interval_ms" $interval))) -}}
+  "report_configs" (list (dict "report_cfg_id" 1 "report_type" "periodical" "report_interval_ms" $interval "periodic_ho_rsrp_offset_db" -1))) -}}
 {{- end }}
 {{- end }}
 {{- $_ := set $base "o1" $o1 -}}
