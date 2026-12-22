@@ -815,6 +815,25 @@ spec:
             - name: UPF_ERROR_INDICATION_REPORT
               value: "report"
             {{- end }}
+            {{- /* upf.pfcpRequestSourcePort (an item's own value wins; LIM-69,
+                   UPF_PFCP_REQUEST_SOURCE_PORT): unset, null or allocated renders nothing
+                   (Requests from an ephemeral port, as before); 8805 renders the env;
+                   another value fails the render. */}}
+            {{- $rsp := "allocated" }}
+            {{- if and (hasKey $.Values.upf "pfcpRequestSourcePort") (not (kindIs "invalid" $.Values.upf.pfcpRequestSourcePort)) }}
+            {{- $rsp = $.Values.upf.pfcpRequestSourcePort | toString }}
+            {{- end }}
+            {{- if and (hasKey $inst "pfcpRequestSourcePort") (not (kindIs "invalid" (index $inst "pfcpRequestSourcePort"))) }}
+            {{- $rsp = index $inst "pfcpRequestSourcePort" | toString }}
+            {{- end }}
+            {{- if not (has $rsp (list "allocated" "8805")) }}
+            {{- fail (printf "upf.pfcpRequestSourcePort (or upf.instances[].pfcpRequestSourcePort) must be allocated or 8805, not %q (UPF %s)" $rsp $appName) }}
+            {{- end }}
+            {{- if eq $rsp "8805" }}
+            # PFCP Requests leave from UDP port 8805 (upf.pfcpRequestSourcePort, LIM-69).
+            - name: UPF_PFCP_REQUEST_SOURCE_PORT
+              value: "8805"
+            {{- end }}
             - name: FCAPS_CM_DATASTORE
               value: {{ printf "%s/%s" $fcaps.datastore.mountPath $fcaps.datastore.file | quote }}
             {{- if $fcapsOn }}
