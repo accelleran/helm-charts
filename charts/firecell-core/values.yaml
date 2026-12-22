@@ -2050,8 +2050,11 @@ smf:
   # MnS/FCAPS (:9091) bind interface. Empty => falls back to sbiInterface. Set per-instance
   # (e.g. the PFCP macvlan) so N hostNetwork UPFs on one host don't collide on the shared SBI IP.
   # PAIR-PORT-F1: when set (here or upf.instances[].mnsInterface) the UPF config gets the
-  # top-level fcaps.mns.interface_name the UPF image reads, and FCAPS_MNS_LISTEN_HOST 0.0.0.0
-  # is not rendered for that UPF (its producer is then not reached through the Service). The
+  # top-level fcaps.mns.interface_name the UPF image reads, and FCAPS_MNS_LISTEN_HOST is not
+  # rendered for that UPF (its producer is then not reached through the Service). Unset, a
+  # hostNetwork UPF with fcaps on listens on the node IP (FCAPS_MNS_LISTEN_HOST from the pod
+  # IP), not on every node address. The MnS takes CM writes without authentication (v1): where
+  # the node IP also carries N3 or N6, set mnsInterface or filter 9091 on the host. The
   # MnS port is fixed (9091) in the UPF. Two hostNetwork upf.instances[] items that can run on
   # one node are refused when their healthz ports or MnS producers collide; an item placed by
   # a node label is checked only with upf.instances[].nodes (a list of node names, used by
