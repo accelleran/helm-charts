@@ -4,9 +4,10 @@ the same port. Listeners of an item (hostNetwork):
   - healthz sidecar: busybox httpd on every address, port healthPort (the item's
     healthPort, else 9090 + its index);
   - MnS producer: always started by the UPF image (WITH_FCAPS), port 9091 fixed in the binary
-    (FIXME(UPF-MNS-PORT-F1)), bound to: every address when fcaps is on and the item has no
-    own mnsInterface (FCAPS_MNS_LISTEN_HOST 0.0.0.0); else the item's mnsInterface (top-level
-    fcaps.mns.interface_name); else its SBI interface.
+    (FIXME(UPF-MNS-PORT-F1)), bound to: the node IP when fcaps is on and the item has no own
+    mnsInterface (FCAPS_MNS_LISTEN_HOST from the pod IP, which is the node IP on the host
+    network); else the item's mnsInterface (top-level fcaps.mns.interface_name); else its SBI
+    interface.
   PFCP (8805) and GTP-U (2152) bind the item's own N4/N3 interface, and the UPF has no SBI
   server (NRF client only); the HA agent's probe port binds the member's own N4/N3 addresses.
 Nodes of an item: an HA item's nodes from ha (pair: its member's node; takeover: both nodes;
