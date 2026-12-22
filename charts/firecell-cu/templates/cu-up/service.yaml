@@ -8,7 +8,10 @@ metadata:
     {{- include "firecell-cu.labels" (dict "root" $ "component" "cu-up") | nindent 4 }}
 spec:
   # NETCONF for the NMS, and nothing else: the CU-UP dials E1 out to the
-  # CU-CP, and N3 and F1-U bind interfaces of their own.
+  # CU-CP, and N3 and F1-U bind interfaces of their own. The readiness probe
+  # tracks service (E1 up), so not-ready addresses are published: O1 must stay
+  # reachable at start-up and while E1 is down.
+  publishNotReadyAddresses: true
   selector:
     app: cu-up
   ports:
