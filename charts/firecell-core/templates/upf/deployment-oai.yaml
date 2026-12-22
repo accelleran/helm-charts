@@ -52,7 +52,7 @@
 {{- $suffix := ($inst.suffix | default "" | toString) }}
 {{- $healthPort := add 9090 $idx }}
 {{- /* Per-instance healthz port: on hostNetwork the default 9090+idx gives the second
-       instance 9091, which is the MnS port (FCAPS_MNS_LISTEN_HOST 0.0.0.0). */}}
+       instance 9091, which is the MnS port (FCAPS_MNS_LISTEN_HOST, the node IP). */}}
 {{- with $inst.healthPort }}{{ $healthPort = int . }}{{ end }}
 {{- $appName := printf "oai-upf%s" $suffix }}
 {{- $cmName := printf "firecell-oai-upf%s-hostnet" $suffix }}
@@ -852,13 +852,21 @@ spec:
             {{- end }}
             {{- if and $.Values.upf.hostNetwork (not (coalesce $inst.mnsInterface $.Values.upf.mnsInterface)) }}
             # hostNetwork + bind on sbi/cni0 makes kube-proxy's DNAT to the
-            # node IP miss the producer. Listen on every interface; advertise
-            # the Service DNS the NMS is seeded with.
-            {{- /* Not with an own mnsInterface (PAIR-PORT-F1): 0.0.0.0:9091 would collide with
-                   another UPF on the node. FIXME(PAIR-PORT-F1): the producer on that
-                   interface's IP is not reached through the Service (DNAT to the node IP). */}}
+            # node IP miss the producer. Listen on the pod IP, which on the host
+            # network is that node IP (the Service's endpoint address), and not
+            # on every node address: the MnS takes CM writes without
+            # authentication (v1), so it must not answer on N3/N6. Advertise the
+            # Service DNS the NMS is seeded with.
+            {{- /* Not with an own mnsInterface (PAIR-PORT-F1): the node IP's :9091 would collide
+                   with another UPF on the node. FIXME(PAIR-PORT-F1): the producer on that
+                   interface's IP is not reached through the Service (DNAT to the node IP).
+                   FIXME(UPF-MNS-NODE-IP): where the node IP also carries N3 or N6 (one
+                   interface for everything), 9091 answers there too; set mnsInterface or
+                   filter 9091 on the host. */}}
             - name: FCAPS_MNS_LISTEN_HOST
-              value: "0.0.0.0"
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
             - name: FCAPS_MNS_ROOT
               value: {{ printf "http://%s.%s.svc.cluster.local:%v" $appName $.Values.global.namespace $fcaps.mnsPort | quote }}
             {{- end }}
