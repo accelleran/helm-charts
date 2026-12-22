@@ -325,7 +325,7 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | acs.image.repository | string | `"accelleran/nms-fc-acs"` | Image repository path, including the org (kept when the registry is rewritten). |
 | acs.image.tag | string | `"v6.0.1"` | Image tag. |
 | acs.logLevel | string | `"info"` | Log level of fc-acs (FC_ACS_LOG_LEVEL). |
-| acs.pmUploadBaseUrl | string | `""` | Base URL CPEs upload PM files to (FC_ACS_PM_UPLOAD_BASE_URL), the CPE-facing address of the plain-HTTP or CWMP listener, e.g. http://<node-ip>:<NodePort>. Empty: fc-acs builds it from each CPE's Host header, which lacks the port on some CPEs (the Askey) behind a non-default port. |
+| acs.pmUploadBaseUrl | string | `""` | Base URL CPEs upload PM files to (FC_ACS_PM_UPLOAD_BASE_URL), the CPE-facing address of the plain-HTTP or CWMP listener, e.g. http://<node-ip>:<NodePort>. Empty: fc-acs builds it from each CPE's Host header, which lacks the port on some CPEs (the Askey) behind a non-default port. Minimum image: the first fc-acs release after v6.0.1 (accelleran/nms-agents#54; no tag yet); v6.0.1 ignores it. |
 | acs.resources.limits.cpu | string | `"1"` |  |
 | acs.resources.limits.memory | string | `"512Mi"` |  |
 | acs.resources.requests.cpu | string | `"100m"` |  |
@@ -345,7 +345,7 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.auth.configMap.create | bool | `false` | Render the ConfigMap from the two values below, for tests or installs without the Flux recipe. Never together with the recipe's ensure loop: both write the same ConfigMap and Helm reverts the loop's writes on upgrade. |
 | backend.auth.configMap.name | string | `"nms-oidc"` | ConfigMap with the keys `project-id` (the project id the token audience must contain) and `client-ids-json` (JSON list of the client ids, azp, whose tokens are accepted). The Flux recipe's OIDC ensure loop writes it. |
 | backend.auth.configMap.projectId | string | `""` | Project id (`project-id`). Required when create. |
-| backend.auth.enabled | bool | `false` | Turn JWT mode on. Cannot be combined with backend.config.trustGatewayHeaders. |
+| backend.auth.enabled | bool | `false` | Turn JWT mode on. Cannot be combined with backend.config.trustGatewayHeaders. Minimum image: the first nms-backend release after 6.0.1 (accelleran/nms-backend#139 and #284; no tag yet). 6.0.1 has no JWT mode: keep it off with 6.0.1. |
 | backend.auth.introspection.cacheSeconds | int | `15` | Seconds one token's introspection answer is reused. |
 | backend.auth.introspection.existingSecret | string | `""` | Secret with the API app's Zitadel JSON key under `key.json`, the key it introspects tokens with. It carries the app's client id. Required when enabled. |
 | backend.auth.issuer | string | `""` | Zitadel issuer, e.g. `https://auth.<domain>`. Required when enabled. |
@@ -389,7 +389,7 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.endpoints.extdnProbe | string | `""` | ext-dn probe sidecar for device ping (enable extDn.sidecar in firecell-5gc first), e.g. `http://oai-ext-dn.firecell-core.svc.cluster.local:8080`. Empty: the ping routes answer 503. |
 | backend.endpoints.ims | string | `""` | IMS API. Empty: `http://ims.<rbac.coreNamespace>.svc.cluster.local:8080`. |
 | backend.endpoints.pcf | string | `""` | PCF API. Empty: `http://oai-pcf.<rbac.coreNamespace>.svc.cluster.local:8080`. |
-| backend.endpoints.udm | string | `""` | UDM API (Nudm_UECM dereg-amf: a locked or deleted SIM is deregistered from the AMF). Empty: `http://oai-udm.<rbac.coreNamespace>.svc.cluster.local:8080`. |
+| backend.endpoints.udm | string | `""` | UDM API (Nudm_UECM dereg-amf: a locked or deleted SIM is deregistered from the AMF). Empty: `http://oai-udm.<rbac.coreNamespace>.svc.cluster.local:8080`. Minimum image: the first nms-backend release after 6.0.1 (accelleran/nms-backend#297; no tag yet); 6.0.1 ignores it. |
 | backend.endpoints.udr | string | `""` | UDR provisioning API. Empty: `http://oai-udr.<rbac.coreNamespace>.svc.cluster.local:8080`. |
 | backend.endpoints.victoria | string | `""` | Where PM reports and alarm gauges are written. Empty: the in-chart VictoriaMetrics. Grafana alert rules read core_alarm_active from here and post to /api/alarms/webhook, so without it no alarm arrives. |
 | backend.existingSecret | string | `"nms-secrets"` | Secret with the backend credentials, created before install; the chart never creates it. Required keys: `database-root-password`, `database-password`, `database-url`, `network-name`, `op`, `api-tokens-json`, `default-admin-user`, `default-admin-password` (see README). |
@@ -401,7 +401,7 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.image.tag | string | `"6.0.1"` | Image tag. |
 | backend.initResources | object | `{"limits":{"cpu":"500m","memory":"512Mi"},"requests":{"cpu":"50m","memory":"128Mi"}}` | Resources of the check-schema, migrate, bootstrap and wait-for-schema init containers. |
 | backend.progressDeadlineSeconds | int | `1200` | Rollout deadline of the API and worker Deployments. New pods wait for the old control plane to stop and the migration to finish, so it must exceed terminationGracePeriodSeconds plus the migration time. Keep the Helm / HelmRelease timeout above it. |
-| backend.sbi.clientCertSecret | string | `"sbi-tls-nms"` | The Secret firecell-core writes (its nms.sbiClientCert.secretName). |
+| backend.sbi.clientCertSecret | string | `"sbi-tls-nms"` | The Secret firecell-core writes (its nms.sbiClientCert.secretName). Minimum image: the first nms-backend release after 6.0.1 (accelleran/nms-backend#401; no tag yet). 6.0.1 ignores the mount. |
 | backend.terminationGracePeriodSeconds | int | `660` | Longer than the backend's slowest lifecycle operation (600s), so workers and the control plane can finish in-flight work after SIGTERM. On an image change the new control plane, and so the migration, starts only after the old one has stopped: up to this long. |
 | backend.worker.minReadySeconds | int | `20` | Seconds a new worker must stay up before it counts as available (its probes only check that the process lives). |
 | backend.worker.replicas | int | `1` | Worker replicas (at least 1). |
@@ -419,6 +419,7 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | front.image.repository | string | `"accelleran/nms-frontend"` | Image repository path, including the org (kept when the registry is rewritten). |
 | front.image.tag | string | `"6.0.1"` | Image tag. |
 | front.metricsUrl | string | `""` | VictoriaMetrics base URL for the Device Performance charts (/metrics-api/query and /metrics-api/query_range -> <metricsUrl>/api/v1/query(_range); every other /metrics-api/ path is 404). Empty: the in-chart VictoriaMetrics. |
+| front.replicas | int | `1` | nms-front replicas (stateless nginx). 2 with spread "required" on a site with two servers that take management pods. |
 | front.resources.limits.cpu | string | `"200m"` |  |
 | front.resources.limits.memory | string | `"128Mi"` |  |
 | front.resources.requests.cpu | string | `"50m"` |  |
@@ -433,6 +434,7 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | networkPolicy.oauth2ProxyLabel | string | `"oauth2-proxy"` | app.kubernetes.io/name label of the oauth2-proxy pods in this namespace. |
 | rbac.coreNamespace | string | `"firecell-core"` | Namespace of the 5GC NFs: CM intent ConfigMaps, the default southbound URLs and the NetworkPolicy. The chart renders nothing there, so it need not exist yet; the core chart grants the access (see the README). |
 | rbac.ranNamespace | string | `""` | Namespace of all the CU-CPs, CU-UPs and DUs when they do not run in coreNamespace. When set, RAN-domain elements are rolled there. The chart renders nothing there; the RAN charts grant the access. |
+| spread | string | `"preferred"` | disable-eviction). Kept on purpose (MG-2: x2 + PDB); recorded as AD-27, to discuss. FIXME(limitation): 2 nms-worker replicas (backend.worker.replicas) assume the worker's job claims (DB lease, skip_locked) are safe with two workers; not yet proven (LLD-MGMT-PLANE-HA NI-3, product question in accelleran/helm-charts#1979). |
 | supportLogs.bundles.dir | string | `"/var/lib/nms/bundles"` | Where the worker builds a bundle (an emptyDir). |
 | supportLogs.bundles.scratchSizeLimit | string | `"5Gi"` | Size limit of that emptyDir. A bundle is at most 2 GiB before compression by default, written once uncompressed and once packed. |
 | supportLogs.bundles.storeMaxBytes | int | `1073741824` | Finished bundles kept in the database together, in bytes; the oldest go first. Each also expires after a day. |
@@ -441,11 +443,11 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | supportLogs.logStore.service | string | `"vlogs-node"` | Headless Service of the stores; the backend reads its EndpointSlices to find the store of each node. |
 | supportLogs.retention.configMap | string | `"firecell-node-logs-overrides"` | ConfigMap the backend writes store retention overrides to (the platform's logs stage substitutes it into the store flags). |
 | supportLogs.retention.configMapNamespace | string | `"flux-system"` | Namespace of that ConfigMap. |
-| victoriaMetrics.image | object | `{"digest":"","registry":"docker.io","repository":"victoriametrics/victoria-metrics","tag":"v1.156.0"}` | VictoriaMetrics image. |
+| victoriaMetrics.image | object | `{"digest":"","registry":"docker.io","repository":"victoriametrics/victoria-metrics","tag":"v1.158.0"}` | VictoriaMetrics image. |
 | victoriaMetrics.image.digest | string | `""` | Optional. When set, used as registry/repository@digest instead of :tag. |
 | victoriaMetrics.image.registry | string | `"docker.io"` | Image registry host. Replaced by global.imageRegistry when set. |
 | victoriaMetrics.image.repository | string | `"victoriametrics/victoria-metrics"` | Image repository path, including the org (kept when the registry is rewritten). |
-| victoriaMetrics.image.tag | string | `"v1.156.0"` | VictoriaMetrics image tag. |
+| victoriaMetrics.image.tag | string | `"v1.158.0"` | VictoriaMetrics image tag. |
 | victoriaMetrics.maxConcurrentInserts | int | `16` |  |
 | victoriaMetrics.maxLabelsPerTimeseries | int | `50` |  |
 | victoriaMetrics.resources.limits.cpu | string | `"500m"` |  |
@@ -460,3 +462,5 @@ The following table lists the configurable parameters of the firecell-nms chart 
 
 There is no in-place upgrade from 0.1.x: uninstall the 0.1.x release and install this chart fresh. Nothing is migrated from the 0.1.x database.
 
+----------------------------------------------
+Autogenerated from chart metadata using [helm-docs v1.14.2](https://github.com/norwoodj/helm-docs/releases/v1.14.2)
