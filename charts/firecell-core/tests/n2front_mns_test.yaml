@@ -96,6 +96,55 @@ tests:
       - notExists:
           path: spec.template.spec.containers[1].ports
 
+  - it: "SBI TLS on (default): n2f mounts the certificate for the MnS, as sctp-holder does for the UDSF"
+    template: templates/n2front/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[1].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+          count: 1
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: sbi-tls, secret: {secretName: sbi-tls-n2-front}}
+          count: 1
+
+  - it: "SBI TLS on, mns.enabled false: only sctp-holder mounts the certificate"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.mns.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          any: true
+          content: {name: sbi-tls}
+      - notContains:
+          path: spec.template.spec.containers[1].volumeMounts
+          any: true
+          content: {name: sbi-tls}
+
+  - it: "SBI TLS off: no certificate mount and no volume"
+    template: templates/n2front/statefulset.yaml
+    set:
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          any: true
+          content: {name: sbi-tls}
+      - notContains:
+          path: spec.template.spec.containers[1].volumeMounts
+          any: true
+          content: {name: sbi-tls}
+      - notContains:
+          path: spec.template.spec.volumes
+          any: true
+          content: {name: sbi-tls}
+
   - it: "holderStatsMs: N2F_HOLDER_STATS_MS on sctp-holder only"
     template: templates/n2front/statefulset.yaml
     set:
