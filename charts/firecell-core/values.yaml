@@ -2630,6 +2630,14 @@ upf:
         misses: 3
       smfSilenceHoldS: 300
       mirrorLeaseMs: 1000
+      # upf.ha.standby_gap_resync_s (cn5g-upf#233, LIM-78/LIM-79): a STANDBY that heard
+      # no SMF seat's mirror heartbeat for longer than its leases plus this many seconds
+      # resyncs from empty when a seat is back (not eligible until SYNC_DONE). 0 = off,
+      # at most 3600. Unset (the default) renders nothing: the UPF default is 0 (off), and
+      # a UPF without #233 refuses the key at start, so set it only with such an image.
+      # upf.instances[].ha.upf.standbyGapResyncS wins, so each member can change in its
+      # own roll step.
+      # standbyGapResyncS: 5
       # support_features.smf_unreachable_hold_s of every HA item that sets no
       # smfUnreachableHoldS of its own (empty: upf.smfUnreachableHoldS, as for items
       # without HA). Keep it above the time the SMF holder needs to move to the other
