@@ -19,12 +19,15 @@ The chart does not create the namespace. Create it first, or pass
 --create-namespace.
 {{- end }}
 
-{{- $c := (.Values.nms).sbiClientCert | default dict }}
-{{- if and .Values.global.sbi.tls.enabled (eq .Values.global.sbi.tls.source "helm") $c.enabled (not (include "firecell-5gc.nmsSbiClientCertRendered" .)) }}
+{{- if not (include "firecell-5gc.nmsNamespaceCerts" .) }}
+{{- range $c := (include "firecell-5gc.nmsNamespaceCertsWanted" . | fromYamlArray) }}
 
-WARNING: the NMS SBI client certificate (Secret {{ $c.secretName | default "sbi-tls-nms" }}) was not
-created: namespace {{ include "firecell-5gc.nmsNamespace" . }} does not exist. Create it (or install
-the NMS), then run helm upgrade again. Without it the NMS-NG cannot reach the core over mutual TLS.
+WARNING: the {{ if eq $c.cn "firecell-nms" }}NMS SBI client certificate{{ else }}certificate of the platform monitor{{ end }} (Secret {{ $c.secretName }}) was not
+created: namespace {{ include "firecell-5gc.nmsNamespace" $ }} does not exist. Create it (or install
+the NMS), then run helm upgrade again. {{ if eq $c.cn "firecell-nms" }}Without it the NMS-NG cannot reach the core over mutual TLS.
+{{- else }}Without it the monitor's MnS port 9091 stays in cleartext.
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{- /* AD-378: the SIM lock table (sql/oai_db-sim-lock.sql). The chart creates it only with its
