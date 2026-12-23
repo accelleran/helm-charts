@@ -260,10 +260,13 @@ spec:
     size: 256
   usages:
     - client auth
+    - server auth
   issuerRef:
     name: sbi-ca
     kind: Issuer
 ```
+
+`server auth` is for the notification receiver on port 8443, which uses the same certificate: a core NF with MnS TLS refuses a receiver without it. It needs no DNS name there, because the NFs compare the certificate's common name with the subscriber (`firecell-nms`) and check no host name. A certificate made earlier with `client auth` only has to be issued again and copied.
 
 Then copy the Secret, which cert-manager writes with `ca.crt`, into the NMS namespace:
 
