@@ -179,3 +179,40 @@ tests:
       - equal:
           path: spec.template.metadata.annotations["checksum/oai-upf-hostnet"]
           value: a22c72790aa9cf06c620998c5ca1e06c1125772708df08dd38979e3df1b0f398
+  - it: "U-HCS-14 unset, ON-1a trigger: a line added to a pinned member's config text moves the edge checksum (LIM-87)"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-pair-edge-pin0-plus-line.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-edge
+    asserts:
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/oai-upf-hostnet"]
+          value: d7f2b2de36e89d9b97e754c6f11e25caa2606f2b18e576b7d1802601e52ba969
+  - it: "U-HCS-15 unset: the edge golden with member 0 pinned (the base of U-HCS-14)"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-pair-edge-pin0.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-edge
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/oai-upf-hostnet"]
+          value: d7f2b2de36e89d9b97e754c6f11e25caa2606f2b18e576b7d1802601e52ba969
+  - it: "U-HCS-16 own, ON-1a trigger: the edge checksum stays its own (as U-HCS-4), pinned member or not"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-pair-edge-pin0-plus-line.yaml
+    set:
+      upf.hostnetChecksumScope: own
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-edge
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/oai-upf-hostnet"]
+          value: 1b183241c1094aee9fceb64072059dfe12310e699a0b3f4fd0eca08ccf13ac89
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/config"]
