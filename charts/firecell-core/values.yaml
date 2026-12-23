@@ -3880,12 +3880,12 @@ nms:
   # -- Certificate for firecell-platform-monitor (mutual TLS on its MnS port 9091 and to the NMS's
   # notification receiver): signed, kept and skipped as sbiClientCert, CN firecell-platform-monitor
   # with the DNS names of its Service in the NMS namespace. The chart does not run the monitor: who
-  # deploys it mounts the Secret at /etc/firecell/sbi-tls. Once it is mounted, the monitor refuses
-  # cleartext on 9091, so first move its probes to the health port 9093 and upgrade the NMS. Minimum
-  # image: the first nms-firecell-platform-monitor with MnS TLS. source certManager or secrets: make
-  # it yourself (README, "Certificate of the platform monitor").
+  # deploys it mounts the Secret at /etc/firecell/sbi-tls; until then it has no effect. Once it is
+  # mounted, the monitor refuses cleartext on 9091, so first move its probes to the health port 9093
+  # and upgrade the NMS. Minimum image: the first nms-firecell-platform-monitor with MnS TLS. source
+  # certManager or secrets: make it yourself (README, "Certificate of the platform monitor").
   platformMonitorCert:
-    enabled: false
+    enabled: true
     secretName: sbi-tls-platform-monitor
 
 # --- Helm Lifecycle Hooks (Standalone Atomic Install / Upgrade / Uninstall) ---
