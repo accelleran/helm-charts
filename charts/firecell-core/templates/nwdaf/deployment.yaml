@@ -1,0 +1,103 @@
+{{- if .Values.nwdaf.enabled }}
+{{- $nwdaf := .Values.nwdaf }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: firecell-nwdaf
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: firecell-nwdaf
+    tier: core-network
+spec:
+  # One instance: it keeps its samples in memory, and a second one with the same NF instance ID would
+  # replace its registration at the NRF. Recreate for the same reason.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: firecell-nwdaf
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: firecell-nwdaf
+        tier: core-network
+        firecell.io/role: core-nf
+        role: active
+      annotations:
+        checksum/nwdaf-config: {{ list $nwdaf.config .Values.global.sbi .Values.coreConfig.logLevel .Values.nrf.sbiPort | toJson | sha256sum }}
+    spec:
+      priorityClassName: {{ $nwdaf.priorityClassName }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $nwdaf "indent" 6) }}
+      initContainers:
+        {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $nwdaf "indent" 6) }}
+      containers:
+        - name: nwdaf
+          image: {{ $nwdaf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" $nwdaf.image "imageTag" $nwdaf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          env:
+            - name: TZ
+              value: {{ .Values.global.timezone }}
+            - name: NWDAF_INSTANCE_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: firecell-nwdaf-instance
+                  key: NWDAF_INSTANCE_ID
+            - name: FCAPS_CM_DATASTORE
+              value: {{ printf "%s/%s" $nwdaf.fcaps.datastore.mountPath $nwdaf.fcaps.datastore.file | quote }}
+            - name: FCAPS_SEED_CONFIG
+              value: /firecell-nwdaf/etc/config.yaml
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: mns
+              containerPort: 9091
+              protocol: TCP
+          volumeMounts:
+{{- with (include "firecell-5gc.sbiSecurityMounts" (dict "ctx" . "nf" "nwdaf")) }}
+{{ . | indent 12 }}
+{{- end }}
+            - name: config
+              mountPath: /firecell-nwdaf/etc/config.yaml
+              subPath: config.yaml
+            - name: cm-state
+              mountPath: {{ $nwdaf.fcaps.datastore.mountPath }}
+              readOnly: true
+          resources:
+            {{- toYaml $nwdaf.resources | nindent 12 }}
+          # The image's own check: the ports the NWDAF announced are open. It opens no connection, so it
+          # leaves no failed TLS handshake in the log.
+          startupProbe:
+            exec:
+              command: [/firecell-nwdaf/bin/healthcheck.sh]
+            periodSeconds: 1
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: [/firecell-nwdaf/bin/healthcheck.sh]
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: [/firecell-nwdaf/bin/healthcheck.sh]
+            periodSeconds: 10
+            failureThreshold: 5
+      volumes:
+{{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "nwdaf")) }}
+{{ . | indent 8 }}
+{{- end }}
+        - name: config
+          configMap:
+            name: firecell-nwdaf-config
+        # What the NMS wants (written by the NMS), as a directory: the kubelet does not refresh a subPath.
+        - name: cm-state
+          configMap:
+            name: {{ $nwdaf.fcaps.intentConfigMap.name }}
+            optional: true
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -1669,6 +1669,9 @@ conditions of the NF Deployment templates.
 {{- $names = append $names (printf "oai-%s" $nf) -}}
 {{- end -}}
 {{- end -}}
+{{- if .Values.nwdaf.enabled -}}
+{{- $names = append $names "firecell-nwdaf" -}}
+{{- end -}}
 {{- if .Values.udsf.enabled -}}
 {{- $names = append $names .Values.udsf.serviceName -}}
 {{- end -}}
@@ -2008,7 +2011,7 @@ volumes and mounts of an NF container. All empty when both are off.
 */}}
 {{- define "firecell-5gc.sbiNfs" -}}
 {{- $v := .Values -}}
-{{- range $nf := list "amf" "smf" "upf" "ausf" "udm" "udr" "pcf" "nrf" "udsf" "eir" "nef" "nssf" -}}
+{{- range $nf := list "amf" "smf" "upf" "ausf" "udm" "udr" "pcf" "nrf" "udsf" "eir" "nef" "nssf" "nwdaf" -}}
 {{- if (index $v $nf).enabled }}
 - {{ $nf }}
 {{- end }}
@@ -2095,6 +2098,8 @@ new random one at every start without it). The NRF checks the version 4 form (va
 ims-rx-n5-iwf
 {{- else if eq .nf "n2-front" -}}
 n2-front
+{{- else if eq .nf "nwdaf" -}}
+firecell-nwdaf
 {{- else -}}
 {{- printf "oai-%s" .nf -}}
 {{- end -}}
@@ -3806,6 +3811,30 @@ write their own (cn5g-nrf nrf_shared_store_mode.cpp FIXME(limitation)).
 {{- uuidv4 -}}
 {{- end -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+The NF instance ID of the NWDAF (NWDAF_INSTANCE_ID): nwdaf.instanceId when set, else the ID in the live
+ConfigMap firecell-nwdaf-instance (lookup), else a new UUID v4.
+*/}}
+{{- define "firecell-5gc.nwdafInstanceId" -}}
+{{- $old := lookup "v1" "ConfigMap" .Values.global.namespace "firecell-nwdaf-instance" -}}
+{{- $id := .Values.nwdaf.instanceId | default (dig "data" "NWDAF_INSTANCE_ID" "" ($old | default dict)) | default uuidv4 | toString | lower -}}
+{{- if not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" $id) -}}
+{{- fail (printf "nwdaf.instanceId %q is not a version 4 UUID" $id) -}}
+{{- end -}}
+{{- $id -}}
+{{- end }}
+
+{{/*
+With the NWDAF on: the MnS clients of an NF it reads its counters from (AMF, SMF, UPF). The variable
+replaces the NF's default list, so it names the NMS too. A list item of env, or empty.
+*/}}
+{{- define "firecell-5gc.mnsClientsEnv" -}}
+{{- if .Values.nwdaf.enabled }}
+- name: FCAPS_MNS_TLS_CLIENTS
+  value: firecell-nms=admin,firecell-nwdaf=pm-reader
+{{- end }}
 {{- end }}
 
 {{/*

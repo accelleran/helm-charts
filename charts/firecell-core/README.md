@@ -19,6 +19,7 @@ The **Firecell Core** Helm chart deploys the 3GPP Release 16 5G Core Network sta
   - **EIR** (`oai-eir`): Equipment Identity Register verifying PEI/IMEI status (`eir.enabled`).
   - **NEF** (`oai-nef`): Network Exposure Function (`nef.enabled`).
   - **NSSF** (`oai-nssf`): Network Slice Selection Function (optional, `nssf.enabled`).
+  - **NWDAF** (`firecell-nwdaf`): Network Data Analytics Function (optional, `nwdaf.enabled`, section 3.14).
 - **User Plane (UP):**
   - **UPF** (`oai-upf`): User Plane Function handling GTP-U packet forwarding (UDP 2152) and DNN routing (supports multi-instance and UPF HA pairs/takeover).
   - **Ext-DN** (`ext-dn`): External Data Network simulation container providing uplink routing and Internet connectivity.
@@ -290,6 +291,17 @@ With `udsf.redis.layout: statefulset` the chart runs the UDSF Redis as StatefulS
 - **Limits.** After a node loss the lost pods stay in the Service endpoints until Kubernetes marks the node NotReady (about 40-50 s with the k3s defaults): meanwhile part of the new connections fail, and a request on a reused keep-alive connection to a lost pod can wait up to `coreConfig.httpRequestTimeoutMs`. A registration also needs the UDR, which keeps one copy with this chart. Example values: `examples/values-sbi-ha.yaml`.
 ### 3.13 Subscriber database strategy (`database.mode`)
 `database.mode` is `single` (default, the StatefulSet `mysql`; empty = from `mysql.enabled`), `pxc` (a three-member Percona XtraDB Cluster through the Percona Operator, a platform prerequisite) or `external` (the site's database; it provides `mysql-secrets` and the schema). Every database client reaches the database as the Service `mysql:3306` in every mode, so a mode switch changes no NF configuration. In `pxc` the chart renders the `PerconaXtraDBCluster` (`database.pxc`: one member per node in `nodes`, the members' data claims pinned to their node, HAProxy on `haproxy.nodes` with a 1 s health check, Galera timers, kept on uninstall), the operator's users Secret with the root password of `mysql-secrets`, the endpoint Service on the HAProxy pods (`internalTrafficPolicy: Local`), and the post-install/post-upgrade schema Job `<release>-db-schema-r<revision>` (the hook `<release>-db-schema` only on the copy revision); the clients' wait-for-mysql waits for an SQL answer and then for the Job's completion row. `database.holdClients` keeps every database client at 0 replicas and `database.migration.fromSingle` copies the single database into the cluster on the switch revision (`<release>-db-migrate`). The switch procedure, the failure behaviour and the lab procedures are in `docs/database-pxc.md`; `examples/values-fc-ha-pxc.yaml` is the fc-ha end state.
+
+### 3.14 NWDAF (`nwdaf.enabled`)
+Off by default. With it on, the chart adds the Deployment and Service `firecell-nwdaf`, its certificate `sbi-tls-nwdaf` and its NF instance ID, and lets it work with the rest:
+
+- **It restarts the AMF, SMF and UPF once.** They get `FCAPS_MNS_TLS_CLIENTS=firecell-nms=admin,firecell-nwdaf=pm-reader`: the NWDAF may read their counters on port 9091 and nothing else. Their images need fcaps-common-src#38; an older image does not know the role, ignores the list and answers the NWDAF with 403.
+- **Network policies.** The policies of the AMF seats and of the SMF admit the NWDAF on port 9091.
+- **The platform monitor** (deployed outside this chart) needs the same variable from whoever deploys it, or the NWDAF gets no CPU and memory values.
+- **The NF instance ID** is made once and kept in ConfigMap `firecell-nwdaf-instance`, also after an uninstall. A GitOps tool that renders with `helm template` cannot look it up and would make a new one at every sync: set `nwdaf.instanceId` there.
+- **One instance.** It keeps its samples in memory; after a restart it collects them again.
+- **HTTP/2 only:** it needs `global.sbi.tls.enabled` or `coreConfig.httpVersion: 2`.
+- **Certificates.** `global.sbi.tls.source` `helm` and `certManager` make its certificate. With `secrets`, make Secret `<secretPrefix>-nwdaf` from the same CA, with the common name `firecell-nwdaf` (the functions know it by that name) and the DNS names of its Service.
 
 ## 4. Configuration Parameters
 The following table lists the configurable parameters of the Firecell Core chart and their default values.
@@ -930,6 +942,22 @@ The following table lists the configurable parameters of the Firecell Core chart
 | nssf.resources.limits.memory | string | `"512Mi"` |  |
 | nssf.resources.requests.cpu | string | `"100m"` |  |
 | nssf.resources.requests.memory | string | `"128Mi"` |  |
+| nwdaf.config.httpRequestTimeoutMs | int | `3000` |  |
+| nwdaf.config.interfaceName | string | `"eth0"` |  |
+| nwdaf.config.logLevel | string | `""` |  |
+| nwdaf.enabled | bool | `false` |  |
+| nwdaf.fcaps.datastore.file | string | `"cm.json"` |  |
+| nwdaf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
+| nwdaf.fcaps.intentConfigMap.name | string | `"firecell-nwdaf-cm-intent"` |  |
+| nwdaf.image | string | `"cn5g-nwdaf"` |  |
+| nwdaf.imageOverride | string | `""` |  |
+| nwdaf.imageTag | string | `""` |  |
+| nwdaf.instanceId | string | `""` |  |
+| nwdaf.priorityClassName | string | `"firecell-prio-normal"` |  |
+| nwdaf.resources.limits.cpu | string | `"1000m"` |  |
+| nwdaf.resources.limits.memory | string | `"512Mi"` |  |
+| nwdaf.resources.requests.cpu | string | `"50m"` |  |
+| nwdaf.resources.requests.memory | string | `"64Mi"` |  |
 | pcf.command[0] | string | `"/openair-pcf/bin/oai_pcf"` |  |
 | pcf.command[1] | string | `"-c"` |  |
 | pcf.command[2] | string | `"/openair-pcf/etc/config.yaml"` |  |

@@ -1,0 +1,62 @@
+{{- if .Values.nwdaf.enabled }}
+{{- if and (not .Values.global.sbi.tls.enabled) (ne (int .Values.coreConfig.httpVersion) 2) }}
+{{- fail "nwdaf.enabled needs HTTP/2: set global.sbi.tls.enabled true (HTTP/2 over TLS) or coreConfig.httpVersion 2" }}
+{{- end }}
+{{- $sbi := .Values.global.sbi }}
+{{- /* A file of its own, not the shared configuration: turning the NWDAF on or changing it restarts no
+       other NF. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: firecell-nwdaf-config
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: firecell-nwdaf
+data:
+  config.yaml: |
+    log_level:
+      general: {{ .Values.nwdaf.config.logLevel | default .Values.coreConfig.logLevel }}
+    register_nf:
+      general: yes
+    http_version: 2
+    http_request_timeout: {{ int64 .Values.nwdaf.config.httpRequestTimeoutMs }}
+    tls:
+      enable_tls: {{ $sbi.tls.enabled }}
+      cert_certificate_path: /etc/firecell/sbi-tls/tls.crt
+      cert_key_path: /etc/firecell/sbi-tls/tls.key
+      ca_path: /etc/firecell/sbi-tls/ca.crt
+      require_client_cert: {{ $sbi.tls.requireClientCert }}
+      verify_peer: {{ $sbi.tls.verifyPeer }}
+    oauth2:
+      enable: {{ $sbi.oauth2.enabled }}
+      nrf_public_key_path: /etc/firecell/sbi-oauth2/public-key.pem
+    nfs:
+      nwdaf:
+        host: firecell-nwdaf
+        sbi:
+          port: 8080
+          api_version: v1
+          interface_name: {{ .Values.nwdaf.config.interfaceName }}
+      nrf:
+        host: oai-nrf
+        sbi:
+          port: {{ .Values.nrf.sbiPort | default 8080 }}
+          api_version: v1
+          interface_name: {{ .Values.nwdaf.config.interfaceName }}
+---
+{{- /* The NF instance ID (NWDAF_INSTANCE_ID): the same after every restart and upgrade, because the NRF
+       and the NMS know the NWDAF by it. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: firecell-nwdaf-instance
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: firecell-nwdaf
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  NWDAF_INSTANCE_ID: {{ include "firecell-5gc.nwdafInstanceId" . | quote }}
+{{- end }}

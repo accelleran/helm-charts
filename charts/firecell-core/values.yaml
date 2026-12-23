@@ -1160,6 +1160,46 @@ udm:
 
 
 # --- AUSF (Authentication Server Function) ---
+
+# --- NWDAF (Network Data Analytics Function, cn5g-nwdaf) ---
+# Off by default. It registers at the NRF, is managed by the NMS on port 9091, and reads counters of the
+# AMF, SMF and UPF on their port 9091 with the read-only role pm-reader, so turning it on restarts these
+# three (one environment variable). Minimum images: NFs with fcaps-common-src#38; the platform monitor needs
+# FCAPS_MNS_TLS_CLIENTS=firecell-nms=admin,firecell-nwdaf=pm-reader from whoever deploys it. With
+# global.sbi.tls.source secrets, make the Secret <secretPrefix>-nwdaf with the common name firecell-nwdaf.
+nwdaf:
+  enabled: false
+  image: cn5g-nwdaf
+  # Used as-is with imageRegistry. Empty: global.pkgVersion.
+  imageTag: ""
+  # Full image reference, winning over registry + image + tag composition.
+  imageOverride: ""
+  # The NF instance ID, a version 4 UUID. Empty: the chart makes one and keeps it (ConfigMap
+  # firecell-nwdaf-instance, kept on uninstall). Set it when a GitOps tool renders with helm template,
+  # which cannot look up the kept one.
+  instanceId: ""
+  priorityClassName: firecell-prio-normal
+  resources:
+    requests:
+      memory: 64Mi
+      cpu: 50m
+    limits:
+      memory: 512Mi
+      cpu: 1000m
+  config:
+    # Empty: coreConfig.logLevel.
+    logLevel: ""
+    interfaceName: eth0
+    # For its requests to the NRF.
+    httpRequestTimeoutMs: 3000
+  fcaps:
+    datastore:
+      mountPath: /var/lib/firecell/cm
+      file: cm.json
+    intentConfigMap:
+      # Must equal <instance name of the NWDAF in the NMS>-cm-intent.
+      name: firecell-nwdaf-cm-intent
+
 ausf:
   enabled: true
   image: cn5g-ausf
