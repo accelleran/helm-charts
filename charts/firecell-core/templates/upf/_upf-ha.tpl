@@ -1529,6 +1529,30 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
       misses: {{ dig "n4Hb" "misses" 3 $u | int }}
     smf_silence_hold_s: {{ $u.smfSilenceHoldS | default 300 | int }}
     mirror_lease_ms: {{ $u.mirrorLeaseMs | default 1000 | int }}
+    {{- /* Standby gap resync (cn5g-upf#233, LIM-78/LIM-79): a STANDBY that heard no SMF
+           seat's mirror heartbeat for longer than its leases plus this resyncs from empty
+           when a seat is back; 0 = off, at most 3600. Rendered only when set, because a
+           UPF without #233 refuses the key at start (AD-208): unset gives the UPF default
+           (0, off) and no config change. upf.instances[].ha.upf.standbyGapResyncS wins
+           over upf.ha.upf.standbyGapResyncS, so that each member's config (and its
+           checksum/oai-upf-hostnet) can change in its own roll step with its own image. */}}
+    {{- $sg := "" }}
+    {{- if and (hasKey $u "standbyGapResyncS") (not (kindIs "invalid" (get $u "standbyGapResyncS"))) }}
+    {{- $sg = get $u "standbyGapResyncS" }}
+    {{- end }}
+    {{- $sgKey := "upf.ha.upf.standbyGapResyncS" }}
+    {{- $iu := dig "ha" "upf" dict (.inst | default dict) }}
+    {{- if and (kindIs "map" $iu) (hasKey $iu "standbyGapResyncS") (not (kindIs "invalid" (get $iu "standbyGapResyncS"))) }}
+    {{- $sg = get $iu "standbyGapResyncS" }}
+    {{- $sgKey = printf "upf.instances[] (%s).ha.upf.standbyGapResyncS" (toString .appName) }}
+    {{- end }}
+    {{- if ne (toString $sg) "" }}
+    {{- $sgn := int $sg }}
+    {{- if or (ne (toString $sgn) (toString $sg)) (lt $sgn 0) (gt $sgn 3600) }}
+    {{- fail (printf "%s must be a whole number of seconds from 0 (off) to 3600, not %v" $sgKey $sg) }}
+    {{- end }}
+    standby_gap_resync_s: {{ $sgn }}
+    {{- end }}
 {{- else if eq .part "agent" }}
 {{- /* UPF HA agent (LLD §7.3), read by the upf-ha-agent sidecar from this file. */}}
 ha_agent:

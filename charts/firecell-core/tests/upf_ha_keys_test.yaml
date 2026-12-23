@@ -4,7 +4,8 @@
 # must be added to the code (and here) first.
 # - upf.ha: cn5g-upf 02095c17 (integration/v6.x-rc-03), src/upf_app/app/upf_config_yaml.cpp
 #   L1262-1345 (parse_ha), nested address {n3, n6, n9, n4} and n4_hb {interval_ms,
-#   timeout_ms, misses}.
+#   timeout_ms, misses}. standby_gap_resync_s: cn5g-upf#233 (master), rendered only when
+#   set (an older UPF refuses it).
 # - ha_agent: accelleran/cn5g-upf#154 (UP-7a part 3, draft) 85b94720, src/upf_ha/agent_config.hpp
 #   L265-L340, nested auth_secrets {witness, peer}, public_keys {config_map, dir}, dad
 #   {probes, interval_ms, listen_ms}, witness {address, port}. FIXME(owner: lane4): re-check
@@ -30,7 +31,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|standby_gap_resync_s|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
   - it: firecell-oai-upf-central-0-hostnet (pair) renders only ha_agent keys the agent accepts
     values:
       - values/upf-ha-pair.yaml
@@ -54,7 +55,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|standby_gap_resync_s|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
   - it: firecell-oai-upf-central-1-hostnet (pair) renders only ha_agent keys the agent accepts
     values:
       - values/upf-ha-pair.yaml
@@ -78,7 +79,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|standby_gap_resync_s|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
   - it: firecell-oai-upf-pool-hostnet (single) renders only ha_agent keys the agent accepts
     values:
       - values/upf-ha-single.yaml
@@ -102,7 +103,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|standby_gap_resync_s|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
   - it: firecell-oai-upf-central-hostnet (takeover) renders only ha_agent keys the agent accepts
     values:
       - values/upf-ha-takeover.yaml
@@ -126,7 +127,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
-          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|standby_gap_resync_s|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
   - it: firecell-oai-upf-central-takeover-hostnet (takeover) renders only ha_agent keys the agent accepts
     values:
       - values/upf-ha-takeover.yaml

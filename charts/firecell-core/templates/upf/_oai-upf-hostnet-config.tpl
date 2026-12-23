@@ -324,7 +324,7 @@ upf:
   {{- end }}
   {{- end }}
   {{- if hasKey $h "mode" }}
-  {{- include "firecell-5gc.upfHaUpfConfig" (dict "ctx" $root "h" $h "appName" $appName "part" "upf" "role" $role) }}
+  {{- include "firecell-5gc.upfHaUpfConfig" (dict "ctx" $root "h" $h "appName" $appName "part" "upf" "role" $role "inst" $inst) }}
   {{- end }}
   upf_info:
     sNssaiUpfInfoList:
