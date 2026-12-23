@@ -1560,19 +1560,42 @@ Call with (dict "root" $ "name" <volume> "withRoot" bool "keys" (list ...)).
 Namespace of the firecell-nms release.
 */}}
 {{/*
-"true" when the chart renders the NMS SBI client certificate (Secret nms.sbiClientCert.secretName in
-nms.namespace, templates/sbi-security/generated.yaml): global.sbi.tls on with source helm,
-nms.sbiClientCert.enabled, and the NMS namespace exists (lookup). The Secret cannot be created in a
-namespace that does not exist, and the core install must not fail for it: it is skipped, NOTES.txt
-says so, and a helm upgrade after the NMS namespace exists renders it. helm template and a client
-dry run cannot look up, so they never render it.
+The certificates the chart writes into the NMS namespace (templates/sbi-security/generated.yaml), as
+a YAML list of cn, secretName and dnsNames: the NMS's own (nms.sbiClientCert) and the platform
+monitor's (nms.platformMonitorCert). Empty unless global.sbi.tls is on with source helm and the NMS
+namespace exists (lookup). A Secret cannot be created in a namespace that does not exist, and the
+core install must not fail for it: it is skipped, NOTES.txt says so, and a helm upgrade after the
+NMS namespace exists renders it. helm template and a client dry run cannot look up, so they never
+render them.
 */}}
-{{- define "firecell-5gc.nmsSbiClientCertRendered" -}}
-{{- $sbi := .Values.global.sbi -}}
-{{- $c := (.Values.nms).sbiClientCert | default dict -}}
-{{- if and $sbi.tls.enabled (eq $sbi.tls.source "helm") $c.enabled -}}
+{{- define "firecell-5gc.nmsNamespaceCerts" -}}
 {{- if lookup "v1" "Namespace" "" (include "firecell-5gc.nmsNamespace" .) -}}
-true
+{{- include "firecell-5gc.nmsNamespaceCertsWanted" . -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The same list without the lookup: what the values ask for (NOTES.txt compares the two).
+*/}}
+{{- define "firecell-5gc.nmsNamespaceCertsWanted" -}}
+{{- $tls := .Values.global.sbi.tls -}}
+{{- if and $tls.enabled (eq $tls.source "helm") -}}
+{{- $certs := list -}}
+{{- $c := (.Values.nms).sbiClientCert | default dict -}}
+{{- if $c.enabled -}}
+{{- /* A client certificate; the NFs compare its CN with the subscriber: no DNS names. */ -}}
+{{- $certs = append $certs (dict "cn" "firecell-nms" "secretName" ($c.secretName | default "sbi-tls-nms") "dnsNames" list) -}}
+{{- end -}}
+{{- $c = (.Values.nms).platformMonitorCert | default dict -}}
+{{- if $c.enabled -}}
+{{- /* A server certificate too: the NMS checks the host name of the MnS URL. */ -}}
+{{- $n := "firecell-platform-monitor" -}}
+{{- $ns := include "firecell-5gc.nmsNamespace" . -}}
+{{- $dns := list $n (printf "%s.%s" $n $ns) (printf "%s.%s.svc" $n $ns) (printf "%s.%s.svc.cluster.local" $n $ns) -}}
+{{- $certs = append $certs (dict "cn" $n "secretName" ($c.secretName | default "sbi-tls-platform-monitor") "dnsNames" $dns) -}}
+{{- end -}}
+{{- if $certs -}}
+{{- toYaml $certs -}}
 {{- end -}}
 {{- end -}}
 {{- end }}
