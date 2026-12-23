@@ -1,6 +1,6 @@
 # UDR-PXC-WRITER-LOSS-F1: udr.dbReconnect {attemptMs, pauseMs} -> UDR_DB_RECONNECT_ATTEMPT_MS /
 # UDR_DB_RECONNECT_PAUSE_MS (cn5g-udr#87): the pace of the UDR's MySQL reconnect worker.
-# Unset or null renders nothing (as before). U-UDRRC-1..9.
+# Unset, null or an empty map renders nothing (as before); 0, false or "" fails. U-UDRRC-1..13.
 suite: udr db reconnect
 templates:
   - templates/udr/deployment.yaml
@@ -92,3 +92,33 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "udr.dbReconnect must be a map"
+  - it: "U-UDRRC-10 0 is refused (not skipped as empty)"
+    set:
+      udr.dbReconnect: 0
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.dbReconnect must be a map"
+  - it: "U-UDRRC-11 false (an unquoted off) is refused"
+    set:
+      udr.dbReconnect: false
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.dbReconnect must be a map"
+  - it: "U-UDRRC-12 an empty string is refused"
+    set:
+      udr.dbReconnect: ""
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.dbReconnect must be a map"
+  - it: "U-UDRRC-13 an empty map renders nothing"
+    set:
+      udr.dbReconnect: {}
+    template: templates/udr/deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "UDR_DB_RECONNECT_ATTEMPT_MS")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "UDR_DB_RECONNECT_PAUSE_MS")]
