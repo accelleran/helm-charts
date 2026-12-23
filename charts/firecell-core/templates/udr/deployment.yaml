@@ -83,6 +83,36 @@ spec:
             - name: UDR_DB_LOST_READ_RETRY_MS
               value: {{ $lr | quote }}
             {{- end }}
+            {{- /* UDR-PXC-WRITER-LOSS-F1 (cn5g-udr#87): the pace of the MySQL
+                   reconnect worker. attemptMs: 0 (blocking connect) or
+                   100-1000 ms; pauseMs: 0-5000 ms. Unset or null: no env (1 s
+                   blocking attempts, 500 ms pause, as before). */}}
+            {{- with .Values.udr.dbReconnect }}
+            {{- if not (kindIs "map" .) }}
+            {{- fail (printf "udr.dbReconnect must be a map with attemptMs and/or pauseMs, not a %s" (kindOf .)) }}
+            {{- end }}
+            {{- range $k, $_ := . }}
+            {{- if not (has $k (list "attemptMs" "pauseMs")) }}
+            {{- fail (printf "udr.dbReconnect.%s: unknown key (attemptMs, pauseMs)" $k) }}
+            {{- end }}
+            {{- end }}
+            {{- if and (hasKey . "attemptMs") (not (kindIs "invalid" .attemptMs)) }}
+            {{- $a := include "firecell-5gc.wholeNumber" .attemptMs }}
+            {{- if or (not $a) (and (ne (int64 $a) 0) (or (lt (int64 $a) 100) (gt (int64 $a) 1000))) }}
+            {{- fail (printf "udr.dbReconnect.attemptMs %v: 0 or a whole number 100-1000 (ms)" .attemptMs) }}
+            {{- end }}
+            - name: UDR_DB_RECONNECT_ATTEMPT_MS
+              value: {{ $a | quote }}
+            {{- end }}
+            {{- if and (hasKey . "pauseMs") (not (kindIs "invalid" .pauseMs)) }}
+            {{- $p := include "firecell-5gc.wholeNumber" .pauseMs }}
+            {{- if or (not $p) (lt (int64 $p) 0) (gt (int64 $p) 5000) }}
+            {{- fail (printf "udr.dbReconnect.pauseMs %v: a whole number 0-5000 (ms)" .pauseMs) }}
+            {{- end }}
+            - name: UDR_DB_RECONNECT_PAUSE_MS
+              value: {{ $p | quote }}
+            {{- end }}
+            {{- end }}
             {{- with (include "firecell-5gc.nfWsEnv" $nfHa) }}
             {{- . | nindent 12 }}
             {{- end }}
