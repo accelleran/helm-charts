@@ -26,7 +26,7 @@ tests:
             - {name: http, port: 8080, targetPort: http}
             - {name: mns-tls, port: 8443, targetPort: mns-tls}
 
-  - it: admits 8443 from the core namespace only
+  - it: admits 8443 from the core namespace (no extraFrom set)
     template: templates/networkpolicy.yaml
     set:
       networkPolicy.enabled: true
@@ -36,7 +36,7 @@ tests:
       - lengthEqual:
           path: spec.ingress
           count: 2
-      # equal on the whole list: no nms-front, oauth2-proxy or extraFrom peer on 8443.
+      # equal on the whole list: no nms-front or oauth2-proxy peer on 8443.
       - equal:
           path: spec.ingress[?(@.ports[0].port == 8443)].from
           value:
@@ -48,19 +48,25 @@ tests:
           value:
             - {protocol: TCP, port: 8443}
 
-  - it: keeps extraFrom peers on 8080 only
+  # A host-network NF (UPF, SMF) arrives as node traffic: extraFrom admits
+  # its node addresses on 8443 as on 8080.
+  - it: admits extraFrom peers on 8443 as on 8080
     template: templates/networkpolicy.yaml
     set:
       networkPolicy.enabled: true
+      rbac.coreNamespace: core-under-test
       networkPolicy.extraFrom:
-        - podSelector: {matchLabels: {app: extra-peer}}
+        - ipBlock: {cidr: 192.0.2.0/24}
     documentSelector: {path: metadata.name, value: nms-api}
     asserts:
       - contains:
           path: spec.ingress[?(@.ports[0].port == 8080)].from
           content:
-            podSelector: {matchLabels: {app: extra-peer}}
-      - notContains:
+            ipBlock: {cidr: 192.0.2.0/24}
+      - equal:
           path: spec.ingress[?(@.ports[0].port == 8443)].from
-          content:
-            podSelector: {matchLabels: {app: extra-peer}}
+          value:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: core-under-test
+            - ipBlock: {cidr: 192.0.2.0/24}
