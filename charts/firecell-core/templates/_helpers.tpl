@@ -3101,13 +3101,15 @@ Usage (pod spec at indent 6):
 Warm standby (fast-recovery Q4, WS-6): the NF values with one more REQUIRED
 podAntiAffinity term on kubernetes.io/hostname for its own pods (app label),
 added to the NF's affinity (or, when it has none, global.affinity), so the
-two replicas never share a node. Input: dict root, nf, app. Output: YAML of
-the NF values, to pass to firecell-5gc.placement as nf.
+two replicas never share a node. An empty <nf>.affinity ({}) counts as set,
+as in firecell-5gc.placement: it keeps global.affinity out; only null falls
+back to it. Input: dict root, nf, app. Output: YAML of the NF values, to pass
+to firecell-5gc.placement as nf.
 */}}
 {{- define "firecell-5gc.warmStandbyPlacementNf" -}}
 {{- $nf := deepCopy (.nf | default dict) -}}
 {{- $aff := dict -}}
-{{- if and (hasKey $nf "affinity") $nf.affinity -}}
+{{- if and (hasKey $nf "affinity") (not (kindIs "invalid" $nf.affinity)) -}}
 {{- $aff = deepCopy $nf.affinity -}}
 {{- else if .root.Values.global.affinity -}}
 {{- $aff = deepCopy .root.Values.global.affinity -}}
@@ -3151,13 +3153,15 @@ on another node). dict: root, inst.
 {{/*
 AD-152 per-seat AMF: the NF values with one more PREFERRED podAntiAffinity term (weight 100)
 on kubernetes.io/hostname for its own pods (app label), added to the NF's affinity (or, when it
-has none, global.affinity), so the seats spread over the nodes when possible. Input: dict root,
-nf, app. Output: YAML of the NF values, to pass to firecell-5gc.placement as nf.
+has none, global.affinity), so the seats spread over the nodes when possible. An empty
+<nf>.affinity ({}) counts as set, as in firecell-5gc.placement: it keeps global.affinity out;
+only null falls back to it. Input: dict root, nf, app. Output: YAML of the NF values, to pass
+to firecell-5gc.placement as nf.
 */}}
 {{- define "firecell-5gc.seatSpreadPlacementNf" -}}
 {{- $nf := deepCopy (.nf | default dict) -}}
 {{- $aff := dict -}}
-{{- if and (hasKey $nf "affinity") $nf.affinity -}}
+{{- if and (hasKey $nf "affinity") (not (kindIs "invalid" $nf.affinity)) -}}
 {{- $aff = deepCopy $nf.affinity -}}
 {{- else if .root.Values.global.affinity -}}
 {{- $aff = deepCopy .root.Values.global.affinity -}}
