@@ -147,6 +147,40 @@ The NMS and the core can be installed in either order: the bindings grant nothin
 - ICMP to the SMF pod is no longer admitted (`cp-isolation` admits all protocols; this policy lists TCP, UDP and SCTP).
 - Port ranges need a CNI that supports `endPort`. Cilium translates it (the firecell-6 stack).
 
+**Certificate of the platform monitor.** `nms.platformMonitorCert.enabled` (off by default) makes a certificate for `firecell-platform-monitor` with the chart's CA and writes it into the NMS namespace as Secret `sbi-tls-platform-monitor` (`tls.crt`, `tls.key`, `ca.crt`), like the NMS's `sbi-tls-nms`: only with `global.sbi.tls.source: helm`, only when that namespace exists, and kept by an upgrade. With it the monitor serves its MnS port 9091 over mutual TLS, as the NFs do. Go in this order, because the monitor refuses cleartext on 9091 as soon as it has the files, and a cleartext probe there then restarts its pod again and again:
+1. Upgrade the NMS to a version that speaks TLS to the MnS of the NFs.
+2. Upgrade the monitor image, move its probes to the health port 9093 and open 9093 on its Service.
+3. Turn this value on and mount the Secret at `/etc/firecell/sbi-tls` in the monitor.
+
+With `source: certManager`, let the Issuer `sbi-ca` sign it in the core namespace, then copy the Secret into the NMS namespace as the [`firecell-nms`](../firecell-nms) README shows for `sbi-tls-nms`, again after each renewal (the monitor reads the files at start, so restart it then). The names below are for the NMS namespace `firecell-nms`; `source: secrets` needs the same names and usages:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: sbi-tls-platform-monitor
+  namespace: firecell-core
+spec:
+  secretName: sbi-tls-platform-monitor
+  commonName: firecell-platform-monitor
+  dnsNames:
+    - firecell-platform-monitor
+    - firecell-platform-monitor.firecell-nms
+    - firecell-platform-monitor.firecell-nms.svc
+    - firecell-platform-monitor.firecell-nms.svc.cluster.local
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  usages:
+    - client auth
+    - server auth
+  issuerRef:
+    name: sbi-ca
+    kind: Issuer
+```
+
 Every install and upgrade also writes ConfigMap `<release>-release-info` (label `firecell.io/release-info: "true"`) in the release namespace, for the NMS support bundles and drift checks, since the NMS reads no Helm release Secret. `release.json` holds the release, namespace, chart (`<name>-<version>`), appVersion, revision, render time (`renderedAt`, UTC), a SHA-256 digest of the values (`valuesDigest`) and the image of every container the chart renders (`images`, keyed `<workload>/<container>`, taken from the rendered pods themselves). `history.json` keeps up to 20 earlier `release.json` records, newest first, read back from the live ConfigMap with `lookup`; it starts empty after `helm template` or a client-side dry run. Neither holds any values content or anything from a Secret. `helm rollback` reapplies the stored manifest of the target revision, so the record and its history roll back with it.
 
 ### 3.6 Active-active seats list (AD-130)
@@ -841,6 +875,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | networkPolicies.n2frontMnsClientApps | list | `["nms-api","nms-worker","nms-control-plane"]` | AD-286 (N2-10): callers of the N2 front's MnS port 9091. With network policies and n2front on, the front has its own policy (n2-front-mns): 9091 only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace and n2front.mns.enabled; SCTP on any port only from the AMF seat pods (app oai-amf); nothing else. An empty list closes 9091. |
 | networkPolicies.smfMnsClientApps | list | `["nms-api","nms-worker","nms-control-plane"]` | Callers of the SMF MnS port 9091 (AD-138). With network policies on, the SMF has its own policy (smf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other SMF port keeps the cp-isolation sources. An empty list closes 9091. A host-network SMF gets no policy (NOTES warns). |
 | nms.namespace | string | `"firecell-nms"` | Namespace of the firecell-nms release: the RBAC subject, and the namespace networkPolicies.allowNmsNamespace admits. |
+| nms.platformMonitorCert | object | `{"enabled":false,"secretName":"sbi-tls-platform-monitor"}` | Certificate for firecell-platform-monitor (mutual TLS on its MnS port 9091 and to the NMS's notification receiver): signed, kept and skipped as sbiClientCert, CN firecell-platform-monitor with the DNS names of its Service in the NMS namespace. The chart does not run the monitor: who deploys it mounts the Secret at /etc/firecell/sbi-tls. Once it is mounted, the monitor refuses cleartext on 9091, so first move its probes to the health port 9093 and upgrade the NMS. Minimum image: the first nms-firecell-platform-monitor with MnS TLS. source certManager or secrets: make it yourself (README, "Certificate of the platform monitor"). |
 | nms.rbac | bool | `true` | Let ServiceAccount nms of the firecell-nms release read pods and logs, write intent ConfigMaps, and restart, stop and start the NF Deployments (AMF, SMF, PCF, UDR, UDM, NRF, AUSF, UDSF and every UPF instance) here. |
 | nms.sbiClientCert | object | `{"enabled":true,"secretName":"sbi-tls-nms"}` | SBI client certificate for the NMS-NG (mutual TLS to the PCF, UDR, NRF and AMF): with global.sbi.tls.source helm, the chart signs CN firecell-nms with its CA and writes Secret secretName (tls.crt, tls.key, ca.crt) into the NMS namespace; an upgrade keeps it (lookup). Only if that namespace exists: else it is skipped, NOTES says so, and a helm upgrade after the NMS namespace exists adds it (helm template never renders it: no lookup there). source secrets: make it yourself (gen-sbi-certs.sh, then a Secret in the NMS namespace). FIXME(limitation): source certManager has no NMS certificate: the chart's Issuer is namespaced (sbi-ca in the core namespace), and an NMS Certificate would need a ClusterIssuer backed by the CA. |
 | nrf.command[0] | string | `"/openair-nrf/bin/oai_nrf"` |  |
