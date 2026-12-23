@@ -323,7 +323,9 @@ spec:
           volumeMounts:
             - name: run-n2f
               mountPath: /run/n2f
-            {{- if and (eq $c.name "sctp-holder") $.Values.global.sbi.tls.enabled }}
+            {{- /* sctp-holder: client certificate for the UDSF. n2f: the MnS on 9091 serves mutual
+                   TLS with the same files; without them it would stay cleartext. */}}
+            {{- if and $.Values.global.sbi.tls.enabled (or (eq $c.name "sctp-holder") $chk.mnsOn) }}
             - name: sbi-tls
               mountPath: /etc/firecell/sbi-tls
               readOnly: true
