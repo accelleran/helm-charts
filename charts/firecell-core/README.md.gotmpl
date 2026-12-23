@@ -299,7 +299,9 @@ Off by default. With it on, the chart adds the Deployment and Service `firecell-
 
 - **It restarts the AMF, SMF and UPF once.** They get `FCAPS_MNS_TLS_CLIENTS=firecell-nms=admin,firecell-nwdaf=pm-reader`: the NWDAF may read their counters on port 9091 and nothing else. Their images need fcaps-common-src#38; an older image does not know the role, ignores the list and answers the NWDAF with 403.
 - **Network policies.** The policies of the AMF seats and of the SMF admit the NWDAF on port 9091.
-- **The platform monitor** (deployed outside this chart) needs the same variable from whoever deploys it, or the NWDAF gets no CPU and memory values.
+- **The platform monitor** (deployed outside this chart) needs the same variable from whoever deploys it. The NWDAF asks it for CPU and memory use at `firecell-platform-monitor` in `nms.namespace` (`nwdaf.config.platformMonitor`). Without a monitor set this to `""`: the load is then the work of a function only.
+- **Port 8443, HTTPS with mutual TLS.** The functions and the platform monitor post their measurement reports there, to the address of the pod. The NWDAF takes a report only with the certificate of the function it subscribed to. (With `global.sbi.tls.enabled: false` it is cleartext, like the rest of the core then.) With `networkPolicies.enabled` it is open to the core namespace, to a host-network UPF on another node (Cilium), and to the monitor only with `networkPolicies.allowNmsNamespace` (the default).
+- **Its other settings** (which analytics, capacities, tracking areas) are parameters in the NMS, not values of this chart.
 - **The NF instance ID** is made once and kept in ConfigMap `firecell-nwdaf-instance`, also after an uninstall. A GitOps tool that renders with `helm template` cannot look it up and would make a new one at every sync: set `nwdaf.instanceId` there.
 - **One instance.** It keeps its samples in memory; after a restart it collects them again.
 - **HTTP/2 only:** it needs `global.sbi.tls.enabled` or `coreConfig.httpVersion: 2`.

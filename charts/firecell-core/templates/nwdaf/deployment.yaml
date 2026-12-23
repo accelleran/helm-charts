@@ -26,7 +26,7 @@ spec:
         firecell.io/role: core-nf
         role: active
       annotations:
-        checksum/nwdaf-config: {{ list $nwdaf.config .Values.global.sbi .Values.coreConfig.logLevel .Values.nrf.sbiPort | toJson | sha256sum }}
+        checksum/nwdaf-config: {{ list $nwdaf.config .Values.global.sbi .Values.coreConfig.logLevel .Values.nrf.sbiPort .Values.nms.namespace | toJson | sha256sum }}
     spec:
       priorityClassName: {{ $nwdaf.priorityClassName }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $nwdaf "indent" 6) }}
@@ -55,6 +55,10 @@ spec:
               protocol: TCP
             - name: mns
               containerPort: 9091
+              protocol: TCP
+            # Measurement reports of the AMF, SMF, UPF and the platform monitor, which post them to the pod's address.
+            - name: reports
+              containerPort: 8443
               protocol: TCP
           volumeMounts:
 {{- with (include "firecell-5gc.sbiSecurityMounts" (dict "ctx" . "nf" "nwdaf")) }}

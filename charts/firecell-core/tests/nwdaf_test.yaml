@@ -39,6 +39,28 @@ tests:
         template: templates/nwdaf/configmap.yaml
         documentIndex: 1
 
+  - it: "the sources of the analytics: the platform monitor in the NMS namespace, reports on 8443"
+    set: {nwdaf.enabled: true, nms.namespace: my-nms}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'platform_monitor: "firecell-platform-monitor.my-nms.svc.cluster.local"'}
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 0
+      - contains: {path: "spec.template.spec.containers[0].ports", content: {name: reports, containerPort: 8443, protocol: TCP}}
+        template: templates/nwdaf/deployment.yaml
+
+  - it: "no platform monitor, and a UPF whose management port is elsewhere"
+    set:
+      nwdaf.enabled: true
+      nwdaf.config.platformMonitor: ""
+      nwdaf.config.managementAddresses: {"10.100.200.2": "10.42.0.7"}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'platform_monitor: ""'}
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 0
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'management_addresses: {"10.100.200.2":"10.42.0.7"}'}
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 0
+
   - it: "an upgrade keeps the instance ID"
     set: {nwdaf.enabled: true}
     release: {upgrade: true}
@@ -140,6 +162,44 @@ tests:
     set: {nwdaf.enabled: true}
     asserts:
       - contains: {path: spec.ingress, content: *rule}
+---
+suite: nwdaf, who reaches its report port 8443
+templates:
+  - templates/network-policies/cp-isolation.yaml
+  - templates/network-policies/upf-hostnet-remote-node.yaml
+set:
+  networkPolicies.enabled: true
+  nwdaf.enabled: true
+tests:
+  - it: "the functions: every pod of the core namespace, on every port; the policy covers the NWDAF"
+    template: templates/network-policies/cp-isolation.yaml
+    asserts:
+      - contains: {path: spec.ingress, content: {from: [{podSelector: {}}]}}
+      - notContains: {path: "spec.podSelector.matchExpressions[0].values", content: firecell-nwdaf}
+  - it: "the platform monitor: from the NMS namespace"
+    template: templates/network-policies/cp-isolation.yaml
+    asserts:
+      - contains:
+          path: spec.ingress
+          content: {from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: firecell-nms}}}]}
+  - it: "a host-network UPF on another node"
+    template: templates/network-policies/upf-hostnet-remote-node.yaml
+    set: &hostUpf
+      networkPolicies.ciliumPolicies: true
+      upf.hostNetwork: true
+      upf.instances: [{suffix: "-a"}]
+    documentSelector: {path: metadata.name, value: upf-hostnet-to-nwdaf}
+    asserts:
+      - equal: {path: spec.endpointSelector.matchLabels.app, value: firecell-nwdaf}
+      - equal: {path: "spec.ingress[0].toPorts[0].ports[0].port", value: "8443"}
+      - equal: {path: "spec.ingress[0].fromEntities", value: [remote-node]}
+  - it: "without the NWDAF: no such rule"
+    template: templates/network-policies/upf-hostnet-remote-node.yaml
+    set:
+      <<: *hostUpf
+      nwdaf.enabled: false
+    asserts:
+      - hasDocuments: {count: 2}
 ---
 suite: nwdaf, certificate and NMS rights
 templates:

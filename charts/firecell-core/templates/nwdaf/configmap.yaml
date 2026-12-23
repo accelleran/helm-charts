@@ -31,6 +31,15 @@ data:
     oauth2:
       enable: {{ $sbi.oauth2.enabled }}
       nrf_public_key_path: /etc/firecell/sbi-oauth2/public-key.pem
+    nwdaf:
+      report_port: 8443
+      function_name_prefix: oai-
+      {{- $monitor := .Values.nwdaf.config.platformMonitor }}
+      {{- if kindIs "invalid" $monitor }}
+      {{- $monitor = printf "firecell-platform-monitor.%s.svc.cluster.local" (include "firecell-5gc.nmsNamespace" .) }}
+      {{- end }}
+      platform_monitor: {{ $monitor | quote }}
+      management_addresses: {{ .Values.nwdaf.config.managementAddresses | default dict | toJson }}
     nfs:
       nwdaf:
         host: firecell-nwdaf

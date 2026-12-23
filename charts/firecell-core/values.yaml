@@ -1192,6 +1192,15 @@ nwdaf:
     interfaceName: eth0
     # For its requests to the NRF.
     httpRequestTimeoutMs: 3000
+    # -- Host name of nms-firecell-platform-monitor, the source of CPU and memory use. Unset:
+    # firecell-platform-monitor.<nms.namespace>.svc.cluster.local. "": there is none; the load of a function is then
+    # its work only. When it is set and does not answer, no function gets a load value and the NWDAF raises an alarm.
+    platformMonitor:
+    # -- For functions whose management port 9091 is not at the address in their NRF profile: a map from that address to
+    # the address of the port. Needed for example for a UPF that registers its N4 address on a second network, while 9091
+    # listens on the pod network. The NWDAF finds the functions at the NRF, so without an entry it would ask at the wrong
+    # address and raise an alarm. Example: {"192.0.2.10": "198.51.100.7"}.
+    managementAddresses: {}
   fcaps:
     datastore:
       mountPath: /var/lib/firecell/cm
