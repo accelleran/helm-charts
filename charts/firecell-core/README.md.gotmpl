@@ -148,10 +148,10 @@ The NMS and the core can be installed in either order: the bindings grant nothin
 - ICMP to the SMF pod is no longer admitted (`cp-isolation` admits all protocols; this policy lists TCP, UDP and SCTP).
 - Port ranges need a CNI that supports `endPort`. Cilium translates it (the firecell-6 stack).
 
-**Certificate of the platform monitor.** `nms.platformMonitorCert.enabled` (off by default) makes a certificate for `firecell-platform-monitor` with the chart's CA and writes it into the NMS namespace as Secret `sbi-tls-platform-monitor` (`tls.crt`, `tls.key`, `ca.crt`), like the NMS's `sbi-tls-nms`: only with `global.sbi.tls.source: helm`, only when that namespace exists, and kept by an upgrade. With it the monitor serves its MnS port 9091 over mutual TLS, as the NFs do. Go in this order, because the monitor refuses cleartext on 9091 as soon as it has the files, and a cleartext probe there then restarts its pod again and again:
+**Certificate of the platform monitor.** `nms.platformMonitorCert.enabled` (on by default) makes a certificate for `firecell-platform-monitor` with the chart's CA and writes it into the NMS namespace as Secret `sbi-tls-platform-monitor` (`tls.crt`, `tls.key`, `ca.crt`), like the NMS's `sbi-tls-nms`: only with `global.sbi.tls.source: helm`, only when that namespace exists, and kept by an upgrade. The Secret has no effect until the monitor mounts it. Then the monitor serves its MnS port 9091 over mutual TLS, as the NFs do. Go in this order, because the monitor refuses cleartext on 9091 as soon as it has the files, and a cleartext probe there then restarts its pod again and again:
 1. Upgrade the NMS to a version that speaks TLS to the MnS of the NFs.
 2. Upgrade the monitor image, move its probes to the health port 9093 and open 9093 on its Service.
-3. Turn this value on and mount the Secret at `/etc/firecell/sbi-tls` in the monitor.
+3. Mount the Secret at `/etc/firecell/sbi-tls` in the monitor. Steps 2 and 3 can be one change of its Deployment.
 
 With `source: certManager`, let the Issuer `sbi-ca` sign it in the core namespace, then copy the Secret into the NMS namespace as the [`firecell-nms`](../firecell-nms) README shows for `sbi-tls-nms`, again after each renewal (the monitor reads the files at start, so restart it then). The names below are for the NMS namespace `firecell-nms`; `source: secrets` needs the same names and usages:
 
