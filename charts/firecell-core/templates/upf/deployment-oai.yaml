@@ -197,23 +197,34 @@ spec:
                template itself (images, env, init scripts). */}}
         checksum/oai-upf-hostnet: {{ include "firecell-5gc.upfHostnetData" (dict "ctx" $ "inst" $inst "idx" $idx "role" $role) | trim | sha256sum }}
         {{- else }}
+        {{- /* LIM-87 (CHART-EDGE-CHECKSUM-COVERS-PAIR-CONFIG): upf.hostnetChecksumScope, for a
+               hostNetwork UPF without UPF HA. all (default; unset, null or "" too): as
+               before, checksum/config and checksum/healthz (every NF's config, every UPF's
+               upf_pool and the pair's upf_ha block included) and checksum/oai-upf-hostnet
+               over every UPF instance's hostnet ConfigMap, so a config change of any other
+               UPF (a pair member included) also restarts this pod (Recreate). own: only the
+               hash of this pod's own hostnet ConfigMap data, as the UPF HA branch above
+               (this pod mounts neither firecell-common-config nor another UPF's ConfigMap;
+               healthz-scripts is a directory mount, refreshed in place). Switching to own
+               restarts each such UPF once. Without hostNetwork the pod mounts
+               firecell-common-config and the key changes nothing. Any other value fails. */}}
+        {{- $hnScope := "all" }}
+        {{- $hnRaw := get $.Values.upf "hostnetChecksumScope" }}
+        {{- if and (not (kindIs "invalid" $hnRaw)) (ne (toString $hnRaw) "") }}
+        {{- $hnScope = toString $hnRaw }}
+        {{- end }}
+        {{- if not (has $hnScope (list "all" "own")) }}
+        {{- fail (printf "upf.hostnetChecksumScope must be all or own (got %q)" $hnScope) }}
+        {{- end }}
+        {{- if and $.Values.upf.hostNetwork (eq $hnScope "own") }}
+        checksum/oai-upf-hostnet: {{ include "firecell-5gc.upfHostnetData" (dict "ctx" $ "inst" $inst "idx" $idx "role" $role) | trim | sha256sum }}
+        {{- else }}
+        {{- /* FIXME(LIM-87): the default hashes every NF's config and every UPF instance's
+               hostnet ConfigMap: a pair member's config step restarts the non-HA hostNetwork
+               UPFs too; upf.hostnetChecksumScope own avoids it. */}}
         {{- include "firecell-5gc.configChecksum" $ | nindent 8 }}
         {{- if $.Values.upf.hostNetwork }}
-        {{- /* LIM-87 (CHART-EDGE-CHECKSUM-COVERS-PAIR-CONFIG): upf.hostnetChecksumScope.
-               all (default, unset): the hash of every UPF instance's hostnet ConfigMap, as
-               before, so a config change of any other UPF (a pair member included) also
-               restarts this pod (Recreate). own: the hash of this pod's own ConfigMap data
-               only (the HA branch above), so only a change of its own config restarts it.
-               Switching to own changes this checksum once (one restart). */}}
-        {{- $hnScope := toString ($.Values.upf.hostnetChecksumScope | default "all") }}
-        {{- if eq $hnScope "own" }}
-        checksum/oai-upf-hostnet: {{ include "firecell-5gc.upfHostnetData" (dict "ctx" $ "inst" $inst "idx" $idx "role" $role) | trim | sha256sum }}
-        {{- else if eq $hnScope "all" }}
-        {{- /* FIXME(LIM-87): the default hashes every UPF instance's ConfigMap: a pair
-               member's config step restarts the non-HA UPFs too; own avoids it. */}}
         checksum/oai-upf-hostnet: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" $ "text" (include (print $.Template.BasePath "/upf/configmap-oai-hostnet.yaml") $)) }}
-        {{- else }}
-        {{- fail (printf "upf.hostnetChecksumScope must be all or own (got %q)" $hnScope) }}
         {{- end }}
         {{- end }}
         {{- end }}
