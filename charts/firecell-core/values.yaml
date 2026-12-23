@@ -2279,6 +2279,11 @@ upf:
   # annotation on a ClusterIP Service is dead config.
   serviceType: LoadBalancer
   hostNetwork: true
+  # LIM-87: what checksum/oai-upf-hostnet of a UPF without UPF HA hashes (hostNetwork).
+  # Unset or all: every UPF instance's hostnet ConfigMap (a config change of any other
+  # UPF, a pair member included, restarts it). own: its own ConfigMap data only, as
+  # UPF HA pods do. Switching to own restarts each such UPF once.
+  # hostnetChecksumScope: own
   privileged: true
   # Multus secondary NICs when hostNetwork=false: eth0 (pod/CNI) stays SBI+N4;
   # Multus attaches net1 (N3) then net2 (N6). Requires Multus CNI + macvlan/ipvlan.
