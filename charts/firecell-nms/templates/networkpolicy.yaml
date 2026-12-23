@@ -42,12 +42,16 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
-    # MnS notifications over mutual TLS: core NFs only. The backend checks
-    # each client certificate against the NF it pinned.
+    # MnS notifications over mutual TLS: core NFs, and extraFrom as on 8080
+    # (host-network NFs arrive as node traffic, not from coreNamespace). The
+    # backend checks each client certificate against the NF it pinned.
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.rbac.coreNamespace | quote }}
+        {{- range $np.extraFrom }}
+        - {{ toYaml . | nindent 10 | trim }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8443
