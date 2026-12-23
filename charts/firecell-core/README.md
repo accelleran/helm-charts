@@ -970,6 +970,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | smf.multus.subnetPrefix | int | `24` |  |
 | smf.n4IP | string | `""` |  |
 | smf.n4Interface | string | `"eth0"` |  |
+| smf.pcfCreateTimeoutMs | string | `""` | SMF_PCF_CREATE_TIMEOUT_MS, 100-7000 ms (empty: 1000). How long the SMF waits for the PCF's answer to Npcf_SMPolicyControl_Create before the session goes on with the default rules. The AMF's Nsmf timeout must stay above the total time of the SMF's answer. Needs an SMF image with accelleran/cn5g-smf#326 (rc-03; on master through #339), which no SMF tag has yet (latest v6.0.1); older images ignore it. |
 | smf.pfcpParentInterface | string | `""` |  |
 | smf.ports[0].containerPort | int | `80` |  |
 | smf.ports[0].name | string | `"sbi"` |  |
