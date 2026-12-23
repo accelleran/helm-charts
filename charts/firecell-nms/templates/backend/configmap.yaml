@@ -20,7 +20,7 @@ data:
   {{- with $be.endpoints.extdnProbe }}
   FIRECELL_NMS_NG_EXTDN_PROBE_URL: {{ . | quote }}
   {{- end }}
-  {{- with $be.branding.configMap }}
+  {{- with dig "branding" "configMap" "nms-branding" $be }}
   FIRECELL_NMS_NG_BRANDING_CONFIGMAP: {{ . | quote }}
   FIRECELL_NMS_NG_BRANDING_NAMESPACE: {{ $.Release.Namespace | quote }}
   {{- end }}
@@ -49,7 +49,7 @@ data:
   FIRECELL_NMS_NG_QOS_RECONCILE_INTERVAL: {{ $be.config.qosReconcileIntervalSeconds | quote }}
   FIRECELL_NMS_NG_QOS_MAX_RULES: {{ $be.config.qosMaxRules | quote }}
   FIRECELL_NMS_NG_TRUST_GATEWAY_HEADERS: {{ $be.config.trustGatewayHeaders | quote }}
-  FIRECELL_NMS_NG_RAN_PM_UE_ENABLED: {{ $be.config.ranPmUeEnabled | quote }}
+  FIRECELL_NMS_NG_RAN_PM_UE_ENABLED: {{ dig "config" "ranPmUeEnabled" true $be | quote }}
   {{- with .Values.supportLogs }}
   FIRECELL_NMS_NG_LOG_STORE_NAMESPACE: {{ .logStore.namespace | quote }}
   FIRECELL_NMS_NG_LOG_STORE_SERVICE: {{ .logStore.service | quote }}
