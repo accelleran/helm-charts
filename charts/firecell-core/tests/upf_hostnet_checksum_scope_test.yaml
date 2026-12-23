@@ -4,6 +4,8 @@
 # rolls the edge UPF. own: the edge UPF's own ConfigMap data only. Lab shape: a UPF HA
 # pair (-central-0/-1) and a non-HA edge UPF (-edge). The goldens are the hashes with
 # these values: they change when the UPF config template changes (then update them).
+# own also drops checksum/config and checksum/healthz, as UPF HA pods do (no
+# firecell-common-config mount; healthz-scripts is a directory mount, refreshed in place).
 # A pair-only change: upf.ha.upf.smfSilenceHoldS (rendered in the pair members' config
 # only). An edge config change: upf.enableBpfDatapath false.
 suite: upf hostnet checksum scope
@@ -116,3 +118,64 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "upf.hostnetChecksumScope must be all or own"
+  - it: "U-HCS-9 own: the edge carries no checksum/config nor checksum/healthz (Bugbot on #2149)"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    set:
+      upf.hostnetChecksumScope: own
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-edge
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/config"]
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/healthz"]
+  - it: "U-HCS-10 unset: the edge keeps checksum/config and checksum/healthz"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-edge
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["checksum/config"]
+      - exists:
+          path: spec.template.metadata.annotations["checksum/healthz"]
+  - it: "U-HCS-11 own without hostNetwork: no effect (the pod mounts firecell-common-config)"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      upf.hostNetwork: false
+      upf.hostnetChecksumScope: own
+    documentSelector:
+      path: metadata.name
+      value: oai-upf
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["checksum/config"]
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/oai-upf-hostnet"]
+  - it: "U-HCS-12 false fails the render (not taken as unset; Bugbot on #2149)"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    set:
+      upf.hostnetChecksumScope: false
+    asserts:
+      - failedTemplate:
+          errorPattern: 'upf.hostnetChecksumScope must be all or own \(got "false"\)'
+  - it: "U-HCS-13 an empty string counts as unset"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    set:
+      upf.hostnetChecksumScope: ""
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-edge
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/oai-upf-hostnet"]
+          value: a22c72790aa9cf06c620998c5ca1e06c1125772708df08dd38979e3df1b0f398
