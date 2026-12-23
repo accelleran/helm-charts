@@ -1,0 +1,102 @@
+# STANDBY-GAP (cn5g-upf#233, LIM-78/LIM-79): upf.ha.standby_gap_resync_s is rendered only when
+# upf.ha.upf.standbyGapResyncS or upf.instances[].ha.upf.standbyGapResyncS is set (an older
+# UPF refuses the key at start, AD-208); the item's value wins, so one member's config can
+# change in its own roll step.
+suite: upf standby gap resync key
+templates:
+  - templates/upf/configmap-oai-hostnet.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-SGK-1 unset: no standby_gap_resync_s on either member (UPF default 0, off)"
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: 'standby_gap_resync_s'
+  - it: "U-SGK-2 chart-wide 5: member 0 renders 5"
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    set:
+      upf.ha.upf.standbyGapResyncS: 5
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    mirror_lease_ms: 1000\n    standby_gap_resync_s: 5$'
+  - it: "U-SGK-3 chart-wide 5: member 1 renders 5"
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    set:
+      upf.ha.upf.standbyGapResyncS: 5
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-1-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    standby_gap_resync_s: 5$'
+  - it: "U-SGK-4 chart-wide 0 renders 0 (off, explicit)"
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    set:
+      upf.ha.upf.standbyGapResyncS: 0
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    standby_gap_resync_s: 0$'
+  - it: "U-SGK-5 member 1 only: member 1 renders 5"
+    values:
+      - values/upf-standby-gap-member1.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-1-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    standby_gap_resync_s: 5$'
+  - it: "U-SGK-6 member 1 only: member 0 renders no key"
+    values:
+      - values/upf-standby-gap-member1.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: 'standby_gap_resync_s'
+  - it: "U-SGK-7 the item's value wins over the chart-wide one"
+    values:
+      - values/upf-standby-gap-member1.yaml
+    set:
+      upf.ha.upf.standbyGapResyncS: 30
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-1-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    standby_gap_resync_s: 5$'
+  - it: "U-SGK-8 above 3600 fails the render"
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    set:
+      upf.ha.upf.standbyGapResyncS: 3601
+    asserts:
+      - failedTemplate:
+          errorPattern: 'upf.ha.upf.standbyGapResyncS must be a whole number of seconds from 0 \(off\) to 3600'
+  - it: "U-SGK-9 a fraction fails the render"
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    set:
+      upf.ha.upf.standbyGapResyncS: 5.5
+    asserts:
+      - failedTemplate:
+          errorPattern: 'standbyGapResyncS must be a whole number'
