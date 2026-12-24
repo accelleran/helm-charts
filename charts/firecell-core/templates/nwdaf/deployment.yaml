@@ -26,7 +26,7 @@ spec:
         firecell.io/role: core-nf
         role: active
       annotations:
-        checksum/nwdaf-config: {{ list $nwdaf.config .Values.global.sbi .Values.coreConfig.logLevel .Values.nrf.sbiPort .Values.nms.namespace | toJson | sha256sum }}
+        checksum/nwdaf-config: {{ list $nwdaf.config $nwdaf.instanceId .Values.global.sbi .Values.coreConfig.logLevel .Values.nrf.sbiPort .Values.nms.namespace | toJson | sha256sum }}
     spec:
       priorityClassName: {{ $nwdaf.priorityClassName }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $nwdaf "indent" 6) }}
