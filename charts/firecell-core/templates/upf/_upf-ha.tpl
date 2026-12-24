@@ -1530,22 +1530,34 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     smf_silence_hold_s: {{ $u.smfSilenceHoldS | default 300 | int }}
     mirror_lease_ms: {{ $u.mirrorLeaseMs | default 1000 | int }}
     {{- /* G2 (accelleran/cn5g-upf#239): upf.ha.seat_expiry_s, pair members only, and only
-           when upf.ha.upf.seatExpiryS is set (unset: no line, the UPF default 0 = off,
-           and the hostnet ConfigMap and its checksum stay as before). An integer 0-3600;
-           the UPF refuses a higher value at start and warns below 21 (the SMF adoption
-           bound, LIM-101). An older UPF image refuses the unknown key at start (AD-208).
+           when set (unset or an empty string: no line, the UPF default 0 = off, and the
+           hostnet ConfigMap and its checksum stay as before). A whole number 0-3600; the
+           UPF refuses a higher value at start and warns below 21 (the SMF adoption bound,
+           LIM-101). Rendered only when set because an older UPF refuses the unknown key at
+           start (AD-208). upf.instances[].ha.upf.seatExpiryS wins over
+           upf.ha.upf.seatExpiryS, so each member's config (and its checksum) can change in
+           its own roll step with its own image (as standbyGapResyncS).
            FIXME(LIM-86): a member held by ha.pin or ha.takeoverPin takes its config text
            from the pin verbatim, so this key has no effect on it until the pin is
            removed. */}}
-    {{- if and (eq $h.mode "pair") (hasKey $u "seatExpiryS") (not (kindIs "invalid" $u.seatExpiryS)) (ne (toString $u.seatExpiryS) "") }}
-    {{- $se := $u.seatExpiryS }}
-    {{- if not (or (kindIs "int" $se) (kindIs "int64" $se) (and (kindIs "float64" $se) (eq (float64 (int64 $se)) $se))) }}
-    {{- fail (printf "upf.ha.upf.seatExpiryS must be an integer of seconds, 0 (off) to 3600 (got %v)" $se) }}
+    {{- if eq $h.mode "pair" }}
+    {{- $se := "" }}
+    {{- if and (hasKey $u "seatExpiryS") (not (kindIs "invalid" (get $u "seatExpiryS"))) }}
+    {{- $se = get $u "seatExpiryS" }}
     {{- end }}
-    {{- if or (lt (int64 $se) 0) (gt (int64 $se) 3600) }}
-    {{- fail (printf "upf.ha.upf.seatExpiryS must be 0 (off) to 3600 (got %v)" $se) }}
+    {{- $seKey := "upf.ha.upf.seatExpiryS" }}
+    {{- $siu := dig "ha" "upf" dict (.inst | default dict) }}
+    {{- if and (kindIs "map" $siu) (hasKey $siu "seatExpiryS") (not (kindIs "invalid" (get $siu "seatExpiryS"))) }}
+    {{- $se = get $siu "seatExpiryS" }}
+    {{- $seKey = printf "upf.instances[] (%s).ha.upf.seatExpiryS" (toString .appName) }}
     {{- end }}
-    seat_expiry_s: {{ int64 $se }}
+    {{- if ne (toString $se) "" }}
+    {{- $sen := int $se }}
+    {{- if or (ne (toString $sen) (toString $se)) (lt $sen 0) (gt $sen 3600) }}
+    {{- fail (printf "%s must be a whole number of seconds from 0 (off) to 3600, not %v" $seKey $se) }}
+    {{- end }}
+    seat_expiry_s: {{ $sen }}
+    {{- end }}
     {{- end }}
 {{- else if eq .part "agent" }}
 {{- /* UPF HA agent (LLD §7.3), read by the upf-ha-agent sidecar from this file. */}}
