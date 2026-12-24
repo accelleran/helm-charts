@@ -1360,9 +1360,8 @@ nef:
     # The NEF's own HTTP/1.1 and HTTP/2 ports (image defaults 80 and 8080). sbiPort is the T8 API
     # for AFs (HTTP/1.1). sbiHttp2Port also carries the AMF's (SMF's, UDM's) event notifications
     # when the NEF gives an HTTP/2 callback URI: with global.sbi.tls (h2 only on that port) or
-    # USE_HTTP2 (cn5g-nef c2176392). The Service exposes both. FIXME(limitation): an HTTP
-    # request over TLS to sbiPort crashes the NEF (cn5g-nef, pre-existing): the probes run
-    # the image's healthcheck.sh (a process check), never HTTP to sbiPort.
+    # USE_HTTP2 (cn5g-nef c2176392). The Service exposes both. The probes run the image's
+    # healthcheck.sh (a process check), not HTTP to sbiPort.
     sbiPort: 80
     sbiHttp2Port: 8080
     # yes: the NEF calls its peers over HTTP/2 and gives them its HTTP/2 callback URI (USE_HTTP2).
@@ -1695,7 +1694,7 @@ amf:
   n2Address:
     # -- N2D-1: put the N2 address on the AMF pod (macvlan net1), added and removed by the AMF under the UDSF writer lease. Needs AMF images with the lease-gated N2 address (FIXME: link the cn5g-amf PR); an older AMF image does not start (its config validation reads the address of net1 before it holds the lease, and net1 has none). Off: the chart renders as without this block.
     enabled: false
-    # -- N2D-1: the N2 address with its prefix length, a.b.c.d/nn (e.g. 192.168.30.158/24). Required when enabled. The AMF gets it as N2_ADDR_CIDR.
+    # -- N2D-1: the N2 address with its prefix length, a.b.c.d/nn (e.g. 192.0.2.158/24). Required when enabled. The AMF gets it as N2_ADDR_CIDR.
     cidr: ""
     # -- N2D-1: parent NIC of the macvlan net1, on the N2 L2 segment. It must have this name on every node that can run the AMF. Required when enabled.
     masterInterface: ""
@@ -1796,7 +1795,7 @@ n2front:
   # -- n2front.extLinkBounce hard precondition: IPv6 must be enabled in the node kernel. On a node booted with ipv6.disable=1, /proc/sys/net/ipv6/conf/<if>/ does not exist, the tuning plugin fails CNI ADD and the n2-front pod does not start (net.ipv6.conf.*.disable_ipv6=1 as a sysctl is fine: the directory stays). The chart cannot see the kernel command line; set extLinkBounce false on such nodes.
   # -- N2-6c (accelleran/cn5g-n2-front#30): the compatibility address for single-TNLA gNBs (for the migration, today's single-AMF N2 address, AD-206 MG-D3). One front holds it at a time under the role lease n2front.<site>.role-addr-0 and adds it itself (netlink, no IPAM), so it must be addable on the listed path of both front pods. Empty addrs: off (no compatibility address, no NET_RAW).
   compat:
-    # -- N2F_COMPAT_ADDRS: 1-2 addr/prefix entries, for example ["192.168.30.158/24"]; no wildcard, none also in extAddrs, no v4-mapped IPv6 (with compat on also not in extAddrs, any spelling: accelleran/cn5g-n2-front#33). Duplicates are compared as text, so two spellings of one IPv6 address are not caught.
+    # -- N2F_COMPAT_ADDRS: 1-2 addr/prefix entries, for example ["192.0.2.158/24"]; no wildcard, none also in extAddrs, no v4-mapped IPv6 (with compat on also not in extAddrs, any spelling: accelleran/cn5g-n2-front#33). Duplicates are compared as text, so two spellings of one IPv6 address are not caught.
     addrs: []
     # -- N2F_COMPAT_IFACES: one N2 path per address (net1, net2).
     ifaces: []
