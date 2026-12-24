@@ -2740,7 +2740,7 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- $v4 := regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$" $ip -}}
 {{- $v6 := eq (include "firecell-5gc.ipv6Literal" $ip) "true" -}}
 {{- if or (not (kindIs "string" $a)) (not $pfx) (not (or $v4 $v6)) (lt (atoi $pfx) 1) (gt (atoi $pfx) (ternary 32 128 $v4)) -}}
-{{- fail (printf "n2front.compat.addrs[%d]: %v must be address/prefix, a numeric IPv4 (prefix 1-32) or IPv6 (prefix 1-128) address, for example 192.168.30.158/24; v4-mapped IPv6 (::ffff:a.b.c.d) is refused (N2-6c)" $i $a) -}}
+{{- fail (printf "n2front.compat.addrs[%d]: %v must be address/prefix, a numeric IPv4 (prefix 1-32) or IPv6 (prefix 1-128) address, for example 192.0.2.158/24; v4-mapped IPv6 (::ffff:a.b.c.d) is refused (N2-6c)" $i $a) -}}
 {{- end -}}
 {{- if or (regexMatch "^0+\\.0+\\.0+\\.0+$" $ip) (regexMatch "^[0:]+$" $ip) -}}
 {{- fail (printf "n2front.compat.addrs[%d]: %s is a wildcard address (N2-6c)" $i $as) -}}
@@ -3383,10 +3383,10 @@ Usage: {{- if include "firecell-5gc.amfN2Address" . }}
 {{- end -}}
 {{- $cidr := $n2.cidr | default "" | toString -}}
 {{- if not $cidr -}}
-{{- fail "amf.n2Address.enabled (N2D-1) needs amf.n2Address.cidr, the N2 address with its prefix length (e.g. 192.168.30.158/24)" -}}
+{{- fail "amf.n2Address.enabled (N2D-1) needs amf.n2Address.cidr, the N2 address with its prefix length (e.g. 192.0.2.158/24)" -}}
 {{- end -}}
 {{- if not (regexMatch "^(0|[1-9][0-9]{0,2})(\\.(0|[1-9][0-9]{0,2})){3}/[0-9]{1,2}$" $cidr) -}}
-{{- fail (printf "amf.n2Address.cidr (N2D-1) must be an IPv4 address with its prefix length, a.b.c.d/nn (e.g. 192.168.30.158/24), octets without leading zeros, got %q" $cidr) -}}
+{{- fail (printf "amf.n2Address.cidr (N2D-1) must be an IPv4 address with its prefix length, a.b.c.d/nn (e.g. 192.0.2.158/24), octets without leading zeros, got %q" $cidr) -}}
 {{- end -}}
 {{- $parts := splitList "/" $cidr -}}
 {{- range (splitList "." (first $parts)) -}}
