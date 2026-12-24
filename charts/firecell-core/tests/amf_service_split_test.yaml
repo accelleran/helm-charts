@@ -120,3 +120,19 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "amf.headlessN2.serviceName \"oai-amf-external\": oai-amf and oai-amf-external are the AMF's own Services"
+  - it: "headlessN2 named oai-amf with ClusterIP: refused"
+    set:
+      network.amfServiceType: ClusterIP
+      amf.headlessN2.enabled: true
+      amf.headlessN2.serviceName: oai-amf
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.headlessN2.serviceName \"oai-amf\": oai-amf and oai-amf-external are the AMF's own Services"
+  - it: "headlessN2 named oai-amf-external with ClusterIP: accepted (no oai-amf-external)"
+    set:
+      network.amfServiceType: ClusterIP
+      amf.headlessN2.enabled: true
+      amf.headlessN2.serviceName: oai-amf-external
+    asserts:
+      - hasDocuments:
+          count: 2

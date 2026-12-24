@@ -58,11 +58,11 @@ spec:
     {{- if $amfWarm }}
     firecell.io/lease: holder
     {{- end }}
-{{- if ne $amfSvcType "ClusterIP" }}
 {{- $n2Name := toString (dig "headlessN2" "serviceName" "oai-amf-n2" .Values.amf) }}
-{{- if and (dig "headlessN2" "enabled" false .Values.amf) (has $n2Name (list "oai-amf" "oai-amf-external")) }}
+{{- if and (dig "headlessN2" "enabled" false .Values.amf) (or (eq $n2Name "oai-amf") (and (eq $n2Name "oai-amf-external") (ne $amfSvcType "ClusterIP"))) }}
 {{- fail (printf "amf.headlessN2.serviceName %q: oai-amf and oai-amf-external are the AMF's own Services" $n2Name) }}
 {{- end }}
+{{- if ne $amfSvcType "ClusterIP" }}
 ---
 # The outside address of the AMF (amf.serviceType / network.amfServiceType, default
 # LoadBalancer): SBI and NGAP, no management port. Rendered after oai-amf, so on an
