@@ -61,6 +61,10 @@
 {{- $fcaps := $.Values.upf.fcaps | default dict }}
 {{- /* Instance fcaps.enabled wins over upf.fcaps.enabled; the other fcaps settings stay UPF-wide. */}}
 {{- $fcapsOn := include "firecell-5gc.upfFcapsOn" (dict "ctx" $ "inst" $inst) }}
+{{- /* The UPF listens on the fixed oai::fcaps::kDefaultManagementPort and reads no port from the chart. */}}
+{{- if and $fcapsOn (ne (int ($fcaps.mnsPort | default 9091)) 9091) }}
+{{- fail (printf "upf.fcaps.mnsPort %v: the UPF serves its MnS on 9091 only (oai::fcaps::kDefaultManagementPort; it reads no port from the chart), so FCAPS_MNS_ROOT, the container port and the Service must use 9091" $fcaps.mnsPort) }}
+{{- end }}
 {{- if and $fcapsOn (hasKey ($inst.fcaps | default dict) "enabled") (eq ($fcaps.intentMode | default "configmap") "pvc") (or $suffix (not $fcaps.enabled)) }}
 {{- fail (printf "%s: fcaps.enabled per instance is not supported with upf.fcaps.intentMode pvc: the chart creates only oai-upf-cm-state (templates/upf/pvc.yaml), for the single UPF with upf.fcaps.enabled" $appName) }}
 {{- end }}

@@ -1,0 +1,67 @@
+# helm upgrade --reuse-values from chart 0.2.2 keeps the old release's values,
+# so no key added since then has its chart default. The templates fall back to
+# the same defaults, so the upgrade renders as a normal one.
+suite: upgrade from chart 0.2.2 with --reuse-values
+release:
+  name: t
+  namespace: firecell-nms
+values:
+  - values/reuse-values-from-0.2.2.yaml
+templates:
+  - templates/*.yaml
+  - templates/*/*.yaml
+tests:
+  - it: renders every template
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: nms-api mounts the SBI client certificate and the alarm webhook token Secrets under their default names
+    template: templates/backend/api.yaml
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: sbi-tls
+            secret:
+              secretName: sbi-tls-nms
+              optional: true
+              defaultMode: 0440
+              items:
+                - {key: ca.crt, path: ca.crt}
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: alarm-webhook-token
+            secret:
+              secretName: nms-alarm-webhook-token
+              optional: true
+              defaultMode: 0440
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /healthz
+
+  - it: the backend config keeps per-UE PM on and the branding ConfigMap, as the chart defaults do
+    template: templates/backend/configmap.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: data.FIRECELL_NMS_NG_RAN_PM_UE_ENABLED
+          value: "true"
+      - equal:
+          path: data.FIRECELL_NMS_NG_BRANDING_CONFIGMAP
+          value: nms-branding
+
+  - it: no fc-acs, as with acs.enabled false
+    template: templates/acs/deployment.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: no OIDC ConfigMap, as with backend.auth.enabled false
+    template: templates/backend/oidc-configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 0

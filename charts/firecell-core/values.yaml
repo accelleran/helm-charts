@@ -1470,8 +1470,8 @@ nssf:
 amf:
   enabled: true
   image: cn5g-amf
-  # -- AD-321: terminationGracePeriodSeconds of the AMF pods (Deployment or A-A seats), the Kubernetes default 30. The render refuses a value below the AMF's SIGTERM stop up to its UDSF lease release: the holder label removal 1.5 s (amf.warmStandby only) + HTTP/2 stop 4.5 s + UDSF flush 5 s + NRF deregistration 1 s + one lease call (A-A off: coreConfig.httpRequestTimeoutMs; A-A on: at most 2.5 s), the flush and the lease call only with the UDSF. Below that the kubelet kills the AMF before the release, and the lease then frees only at its expiry. Upgrade: an install with A-A off, the UDSF and coreConfig.httpRequestTimeoutMs above 19500 (18000 with amf.warmStandby) fails to render until this value is raised.
-  terminationGracePeriodSeconds: 30
+  # -- terminationGracePeriodSeconds of the AMF pods (Deployment or A-A seats). The AMF's SIGTERM stop up to its UDSF lease release takes up to: the holder label removal 1.5 s (amf.warmStandby only) + HTTP/2 stop 4.5 s + UDSF flush 5 s + NRF deregistration 1 s + one lease call (A-A off: coreConfig.httpRequestTimeoutMs; A-A on: at most 2.5 s), the flush and the lease call only with the UDSF. Empty (the default): derived, the Kubernetes default 30 or that sum rounded up to whole seconds, whichever is larger. A number: used as it is, and the render refuses one below the sum, since the kubelet would kill the AMF before the release and the lease would free only at its expiry.
+  terminationGracePeriodSeconds: ""
   # Fast-recovery Q2 "ready means serving": the AMF publishes a marker file
   # (NF_READY_FILE, in an in-memory emptyDir) only while it serves: UDSF restore
   # done and writer lease held. The readiness probe then reads the healthz
@@ -3841,8 +3841,10 @@ networkPolicies:
   ciliumPolicies: false
   # Whether to allow ingress from nms.namespace (defaults to true when fcAcsAgent enabled)
   allowNmsNamespace: true
-  # -- AD-199-upd2: callers of the AMF seats' MnS port 9091. With network policies and the per-seat AMF (amf.activeActive.enabled) on, the seats have their own policy (amf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other AMF port keeps the cp-isolation sources. An empty list closes 9091.
+  # -- AD-199-upd2: callers of the AMF's MnS port 9091. With network policies on, the AMF (the per-seat AMF or the single-AMF Deployment) has its own policy (amf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other AMF port keeps the cp-isolation sources. An empty list closes 9091.
   amfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
+  # -- Callers of the MnS port of the other control-plane NFs (AUSF, UDM, UDR, PCF, NRF, EIR, NEF, UDSF; MnS port 9091, fixed in the NFs). With network policies on, each enabled NF has its own policy (<nf>-mns, the counterpart of smf-mns): the MnS port only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace; every other port keeps the cp-isolation sources. An empty list closes the MnS port. The UPF is outside these policies.
+  nfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
   # -- Callers of the SMF MnS port 9091 (AD-138). With network policies on, the SMF has its own
   # policy (smf-mns): 9091 only from pods of nms.namespace with one of these app labels (the
   # firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other SMF
