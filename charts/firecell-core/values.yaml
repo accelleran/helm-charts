@@ -2400,7 +2400,9 @@ upf:
   # held sessions keep forwarding with their last rules; they go back to the SMF when it returns,
   # or to another SMF that takes them over, and what is left at the end of the time is deleted.
   # Empty: not written (the UPF default 0: the sessions are deleted when the heartbeat fails).
-  # Above 0 it needs `smfs`: the UPF sends heartbeats only on the associations it opened.
+  # Above 0 it needs `smfs` on an item without HA: such a UPF sends heartbeats only on the
+  # associations it opened. An HA item (upf.instances[].ha) also heartbeats the associations
+  # the SMF opened, so it holds with `smfs` empty (LIM-100).
   # Needs a UPF image that reads the key; an older UPF ignores it without a warning and holds
   # nothing. An instance's own `smfUnreachableHoldS` replaces this value for that instance.
   smfUnreachableHoldS: ""
@@ -2653,8 +2655,9 @@ upf:
       # support_features.smf_unreachable_hold_s of every HA item that sets no
       # smfUnreachableHoldS of its own (empty: upf.smfUnreachableHoldS, as for items
       # without HA). Keep it above the time the SMF holder needs to move to the other
-      # server, so the UPF does not drop its sessions during that move. Above 0 it needs
-      # smfs on the item (see upf.smfUnreachableHoldS).
+      # server, so the UPF does not drop its sessions during that move. An HA item holds
+      # with smfs empty (it heartbeats the associations the SMF opened). A pair member must
+      # keep smfs empty when the SMF runs more than one seat (smf.activeActive; LIM-100).
       smfUnreachableHoldS: ""
       # TEIDs of a takeover item's two pods: shared (default) gives both [1, 2^32-1];
       # halves gives the primary pod [1, 2^31-1] and the takeover pod [2^31, 2^32-1]
@@ -2811,7 +2814,8 @@ upf:
   #     # The SMFs this UPF opens its PFCP associations to; replaces upf.smfs
   #     # (see there). Needs registerNf "no".
   #     smfs: ["10.x.x.z"]
-  #     # Replaces upf.smfUnreachableHoldS (see there). Above 0 needs smfs.
+  #     # Replaces upf.smfUnreachableHoldS (see there). Above 0 needs smfs, unless the
+  #     # item has ha (an HA item holds with smfs empty).
   #     smfUnreachableHoldS: 1800
   #     # FCAPS for this instance: enabled replaces upf.fcaps.enabled (MnS env,
   #     # port, intent ConfigMap mount, Service port mns); every other fcaps
