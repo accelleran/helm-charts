@@ -895,8 +895,7 @@ udsf:
     # 6390 take ingress only from the UDSF pods, the udsf-redis pods and the
     # chart's Redis Jobs (W-4 converge, Sentinel on/off, cas-on, post-flight),
     # plus extraFrom (NetworkPolicyPeer entries, for example a monitoring
-    # namespace). The StatefulSet layout has no AUTH (RH-15), so this is the
-    # cheap mitigation; cp-isolation then leaves the udsf-redis pods out.
+    # namespace); cp-isolation then leaves the udsf-redis pods out.
     # networkPolicy:
     #   enabled: true
     #   extraFrom: []
@@ -2066,8 +2065,8 @@ smf:
   # top-level fcaps.mns.interface_name the UPF image reads, and FCAPS_MNS_LISTEN_HOST is not
   # rendered for that UPF (its producer is then not reached through the Service). Unset, a
   # hostNetwork UPF with fcaps on listens on the node IP (FCAPS_MNS_LISTEN_HOST from the pod
-  # IP), not on every node address. The MnS takes CM writes without authentication (v1): where
-  # the node IP also carries N3 or N6, set mnsInterface or filter 9091 on the host. The
+  # IP), not on every node address. Where the node IP also carries N3 or N6, set mnsInterface
+  # or filter 9091 on the host. The
   # MnS port is fixed (9091) in the UPF. Two hostNetwork upf.instances[] items that can run on
   # one node are refused when their healthz ports or MnS producers collide; an item placed by
   # a node label is checked only with upf.instances[].nodes (a list of node names, used by
