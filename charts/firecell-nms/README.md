@@ -137,6 +137,34 @@ Until a chart carries these, the NMS sees no pods in that namespace (element rea
 
 The control plane runs as its own ServiceAccount, `nms-control-plane`; nms-api and nms-worker run as `nms`. The core, CU, DU and Domain Proxy charts bind both accounts in their namespaces; before upgrading from 0.2.2 or older, see the order in section 4. In the NMS namespace `nms` has the Role `nms-self` and, with `backend.branding.configMap`, `nms-branding`, and it alone reads the nodes; the control plane builds no support bundles and serves no branding, so it has none of these. Its one Role there, `nms-control-plane-snmp-keys`, can create Secrets (Kubernetes cannot narrow `create` by name) and read the one Secret `nms-snmp-keys`. The control plane creates that Secret, immutable, the first time the SNMP northbound module is switched on: the private sealing keys and the SNMP engine ID suffix. nms-api seals the SNMP credentials with the public key in the database, and cannot read the private key.
 
+### 2.2 O1 NETCONF Login
+
+The backend logs in to the NETCONF (O1) server of every DU, CU-CP and CU-UP with an SSH key. By default the chart makes that key (`backend.o1.netconf.key.source: helm`):
+
+- Secret `nms-o1-netconf-key` holds the private key (ECDSA P-256). It stays in the NMS namespace and is mounted read-only into the API, worker and control plane. Upgrades keep it, and so does an uninstall.
+- ConfigMap `nms-o1-netconf-public-key` holds the public key, as an `authorized_keys` line. Every RAN element needs this line; it is not a secret.
+
+Give the public key to the RAN elements, in every namespace that has some, and name the Secret in the firecell-du and firecell-cu value `o1.netconf.existingSecret`:
+
+```sh
+pub="$(kubectl -n firecell-nms get configmap nms-o1-netconf-public-key -o jsonpath='{.data.authorized_keys}')"
+for ns in <ran-namespace> [<ran-namespace-2> ...]; do
+  kubectl -n "$ns" create secret generic o1-netconf --from-literal=authorized_keys="$pub"
+done
+```
+
+The public key can also go straight into the firecell-du / firecell-cu value `o1.netconf.authorizedKeys`; those charts then make the Secret.
+
+- **Backend version.** Key login needs a backend newer than 6.0.1.
+- **User name.** The key logs in as `netconf`, the elements' default user. For another user, put `username` in the RAN Secrets and set `O1_NETCONF_USER` in `backend.extraEnv`.
+- **Elements without the key.** `defaultFallback` (on by default in the backend) lets the backend reach elements that have not taken the NMS's key yet. Set it to `false` once every element has the key.
+- **Your own key.** Set `key.source: existingSecret` and `key.existingSecret` to a Secret in the NMS namespace whose key `private-key` holds an ECDSA or ed25519 private key without a passphrase. The chart then makes no ConfigMap: `ssh-keygen -y -f <file>` prints the public key. Use this with tools that apply `helm template` output (they cannot read the cluster, so each render would make a new key). A Secret with an unusable key is reported as an ERROR in the backend log ("O1 NETCONF key file ...").
+- **Changing the key.** An element reads its Secret when it starts. Put the new public key in the RAN Secrets as a second line, restart the elements, change the NMS key, then remove the old line. The NMS reads the key at every login and needs no restart. To replace the chart's key, move to `key.source: existingSecret`.
+- **Encrypt Secrets at rest.** The private key logs in to every element: enable etcd encryption at rest for Secrets, and limit who may read Secrets in the NMS namespace.
+- **Password login** is for elements that cannot take a key. Set `key.source: none` and name a Secret with keys `username` and `password` in `existingSecret` with the values of the RAN Secrets. While the NMS has a key it does not try a password, so the chart refuses to render with a password next to a key (`existingSecret`, or `O1_NETCONF_PASSWORD` in `backend.extraEnv`). The password is read at start only: after a change, run `kubectl -n <nms-namespace> rollout restart deployment/nms-api deployment/nms-worker statefulset/nms-control-plane`. Moving a site from a password to the key is a short planned O1 interruption (the RAN keeps running): change the RAN Secrets and the NMS values in the same window, and restart the elements.
+- **Named Secrets must exist.** A missing Secret, or a missing key in it, keeps the API, worker and control plane from starting (`ContainerCreating` for the key, `CreateContainerConfigError` for the password). With `optional: true` they start, and elements without the key are reached as before the key.
+- **Host keys.** The backend pins each element's SSH host key after the first successful login, by default in its database (`hostKeyStore: db`). A changed key is refused before any login is sent and raises `nms-o1-host-key-changed`; accept it in the CM console (element page, O1 access) after comparing the fingerprint with the element's log line "SSH host key in use".
+
 ## 3. Installation
 
 ```sh
@@ -172,6 +200,7 @@ File names, sizes and checks: nms-frontend `docs/LOGO_CUSTOMIZATION.md`.
 ## 4. Upgrades and Rollbacks
 
 - **From 0.2.2 or older: upgrade the core, CU, DU and Domain Proxy charts first, this chart last.** The control plane now runs as `nms-control-plane`, and only those charts' new versions give that account its rights in their namespaces. With this chart upgraded first, the control plane gets Forbidden there: the NMS no longer knows whether the elements' pods are ready and does not write the Domain Proxy's allowlist, until each of those releases is upgraded too. The other order is safe: the new versions still bind `nms`, and a binding may name an account that does not exist yet. If you set `nms.rbac: false` there, add `nms-control-plane` to your own bindings instead. Keep the core's SBI TLS and OAuth2 as they are during this upgrade, and turn them on after the NMS is upgraded: 0.2.2 does not mount the client certificate and cannot reach a core that requires it.
+- **O1 login password in `backend.extraEnv`.** The chart now makes a key for the O1 NETCONF login and refuses to render with `O1_NETCONF_PASSWORD` next to it. Set `backend.o1.netconf.key.source: none` to keep the password, or move the elements to the key (section 2.2).
 - **Migrations run once, before new pods serve.** On an upgrade that changes the backend image, the old control plane stops first. That takes up to `backend.terminationGracePeriodSeconds` (660s by default), while it finishes in-flight work. The new control plane then migrates. New API and worker pods wait for the migrated schema; until then the old pods keep serving.
 - **Timeouts.** New API and worker pods can wait for the grace period plus the migration, so their rollout deadline (`backend.progressDeadlineSeconds`, 1200s) must exceed the grace period; the chart refuses to render otherwise. Give `helm upgrade --timeout`, or the HelmRelease `spec.timeout`, at least 20m with the defaults, and more if you raise either value.
 - **Rolling the image back across a migration needs a manual schema downgrade.** The backend starts only on exactly its own head revision. An older image on a newer schema stops in `check-schema` / `wait-for-schema`, with `database is at migration <rev>, ahead of this image (head <old head>)`, and stays down. The API pods of the newer image keep serving: with two replicas, the rollout cannot take one away. Downgrade the schema with the newer image, from one of those pods; the older pods then start on their next retry:
@@ -404,6 +433,12 @@ The following table lists the configurable parameters of the firecell-nms chart 
 | backend.image.repository | string | `"accelleran/nms-backend"` | Image repository path, including the org (kept when the registry is rewritten). |
 | backend.image.tag | string | `"6.0.1"` | Image tag. |
 | backend.initResources | object | `{"limits":{"cpu":"500m","memory":"512Mi"},"requests":{"cpu":"50m","memory":"128Mi"}}` | Resources of the check-schema, migrate, bootstrap and wait-for-schema init containers. |
+| backend.o1.netconf.defaultFallback | bool | `nil` | O1_NETCONF_DEFAULT_FALLBACK (true or false): lets the backend reach elements that have not taken the NMS's key yet. Set false once every element has it; also changeable at runtime (PUT /api/settings). Unset: the backend default, true. |
+| backend.o1.netconf.existingSecret | string | `""` | Password login, for elements that cannot take a key; needs key.source none. An existing Secret in the NMS namespace (a quoted string) with keys `username` and `password`, the same values as the RAN namespace's Secret. Rendered as O1_NETCONF_USER and O1_NETCONF_PASSWORD into the API, worker and control plane, which read them at start only: restart the backend after changing the Secret. |
+| backend.o1.netconf.hostKeyStore | string | `""` | O1_NETCONF_HOSTKEY_STORE: where the backend pins the elements' SSH host keys: db (kept across restarts, a changed key is accepted in the CM console) or tmp (each pod's /tmp). Empty: the backend default, db. |
+| backend.o1.netconf.key.existingSecret | string | `""` | With source existingSecret: the Secret in the NMS namespace (a quoted string) whose key `private-key` holds an ECDSA or ed25519 private key without a passphrase. |
+| backend.o1.netconf.key.source | string | `"helm"` | Where the NMS's private key for the O1 NETCONF login comes from. helm: the chart makes an ECDSA P-256 key on the first install (Secret nms-o1-netconf-key), keeps it on upgrades and on uninstall, and puts the public half in ConfigMap nms-o1-netconf-public-key, key `authorized_keys`, as the firecell-du / firecell-cu Secret takes it. existingSecret: the Secret named below. none: no key; the backend logs in with a password. `helm template` cannot read the cluster, so each render makes a new key: use existingSecret with a tool that applies rendered manifests. Needs a backend newer than 6.0.1. |
+| backend.o1.netconf.optional | bool | `false` | Whether the backend pods may start without the Secret named in `key.existingSecret` or `existingSecret`, or without its keys (true or false). false: they do not start, so a typo is seen at once. true: they start without it, and elements without the key are reached as before the key. |
 | backend.progressDeadlineSeconds | int | `1200` | Rollout deadline of the API and worker Deployments. New pods wait for the old control plane to stop and the migration to finish, so it must exceed terminationGracePeriodSeconds plus the migration time. Keep the Helm / HelmRelease timeout above it. |
 | backend.sbi.clientCertSecret | string | `"sbi-tls-nms"` | The Secret firecell-core writes (its nms.sbiClientCert.secretName). Minimum image: the first nms-backend release after 6.0.1 (accelleran/nms-backend#401; no tag yet). 6.0.1 ignores the mount. |
 | backend.terminationGracePeriodSeconds | int | `660` | Longer than the backend's slowest lifecycle operation (600s), so workers and the control plane can finish in-flight work after SIGTERM. On an image change the new control plane, and so the migration, starts only after the old one has stopped: up to this long. |

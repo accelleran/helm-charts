@@ -1,0 +1,92 @@
+# The key the chart makes for the O1 NETCONF login (backend.o1.netconf.key.source helm). The private
+# keys below are the published example keys of RFC 6979, A.2.5 (P-256) and A.2.6 (P-384); the
+# expected public key is what ssh-keygen -y prints for the first.
+suite: O1 NETCONF key made by the chart
+release:
+  name: t
+  namespace: firecell-nms
+templates:
+  - templates/backend/o1-netconf-key.yaml
+tests:
+  - it: makes a P-256 key on the first install and keeps it on uninstall
+    documentIndex: 0
+    asserts:
+      - isKind: {of: Secret}
+      - equal: {path: metadata.name, value: nms-o1-netconf-key}
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+      - matchRegex:
+          path: data["private-key"]
+          decodeBase64: true
+          pattern: ^-----BEGIN EC PRIVATE KEY-----\n
+
+  - it: gives the public half as an authorized_keys line, and nothing else
+    documentIndex: 1
+    asserts:
+      - isKind: {of: ConfigMap}
+      - equal: {path: metadata.name, value: nms-o1-netconf-public-key}
+      - matchRegex:
+          path: data.authorized_keys
+          pattern: ^ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABB[A-Za-z0-9+/]{87}= firecell-nms\n$
+      - notExists: {path: 'data["private-key"]'}
+
+  - it: keeps the live key on upgrade and derives its public half
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: nms-o1-netconf-key, namespace: firecell-nms}
+          data:
+            private-key: LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCk1IY0NBUUVFSU1tdnFkaEZ1blVXYTF3aFYyZXgxcE5PVU1QYk51aWJFbnVLWWlzU0QyY2hvQW9HQ0NxR1NNNDkKQXdFSG9VUURRZ0FFWVA3VXVpVmFuVEhKWWV0MHhqVnRhTUJKdUpJN1lmcHM1bWxpTG1EeW43WjVBLzRRQ0xpOAptYVFhNmVsV0tMeGs4dkd5REMxK24xRjNvOEtVMUVZaW1RPT0KLS0tLS1FTkQgRUMgUFJJVkFURSBLRVktLS0tLQo=
+    asserts:
+      - equal:
+          path: data["private-key"]
+          value: LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCk1IY0NBUUVFSU1tdnFkaEZ1blVXYTF3aFYyZXgxcE5PVU1QYk51aWJFbnVLWWlzU0QyY2hvQW9HQ0NxR1NNNDkKQXdFSG9VUURRZ0FFWVA3VXVpVmFuVEhKWWV0MHhqVnRhTUJKdUpJN1lmcHM1bWxpTG1EeW43WjVBLzRRQ0xpOAptYVFhNmVsV0tMeGs4dkd5REMxK24xRjNvOEtVMUVZaW1RPT0KLS0tLS1FTkQgRUMgUFJJVkFURSBLRVktLS0tLQo=
+        documentIndex: 0
+      - equal:
+          path: data.authorized_keys
+          value: |
+            ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGD+1LolWp0xyWHrdMY1bWjASbiSO2H6bOZpYi5g8p+2eQP+EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk= firecell-nms
+        documentIndex: 1
+
+  - it: reads a PKCS#8 key as well
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: nms-o1-netconf-key, namespace: firecell-nms}
+          data:
+            private-key: LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ3lhK3AyRVc2ZFJaclhDRlgKWjdIV2swNVF3OXMyNkpzU2U0cGlLeElQWnlHaFJBTkNBQVJnL3RTNkpWcWRNY2xoNjNUR05XMW93RW00a2p0aAorbXptYVdJdVlQS2Z0bmtEL2hBSXVMeVpwQnJwNlZZb3ZHVHk4YklNTFg2ZlVYZWp3cFRVUmlLWgotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg==
+    asserts:
+      - equal:
+          path: data["private-key"]
+          value: LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ3lhK3AyRVc2ZFJaclhDRlgKWjdIV2swNVF3OXMyNkpzU2U0cGlLeElQWnlHaFJBTkNBQVJnL3RTNkpWcWRNY2xoNjNUR05XMW93RW00a2p0aAorbXptYVdJdVlQS2Z0bmtEL2hBSXVMeVpwQnJwNlZZb3ZHVHk4YklNTFg2ZlVYZWp3cFRVUmlLWgotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg==
+        documentIndex: 0
+      - equal:
+          path: data.authorized_keys
+          value: |
+            ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGD+1LolWp0xyWHrdMY1bWjASbiSO2H6bOZpYi5g8p+2eQP+EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk= firecell-nms
+        documentIndex: 1
+
+  - it: refuses a live key of another curve
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: nms-o1-netconf-key, namespace: firecell-nms}
+          data:
+            private-key: LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCk1JR2tBZ0VCQkRCcm5UMnRMaHVNSEFXeG1IVzJaWjlONGp3N1pudnlsN3FhcEhkQWVIRTMySmJWY2s1TWNLZ2wKK0hMSjZtRFM3ZldnQndZRks0RUVBQ0toWkFOaUFBVHNPazVCVzA0WnBGYUdHQUtmUW4rbDJwcUx4SzZTNEM0RwpxdVVvYXpBTVpONzQ4T3FRVllaZ1pLSlVVVlNBdkJPQUZkbTNMWDFYSkU2bzc1ckF4aUdKWndpbGsyZjUzN24xClRLaExQeHlkc1NpTEl4dzY0TlQrYzBUOUpUTW1SeUE9Ci0tLS0tRU5EIEVDIFBSSVZBVEUgS0VZLS0tLS0K
+    asserts:
+      - failedTemplate:
+          errorPattern: "^Secret nms-o1-netconf-key does not hold the ECDSA P-256 key this chart makes"

@@ -67,6 +67,7 @@ spec:
             - {name: tmp, mountPath: /tmp}
             {{- include "firecell-nms.acs.clientMount" . | nindent 12 }}
             {{- include "firecell-nms.backend.sbiMount" . | nindent 12 }}
+            {{- with (include "firecell-nms.backend.o1KeyMount" .) }}{{ . | nindent 12 }}{{- end }}
             - {name: bundles, mountPath: {{ .Values.supportLogs.bundles.dir }}}
       volumes:
         - name: kubeconfig
@@ -76,6 +77,7 @@ spec:
         - {name: tmp, emptyDir: {}}
         {{- include "firecell-nms.acs.clientVolume" . | nindent 8 }}
         {{- include "firecell-nms.backend.sbiVolume" . | nindent 8 }}
+        {{- with (include "firecell-nms.backend.o1KeyVolume" .) }}{{ . | nindent 8 }}{{- end }}
         # Scratch space while a bundle is built; the finished archive goes
         # to the database, so nothing here needs to outlive the pod.
         - name: bundles
