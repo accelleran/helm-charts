@@ -23,17 +23,26 @@ front adopts only after lease expiry + G instead (slower, still no NMS dependenc
 The bounds are AMF and cs code constants, not chart values. FIXME(owner: lane5): re-check
 them on each AMF pin bump.
 
+amf.terminationGracePeriodSeconds unset (null, "" or absent, as after helm upgrade
+--reuse-values from a chart without the key): the grace is derived, the Kubernetes default 30
+or the sum rounded up to whole seconds, whichever is larger, so a long
+coreConfig.httpRequestTimeoutMs no longer blocks an upgrade. A value that is set is checked
+against the sum and refused below it.
+
 firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 */ -}}
 {{- define "firecell-5gc.amfShutdown" -}}
 {{- $a := .Values.amf -}}
 {{- $raw := $a.terminationGracePeriodSeconds -}}
-{{- if kindIs "invalid" $raw -}}{{- $raw = 30 -}}{{- end -}}
+{{- $derive := or (kindIs "invalid" $raw) (eq (toString $raw) "") -}}
+{{- $grace := int64 30 -}}
+{{- if not $derive -}}
 {{- $g := include "firecell-5gc.wholeNumber" $raw -}}
 {{- if or (not $g) (lt (int64 $g) 1) -}}
 {{- fail (printf "amf.terminationGracePeriodSeconds %v: a whole number of seconds, 1 or more (AD-321)" $raw) -}}
 {{- end -}}
-{{- $grace := int64 $g -}}
+{{- $grace = int64 $g -}}
+{{- end -}}
 {{- $aaOn := include "firecell-5gc.amfAaWorkload" . -}}
 {{- $udsf := or .Values.udsf.enabled (eq (.Values.coreConfig.amf.enableUdsf | default "no" | toString | lower) "yes") -}}
 {{- $http := int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000) -}}
@@ -49,7 +58,9 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 {{- $flush := ternary 5000 0 $udsf -}}
 {{- $label := ternary 1500 0 (eq (toString (dig "warmStandby" "enabled" false $a)) "true") -}}
 {{- $need := add $label 4500 $flush 1000 $rpc -}}
-{{- if lt (mul $grace 1000) $need -}}
+{{- if $derive -}}
+{{- $grace = max $grace (div (add $need 999) 1000) | int64 -}}
+{{- else if lt (mul $grace 1000) $need -}}
 {{- fail (printf "amf.terminationGracePeriodSeconds %d: the AMF's SIGTERM stop needs up to %d ms before the kubelet may kill it (holder label %d + HTTP/2 stop 4500 + UDSF flush %d + NRF deregistration 1000 + UDSF lease release %d, from coreConfig.httpRequestTimeoutMs %d%s; the label with amf.warmStandby only, the flush and the release with the UDSF only), so use at least %d (AD-321)" $grace $need $label $flush $rpc $http (ternary " capped by the A-A TTL/6" "" (and $udsf (eq $aaOn "true"))) (div (add $need 999) 1000)) -}}
 {{- end -}}
 {{- dict "grace" $grace "needMs" $need | toJson -}}
@@ -59,13 +70,15 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
   amf.n2Stall (cn5g-amf#336, src/sctp/sctp_n2_stall.hpp): N2 receive stall detection.
   action off (default) renders nothing, as before the key existed; log or abort renders
   AMF_N2_STALL_ACTION and AMF_N2_STALL_TIMEOUT_S (whole seconds 5..600). An AMF image
-  without #336 ignores both. YAML reads a bare off as false: that is off too.
+  without #336 ignores both. YAML reads a bare off as false: that is off too. An absent key,
+  null or "" (helm upgrade --reuse-values from a chart without amf.n2Stall, or amf.n2Stall:
+  null) is off as well.
   Context: root. Returns the env items as YAML, or "".
 */ -}}
 {{- define "firecell-5gc.amfN2StallEnv" -}}
 {{- $c := .Values.amf.n2Stall | default dict -}}
 {{- $a := get $c "action" -}}
-{{- if or (kindIs "invalid" $a) (and (kindIs "bool" $a) (not $a)) -}}{{- $a = "off" -}}{{- end -}}
+{{- if or (kindIs "invalid" $a) (and (kindIs "bool" $a) (not $a)) (eq (toString $a) "") -}}{{- $a = "off" -}}{{- end -}}
 {{- $a = toString $a -}}
 {{- $ok := list "off" "log" "abort" -}}
 {{- if not (has $a $ok) -}}
