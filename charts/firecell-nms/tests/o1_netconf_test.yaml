@@ -1,4 +1,4 @@
-# The O1 NETCONF login of the RAN elements from an existing Secret,
+# The O1 NETCONF password login of the RAN elements from an existing Secret (key.source none),
 # in every process that opens NETCONF sessions: the API, the worker and the
 # control plane. Helm stops at the first failing template, which is the
 # worker's, so the refusals are checked there.
@@ -12,6 +12,7 @@ templates:
   - templates/backend/control-plane.yaml
   - templates/backend/configmap.yaml
 set:
+  backend.o1.netconf.key.source: none
   backend.o1.netconf.existingSecret: o1-netconf
 tests:
   - it: nms-api gets the login from the Secret
@@ -78,7 +79,7 @@ tests:
       - failedTemplate:
           errorMessage: "backend.extraEnv sets O1_NETCONF_USER, which backend.o1.netconf also sets: remove it from extraEnv"
 
-  - it: keeps O1_NETCONF_* in extraEnv when no Secret is named
+  - it: keeps O1_NETCONF_PASSWORD in extraEnv when no Secret is named and there is no key
     template: templates/backend/api.yaml
     documentSelector:
       path: kind
@@ -98,7 +99,7 @@ tests:
       backend.o1.netconf.existingsecret: o1-netconf
     asserts:
       - failedTemplate:
-          errorMessage: "backend.o1.netconf.existingsecret: unknown key (known: defaultFallback, existingSecret, hostKeyStore, keySecret, optional)"
+          errorMessage: "backend.o1.netconf.existingsecret: unknown key (known: defaultFallback, existingSecret, hostKeyStore, key, optional)"
 
   - it: refuses a Secret name that is not a string
     template: templates/backend/worker.yaml

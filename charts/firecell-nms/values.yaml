@@ -280,53 +280,42 @@ backend:
   # (README, O1 NETCONF Login).
   o1:
     netconf:
-      # -- Existing Secret in the NMS namespace (a quoted string) with keys
-      # `username` and `password`, the same values as the RAN namespace's
-      # Secret (Secrets are namespaced, so it is a copy). Both keys are
-      # required unless `optional` is true: a missing Secret or key stops the
-      # backend pods (CreateContainerConfigError) rather than leaving the NMS on
-      # the lab login. Rendered as O1_NETCONF_USER and O1_NETCONF_PASSWORD into
-      # the API, worker and control plane; do not also set those in extraEnv.
-      # Optional key `previous-password` (O1_NETCONF_PASSWORD_PREVIOUS, needs
-      # nms-backend#286): the password before a rotation, tried after the
-      # current one until every element has moved.
-      # Read at start only: restart the backend after changing the Secret.
-      # Empty: what extraEnv sets, else the backend's built-in lab login.
+      key:
+        # -- Where the NMS's private key for the O1 NETCONF login comes from.
+        # helm: the chart makes an ECDSA P-256 key on the first install (Secret
+        # nms-o1-netconf-key), keeps it on upgrades and on uninstall, and puts
+        # the public half in ConfigMap nms-o1-netconf-public-key, key
+        # `authorized_keys`, as the firecell-du / firecell-cu Secret takes it.
+        # existingSecret: the Secret named below. none: no key; the backend
+        # logs in with a password. `helm template` cannot read the cluster, so
+        # each render makes a new key: use existingSecret with a tool that
+        # applies rendered manifests. Needs a backend newer than 6.0.1.
+        source: helm
+        # -- With source existingSecret: the Secret in the NMS namespace (a
+        # quoted string) whose key `private-key` holds an ECDSA or ed25519
+        # private key without a passphrase.
+        existingSecret: ""
+      # -- Password login, for elements that cannot take a key; needs key.source
+      # none. An existing Secret in the NMS namespace (a
+      # quoted string) with keys `username` and `password`, the same values as
+      # the RAN namespace's Secret. Rendered as O1_NETCONF_USER and
+      # O1_NETCONF_PASSWORD into the API, worker and control plane, which read
+      # them at start only: restart the backend after changing the Secret.
       existingSecret: ""
-      # -- Existing Secret in the NMS namespace (a quoted string) with key
-      # `private-key`: the NMS's ed25519 or ECDSA private key for key-based
-      # login (recommended for production: the RAN Secrets then carry only
-      # the public key in `authorized_keys`). Mounted read-only at
-      # /etc/firecell-nms/o1-netconf-key and passed as O1_NETCONF_KEY_FILE,
-      # the global credential tried first. A usable key replaces the password
-      # of `existingSecret`: the backend then tries the key, `previous-password`
-      # and, while the fallback is on, the lab login, not `password`. To move
-      # from the password to the key, also put the current password in
-      # `previous-password` until every element has the public key. The key
-      # logs in as O1_NETCONF_USER: the `username` of `existingSecret`, else
-      # the built-in user (for another user without `existingSecret`, set
-      # O1_NETCONF_USER in extraEnv).
-      # Required unless `optional` is true; a Secret whose key is unusable
-      # (RSA, passphrase, not a key) is skipped with an ERROR in the backend
-      # log. Read at every login, no restart needed.
-      # Needs a backend with nms-backend#286 (key login).
-      keySecret: ""
-      # -- O1_NETCONF_DEFAULT_FALLBACK (true or false): the backend tries the
-      # built-in lab login last, for elements that have not taken the
-      # site credential yet. Unset: the backend default, true (RC3). Turn it
-      # off once every element uses the site credential; also changeable at
-      # runtime (PUT /api/settings). Needs nms-backend#286.
+      # -- (bool) O1_NETCONF_DEFAULT_FALLBACK (true or false): lets the backend
+      # reach elements that have not taken the NMS's key yet. Set false once
+      # every element has it; also changeable at runtime (PUT /api/settings).
+      # Unset: the backend default, true.
       defaultFallback: null
       # -- O1_NETCONF_HOSTKEY_STORE: where the backend pins the elements' SSH
       # host keys: db (kept across restarts, a changed key is accepted in the
-      # CM console) or tmp (each pod's /tmp, as before). Empty: the backend
-      # default, db. Needs nms-backend#286.
+      # CM console) or tmp (each pod's /tmp). Empty: the backend default, db.
       hostKeyStore: ""
-      # -- Whether the backend pods may start without the `existingSecret` or
-      # `keySecret` Secret or their keys (true or false). false (the default):
-      # they do not start, so a typo is seen at once. true: they start (core,
-      # subscriber and alarm management keep running) and the backend falls
-      # back to the next login, the built-in lab login at the end.
+      # -- Whether the backend pods may start without the Secret named in
+      # `key.existingSecret` or `existingSecret`, or without its keys (true or
+      # false). false: they do not start, so a typo is seen at once. true: they
+      # start without it, and elements without the key are reached as before
+      # the key.
       optional: false
 
   # -- Extra environment (EnvVar list) for the API, worker and control plane,
