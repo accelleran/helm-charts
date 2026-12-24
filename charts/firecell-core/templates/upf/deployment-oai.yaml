@@ -51,14 +51,20 @@
 {{- range $idx, $inst := $instances }}
 {{- $suffix := ($inst.suffix | default "" | toString) }}
 {{- $healthPort := add 9090 $idx }}
-{{- /* Per-instance healthz port: on hostNetwork the default 9090+idx gives the second
-       instance 9091, which is the MnS port (FCAPS_MNS_LISTEN_HOST, the node IP). */}}
+{{- /* Per-instance healthz port: the default is 9090 + idx, skipping 9091 (the MnS port,
+       FCAPS_MNS_LISTEN_HOST on the node IP with hostNetwork): 9090, 9092, 9093, ...
+       Keep it the same as firecell-5gc.upfHostPortCheck (upf/_upf-ports.tpl). */}}
+{{- if ge (int $healthPort) 9091 }}{{ $healthPort = add $healthPort 1 }}{{ end }}
 {{- with $inst.healthPort }}{{ $healthPort = int . }}{{ end }}
 {{- $appName := printf "oai-upf%s" $suffix }}
 {{- $cmName := printf "firecell-oai-upf%s-hostnet" $suffix }}
 {{- $fcaps := $.Values.upf.fcaps | default dict }}
 {{- /* Instance fcaps.enabled wins over upf.fcaps.enabled; the other fcaps settings stay UPF-wide. */}}
 {{- $fcapsOn := include "firecell-5gc.upfFcapsOn" (dict "ctx" $ "inst" $inst) }}
+{{- /* The UPF listens on the fixed oai::fcaps::kDefaultManagementPort and reads no port from the chart. */}}
+{{- if and $fcapsOn (ne (int ($fcaps.mnsPort | default 9091)) 9091) }}
+{{- fail (printf "upf.fcaps.mnsPort %v: the UPF serves its MnS on 9091 only (oai::fcaps::kDefaultManagementPort; it reads no port from the chart), so FCAPS_MNS_ROOT, the container port and the Service must use 9091" $fcaps.mnsPort) }}
+{{- end }}
 {{- if and $fcapsOn (hasKey ($inst.fcaps | default dict) "enabled") (eq ($fcaps.intentMode | default "configmap") "pvc") (or $suffix (not $fcaps.enabled)) }}
 {{- fail (printf "%s: fcaps.enabled per instance is not supported with upf.fcaps.intentMode pvc: the chart creates only oai-upf-cm-state (templates/upf/pvc.yaml), for the single UPF with upf.fcaps.enabled" $appName) }}
 {{- end }}
