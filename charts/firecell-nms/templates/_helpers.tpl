@@ -207,7 +207,7 @@ What nms-api and nms-worker need to call fc-acs: its in-cluster URL and the
 northbound token, mounted from the generated Secret fc-acs. Only with acs.enabled.
 */}}
 {{- define "firecell-nms.acs.clientEnv" -}}
-{{- if .Values.acs.enabled }}
+{{- if (.Values.acs | default dict).enabled }}
 - name: FIRECELL_NMS_NG_ACS_URL
   value: "http://fc-acs:8080"
 - name: FIRECELL_NMS_NG_ACS_TOKEN_FILE
@@ -227,7 +227,7 @@ Whether a cleartext core is accepted is the NMS setting FIRECELL_NMS_NG_SBI_POLI
 {{- define "firecell-nms.backend.sbiVolume" -}}
 - name: sbi-tls
   secret:
-    secretName: {{ required "backend.sbi.clientCertSecret is required" .Values.backend.sbi.clientCertSecret }}
+    secretName: {{ required "backend.sbi.clientCertSecret is required" (dig "sbi" "clientCertSecret" "sbi-tls-nms" .Values.backend) }}
     optional: true
     defaultMode: 0440
     items:
@@ -237,13 +237,13 @@ Whether a cleartext core is accepted is the NMS setting FIRECELL_NMS_NG_SBI_POLI
 {{- end }}
 
 {{- define "firecell-nms.acs.clientMount" -}}
-{{- if .Values.acs.enabled }}
+{{- if (.Values.acs | default dict).enabled }}
 - {name: acs-token, mountPath: /etc/firecell-nms/acs, readOnly: true}
 {{- end }}
 {{- end }}
 
 {{- define "firecell-nms.acs.clientVolume" -}}
-{{- if .Values.acs.enabled }}
+{{- if (.Values.acs | default dict).enabled }}
 - name: acs-token
   secret:
     secretName: fc-acs
@@ -322,7 +322,7 @@ spec:
 JWT-mode environment of the API container (backend.auth). Empty when off.
 */}}
 {{- define "firecell-nms.backend.authEnv" -}}
-{{- $auth := .Values.backend.auth }}
+{{- $auth := .Values.backend.auth | default dict }}
 {{- if $auth.enabled }}
 {{- if .Values.backend.config.trustGatewayHeaders }}
 {{- fail "backend.auth.enabled and backend.config.trustGatewayHeaders cannot both be on: the API validates the Zitadel token instead of believing the gateway headers" }}
@@ -348,7 +348,7 @@ JWT-mode environment of the API container (backend.auth). Empty when off.
 - name: FIRECELL_NMS_NG_ZITADEL_SERVICE_ACCOUNT_KEY_FILE
   value: /etc/firecell-nms/oidc/user-manager/key.json
 {{- end }}
-{{- else if $auth.userManagement.enabled }}
+{{- else if dig "userManagement" "enabled" false $auth }}
 {{- fail "backend.auth.userManagement.enabled needs backend.auth.enabled" }}
 {{- end }}
 {{- end }}
@@ -357,7 +357,7 @@ JWT-mode environment of the API container (backend.auth). Empty when off.
 Mounts and volumes for backend.auth, API container only.
 */}}
 {{- define "firecell-nms.backend.authMounts" -}}
-{{- $auth := .Values.backend.auth }}
+{{- $auth := .Values.backend.auth | default dict }}
 {{- if $auth.enabled }}
 - {name: oidc-ids, mountPath: /etc/firecell-nms/oidc/ids, readOnly: true}
 - {name: oidc-introspection, mountPath: /etc/firecell-nms/oidc/introspection, readOnly: true}
@@ -371,7 +371,7 @@ Mounts and volumes for backend.auth, API container only.
 {{- end }}
 
 {{- define "firecell-nms.backend.authVolumes" -}}
-{{- $auth := .Values.backend.auth }}
+{{- $auth := .Values.backend.auth | default dict }}
 {{- if $auth.enabled }}
 - name: oidc-ids
   configMap:

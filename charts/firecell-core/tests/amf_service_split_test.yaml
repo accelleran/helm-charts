@@ -1,0 +1,138 @@
+# The AMF Service oai-amf is always ClusterIP and carries SBI, NGAP and the management
+# port. The outside address (amf.serviceType / network.amfServiceType other than
+# ClusterIP) is a separate Service oai-amf-external without the management port.
+suite: amf services
+templates:
+  - templates/amf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default (LoadBalancer, metallb): oai-amf is ClusterIP with the management port"
+    set:
+      network.amfExternalIP: 198.51.100.20
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: oai-amf
+      - documentIndex: 0
+        equal:
+          path: spec.type
+          value: ClusterIP
+      - documentIndex: 0
+        notExists:
+          path: metadata.annotations
+      - documentIndex: 0
+        notExists:
+          path: spec.externalTrafficPolicy
+      - documentIndex: 0
+        contains:
+          path: spec.ports
+          content:
+            name: mns
+            port: 9091
+            targetPort: 9091
+            protocol: TCP
+      - documentIndex: 0
+        contains:
+          path: spec.ports
+          any: true
+          content:
+            name: ngap
+  - it: "default (LoadBalancer, metallb): oai-amf-external holds the address, no management port"
+    set:
+      network.amfExternalIP: 198.51.100.20
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: oai-amf-external
+      - equal:
+          path: spec.type
+          value: LoadBalancer
+      - equal:
+          path: spec.externalTrafficPolicy
+          value: Local
+      - equal:
+          path: metadata.annotations["metallb.universe.tf/loadBalancerIPs"]
+          value: 198.51.100.20
+      - equal:
+          path: metadata.annotations["metallb.universe.tf/address-pool"]
+          value: firecell-cp-pool
+      - equal:
+          path: spec.selector.app
+          value: oai-amf
+      - equal:
+          path: spec.ports
+          value:
+            - name: sbi
+              port: 80
+              targetPort: 80
+              protocol: TCP
+            - name: http
+              port: 8080
+              targetPort: 8080
+              protocol: TCP
+            - name: ngap
+              port: 38412
+              targetPort: 38412
+              protocol: SCTP
+  - it: "network.amfServiceType ClusterIP: only oai-amf"
+    set:
+      network.amfServiceType: ClusterIP
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: oai-amf
+      - contains:
+          path: spec.ports
+          any: true
+          content:
+            name: mns
+  - it: "amf.serviceType NodePort wins: oai-amf-external is NodePort, without annotations"
+    set:
+      amf.serviceType: NodePort
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.type
+          value: NodePort
+      - notExists:
+          path: metadata.annotations
+      - notExists:
+          path: spec.externalTrafficPolicy
+  - it: "warm standby: both Services select the lease holder"
+    set:
+      amf.warmStandby.enabled: true
+    asserts:
+      - equal:
+          path: spec.selector["firecell.io/lease"]
+          value: holder
+  - it: "headlessN2 named oai-amf-external: refused"
+    set:
+      amf.headlessN2.enabled: true
+      amf.headlessN2.serviceName: oai-amf-external
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.headlessN2.serviceName \"oai-amf-external\": oai-amf and oai-amf-external are the AMF's own Services"
+  - it: "headlessN2 named oai-amf with ClusterIP: refused"
+    set:
+      network.amfServiceType: ClusterIP
+      amf.headlessN2.enabled: true
+      amf.headlessN2.serviceName: oai-amf
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.headlessN2.serviceName \"oai-amf\": oai-amf and oai-amf-external are the AMF's own Services"
+  - it: "headlessN2 named oai-amf-external with ClusterIP: accepted (no oai-amf-external)"
+    set:
+      network.amfServiceType: ClusterIP
+      amf.headlessN2.enabled: true
+      amf.headlessN2.serviceName: oai-amf-external
+    asserts:
+      - hasDocuments:
+          count: 2

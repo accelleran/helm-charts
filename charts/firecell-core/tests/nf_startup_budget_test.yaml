@@ -1,0 +1,454 @@
+# The NF start-up budget (startupProbe.failureThreshold x 1 s): startupProbe.nf.<nf> wins;
+# else startupProbe.failureThreshold, but at least the NF's own default (SMF 120, UPF 180).
+suite: nf startup budget
+templates:
+  - templates/*.yaml
+  - templates/*/*.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "defaults: AMF 60, SMF 120 (its own default), UPF 180 (AMF)"
+    template: templates/amf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-amf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].startupProbe.failureThreshold
+          value: 60
+  - it: "defaults: AMF 60, SMF 120 (its own default), UPF 180 (SMF)"
+    template: templates/smf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-smf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "smf")].startupProbe.failureThreshold
+          value: 120
+  - it: "defaults: AMF 60, SMF 120 (its own default), UPF 180 (UPF)"
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "upf")].startupProbe.failureThreshold
+          value: 180
+  - it: "startupProbe.failureThreshold 90: AMF 90; the SMF and UPF keep their larger defaults (AMF)"
+    template: templates/amf/deployment.yaml
+    set:
+      startupProbe.failureThreshold: 90
+    documentSelector:
+      path: metadata.name
+      value: oai-amf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].startupProbe.failureThreshold
+          value: 90
+  - it: "startupProbe.failureThreshold 90: AMF 90; the SMF and UPF keep their larger defaults (SMF)"
+    template: templates/smf/deployment.yaml
+    set:
+      startupProbe.failureThreshold: 90
+    documentSelector:
+      path: metadata.name
+      value: oai-smf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "smf")].startupProbe.failureThreshold
+          value: 120
+  - it: "startupProbe.failureThreshold 90: AMF 90; the SMF and UPF keep their larger defaults (UPF)"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.failureThreshold: 90
+    documentSelector:
+      path: metadata.name
+      value: oai-upf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "upf")].startupProbe.failureThreshold
+          value: 180
+  - it: "startupProbe.failureThreshold 200 raises every NF, the SMF and UPF too (AMF)"
+    template: templates/amf/deployment.yaml
+    set:
+      startupProbe.failureThreshold: 200
+    documentSelector:
+      path: metadata.name
+      value: oai-amf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].startupProbe.failureThreshold
+          value: 200
+  - it: "startupProbe.failureThreshold 200 raises every NF, the SMF and UPF too (SMF)"
+    template: templates/smf/deployment.yaml
+    set:
+      startupProbe.failureThreshold: 200
+    documentSelector:
+      path: metadata.name
+      value: oai-smf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "smf")].startupProbe.failureThreshold
+          value: 200
+  - it: "startupProbe.failureThreshold 200 raises every NF, the SMF and UPF too (UPF)"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.failureThreshold: 200
+    documentSelector:
+      path: metadata.name
+      value: oai-upf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "upf")].startupProbe.failureThreshold
+          value: 200
+  - it: "startupProbe.nf.smf 45 wins over the SMF default (AMF)"
+    template: templates/amf/deployment.yaml
+    set:
+      startupProbe.nf.smf: 45
+    documentSelector:
+      path: metadata.name
+      value: oai-amf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].startupProbe.failureThreshold
+          value: 60
+  - it: "startupProbe.nf.smf 45 wins over the SMF default (SMF)"
+    template: templates/smf/deployment.yaml
+    set:
+      startupProbe.nf.smf: 45
+    documentSelector:
+      path: metadata.name
+      value: oai-smf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "smf")].startupProbe.failureThreshold
+          value: 45
+  - it: "startupProbe.nf.smf 45 wins over the SMF default (UPF)"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf.smf: 45
+    documentSelector:
+      path: metadata.name
+      value: oai-upf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "upf")].startupProbe.failureThreshold
+          value: 180
+  - it: "startupProbe.nf.amf 150 for the AMF only (AMF)"
+    template: templates/amf/deployment.yaml
+    set:
+      startupProbe.nf.amf: 150
+    documentSelector:
+      path: metadata.name
+      value: oai-amf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].startupProbe.failureThreshold
+          value: 150
+  - it: "startupProbe.nf.amf 150 for the AMF only (SMF)"
+    template: templates/smf/deployment.yaml
+    set:
+      startupProbe.nf.amf: 150
+    documentSelector:
+      path: metadata.name
+      value: oai-smf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "smf")].startupProbe.failureThreshold
+          value: 120
+  - it: "startupProbe null (helm upgrade --reuse-values from a chart without it): the defaults (AMF)"
+    template: templates/amf/deployment.yaml
+    set:
+      startupProbe: null
+    documentSelector:
+      path: metadata.name
+      value: oai-amf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].startupProbe.failureThreshold
+          value: 60
+  - it: "startupProbe null (helm upgrade --reuse-values from a chart without it): the defaults (SMF)"
+    template: templates/smf/deployment.yaml
+    set:
+      startupProbe: null
+    documentSelector:
+      path: metadata.name
+      value: oai-smf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "smf")].startupProbe.failureThreshold
+          value: 120
+  - it: "startupProbe null (helm upgrade --reuse-values from a chart without it): the defaults (UPF)"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe: null
+    documentSelector:
+      path: metadata.name
+      value: oai-upf
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "upf")].startupProbe.failureThreshold
+          value: 180
+  - it: "refuses startupProbe.nf.amf 0"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf.amf: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.nf.amf 0: the start-up budget in seconds, a whole number 1..3600"
+  - it: "refuses a non-number startupProbe.failureThreshold"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.failureThreshold: "60s"
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.failureThreshold 60s: the start-up budget in seconds"
+  - it: "refuses startupProbe.failureThreshold 0 (not taken as the default), also for the UPF with its own 180"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.failureThreshold: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.failureThreshold 0: the start-up budget in seconds, a whole number 1..3600"
+  - it: "refuses startupProbe.nf.smf 4000"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf.smf: 4000
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.nf.smf 4000: the start-up budget in seconds, a whole number 1..3600"
+  - it: "startupProbe.failureThreshold 90: AUSF 90 in its default mode"
+    template: templates/ausf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-ausf
+    set:
+      startupProbe.failureThreshold: 90
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "ausf")].startupProbe.failureThreshold
+          value: 90
+  - it: "startupProbe.nf.ausf 150: AUSF 150 in its default mode"
+    template: templates/ausf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-ausf
+    set:
+      startupProbe.nf.ausf: 150
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "ausf")].startupProbe.failureThreshold
+          value: 150
+  - it: "startupProbe.failureThreshold 90: EIR 90 in its default mode"
+    template: templates/eir/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-eir
+    set:
+      startupProbe.failureThreshold: 90
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "eir")].startupProbe.failureThreshold
+          value: 90
+  - it: "startupProbe.nf.eir 150: EIR 150 in its default mode"
+    template: templates/eir/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-eir
+    set:
+      startupProbe.nf.eir: 150
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "eir")].startupProbe.failureThreshold
+          value: 150
+  - it: "startupProbe.failureThreshold 90: NEF 90 in its default mode"
+    template: templates/nef/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-nef
+    set:
+      startupProbe.failureThreshold: 90
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nef")].startupProbe.failureThreshold
+          value: 90
+  - it: "startupProbe.nf.nef 150: NEF 150 in its default mode"
+    template: templates/nef/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-nef
+    set:
+      startupProbe.nf.nef: 150
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nef")].startupProbe.failureThreshold
+          value: 150
+  - it: "startupProbe.failureThreshold 90: NRF 90 in its default mode"
+    template: templates/nrf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-nrf
+    set:
+      startupProbe.failureThreshold: 90
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nrf")].startupProbe.failureThreshold
+          value: 90
+  - it: "startupProbe.nf.nrf 150: NRF 150 in its default mode"
+    template: templates/nrf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-nrf
+    set:
+      startupProbe.nf.nrf: 150
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nrf")].startupProbe.failureThreshold
+          value: 150
+  - it: "startupProbe.failureThreshold 90: NSSF 90 in its default mode"
+    template: templates/nssf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-nssf
+    set:
+      nssf.enabled: true
+      startupProbe.failureThreshold: 90
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nssf")].startupProbe.failureThreshold
+          value: 90
+  - it: "startupProbe.nf.nssf 150: NSSF 150 in its default mode"
+    template: templates/nssf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-nssf
+    set:
+      nssf.enabled: true
+      startupProbe.nf.nssf: 150
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nssf")].startupProbe.failureThreshold
+          value: 150
+  - it: "startupProbe.failureThreshold 90: PCF 90 in its default mode"
+    template: templates/pcf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-pcf
+    set:
+      startupProbe.failureThreshold: 90
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "pcf")].startupProbe.failureThreshold
+          value: 90
+  - it: "startupProbe.nf.pcf 150: PCF 150 in its default mode"
+    template: templates/pcf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-pcf
+    set:
+      startupProbe.nf.pcf: 150
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "pcf")].startupProbe.failureThreshold
+          value: 150
+  - it: "startupProbe.failureThreshold 90: UDM 90 in its default mode"
+    template: templates/udm/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-udm
+    set:
+      startupProbe.failureThreshold: 90
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udm")].startupProbe.failureThreshold
+          value: 90
+  - it: "startupProbe.nf.udm 150: UDM 150 in its default mode"
+    template: templates/udm/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-udm
+    set:
+      startupProbe.nf.udm: 150
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udm")].startupProbe.failureThreshold
+          value: 150
+  - it: "startupProbe.failureThreshold 90: UDR 90 in its default mode"
+    template: templates/udr/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-udr
+    set:
+      startupProbe.failureThreshold: 90
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udr")].startupProbe.failureThreshold
+          value: 90
+  - it: "startupProbe.nf.udr 150: UDR 150 in its default mode"
+    template: templates/udr/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-udr
+    set:
+      startupProbe.nf.udr: 150
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udr")].startupProbe.failureThreshold
+          value: 150
+  - it: "startupProbe.failureThreshold 90: UDSF 90 in its default mode"
+    template: templates/udsf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-udsf
+    set:
+      startupProbe.failureThreshold: 90
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udsf")].startupProbe.failureThreshold
+          value: 90
+  - it: "startupProbe.nf.udsf 150: UDSF 150 in its default mode"
+    template: templates/udsf/deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-udsf
+    set:
+      startupProbe.nf.udsf: 150
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udsf")].startupProbe.failureThreshold
+          value: 150
+  - it: "refuses an unknown startupProbe.nf key"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf.smff: 5
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.nf.smff: not an NF key; one of amf, ausf, eir, nef, nrf, nssf, pcf, smf, udm, udr, udsf, upf"
+  - it: "refuses a startupProbe.nf that is not a map"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf: 90
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.nf: a map of NF keys to seconds"
+  - it: "refuses startupProbe.nf false (not a map, not taken as unset)"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.nf: a map of NF keys to seconds"
+  - it: "refuses startupProbe.nf an empty string"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.nf: a map of NF keys to seconds"
+  - it: "refuses an invalid budget for an NF that is off (NSSF, off by default)"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf.nssf: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.nf.nssf 0: the start-up budget in seconds, a whole number 1..3600"

@@ -18,6 +18,10 @@ spec:
   {{- if include "firecell-5gc.smfMnsPolicyOn" . }}
   {{- $own = append $own "oai-smf" }}
   {{- end }}
+  {{- $nfMns := include "firecell-5gc.nfMnsPolicyNfs" . | fromJsonArray }}
+  {{- range $nfMns }}
+  {{- $own = append $own .app }}
+  {{- end }}
   {{- if include "firecell-5gc.n2frontMnsPolicyOn" . }}
   {{- $own = append $own "n2-front" }}
   {{- end }}
@@ -29,7 +33,10 @@ spec:
   # The rx-n5-iwf has its own policy (rx-n5-iwf.yaml): its notify port is for the PCF only.
   {{- end }}
   {{- if has "oai-amf" $own }}
-  # The AMF seats have their own policy (amf-mns.yaml): their MnS port is for the NMS backends only.
+  # The AMF has its own policy (amf-mns.yaml): its MnS port is for the NMS backends only.
+  {{- end }}
+  {{- if $nfMns }}
+  # The other control-plane NFs have their own policies (nf-mns.yaml): their MnS port is for the NMS backends only.
   {{- end }}
   {{- if has "oai-smf" $own }}
   # The SMF has its own policy (smf-mns.yaml): its MnS port is for the NMS backends only.

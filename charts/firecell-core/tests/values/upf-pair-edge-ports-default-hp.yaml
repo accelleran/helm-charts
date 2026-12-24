@@ -1,0 +1,76 @@
+# The pair + edge layout of upf-pair-edge-ports-fixed.yaml (documentation names and addresses)
+# with member 1 on its default healthz port (9092: 9090 + index, skipping the MnS port 9091) and the edge on 9094.
+upf:
+  hostNetwork: true
+  serviceType: ClusterIP
+  xdpAttachMode: generic
+  sbiInterface: eth1
+  n3IP: ''
+  n6Cidr: ''
+  ha:
+    agent:
+      image: registry.example/cn5g-upf-ha-agent:test
+  instances:
+  - suffix: -central-0
+    n3IP: 198.51.100.10
+    n3Interface: upfc-n3
+    n4Interface: upfc-n4
+    n6Interface: upfc-n6
+    remoteN6Gw: 198.51.100.11
+    pfcpHost: 198.51.100.12
+    ha:
+      mode: pair
+      pfcpNodeId: upf-central-0.n4.site.example
+      pairId: upf-central
+      member: 0
+      nodes: &id001
+      - node-a
+      - node-b
+      vips: &id002
+        n3: 198.51.100.10/24
+        n6: 198.51.100.13/24
+        n9: ''
+      witness: &id003
+      - 198.51.100.14:7790
+      probe: &id004
+        addrs:
+          node-a:
+            n4: 198.51.100.12
+            n3: 198.51.100.15
+          node-b:
+            n4: 192.0.2.12
+            n3: 198.51.100.16
+  - suffix: -central-1
+    n3IP: 198.51.100.10
+    n3Interface: upfc-n3
+    n4Interface: upfc-n4
+    n6Interface: upfc-n6
+    remoteN6Gw: 198.51.100.11
+    pfcpHost: 192.0.2.12
+    ha:
+      mode: pair
+      pfcpNodeId: upf-central-1.n4.site.example
+      pairId: upf-central
+      member: 1
+      nodes: *id001
+      vips: *id002
+      witness: *id003
+      probe: *id004
+      peerNode: node-a
+    mnsInterface: upfc-n4
+  - suffix: -edge
+    nodeSelector:
+      site: edge
+    nodes:
+    - node-b
+    healthPort: 9094
+    n3IP: 198.51.100.17
+    n3Interface: upf-n3
+    n4Interface: upf-n4
+    n6Interface: upf-n6
+    remoteN6Gw: 198.51.100.18
+    pfcpHost: 198.51.100.19
+    mnsInterface: upf-n4
+smf:
+  upfPair:
+    syncDone: sessions

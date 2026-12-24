@@ -614,7 +614,7 @@ spec:
           resources:
             {{- toYaml .Values.smf.resources | nindent 12 }}
           {{- $smfHealthPort := .Values.smf.healthPort | default (ternary 9099 9090 $smfHostNet) }}
-          {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm)) | nindent 10 }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm) "failureThreshold" 120 "root" $ "nf" "smf") | nindent 10 }}
           {{- if $aaOn }}
           # AD-214 (S-D7, §3.8 step 9): Ready only while NF_READY_FILE exists; the SMF removes
           # it at drain step 1, so Service oai-smf stops sending new connections within 1 s.

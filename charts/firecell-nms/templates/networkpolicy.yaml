@@ -30,7 +30,7 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.rbac.coreNamespace | quote }}
-        {{- if .Values.acs.enabled }}
+        {{- if (.Values.acs | default dict).enabled }}
         # fc-acs posts CPE faults to the FCAPS ingest.
         - podSelector:
             matchLabels:
@@ -83,7 +83,7 @@ spec:
       ports:
         - protocol: TCP
           port: 80
-{{- if .Values.acs.enabled }}
+{{- if (.Values.acs | default dict).enabled }}
 ---
 # fc-acs: its northbound API (8080) for the NMS API, workers and control plane only; CWMP
 # (7547, and 7548 for plain HTTP) from anywhere, since CPE connect from outside the cluster.

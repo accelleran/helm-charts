@@ -74,7 +74,7 @@ spec:
           without them stays out of the Service and holds the rollout. Older
           images have no /readyz; JWT mode needs a newer one anyway. */}}
           readinessProbe:
-            httpGet: {path: {{ ternary "/readyz" "/healthz" $be.auth.enabled }}, port: http}
+            httpGet: {path: {{ ternary "/readyz" "/healthz" (dig "auth" "enabled" false $be) }}, port: http}
             periodSeconds: 5
             failureThreshold: 3
           livenessProbe:
@@ -104,7 +104,7 @@ spec:
         {{- include "firecell-nms.backend.sbiVolume" . | nindent 8 }}
         - name: alarm-webhook-token
           secret:
-            secretName: {{ $be.alarmWebhookToken.secretName }}
+            secretName: {{ dig "alarmWebhookToken" "secretName" "nms-alarm-webhook-token" $be }}
             optional: true
             defaultMode: 0440
         {{- with include "firecell-nms.backend.authVolumes" . }}

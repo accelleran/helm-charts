@@ -34,6 +34,39 @@ tests:
             name: AMF_N2_STALL_ACTION
           any: true
 
+  - it: "amf.n2Stall null (--reuse-values from a chart without the key) is off"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_ACTION
+          any: true
+
+  - it: "a null action is off"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_ACTION
+          any: true
+
+  - it: "an empty action is off"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.n2Stall.action: ""
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_N2_STALL_ACTION
+          any: true
+
   - it: "abort with the default timeout"
     template: templates/amf/deployment.yaml
     set:

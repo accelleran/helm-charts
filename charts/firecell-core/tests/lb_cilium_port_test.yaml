@@ -2,6 +2,7 @@
 # - L2: no empty lbipam.cilium.io/ips on Service oai-amf.
 # - L1: the remote-node CiliumNetworkPolicy follows the cluster API (or
 #   networkPolicies.ciliumPolicies), not the load balancer provider.
+# The address annotations are on oai-amf-external (document 1); oai-amf is ClusterIP.
 suite: amf lb annotations and cilium remote-node policy
 templates:
   - templates/amf/service.yaml
@@ -12,7 +13,7 @@ capabilities:
 tests:
   - it: "L2: Cilium provider with an address sets lbipam.cilium.io/ips"
     template: templates/amf/service.yaml
-    documentIndex: 0
+    documentIndex: 1
     set:
       network.loadBalancer.provider: cilium
       network.amfExternalIP: 192.0.2.101
@@ -22,7 +23,7 @@ tests:
           value: 192.0.2.101
   - it: "L2: Cilium provider without an address renders no annotation"
     template: templates/amf/service.yaml
-    documentIndex: 0
+    documentIndex: 1
     set:
       network.loadBalancer.provider: cilium
       network.amfExternalIP: ""

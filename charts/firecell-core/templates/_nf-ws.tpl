@@ -208,7 +208,7 @@ Services select the label); with readiness only the holder (ready marker) is Rea
 */}}
 {{- define "firecell-5gc.nfWsProbes" -}}
 {{- $ha := include "firecell-5gc.nfWsHa" . | fromJson -}}
-{{- include "firecell-5gc.nfStartupProbe" (dict "path" "/alive") }}
+{{- include "firecell-5gc.nfStartupProbe" (dict "path" "/alive" "root" .root "nf" .nf) }}
 readinessProbe:
   httpGet:
     path: /ready

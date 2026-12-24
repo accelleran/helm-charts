@@ -2,7 +2,7 @@
 PAIR-PORT-F1: refuse two hostNetwork UPF pods that can run on one node and would listen on
 the same port. Listeners of an item (hostNetwork):
   - healthz sidecar: busybox httpd on every address, port healthPort (the item's
-    healthPort, else 9090 + its index);
+    healthPort, else 9090 + its index, skipping 9091: 9090, 9092, 9093, ...);
   - MnS producer: always started by the UPF image (WITH_FCAPS), port 9091 fixed in the binary
     (FIXME(UPF-MNS-PORT-F1)), bound to: the node IP when fcaps is on and the item has no own
     mnsInterface (FCAPS_MNS_LISTEN_HOST from the pod IP, which is the node IP on the host
@@ -27,6 +27,7 @@ dict: ctx, instances. Renders nothing.
 {{- $inst = $inst | default dict -}}
 {{- $suffix := ($inst.suffix | default "" | toString) -}}
 {{- $hp := add 9090 $idx -}}
+{{- if ge (int $hp) 9091 }}{{ $hp = add $hp 1 }}{{ end -}}
 {{- with $inst.healthPort }}{{ $hp = int . }}{{ end -}}
 {{- $sbi := coalesce $inst.sbiInterface $ctx.Values.upf.sbiInterface "cni0" -}}
 {{- $mnsIf := coalesce $inst.mnsInterface $ctx.Values.upf.mnsInterface "" -}}

@@ -11,10 +11,27 @@
     "n3IP"   .Values.network.upfExternalIP
 ) }}
 {{- end }}
+{{- if ne ($.Values.upf.serviceType | default "LoadBalancer") "ClusterIP" }}
+{{- /* Each instance renders oai-upf<suffix> and oai-upf<suffix>-n3: no name may repeat. */}}
+{{- $seen := dict }}
+{{- range $instances }}
+{{- $base := printf "oai-upf%s" ((.suffix | default "" | toString)) }}
+{{- range (list $base (printf "%s-n3" $base)) }}
+{{- if hasKey $seen . }}
+{{- fail (printf "upf.instances: Service %s would be rendered twice; with upf.serviceType other than ClusterIP each instance also gets oai-upf<suffix>-n3, so no suffix may be another suffix plus -n3" .) }}
+{{- end }}
+{{- $_ := set $seen . true }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- range $i, $inst := $instances }}
 {{- $appName := printf "oai-upf%s" (($inst.suffix | default "" | toString)) }}
 {{- $fcapsOn := include "firecell-5gc.upfFcapsOn" (dict "ctx" $ "inst" $inst) }}
+{{- $svcType := $.Values.upf.serviceType | default "LoadBalancer" }}
 ---
+# The in-cluster Service of the UPF, always ClusterIP: PFCP from the SMF (the default
+# PFCP host oai-upf<suffix>), GTP-U, and the management port for the NMS. Its name is
+# the UPF's management address (FCAPS_MNS_ROOT), so it stays oai-upf<suffix>.
 apiVersion: v1
 kind: Service
 metadata:
@@ -24,7 +41,42 @@ metadata:
     {{- include "firecell-5gc.labels" $ | nindent 4 }}
     app: {{ $appName }}
     tier: core-network
-  {{- if eq ($.Values.upf.serviceType | default "LoadBalancer") "LoadBalancer" }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: gtpu
+      port: 2152
+      targetPort: 2152
+      protocol: UDP
+    - name: pfcp
+      port: 8805
+      targetPort: 8805
+      protocol: UDP
+    {{- if $fcapsOn }}
+    - name: mns
+      port: {{ $.Values.upf.fcaps.mnsPort }}
+      targetPort: {{ $.Values.upf.fcaps.mnsPort }}
+      protocol: TCP
+    {{- end }}
+  selector:
+    app: {{ $appName }}
+{{- if ne $svcType "ClusterIP" }}
+---
+# The N3 address of the UPF (upf.serviceType, default LoadBalancer): GTP-U and PFCP
+# only. The management port stays on the ClusterIP Service above. Rendered after it,
+# so on an upgrade from a chart where oai-upf<suffix> held the address, Helm patches
+# that Service to ClusterIP (releasing the address) before it creates this one.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $appName }}-n3
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app: {{ $appName }}
+    tier: core-network
+    firecell.io/purpose: n3
+  {{- if eq $svcType "LoadBalancer" }}
   annotations:
     {{- /* SR-IOV multi-UPF: each VIP lives in its own per-VF pool (firecell-up-pool-N),
            announced on that UPF's own VF, so gNB ARP resolves to the correct VF. */}}
@@ -40,8 +92,8 @@ metadata:
     {{- end }}
   {{- end }}
 spec:
-  type: {{ $.Values.upf.serviceType | default "LoadBalancer" }}
-  {{- if eq ($.Values.upf.serviceType | default "LoadBalancer") "LoadBalancer" }}
+  type: {{ $svcType }}
+  {{- if eq $svcType "LoadBalancer" }}
   externalTrafficPolicy: Local   # preserve real gNB source IP; UPF pod is always local (hostNetwork)
   {{- end }}
   ports:
@@ -53,17 +105,9 @@ spec:
       port: 8805
       targetPort: 8805
       protocol: UDP
-    {{- if $fcapsOn }}
-    # The NMS reaches the MnS producer through this port. The UPF Service is
-    # already a LoadBalancer for GTP-U; the in-cluster ClusterIP of the same
-    # object is what the NMS uses.
-    - name: mns
-      port: {{ $.Values.upf.fcaps.mnsPort }}
-      targetPort: {{ $.Values.upf.fcaps.mnsPort }}
-      protocol: TCP
-    {{- end }}
   selector:
     app: {{ $appName }}
+{{- end }}
 {{- if and (not $.Values.upf.hostNetwork) ($.Values.upf.multus.enabled | default false) }}
 ---
 # Headless service exposing the UPF pod IP directly so oai-smf can resolve the
