@@ -14,13 +14,31 @@ capabilities:
   majorVersion: "1"
   minorVersion: "35"
 tests:
-  - it: "pair + edge on fc-ha-b, defaults: member 1 healthz 9091 vs the MnS producers: refused"
+  - it: "pair + edge on fc-ha-b, defaults: member 1's default healthz skips 9091, so 9092, the edge's own port: refused"
     values:
       - values/upf-pair-edge-ports.yaml
     template: templates/upf/deployment-oai.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "PAIR-PORT-F1: oai-upf-central-1 and oai-upf-edge are hostNetwork UPFs that can run on node fc-ha-b and collide: oai-upf-central-1 healthz on port 9091"
+          errorPattern: "PAIR-PORT-F1: oai-upf-central-1 and oai-upf-edge are hostNetwork UPFs that can run on node fc-ha-b and collide: both healthz on port 9092"
+  - it: "pair + edge, member 1 without healthPort (default 9092, not the MnS port 9091), edge 9094, own mnsInterfaces: renders"
+    values:
+      - values/upf-pair-edge-ports-default-hp.yaml
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - notFailedTemplate: {}
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: "busybox httpd -f -p 9092 "
+        documentSelector:
+          path: metadata.name
+          value: oai-upf-central-1
+  - it: "the first UPF keeps the default healthz port 9090"
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: "busybox httpd -f -p 9090 "
   - it: "pair + edge, member 1 healthPort 9093 only, fcaps off: both MnS on eno8303:9091, refused"
     values:
       - values/upf-pair-edge-ports-hp.yaml
