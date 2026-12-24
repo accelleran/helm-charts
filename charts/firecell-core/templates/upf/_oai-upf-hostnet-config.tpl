@@ -111,11 +111,25 @@
 {{- if and $smfs $regNf -}}
 {{- fail (printf "%s: smfs needs registerNf \"no\": a UPF that registers at the NRF opens no PFCP association by itself, so the list would have no effect" $appName) -}}
 {{- end -}}
+{{- /* G3 (LIM-100, accelleran/cn5g-upf upf_n4.cpp:885-910, 1661-1677): with SMF seats
+       (smf.activeActive, more than one seat) a pair member must not list smfs. Seats 1 and up
+       use an FQDN Node ID from their pod IP; a non-empty smfs that does not list that address
+       leaves the association with no peer address, so the member sends it no heartbeat,
+       never declares that seat lost, never holds its sessions and never deletes a dead
+       seat's copies. With smfs empty the peer address is the UDP source (needs
+       smf.activeActive.n4NoMasquerade, which the seats already require, LIM-69). */ -}}
+{{- $smfAa := $v.smf.activeActive | default dict -}}
+{{- if and $smfs (eq (toString ($h.mode | default "")) "pair") $v.smf.enabled $smfAa.enabled (gt (int64 (include "firecell-5gc.wholeNumber" ($smfAa.replicas | default 1) | default "1")) 1) -}}
+{{- fail (printf "%s: smfs must be empty on a UPF pair member with SMF seats (smf.activeActive.replicas %v): seats 1 and up are not in a static list, and the member then sends them no heartbeat, so a lost seat is never detected and its copies are never deleted (LIM-100). Leave smfs empty: the member takes each SMF's address from its PFCP source" $appName $smfAa.replicas) -}}
+{{- end -}}
 {{- /* upf.smfUnreachableHoldS / instance key: cn5g-upf
        support_features.smf_unreachable_hold_s, how long the UPF keeps the sessions of an
        SMF that stopped answering its heartbeats (0..86400 s; outside it the UPF does not
        load its configuration, so the render fails first). Written only when set. Above 0
-       it needs smfs: the UPF sends heartbeats only on the associations it opened. */ -}}
+       it needs smfs on an item without HA: such a UPF sends heartbeats only on the
+       associations it opened. An HA item (upf.instances[].ha) also heartbeats the
+       associations the SMF opened (cn5g-upf upf_ha_n4_health.hpp:41-43) and its hold does
+       not read smfs, so it holds with smfs empty (G3, LIM-100). */ -}}
 {{- $holdRaw := ternary (get ($inst | default dict) "smfUnreachableHoldS") $v.upf.smfUnreachableHoldS (hasKey ($inst | default dict) "smfUnreachableHoldS") -}}
 {{- /* An HA item without its own key takes upf.ha.upf.smfUnreachableHoldS when that is
        set (empty: upf.smfUnreachableHoldS, as before), so a takeover or pair UPF keeps
@@ -130,8 +144,8 @@
 {{- if or (not $hold) (lt (int64 $hold) 0) (gt (int64 $hold) 86400) -}}
 {{- fail (printf "%s: smfUnreachableHoldS must be a whole number 0 to 86400 (got %#v, a %s)" $appName $holdRaw (kindOf $holdRaw)) -}}
 {{- end -}}
-{{- if and (gt (int64 $hold) 0) (not $smfs) -}}
-{{- fail (printf "%s: smfUnreachableHoldS %s needs smfs (and registerNf \"no\"): the UPF holds sessions only for an SMF it sends heartbeats to, and it sends them only on the associations it opened" $appName $hold) -}}
+{{- if and (gt (int64 $hold) 0) (not $smfs) (not (hasKey $h "mode")) -}}
+{{- fail (printf "%s: smfUnreachableHoldS %s needs smfs (and registerNf \"no\") on a UPF without HA: it holds sessions only for an SMF it sends heartbeats to, and without HA it sends them only on the associations it opened (an HA item holds without smfs)" $appName $hold) -}}
 {{- end -}}
 {{- end -}}
 {{- $bpfRaw := dig "enableBpfDatapath" true $v.upf -}}

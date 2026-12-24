@@ -100,15 +100,19 @@ tests:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
           pattern: '(?m)^    smf_unreachable_hold_s: 30$'
-  - it: 'HA hold: refused without smfs, as for any item'
+  - it: 'HA hold: allowed without smfs (an HA item heartbeats the SMF-opened associations; G3, LIM-100)'
     values:
       - values/upf-ha-takeover.yaml
     set:
       upf.ha.upf.smfUnreachableHoldS: 120
-    template: templates/upf/deployment-oai.yaml
+    template: templates/upf/configmap-oai-hostnet.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
     asserts:
-      - failedTemplate:
-          errorPattern: 'smfUnreachableHoldS 120 needs smfs'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ +smf_unreachable_hold_s: 120$'
   - it: 'antiAffinity group (default): the HA pods carry only the group term'
     values:
       - values/upf-ha-takeover.yaml
