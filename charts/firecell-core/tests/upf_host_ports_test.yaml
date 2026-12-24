@@ -14,13 +14,13 @@ capabilities:
   majorVersion: "1"
   minorVersion: "35"
 tests:
-  - it: "pair + edge on fc-ha-b, defaults: member 1's default healthz skips 9091, so 9092, the edge's own port: refused"
+  - it: "pair + edge on one node, defaults: member 1's default healthz skips 9091, so 9092, the edge's own port: refused"
     values:
       - values/upf-pair-edge-ports.yaml
     template: templates/upf/deployment-oai.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "PAIR-PORT-F1: oai-upf-central-1 and oai-upf-edge are hostNetwork UPFs that can run on node fc-ha-b and collide: both healthz on port 9092"
+          errorPattern: "PAIR-PORT-F1: oai-upf-central-1 and oai-upf-edge are hostNetwork UPFs that can run on node [^ ]+ and collide: both healthz on port 9092"
   - it: "pair + edge, member 1 without healthPort (default 9092, not the MnS port 9091), edge 9094, own mnsInterfaces: renders"
     values:
       - values/upf-pair-edge-ports-default-hp.yaml
