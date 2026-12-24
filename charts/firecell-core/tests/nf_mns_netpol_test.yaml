@@ -90,8 +90,25 @@ tests:
       path: spec.podSelector.matchExpressions[0].values
       content: oai-nrf
     template: templates/network-policies/cp-isolation.yaml
-- it: the policy uses the NF's own mnsPort
+- it: refuses another mnsPort, since the NF listens on 9091 only
   set:
+    ausf.fcaps.mnsPort: 9095
+  template: templates/network-policies/nf-mns.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: 'ausf.fcaps.mnsPort 9095: the AUSF serves its MnS on 9091 only'
+- it: refuses it with network policies off too
+  set:
+    networkPolicies.enabled: false
+    udsf.fcaps.enabled: true
+    udsf.fcaps.mnsPort: 9095
+  template: templates/network-policies/nf-mns.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: 'udsf.fcaps.mnsPort 9095: the UDSF serves its MnS on 9091 only'
+- it: with fcaps off the policy still closes 9091, whatever mnsPort says
+  set:
+    nef.fcaps.enabled: false
     nef.fcaps.mnsPort: 9095
   template: templates/network-policies/nf-mns.yaml
   documentSelector:
@@ -103,12 +120,12 @@ tests:
       content:
         protocol: TCP
         port: 1
-        endPort: 9094
+        endPort: 9090
   - contains:
       path: spec.ingress[-1].ports
       content:
         protocol: TCP
-        port: 9095
+        port: 9091
 - it: an empty nfMnsClientApps closes the MnS port
   set:
     networkPolicies.nfMnsClientApps: []

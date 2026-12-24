@@ -2882,8 +2882,7 @@ the per-seat AMF StatefulSet and the N2 front. A JSON list, empty when neither r
 "true" when the AMF gets its own NetworkPolicy amf-mns (AD-199-upd2, the AMF counterpart of
 AD-138's smf-mns) and cp-isolation leaves the AMF out: network policies on and the AMF on,
 both the per-seat AMF and the single-AMF Deployment (both carry app: oai-amf). The AMF serves
-its MnS on 9091 (oai::fcaps::kDefaultManagementPort, cn5g-amf src/oai-amf/main.cpp) with no
-MnS authentication in v1, so that port is open only to the NMS backends.
+its MnS on 9091 (oai::fcaps::kDefaultManagementPort, cn5g-amf src/oai-amf/main.cpp), and that port is open only to the NMS backends.
 */}}
 {{- define "firecell-5gc.amfMnsPolicyOn" -}}
 {{- if and .Values.networkPolicies.enabled .Values.amf.enabled -}}true{{- end -}}
@@ -2893,12 +2892,12 @@ MnS authentication in v1, so that port is open only to the NMS backends.
 The other control-plane NFs that serve an FCAPS MnS and get their own NetworkPolicy
 <key>-mns (templates/network-policies/nf-mns.yaml), the counterpart of smf-mns and amf-mns:
 network policies on and the NF on. A JSON list of {key, app, port}; cp-isolation leaves these
-apps out. The MnS has no authentication in v1, and an FCAPS-built image serves it on the pod
+apps out. An FCAPS-built image serves the MnS on the pod
 IP even with <nf>.fcaps.enabled false (the FIXME at <nf>.fcaps in values.yaml), so the policy does not depend
-on fcaps.enabled. The port is <nf>.fcaps.mnsPort (default 9091). Not here: the SMF and the AMF
-(their own policies), the NSSF (no MnS), and the UPF. FIXME(limitation): the UPF runs with
-hostNetwork by default, where a NetworkPolicy does not apply, and its pod-network instances
-carry per-instance app labels; its MnS is covered by TLS on the management port, not here.
+on fcaps.enabled. The port is always 9091: each of these NFs listens on the fixed
+oai::fcaps::kDefaultManagementPort (the UDSF on fcaps.DefaultManagementPort) and reads no port from
+the chart; nf-mns.yaml refuses another <nf>.fcaps.mnsPort. Not here: the SMF and the AMF
+(their own policies), the NSSF (no MnS), and the UPF (outside these policies).
 */}}
 {{- define "firecell-5gc.nfMnsPolicyNfs" -}}
 {{- $v := .Values -}}
@@ -2913,9 +2912,7 @@ carry per-instance app labels; its MnS is covered by TLS on the management port,
 {{- if not (index $nf 1) -}}
 {{- fail (printf "%s.serviceName must not be empty: it is the app label of the %s Deployment and the selector of its %s-mns NetworkPolicy" $key (upper $key) $key) -}}
 {{- end -}}
-{{- $port := 9091 -}}
-{{- if $cfg.fcaps -}}{{- $port = int ($cfg.fcaps.mnsPort | default 9091) -}}{{- end -}}
-{{- $out = append $out (dict "key" $key "app" (index $nf 1) "port" $port) -}}
+{{- $out = append $out (dict "key" $key "app" (index $nf 1) "port" 9091) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
