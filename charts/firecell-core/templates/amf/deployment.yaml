@@ -126,8 +126,9 @@ spec:
         {{- end }}
     spec:
       priorityClassName: {{ .Values.amf.priorityClassName }}
-      # AD-321: amf.terminationGracePeriodSeconds, refused at render time when it is below the
-      # AMF's SIGTERM stop up to its UDSF lease release (templates/amf/_amf-shutdown.tpl).
+      # amf.terminationGracePeriodSeconds against the AMF's SIGTERM stop up to its UDSF lease
+      # release (templates/amf/_amf-shutdown.tpl): empty derives it (30 or the stop budget,
+      # whichever is larger); a value that is set is refused at render time below the budget.
       terminationGracePeriodSeconds: {{ $amfShutdown.grace | int64 }}
       {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.amf "indent" 6) }}
       {{- /* WS-F2: both ServiceAccount fields in every mode ("default" without warm
