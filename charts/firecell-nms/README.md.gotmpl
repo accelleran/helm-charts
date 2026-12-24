@@ -85,7 +85,13 @@ The backend reads pods, writes intent ConfigMaps, and restarts, stops and starts
 | `nms-nodes-<namespace>` | nodes: get, list | this chart, with a ClusterRoleBinding of the same name |
 | Role `nms-self` | pods: get, list; `pods/log`: get; ConfigMaps: get, list; events: list; Services: get; Deployments, ReplicaSets, StatefulSets, DaemonSets: get, list | this chart, in its own namespace, for support bundles |
 
-None of them grants anything on Secrets, and none may: the backend, and so a support bundle, never reads credentials. Release history comes from Flux HelmRelease status and the `<release>-release-info` ConfigMaps the core, CU, DU and NMS charts write, not from Helm's release Secrets.
+None of them grants anything on Secrets, and none may. The rule for the NMS:
+
+- It may write, read and delete only the values Secrets of the releases it manages (`<release>-nms-values`). The platform grants those outside this chart, by name, in each release's namespace.
+- It has no right on any other Secret, with one exception: `nms-control-plane` may create Secrets in the NMS namespace, which it needs once for the SNMP keys, and may read only `nms-snmp-keys` (Role `nms-control-plane-snmp-keys`).
+- No API answer, log or support bundle contains the content of a Kubernetes Secret.
+
+Release history comes from Flux HelmRelease status and the `<release>-release-info` ConfigMaps the core, CU, DU and NMS charts write, not from Helm's release Secrets.
 
 `<namespace>` is the NMS release namespace. Each binding chart renders the following, named after its release, since several CU-CPs, CU-UPs and DUs share the RAN namespace (`<nms-namespace>`, `<release>` and `<deployment>` are placeholders):
 
