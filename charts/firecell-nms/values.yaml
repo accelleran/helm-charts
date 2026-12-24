@@ -186,8 +186,14 @@ backend:
       # login (recommended for production: the RAN Secrets then carry only
       # the public key in `authorized_keys`). Mounted read-only at
       # /etc/firecell-nms/o1-netconf-key and passed as O1_NETCONF_KEY_FILE,
-      # the global credential tried first (the password, previous password
-      # and, while the fallback is on, the lab login still follow it).
+      # the global credential tried first. A usable key replaces the password
+      # of `existingSecret`: the backend then tries the key, `previous-password`
+      # and, while the fallback is on, the lab login, not `password`. To move
+      # from the password to the key, also put the current password in
+      # `previous-password` until every element has the public key. The key
+      # logs in as O1_NETCONF_USER: the `username` of `existingSecret`, else
+      # the built-in user (for another user without `existingSecret`, set
+      # O1_NETCONF_USER in extraEnv).
       # Required unless `optional` is true; a Secret whose key is unusable
       # (RSA, passphrase, not a key) is skipped with an ERROR in the backend
       # log. Read at every login, no restart needed.
