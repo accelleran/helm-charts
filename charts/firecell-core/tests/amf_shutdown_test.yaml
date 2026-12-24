@@ -73,11 +73,31 @@ tests:
           path: spec.template.spec.terminationGracePeriodSeconds
           value: 6
 
-  - it: "refuses the default 30 with A-A off and httpRequestTimeoutMs 20000"
+  - it: "unset: derived 31 with A-A off and httpRequestTimeoutMs 20000 (needs 30500 ms)"
     template: templates/amf/deployment.yaml
     set:
       udsf.enabled: true
       coreConfig.httpRequestTimeoutMs: 20000
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 31
+
+  - it: "null (a value removed, or --reuse-values from a chart without the key): derived 30"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.terminationGracePeriodSeconds: null
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 30
+
+  - it: "refuses an explicit 30 with A-A off and httpRequestTimeoutMs 20000"
+    template: templates/amf/deployment.yaml
+    set:
+      udsf.enabled: true
+      coreConfig.httpRequestTimeoutMs: 20000
+      amf.terminationGracePeriodSeconds: 30
     asserts:
       - failedTemplate:
           errorPattern: "amf.terminationGracePeriodSeconds 30: the AMF's SIGTERM stop needs up to 30500 ms .* so use at least 31 \\(AD-321\\)"
@@ -127,13 +147,26 @@ tests:
           path: spec.template.spec.terminationGracePeriodSeconds
           value: 30
 
-  - it: "warm standby: refuses the default 30 with httpRequestTimeoutMs 18001 (lane12 M1)"
+  - it: "warm standby: unset derives 31 with httpRequestTimeoutMs 18001 (needs 30001 ms)"
     template: templates/amf/deployment.yaml
     set:
       udsf.enabled: true
       amf.readyMarker.enabled: true
       amf.warmStandby.enabled: true
       coreConfig.httpRequestTimeoutMs: 18001
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 31
+
+  - it: "warm standby: refuses an explicit 30 with httpRequestTimeoutMs 18001"
+    template: templates/amf/deployment.yaml
+    set:
+      udsf.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.enabled: true
+      coreConfig.httpRequestTimeoutMs: 18001
+      amf.terminationGracePeriodSeconds: 30
     asserts:
       - failedTemplate:
           errorPattern: "needs up to 30001 ms .*\\(holder label 1500 \\+ HTTP/2 stop 4500 .* so use at least 31 \\(AD-321\\)"

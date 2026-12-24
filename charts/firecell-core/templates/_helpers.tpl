@@ -321,10 +321,19 @@ livenessProbe:
 Startup probe for OAI control-plane NFs via the healthz sidecar (fast-recovery
 R2 / FR-7): asked every 1 s, so the pod turns Ready within about 1 s of the NF
 being up, and the readiness and liveness probes start only after it passes (no
-initialDelaySeconds guess). failureThreshold x 1 s is the start-up budget
-(default 60 s: the AMF/SMF writer-lease acquire budget is 30 s, plus the UDSF
-restore). The probe reads the static file the sidecar publishes (busybox httpd),
-so it runs no check per probe.
+initialDelaySeconds guess). failureThreshold x 1 s is the start-up budget, in
+this order:
+  1. startupProbe.nf.<nf> (values), when set;
+  2. else startupProbe.failureThreshold (values, default 60 s: the AMF writer-lease
+     acquire budget is 30 s, plus the UDSF restore), but at least the caller's
+     failureThreshold, the NF's own default (SMF 120 s for its writer-lease wait, UDSF
+     restore and NRF registration; UPF 180 s).
+A missing startupProbe block (helm upgrade --reuse-values from a chart without it)
+keeps these defaults. The probe reads the static file the sidecar publishes (busybox
+httpd), so it runs no check per probe.
+dict: path, healthPort, failureThreshold, root (optional), nf (optional).
+firecell-5gc.nfStartupBudget returns the number alone, for probes written inline
+(the hostNetwork UPF's exec probe).
 */}}
 {{- define "firecell-5gc.nfStartupProbe" -}}
 startupProbe:
@@ -332,8 +341,52 @@ startupProbe:
     path: {{ .path | default "/health" }}
     port: {{ .healthPort | default 9090 }}
   periodSeconds: 1
-  failureThreshold: {{ .failureThreshold | default 60 }}
+  failureThreshold: {{ include "firecell-5gc.nfStartupBudget" . }}
   timeoutSeconds: 1
+{{- end -}}
+
+{{- define "firecell-5gc.nfStartupBudget" -}}
+{{- $sp := dict -}}
+{{- with .root }}{{ $sp = .Values.startupProbe | default dict }}{{ end -}}
+{{- $known := list "amf" "ausf" "eir" "nef" "nrf" "nssf" "pcf" "smf" "udm" "udr" "udsf" "upf" -}}
+{{- /* Every entry is checked on every call, so a value for an NF that is off fails now,
+       not when that NF is turned on. null (no block, or nf: null) means no overrides. */ -}}
+{{- if not (kindIs "invalid" $sp.nf) -}}
+{{- if not (kindIs "map" $sp.nf) -}}
+{{- fail (printf "startupProbe.nf: a map of NF keys to seconds (%s), got %v" (join ", " $known) $sp.nf) -}}
+{{- end -}}
+{{- range $k, $v := $sp.nf -}}
+{{- if not (has $k $known) -}}
+{{- fail (printf "startupProbe.nf.%s: not an NF key; one of %s" $k (join ", " $known)) -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $v) -}}
+{{- $_ := include "firecell-5gc.nfStartupBudgetValue" (list (printf "startupProbe.nf.%s" $k) $v) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $g := 60 -}}
+{{- if not (kindIs "invalid" $sp.failureThreshold) -}}
+{{- $g = include "firecell-5gc.nfStartupBudgetValue" (list "startupProbe.failureThreshold" $sp.failureThreshold) | int64 -}}
+{{- end -}}
+{{- $ft := int64 $g -}}
+{{- with .failureThreshold }}{{ if gt (int64 .) $ft }}{{ $ft = int64 . }}{{ end }}{{ end -}}
+{{- with .nf -}}
+{{- $o := index ($sp.nf | default dict) . -}}
+{{- if not (kindIs "invalid" $o) -}}
+{{- $ft = include "firecell-5gc.nfStartupBudgetValue" (list (printf "startupProbe.nf.%s" .) $o) | int64 -}}
+{{- end -}}
+{{- end -}}
+{{- $ft -}}
+{{- end -}}
+
+{{- /* (list name value): value as whole seconds 1..3600, or fail naming the value. */ -}}
+{{- define "firecell-5gc.nfStartupBudgetValue" -}}
+{{- $raw := index . 1 -}}
+{{- $ft := include "firecell-5gc.wholeNumber" $raw -}}
+{{- if or (not $ft) (lt (int64 $ft) 1) (gt (int64 $ft) 3600) -}}
+{{- fail (printf "%s %v: the start-up budget in seconds, a whole number 1..3600" (index . 0) $raw) -}}
+{{- end -}}
+{{- $ft -}}
 {{- end -}}
 
 {{/*
@@ -2882,15 +2935,44 @@ the per-seat AMF StatefulSet and the N2 front. A JSON list, empty when neither r
 {{- end -}}
 
 {{/*
-"true" when the AMF seats get their own NetworkPolicy amf-mns (AD-199-upd2, the AMF
-counterpart of AD-138's smf-mns) and cp-isolation leaves the AMF out: network policies on
-and the per-seat AMF on. The AMF serves its MnS on 9091 (oai::fcaps::kDefaultManagementPort,
-cn5g-amf src/oai-amf/main.cpp) with no MnS authentication in v1, so that port is open only
-to the NMS backends. FIXME: the single-AMF Deployment (A-A off) stays under cp-isolation; the
-same policy for it is a follow-up decision.
+"true" when the AMF gets its own NetworkPolicy amf-mns (AD-199-upd2, the AMF counterpart of
+AD-138's smf-mns) and cp-isolation leaves the AMF out: network policies on and the AMF on,
+both the per-seat AMF and the single-AMF Deployment (both carry app: oai-amf). The AMF serves
+its MnS on 9091 (oai::fcaps::kDefaultManagementPort, cn5g-amf src/oai-amf/main.cpp), and that port is open only to the NMS backends.
 */}}
 {{- define "firecell-5gc.amfMnsPolicyOn" -}}
-{{- if and .Values.networkPolicies.enabled .Values.amf.enabled (include "firecell-5gc.amfAaWorkload" .) -}}true{{- end -}}
+{{- if and .Values.networkPolicies.enabled .Values.amf.enabled -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+The other control-plane NFs that serve an FCAPS MnS and get their own NetworkPolicy
+<key>-mns (templates/network-policies/nf-mns.yaml), the counterpart of smf-mns and amf-mns:
+network policies on and the NF on. A JSON list of {key, app, port}; cp-isolation leaves these
+apps out. An FCAPS-built image serves the MnS on the pod
+IP even with <nf>.fcaps.enabled false (the FIXME at <nf>.fcaps in values.yaml), so the policy does not depend
+on fcaps.enabled. The port is always 9091: each of these NFs listens on the fixed
+oai::fcaps::kDefaultManagementPort (the UDSF on fcaps.DefaultManagementPort) and reads no port from
+the chart; nf-mns.yaml refuses another <nf>.fcaps.mnsPort. Not here: the SMF and the AMF
+(their own policies), the NSSF (no MnS), and the UPF (outside these policies).
+*/}}
+{{- define "firecell-5gc.nfMnsPolicyNfs" -}}
+{{- $v := .Values -}}
+{{- $out := list -}}
+{{- if $v.networkPolicies.enabled -}}
+{{- /* The UDSF Deployment's app label is udsf.serviceName (templates/udsf/deployment.yaml). */ -}}
+{{- $udsfApp := (($v.udsf | default dict).serviceName | default "") -}}
+{{- range $nf := list (list "ausf" "oai-ausf") (list "udm" "oai-udm") (list "udr" "oai-udr") (list "pcf" "oai-pcf") (list "nrf" "oai-nrf") (list "eir" "oai-eir") (list "nef" "oai-nef") (list "udsf" $udsfApp) -}}
+{{- $key := index $nf 0 -}}
+{{- $cfg := index $v $key | default dict -}}
+{{- if and $cfg.enabled (not $cfg.hostNetwork) -}}
+{{- if not (index $nf 1) -}}
+{{- fail (printf "%s.serviceName must not be empty: it is the app label of the %s Deployment and the selector of its %s-mns NetworkPolicy" $key (upper $key) $key) -}}
+{{- end -}}
+{{- $out = append $out (dict "key" $key "app" (index $nf 1) "port" 9091) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $out -}}
 {{- end -}}
 
 {{/*
@@ -3104,14 +3186,16 @@ Usage (pod spec at indent 6):
 Warm standby (fast-recovery Q4, WS-6): the NF values with one more REQUIRED
 podAntiAffinity term on kubernetes.io/hostname for its own pods (app label),
 added to the NF's affinity (or, when it has none, global.affinity), so the
-two replicas never share a node. Input: dict root, nf, app. Output: YAML of
-the NF values, to pass to firecell-5gc.placement as nf.
+two replicas never share a node. An empty <nf>.affinity ({} or []) counts as set,
+as in firecell-5gc.placement: it keeps global.affinity out; only null falls
+back to it. Input: dict root, nf, app. Output: YAML of the NF values, to pass
+to firecell-5gc.placement as nf.
 */}}
 {{- define "firecell-5gc.warmStandbyPlacementNf" -}}
 {{- $nf := deepCopy (.nf | default dict) -}}
 {{- $aff := dict -}}
-{{- if and (hasKey $nf "affinity") $nf.affinity -}}
-{{- $aff = deepCopy $nf.affinity -}}
+{{- if and (hasKey $nf "affinity") (not (kindIs "invalid" $nf.affinity)) -}}
+{{- $aff = deepCopy ($nf.affinity | default dict) -}}
 {{- else if .root.Values.global.affinity -}}
 {{- $aff = deepCopy .root.Values.global.affinity -}}
 {{- end -}}
@@ -3154,14 +3238,16 @@ on another node). dict: root, inst.
 {{/*
 AD-152 per-seat AMF: the NF values with one more PREFERRED podAntiAffinity term (weight 100)
 on kubernetes.io/hostname for its own pods (app label), added to the NF's affinity (or, when it
-has none, global.affinity), so the seats spread over the nodes when possible. Input: dict root,
-nf, app. Output: YAML of the NF values, to pass to firecell-5gc.placement as nf.
+has none, global.affinity), so the seats spread over the nodes when possible. An empty
+<nf>.affinity ({} or []) counts as set, as in firecell-5gc.placement: it keeps global.affinity out;
+only null falls back to it. Input: dict root, nf, app. Output: YAML of the NF values, to pass
+to firecell-5gc.placement as nf.
 */}}
 {{- define "firecell-5gc.seatSpreadPlacementNf" -}}
 {{- $nf := deepCopy (.nf | default dict) -}}
 {{- $aff := dict -}}
-{{- if and (hasKey $nf "affinity") $nf.affinity -}}
-{{- $aff = deepCopy $nf.affinity -}}
+{{- if and (hasKey $nf "affinity") (not (kindIs "invalid" $nf.affinity)) -}}
+{{- $aff = deepCopy ($nf.affinity | default dict) -}}
 {{- else if .root.Values.global.affinity -}}
 {{- $aff = deepCopy .root.Values.global.affinity -}}
 {{- end -}}

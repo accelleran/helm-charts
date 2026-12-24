@@ -1,0 +1,32 @@
+# The UPF serves its MnS on the fixed oai::fcaps::kDefaultManagementPort (9091)
+# and reads no port from the chart, so another upf.fcaps.mnsPort is refused.
+suite: upf mns port
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: refuses an upf.fcaps.mnsPort other than 9091 while FCAPS is on
+    set:
+      upf.fcaps.mnsPort: 9095
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "upf.fcaps.mnsPort 9095: the UPF serves its MnS on 9091 only"
+  - it: takes 9091
+    set:
+      upf.fcaps.mnsPort: 9091
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: ignores mnsPort with FCAPS off
+    set:
+      upf.fcaps.enabled: false
+      upf.fcaps.mnsPort: 9095
+    template: templates/upf/deployment-oai.yaml
+    asserts:
+      - notFailedTemplate: {}

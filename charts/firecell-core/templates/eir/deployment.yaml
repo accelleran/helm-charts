@@ -106,7 +106,7 @@ spec:
               port: {{ .Values.eir.config.listenPort }}
             {{- end }}
             periodSeconds: 1
-            failureThreshold: 60
+            failureThreshold: {{ include "firecell-5gc.nfStartupBudget" (dict "root" $ "nf" "eir") }}
             timeoutSeconds: 1
           readinessProbe:
             {{- if gt (int (include "firecell-5gc.eirHealthPort" .)) 0 }}
