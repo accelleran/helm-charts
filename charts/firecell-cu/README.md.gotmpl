@@ -56,5 +56,6 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 - If CU-CP and CU-UP restart together, CU-UP can time out on its first E1 connect and restart once. That restart is expected.
 - CU-UP starts `min(cuUp.nofThreads, len(cuUp.cpus) - 3)` pool workers, so a 4-CPU `cuUp.cpus` gives one worker. Give it at least `nofThreads + 3` CPUs.
 - Restarting CU-CP drops every DU's F1 association; the DUs reconnect on their own.
+- The settings the NMS applied to the CU-CP and the CU-UP are in `o1-overlay.yml` under `cuCp.o1.statePath` and `cuUp.o1.statePath` (default `/var/lib/firecell/ocudu/cu-cp` and `/var/lib/firecell/ocudu/cu-up`) on the node. `helm uninstall` leaves them, and a new install with the same path starts with them. Keep them when the same NMS goes on managing it. For a clean install, or one with another NMS, uninstall the release, then delete them on the node: `sudo rm -f <path>/o1-overlay.yml*`. The NETCONF host key next to them can stay.
 
 {{ template "helm-docs.versionFooter" . }}

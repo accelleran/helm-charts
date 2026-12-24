@@ -108,6 +108,19 @@ Check these before `helm upgrade`. Each one changes what an existing install get
 - **AMF and UPF Services.** `oai-amf` and `oai-upf<suffix>` are now always ClusterIP Services and carry the management port; the outside address moves to a new Service. For the AMF it is `oai-amf-external` (SBI and NGAP, type `amf.serviceType` / `network.amfServiceType`), for the UPF `oai-upf<suffix>-n3` (GTP-U and PFCP, type `upf.serviceType`), each with the same address annotations as before. On the upgrade Helm turns the old Service into a ClusterIP Service, which frees the address, and then creates the new one, which takes it; N2 and N3 to that address can stop while the load balancer moves it (no loss was seen with MetalLB in L2 mode; a rollback moves it back the same way), so upgrade in a maintenance window. The new Service keeps the address only when it is pinned: `network.amfExternalIP` and `network.upfExternalIP` / `upf.instances[].n3IP`, which the chart writes as the MetalLB or Cilium address annotation. Pin it before the upgrade, or expect a new address (with the Cilium provider and no `network.amfExternalIP` the AMF address comes from the pool) and update the gNBs and peers that use it. A Service named `oai-amf-external` or `oai-upf<suffix>-n3` that exists outside the release (older site manifests used `oai-amf-external`) makes the upgrade fail with "exists and cannot be imported": delete it, or adopt it by adding the label `app.kubernetes.io/managed-by: Helm` and the annotations `meta.helm.sh/release-name` and `meta.helm.sh/release-namespace`. Anything outside the chart that reads the address from `oai-amf` or `oai-upf<suffix>` must read the new Service; this includes the Cilium L2 announcement lease, whose name follows the Service (`cilium-l2announce-<namespace>-oai-amf` becomes `cilium-l2announce-<namespace>-oai-amf-external`). With the type `NodePort` the new Service gets new node ports (Kubernetes allocates them when it creates the Service): read them from `oai-amf-external` or `oai-upf<suffix>-n3` after the upgrade and update the gNBs and peers that use them. With the type `ClusterIP` nothing changes.
 - **UPF SNAT** (`upf.enableSnat`, default `true`) now also applies to the Multus UPF. A Kamailio IMS DNN needs it `false`, plus a route back to the UE subnet (`ims.upfN6Gateway`).
 
+#### Check the settings the NMS stored
+The settings the NMS applied to each NF are in the ConfigMaps `<workload>-cm-intent`, and they win over the values of the chart. Check them before an upgrade that turns on SBI TLS or OAuth2: with a stored HTTP version 1 and TLS on, the AUSF, NRF, PCF, UDM and UDR do not start, and a stored `http://` address no longer reaches its peer. This lists such values:
+```bash
+for c in $(kubectl get configmap -n firecell-core -o name | grep -- '-cm-intent$'); do
+  kubectl get -n firecell-core "$c" -o jsonpath='{.data.cm\.json}' | grep -oE '"httpVersion": *1|"[A-Za-z]+": *"http://[^"]*"' | sed "s|^|$c |"
+done
+```
+Correct every listed value in the NMS. The NFs that can store an HTTP version are the AUSF, NRF, PCF, UDM and UDR: set it to `2`. It takes effect at the next start of the NF, so change it directly before the upgrade, without a restart, and do not restart the NF before the upgrade: with HTTP/2 it cannot work with the core that still runs without TLS. The NFs that can store an address are the AMF (`nrfHost`, and the N11 `remoteAddress`), the AUSF (`nrfHost`, `udmHost`), the UDM (`nrfHost`, `udrHost`) and the UDR (`nrfHost`); the SMF, PCF, UPF and NRF store none.
+- **AMF:** both fields hold the peer's full base URL, which the AMF uses as it is, so an `http://` value is their normal form without TLS. For TLS, set them to `https://` with the SBI port, for example `https://oai-nrf:8080` and `https://oai-smf:8080` (this chart's SBI port is 8080 with TLS on or off). Like the HTTP version, this takes effect at the next AMF start, so change it directly before the upgrade, without a restart, and do not restart the AMF before the upgrade.
+- **AUSF, UDM and UDR:** the fields take a host name or IPv4 address only, and the NF adds `http://` or `https://` from `global.sbi.tls.enabled`. Where the list shows an `http://` value, write the bare host name, for example `oai-nrf`. The defaults are bare host names and need no change, and a bare host name works before and after the upgrade, so it can be corrected at any time.
+
+The NMS keeps its own copy, so a change only in the ConfigMap is lost with the next change from the NMS.
+
 ### 3.4 IMS (Kamailio default) / Asterisk option
 Default IMS is **Kamailio** P/I/S-CSCF + Cx gateway (`CX_SOT=udr`). MySQL init applies `sql/ims_subscribers.sql` and `sql/cx_scscf_binding.sql`.
 
@@ -132,6 +145,12 @@ helm uninstall firecell-core --namespace firecell-core
 UPF HA items (`upf.instances[].ha`): the post-delete hook leaves their nodes alone (the macvlans are the host's). On each `ha.nodes` node these stay and are removed by hand or by galaxy: the BPF pins under `ha.pinRoot` (the hook's own `/sys/fs/bpf/oai-upf*` clean-up runs on the `upf.nodeSelector` node, so pins under the default pin root go there if that is an HA node), the agent state under `upf.ha.agent.stateHostPath` (its relocated mark keeps the service addresses off on a reinstall until a give-back), the N6 policy rule, table and gateway route (a later install replaces them), and any VIP the agent left on the active node's macvlans (a reinstall's address clean-up removes it).
 
 With `mysql.keepSecretOnUninstall: true`, the Secrets `mysql-secrets` and `ims-db-credentials` stay after `helm uninstall`. A new install under the same release name and namespace takes them over; delete them first to install under another release name.
+
+#### Settings the NMS stored
+The settings the NMS applied to each NF are in the ConfigMaps `<workload>-cm-intent`. The NMS creates them, so `helm uninstall` leaves them, and a new install in the same namespace starts with them. Keep them when the same NMS goes on managing the core. For a clean install, or one with another NMS, delete them after the uninstall:
+```bash
+kubectl get configmap -n firecell-core -o name | grep -- '-cm-intent$' | xargs -r kubectl delete -n firecell-core
+```
 
 ### 3.5 NMS Access
 With `nms.rbac` (the default), the chart grants ServiceAccounts `nms` and `nms-control-plane` of the [`firecell-nms`](../firecell-nms) release in `nms.namespace` (default `firecell-nms`) what the NMS needs in this namespace:
