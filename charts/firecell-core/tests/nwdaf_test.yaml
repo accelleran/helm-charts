@@ -149,11 +149,6 @@ templates:
   - templates/network-policies/smf-mns.yaml
 set:
   networkPolicies.enabled: true
-  # Only the AMF seats have a policy of their own to extend.
-  udsf.enabled: true
-  amf.activeActive.enabled: true
-  amf.activeActive.preview: true
-  amf.activeActive.seats: [{pointer: "01"}, {pointer: "02"}]
 tests:
   - it: "off: the MnS port is for the NMS only"
     asserts:
@@ -162,26 +157,64 @@ tests:
     set: {nwdaf.enabled: true}
     asserts:
       - contains: {path: spec.ingress, content: *rule}
+  - it: "on, with the AMF seats"
+    template: templates/network-policies/amf-mns.yaml
+    set:
+      nwdaf.enabled: true
+      udsf.enabled: true
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats: [{pointer: "01"}, {pointer: "02"}]
+    asserts:
+      - contains: {path: spec.ingress, content: *rule}
+---
+suite: nwdaf, who reaches its own MnS port 9091
+templates:
+  - templates/network-policies/nf-mns.yaml
+set:
+  networkPolicies.enabled: true
+tests:
+  - it: "the NMS backends only"
+    set: {nwdaf.enabled: true}
+    documentSelector: {path: metadata.name, value: nwdaf-mns}
+    asserts:
+      - equal: {path: spec.podSelector.matchLabels.app, value: firecell-nwdaf}
+      - contains:
+          path: spec.ingress
+          content:
+            from:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: firecell-nms}}
+                podSelector:
+                  matchExpressions: [{key: app, operator: In, values: [nms-api, nms-worker, nms-control-plane]}]
+            ports: [{protocol: TCP, port: 9091}]
 ---
 suite: nwdaf, who reaches its report port 8443
 templates:
   - templates/network-policies/cp-isolation.yaml
+  - templates/network-policies/nf-mns.yaml
   - templates/network-policies/upf-hostnet-remote-node.yaml
 set:
   networkPolicies.enabled: true
   nwdaf.enabled: true
 tests:
-  - it: "the functions: every pod of the core namespace, on every port; the policy covers the NWDAF"
-    template: templates/network-policies/cp-isolation.yaml
-    asserts:
-      - contains: {path: spec.ingress, content: {from: [{podSelector: {}}]}}
-      - notContains: {path: "spec.podSelector.matchExpressions[0].values", content: firecell-nwdaf}
-  - it: "the platform monitor: from the NMS namespace"
-    template: templates/network-policies/cp-isolation.yaml
+  - it: "the functions of the core namespace, and the platform monitor in the NMS namespace"
+    template: templates/network-policies/nf-mns.yaml
+    documentSelector: {path: metadata.name, value: nwdaf-mns}
     asserts:
       - contains:
           path: spec.ingress
-          content: {from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: firecell-nms}}}]}
+          content:
+            from:
+              - podSelector: {}
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: firecell-nms}}
+            ports:
+              - {protocol: TCP, port: 1, endPort: 9090}
+              - {protocol: TCP, port: 9092, endPort: 65535}
+              - {protocol: UDP}
+  - it: "cp-isolation, which opens every port, leaves the NWDAF out"
+    template: templates/network-policies/cp-isolation.yaml
+    asserts:
+      - contains: {path: "spec.podSelector.matchExpressions[0].values", content: firecell-nwdaf}
   - it: "a host-network UPF on another node"
     template: templates/network-policies/upf-hostnet-remote-node.yaml
     set: &hostUpf

@@ -2966,7 +2966,7 @@ the chart; nf-mns.yaml refuses another <nf>.fcaps.mnsPort. Not here: the SMF and
 {{- if $v.networkPolicies.enabled -}}
 {{- /* The UDSF Deployment's app label is udsf.serviceName (templates/udsf/deployment.yaml). */ -}}
 {{- $udsfApp := (($v.udsf | default dict).serviceName | default "") -}}
-{{- range $nf := list (list "ausf" "oai-ausf") (list "udm" "oai-udm") (list "udr" "oai-udr") (list "pcf" "oai-pcf") (list "nrf" "oai-nrf") (list "eir" "oai-eir") (list "nef" "oai-nef") (list "udsf" $udsfApp) -}}
+{{- range $nf := list (list "ausf" "oai-ausf") (list "udm" "oai-udm") (list "udr" "oai-udr") (list "pcf" "oai-pcf") (list "nrf" "oai-nrf") (list "eir" "oai-eir") (list "nef" "oai-nef") (list "udsf" $udsfApp) (list "nwdaf" "firecell-nwdaf") -}}
 {{- $key := index $nf 0 -}}
 {{- $cfg := index $v $key | default dict -}}
 {{- if and $cfg.enabled (not $cfg.hostNetwork) -}}
