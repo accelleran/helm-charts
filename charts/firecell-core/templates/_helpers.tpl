@@ -349,13 +349,18 @@ startupProbe:
 {{- $sp := dict -}}
 {{- with .root }}{{ $sp = .Values.startupProbe | default dict }}{{ end -}}
 {{- $known := list "amf" "ausf" "eir" "nef" "nrf" "nssf" "pcf" "smf" "udm" "udr" "udsf" "upf" -}}
-{{- with $sp.nf -}}
-{{- if not (kindIs "map" .) -}}
-{{- fail (printf "startupProbe.nf: a map of NF keys to seconds (%s), got %v" (join ", " $known) .) -}}
+{{- /* Every entry is checked on every call, so a value for an NF that is off fails now,
+       not when that NF is turned on. null (no block, or nf: null) means no overrides. */ -}}
+{{- if not (kindIs "invalid" $sp.nf) -}}
+{{- if not (kindIs "map" $sp.nf) -}}
+{{- fail (printf "startupProbe.nf: a map of NF keys to seconds (%s), got %v" (join ", " $known) $sp.nf) -}}
 {{- end -}}
-{{- range $k, $_ := . -}}
+{{- range $k, $v := $sp.nf -}}
 {{- if not (has $k $known) -}}
 {{- fail (printf "startupProbe.nf.%s: not an NF key; one of %s" $k (join ", " $known)) -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $v) -}}
+{{- $_ := include "firecell-5gc.nfStartupBudgetValue" (list (printf "startupProbe.nf.%s" $k) $v) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

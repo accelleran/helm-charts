@@ -190,7 +190,7 @@ tests:
           path: spec.template.spec.containers[?(@.name == "upf")].startupProbe.failureThreshold
           value: 180
   - it: "refuses startupProbe.nf.amf 0"
-    template: templates/amf/deployment.yaml
+    template: templates/upf/deployment-oai.yaml
     set:
       startupProbe.nf.amf: 0
     asserts:
@@ -211,7 +211,7 @@ tests:
       - failedTemplate:
           errorPattern: "startupProbe.failureThreshold 0: the start-up budget in seconds, a whole number 1..3600"
   - it: "refuses startupProbe.nf.smf 4000"
-    template: templates/smf/deployment.yaml
+    template: templates/upf/deployment-oai.yaml
     set:
       startupProbe.nf.smf: 4000
     asserts:
@@ -431,3 +431,24 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "startupProbe.nf: a map of NF keys to seconds"
+  - it: "refuses startupProbe.nf false (not a map, not taken as unset)"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.nf: a map of NF keys to seconds"
+  - it: "refuses startupProbe.nf an empty string"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.nf: a map of NF keys to seconds"
+  - it: "refuses an invalid budget for an NF that is off (NSSF, off by default)"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      startupProbe.nf.nssf: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "startupProbe.nf.nssf 0: the start-up budget in seconds, a whole number 1..3600"
