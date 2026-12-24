@@ -2638,6 +2638,16 @@ upf:
       # upf.instances[].ha.upf.standbyGapResyncS wins, so each member can change in its
       # own roll step.
       # standbyGapResyncS: 5
+      # upf.ha.seat_expiry_s of each pair member (G2, accelleran/cn5g-upf#239): a dead
+      # SMF seat whose mirror lease and PFCP association have both been gone this many
+      # seconds, and of which the member holds no mirror copy, stops keeping the member
+      # out of in sync while another seat counts. Not set: no key rendered, the UPF's
+      # default 0 (off). 0 to 3600; keep it at or above 21 (the SMF adoption bound: seat
+      # TTL + UDSF adoption grace + 1 s), or the UPF warns at start (LIM-101). Needs a
+      # UPF image with #239: an older one refuses the unknown key at start. A member held
+      # by ha.pin or ha.takeoverPin keeps its pin's config text, so the key has no effect
+      # there until the pin is removed (LIM-86). Example (2 SMF seats with the pair):
+      #   seatExpiryS: 30
       # support_features.smf_unreachable_hold_s of every HA item that sets no
       # smfUnreachableHoldS of its own (empty: upf.smfUnreachableHoldS, as for items
       # without HA). Keep it above the time the SMF holder needs to move to the other
