@@ -1,0 +1,113 @@
+{{- /* The MnS port of the other control-plane NFs (AUSF, UDM, UDR, PCF, NRF, EIR, NEF, UDSF), like
+       smf-mns and amf-mns: their FCAPS MnS takes reads
+       and CM writes without MnS authentication in v1, so the MnS port is open only to the NMS
+       backends that call NF MnS (networkPolicies.nfMnsClientApps in nms.namespace). One policy
+       per enabled NF (firecell-5gc.nfMnsPolicyNfs); cp-isolation leaves these NFs out, so this
+       is their only policy. Every other TCP port (two endPort ranges; Cilium translates endPort)
+       and every UDP and SCTP port keep the cp-isolation sources, as do cp-isolation's
+       from-anywhere SCTP 38412 / TCP 7547. FIXME(limitation): NetworkPolicy matches pod traffic
+       only (node-host and Multus traffic are outside it), and its ports carry TCP, UDP and SCTP
+       only, so ICMP to these pods from the cp-isolation sources is no longer admitted. */}}
+{{- $np := .Values.networkPolicies | default dict }}
+{{- $apps := list "nms-api" "nms-worker" "nms-control-plane" }}
+{{- if hasKey $np "nfMnsClientApps" }}
+{{- $apps = $np.nfMnsClientApps | default list }}
+{{- end }}
+{{- $allowNms := .Values.fcAcsAgent.enabled }}
+{{- if hasKey $np "allowNmsNamespace" }}
+{{- $allowNms = $np.allowNmsNamespace }}
+{{- end }}
+{{- range $nf := include "firecell-5gc.nfMnsPolicyNfs" . | fromJsonArray }}
+{{- $mns := int $nf.port }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-mns" $nf.key }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ $nf.app }}
+  policyTypes:
+    - Ingress
+  ingress:
+    # Every port but the MnS port: the sources cp-isolation admits for every other pod
+    - from:
+        - podSelector: {}
+        {{- if $allowNms }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "firecell-5gc.nmsNamespace" $ }}
+        {{- end }}
+        {{- range ($.Values.networkPolicies).allowedNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+        {{- range $.Values.networkPolicies.allowedExternalCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 1
+          endPort: {{ sub $mns 1 }}
+        - protocol: TCP
+          port: {{ add $mns 1 }}
+          endPort: 65535
+        - protocol: UDP
+    # SCTP from the same sources, in its own rule, so a CNI without SCTP support cannot take
+    # the TCP/UDP rule down with it (cp-isolation's from-sources rule has no ports at all)
+    - from:
+        - podSelector: {}
+        {{- if $allowNms }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "firecell-5gc.nmsNamespace" $ }}
+        {{- end }}
+        {{- range ($.Values.networkPolicies).allowedNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+        {{- range $.Values.networkPolicies.allowedExternalCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: SCTP
+    {{- if $.Values.amf.enabled }}
+    # As cp-isolation: gNB NGAP (SCTP 38412) from anywhere
+    - ports:
+        - protocol: SCTP
+          port: 38412
+    {{- end }}
+    {{- if $.Values.fcAcsAgent.enabled }}
+    # As cp-isolation: TR-069 ACS (TCP 7547) from anywhere
+    - ports:
+        - protocol: TCP
+          port: 7547
+    {{- end }}
+    {{- if and $allowNms $apps }}
+    # The MnS port: the NMS backends only. Closed to all with allowNmsNamespace false or an
+    # empty nfMnsClientApps.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "firecell-5gc.nmsNamespace" $ }}
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  {{- range $apps }}
+                  - {{ . | quote }}
+                  {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ $mns }}
+    {{- end }}
+{{- end }}

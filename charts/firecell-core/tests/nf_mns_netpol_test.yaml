@@ -1,0 +1,256 @@
+# The MnS port of the AMF (single Deployment or seats) and of the other control-plane NFs
+# (AUSF, UDM, UDR, PCF, NRF, EIR, NEF, UDSF) is open only to the NMS backends, like smf-mns:
+# amf-mns and one <nf>-mns policy per enabled NF; cp-isolation leaves them out.
+suite: nf mns network policies
+templates:
+- templates/network-policies/nf-mns.yaml
+- templates/network-policies/amf-mns.yaml
+- templates/network-policies/cp-isolation.yaml
+- templates/udsf/deployment.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'default: one policy per enabled NF, in order'
+  template: templates/network-policies/nf-mns.yaml
+  asserts:
+  - hasDocuments:
+      count: 8
+  - equal:
+      path: metadata.name
+      value: ausf-mns
+    documentIndex: 0
+  - equal:
+      path: metadata.name
+      value: udsf-mns
+    documentIndex: 7
+- it: 'default: udm-mns selects oai-udm and opens 9091 to the NMS backends only'
+  template: templates/network-policies/nf-mns.yaml
+  documentSelector:
+    path: metadata.name
+    value: udm-mns
+  asserts:
+  - isKind:
+      of: NetworkPolicy
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-udm
+  - contains:
+      path: spec.ingress[0].ports
+      content:
+        protocol: TCP
+        port: 1
+        endPort: 9090
+  - contains:
+      path: spec.ingress[0].ports
+      content:
+        protocol: TCP
+        port: 9092
+        endPort: 65535
+  - contains:
+      path: spec.ingress
+      content: &nms
+        from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: firecell-nms
+          podSelector:
+            matchExpressions:
+            - key: app
+              operator: In
+              values:
+              - nms-api
+              - nms-worker
+              - nms-control-plane
+        ports:
+        - protocol: TCP
+          port: 9091
+- it: 'default: the single-AMF Deployment gets amf-mns'
+  template: templates/network-policies/amf-mns.yaml
+  asserts:
+  - hasDocuments:
+      count: 1
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-amf
+- it: 'default: cp-isolation leaves the AMF, the SMF and the other MnS NFs out'
+  template: templates/network-policies/cp-isolation.yaml
+  asserts:
+  - equal:
+      path: spec.podSelector.matchExpressions[0].values
+      value: [oai-amf, oai-smf, oai-ausf, oai-udm, oai-udr, oai-pcf, oai-nrf, oai-eir, oai-nef, oai-udsf]
+- it: a disabled NF gets no policy and stays in cp-isolation
+  set:
+    nrf.enabled: false
+  asserts:
+  - hasDocuments:
+      count: 7
+    template: templates/network-policies/nf-mns.yaml
+  - notContains:
+      path: spec.podSelector.matchExpressions[0].values
+      content: oai-nrf
+    template: templates/network-policies/cp-isolation.yaml
+- it: the policy uses the NF's own mnsPort
+  set:
+    nef.fcaps.mnsPort: 9095
+  template: templates/network-policies/nf-mns.yaml
+  documentSelector:
+    path: metadata.name
+    value: nef-mns
+  asserts:
+  - contains:
+      path: spec.ingress[0].ports
+      content:
+        protocol: TCP
+        port: 1
+        endPort: 9094
+  - contains:
+      path: spec.ingress[-1].ports
+      content:
+        protocol: TCP
+        port: 9095
+- it: an empty nfMnsClientApps closes the MnS port
+  set:
+    networkPolicies.nfMnsClientApps: []
+  template: templates/network-policies/nf-mns.yaml
+  documentSelector:
+    path: metadata.name
+    value: pcf-mns
+  asserts:
+  - notContains:
+      path: spec.ingress
+      content: *nms
+- it: allowNmsNamespace false closes the MnS port
+  set:
+    networkPolicies.allowNmsNamespace: false
+  template: templates/network-policies/nf-mns.yaml
+  documentSelector:
+    path: metadata.name
+    value: pcf-mns
+  asserts:
+  - notContains:
+      path: spec.ingress
+      content: *nms
+- it: 'network policies off: no nf-mns and no amf-mns'
+  set:
+    networkPolicies.enabled: false
+  asserts:
+  - hasDocuments:
+      count: 0
+    template: templates/network-policies/nf-mns.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/network-policies/amf-mns.yaml
+- it: 'each <nf>-mns selects its NF, and cp-isolation leaves exactly those apps out'
+  asserts:
+  - equal:
+      path: metadata.name
+      value: ausf-mns
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 0
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-ausf
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 0
+  - equal:
+      path: metadata.name
+      value: udm-mns
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 1
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-udm
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 1
+  - equal:
+      path: metadata.name
+      value: udr-mns
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 2
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-udr
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 2
+  - equal:
+      path: metadata.name
+      value: pcf-mns
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 3
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-pcf
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 3
+  - equal:
+      path: metadata.name
+      value: nrf-mns
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 4
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-nrf
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 4
+  - equal:
+      path: metadata.name
+      value: eir-mns
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 5
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-eir
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 5
+  - equal:
+      path: metadata.name
+      value: nef-mns
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 6
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-nef
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 6
+  - equal:
+      path: metadata.name
+      value: udsf-mns
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 7
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: oai-udsf
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 7
+- it: 'the UDSF policy follows udsf.serviceName, the label the UDSF Deployment uses'
+  set:
+    udsf.serviceName: my-udsf
+  asserts:
+  - equal:
+      path: spec.template.metadata.labels.app
+      value: my-udsf
+    template: templates/udsf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+  - equal:
+      path: spec.podSelector.matchLabels.app
+      value: my-udsf
+    template: templates/network-policies/nf-mns.yaml
+    documentIndex: 7
+  - contains:
+      path: spec.podSelector.matchExpressions[0].values
+      content: my-udsf
+    template: templates/network-policies/cp-isolation.yaml
+  - notContains:
+      path: spec.podSelector.matchExpressions[0].values
+      content: oai-udsf
+    template: templates/network-policies/cp-isolation.yaml
+- it: 'an empty udsf.serviceName fails instead of rendering an empty app label'
+  set:
+    udsf.serviceName: ""
+  asserts:
+  - failedTemplate:
+      errorPattern: 'udsf.serviceName must not be empty'
+    template: templates/network-policies/nf-mns.yaml
