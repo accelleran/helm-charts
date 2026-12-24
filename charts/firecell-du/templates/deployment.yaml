@@ -44,8 +44,9 @@ spec:
       annotations:
         checksum/config: {{ include "firecell-du.duConfig" (dict "root" $ "inst" $i) | sha256sum }}
         {{- if and $i.mplane.enabled (not $i.mplane.existingSecret) }}
-        # The launcher reads the password once at start; roll the pod when it changes.
-        checksum/mplane-secret: {{ printf "%s/%s" (include "firecell-du.mplaneSecretName" $i) (toString $i.mplane.sshPassword) | sha256sum }}
+        # The launcher reads the password once at start; roll the pod when it changes. Salted with a
+        # value from the Secret, so the hash does not let a reader of this object test password guesses.
+        checksum/mplane-secret: {{ printf "%s/%s" (include "firecell-du.mplaneSalt" $) (toString $i.mplane.sshPassword) | sha256sum }}
         {{- end }}
         {{- with $networks }}
         k8s.v1.cni.cncf.io/networks: {{ toJson . | quote }}

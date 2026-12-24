@@ -74,7 +74,9 @@ cpus:
   ru: ""
   # -- Main pool CPUs (comma list, ranges allowed). Required. The build reserves 3 CPUs in the mask.
   pool: ""
-  # -- DPDK EAL lcores CPU set (hal.eal_args --lcores (0-1)@(...)). Required with ofh.mode dpdk.
+  # -- DPDK EAL lcores CPU set (hal.eal_args --lcores (0-1)@(...)). Required with ofh.mode dpdk. The DU's main
+  # thread and the EAL threads start here; once the OFH threads run, the launcher moves them to `pool`.
+  # Counts as a CPU of the DU (taskset mask, clash check): keep it within `pool`.
   ealLcores: ""
   # -- Main pool worker threads. Ocudu starts min(nofThreads, len(pool) - 3).
   nofThreads: 3
@@ -235,7 +237,10 @@ mplane:
   duCidr: ""
   callHomePort: 4334
   sshUser: oranbenetel
-  # -- SSH password rendered into a chart Secret. Ignored when existingSecret is set.
+  # -- SSH password rendered into a chart Secret. Ignored when existingSecret is set. The Secret also holds a
+  # random salt (checksum-salt) for the pod annotation that restarts the DU when the password changes.
+  # helm install/upgrade reads the salt back; helm template (Argo CD, kubectl apply) cannot, so each
+  # render has a new salt and restarts the DU: use existingSecret there.
   sshPassword: ""
   # -- Existing Secret holding the password under key ssh-password. The DU reads it
   # at start, so restart the DU after changing that Secret.
@@ -378,7 +383,7 @@ extraConfig:
     port: 9090
 
 preflight:
-  # -- Pre-install/pre-upgrade Job on the DU node: VF on vfio-pci and hugepages (dpdk), the OFH netdev (socket), or the Swallow host libraries (the image device library must resolve against them), the Swallow XML and the RMU socket (aw2s); F1-U bridge, M-plane parent NIC.
+  # -- Pre-install/pre-upgrade Job on the DU node: VF on vfio-pci and hugepages (dpdk), the OFH netdev (socket), or the Swallow host libraries (the image device library must resolve against them), the Swallow XML and the RMU socket (aw2s); F1-U bridge, M-plane parent NIC. The Job gets the DU's nodeSelector: when that matches several schedulable nodes (no kubernetes.io/hostname pin), the install or upgrade fails, because the Job could check another node. Without a hostname pin, the check lists the cluster's Nodes, so Helm needs permission to list them.
   enabled: true
   # -- Image for the check (needs bash and, for aw2s, ldd and the DU's /usr/local/lib/aw2s). Empty uses the DU image.
   image: ""

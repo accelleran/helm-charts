@@ -1,0 +1,73 @@
+# accelleran/ocudu#475: the DPDK EAL threads start on cpus.ealLcores before the launcher moves
+# them to the pool, so those CPUs belong to the DU's CPU set and to its clash claim.
+suite: EAL lcores in the DU CPU set
+release:
+  name: du
+  namespace: oran
+templates:
+  - templates/deployment.yaml
+  - templates/validate.yaml
+values:
+  - ../ci/ci-values.yaml
+tests:
+  - it: claims ealLcores outside the pool
+    template: templates/deployment.yaml
+    set:
+      cpus.ealLcores: "11,12"
+    asserts:
+      - equal:
+          path: metadata.annotations["firecell.io/cpus"]
+          value: "7,8,9,10,11,12"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DU_CPUS, value: "7,8,9,10,11,12"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DU_POOL_CPUS, value: "9,10"}
+
+  - it: renders the same CPU set when ealLcores is within the pool
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations["firecell.io/cpus"]
+          value: "7,8,9,10"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DU_CPUS, value: "7,8,9,10"}
+
+  - it: ignores ealLcores without DPDK (ofh.mode socket)
+    template: templates/deployment.yaml
+    values:
+      - ../ci/ofh-socket-values.yaml
+    set:
+      cpus.ealLcores: "11"
+    asserts:
+      - equal:
+          path: metadata.annotations["firecell.io/cpus"]
+          value: "7,8,9,10"
+
+  - it: refuses ealLcores that another DU on the node uses
+    template: templates/validate.yaml
+    set:
+      nodeSelector: {kubernetes.io/hostname: node-a}
+      cpus.ealLcores: "11,12"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - kind: Deployment
+          apiVersion: apps/v1
+          metadata:
+            name: du-1
+            namespace: oran
+            labels: {app.kubernetes.io/name: firecell-du}
+            annotations:
+              firecell.io/du-id: "1"
+              firecell.io/node: node-a
+              firecell.io/cpus: "3,4,11"
+              firecell.io/vf: "0000:01:09.0"
+    asserts:
+      - failedTemplate:
+          errorPattern: "du-2: CPU 11 is already used by DU du-1"
