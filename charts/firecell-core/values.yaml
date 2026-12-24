@@ -675,9 +675,13 @@ amf:
   # Anything but LoadBalancer drops the MetalLB annotations below — a pool/VIP
   # annotation on a ClusterIP Service is dead config.
   serviceType: ""
-  # Optional in-chart headless SCTP Service (oai-amf-n2) for pod-networked RANs
+  # Headless SCTP Service (oai-amf-n2): the N2 address of a pod-networked RAN.
+  # On by default because firecell-cu's default amf.addr is
+  # oai-amf-n2.firecell-core.svc.cluster.local: without this Service a default
+  # install of both charts cannot do NG Setup (D-12). Set false only when every
+  # gNB reaches the AMF through the oai-amf Service address.
   headlessN2:
-    enabled: false
+    enabled: true
     serviceName: oai-amf-n2
     publishNotReadyAddresses: true
   priorityClassName: firecell-prio-crit
