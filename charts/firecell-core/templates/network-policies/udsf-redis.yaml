@@ -1,11 +1,10 @@
-{{- /* LLD-REDIS-HA §6.5 / RH-15 mitigation: the udsf-redis copies run without AUTH (the
-       StatefulSet layout refuses udsf.redis.auth), so with udsf.redis.networkPolicy.enabled
-       their ports 6379 (Redis), 26379 (Sentinel) and 6390 (agent) take ingress only from the
-       UDSF pods, the other udsf-redis pods, the chart's Jobs that talk to Redis (W-4 converge,
+{{- /* With udsf.redis.networkPolicy.enabled the udsf-redis copies'
+       ports 6379 (Redis), 26379 (Sentinel) and 6390 (agent) take ingress only from the
+       UDSF pods, the other udsf-redis pods, the chart's Jobs that talk to Redis (converge,
        Sentinel on/off, udsf mode cas-on, post-flight verify) and udsf.redis.networkPolicy.extraFrom.
        cp-isolation then leaves the udsf-redis pods out (NetworkPolicies add up). Off by default.
-       FIXME(limitation): NetworkPolicy matches pod traffic only; exec probes are not affected,
-       node-host traffic depends on the CNI (Cilium admits the local host by default). */}}
+       NetworkPolicy applies to pod traffic; traffic from the node itself follows the CNI's host
+       policy. */}}
 {{- if include "firecell-5gc.udsfRedisPolicyOn" . }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

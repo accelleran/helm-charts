@@ -1,9 +1,7 @@
 {{- if and .Values.networkPolicies.enabled .Values.ims.enabled (eq (.Values.ims.engine | default "kamailio") "kamailio") .Values.ims.rxN5Iwf.enabled }}
 {{- /* The rx-n5-iwf's notify server takes the PCF's Npcf_PolicyAuthorization_Notify (notify,
-       terminate) without checking the caller (cn5g-ims rx-n5-iwf/notify_server.py
-       FIXME(limitation): no TLS, no OAuth2, no source check; owner: chart, a NetworkPolicy
-       letting only the PCF in). cp-isolation leaves this pod out, so this policy is its only
-       one: the notify port from the PCF pods, the Diameter port from the same sources that
+       terminate); this policy lets only the PCF pods reach it. cp-isolation leaves this pod
+       out, so this policy is its only one: the notify port from the PCF pods, the Diameter port from the same sources that
        cp-isolation admits for every other pod. */}}
 {{- $iwf := .Values.ims.rxN5Iwf }}
 apiVersion: networking.k8s.io/v1

@@ -61,7 +61,7 @@ against the live udsf-redis-w4-state ConfigMap (W-4 §3 validation).
 {{- fail "udsf.redis.persistence applies to layout standalone only; layout statefulset always keeps an AOF on its own volumes (data-udsf-redis-<n>)" -}}
 {{- end -}}
 {{- if ($r.auth | default dict).existingSecret -}}
-{{- fail "udsf.redis.auth with layout statefulset is not supported yet: the StatefulSet runs without requirepass and ACL users (LLD-REDIS-HA RH-15 comes with W-4b)" -}}
+{{- fail "udsf.redis.auth with layout statefulset is not supported yet: the StatefulSet runs without requirepass and ACL users" -}}
 {{- end -}}
 {{- if not (semverCompare ">=1.32-0" .Capabilities.KubeVersion.Version) -}}
 {{- fail (printf "udsf.redis.layout statefulset needs Kubernetes >= 1.32 (persistentVolumeClaimRetentionPolicy, native sidecars); this cluster is %s" .Capabilities.KubeVersion.Version) -}}
