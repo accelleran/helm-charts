@@ -2,9 +2,9 @@
 # This values file configures a single-replica deployment of all 5GC NFs.
 
 startupProbe:
-  # -- Start-up budget of the core NF containers: the startup probe's failureThreshold, with periodSeconds 1, so seconds. The kubelet restarts an NF that is not up within it. Every NF gets at least this value; the SMF has its own default 120 (writer-lease wait, UDSF restore and NRF registration) and the UPF 180, used when larger. Whole seconds 1..3600.
+  # -- Start-up budget of the core NF containers: the startup probe's failureThreshold, with periodSeconds 1, so seconds. The kubelet restarts an NF that is not up within it. Every NF gets at least this value; the SMF has its own default 120 (writer-lease wait, UDSF restore and NRF registration) and the UPF 180, used when larger. Whole seconds 1..3600. Above the Deployment's progressDeadlineSeconds (600 by default, 1200 for the SMF) a slow start is reported as a failed rollout before the budget ends.
   failureThreshold: 60
-  # -- Per-NF start-up budget (failureThreshold, in seconds at periodSeconds 1), which wins over failureThreshold and the NF's own default: keys amf, ausf, nef, nrf, nssf, pcf, smf, udm, udr, upf, for example {smf: 180}.
+  # -- Per-NF start-up budget (failureThreshold, in seconds at periodSeconds 1), which wins over failureThreshold and the NF's own default: keys amf, ausf, eir, nef, nrf, nssf, pcf, smf, udm, udr, udsf, upf (any other key is refused), for example {smf: 180}.
   nf: {}
 
 global:

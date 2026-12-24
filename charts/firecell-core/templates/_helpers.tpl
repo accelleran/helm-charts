@@ -348,6 +348,17 @@ startupProbe:
 {{- define "firecell-5gc.nfStartupBudget" -}}
 {{- $sp := dict -}}
 {{- with .root }}{{ $sp = .Values.startupProbe | default dict }}{{ end -}}
+{{- $known := list "amf" "ausf" "eir" "nef" "nrf" "nssf" "pcf" "smf" "udm" "udr" "udsf" "upf" -}}
+{{- with $sp.nf -}}
+{{- if not (kindIs "map" .) -}}
+{{- fail (printf "startupProbe.nf: a map of NF keys to seconds (%s), got %v" (join ", " $known) .) -}}
+{{- end -}}
+{{- range $k, $_ := . -}}
+{{- if not (has $k $known) -}}
+{{- fail (printf "startupProbe.nf.%s: not an NF key; one of %s" $k (join ", " $known)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $g := 60 -}}
 {{- if not (kindIs "invalid" $sp.failureThreshold) -}}
 {{- $g = include "firecell-5gc.nfStartupBudgetValue" (list "startupProbe.failureThreshold" $sp.failureThreshold) | int64 -}}
