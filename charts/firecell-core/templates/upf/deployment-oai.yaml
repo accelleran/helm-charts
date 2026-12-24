@@ -51,8 +51,10 @@
 {{- range $idx, $inst := $instances }}
 {{- $suffix := ($inst.suffix | default "" | toString) }}
 {{- $healthPort := add 9090 $idx }}
-{{- /* Per-instance healthz port: on hostNetwork the default 9090+idx gives the second
-       instance 9091, which is the MnS port (FCAPS_MNS_LISTEN_HOST, the node IP). */}}
+{{- /* Per-instance healthz port: the default is 9090 + idx, skipping 9091 (the MnS port,
+       FCAPS_MNS_LISTEN_HOST on the node IP with hostNetwork): 9090, 9092, 9093, ...
+       Keep it the same as firecell-5gc.upfHostPortCheck (upf/_upf-ports.tpl). */}}
+{{- if ge (int $healthPort) 9091 }}{{ $healthPort = add $healthPort 1 }}{{ end }}
 {{- with $inst.healthPort }}{{ $healthPort = int . }}{{ end }}
 {{- $appName := printf "oai-upf%s" $suffix }}
 {{- $cmName := printf "firecell-oai-upf%s-hostnet" $suffix }}
