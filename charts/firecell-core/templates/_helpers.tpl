@@ -321,10 +321,19 @@ livenessProbe:
 Startup probe for OAI control-plane NFs via the healthz sidecar (fast-recovery
 R2 / FR-7): asked every 1 s, so the pod turns Ready within about 1 s of the NF
 being up, and the readiness and liveness probes start only after it passes (no
-initialDelaySeconds guess). failureThreshold x 1 s is the start-up budget
-(default 60 s: the AMF/SMF writer-lease acquire budget is 30 s, plus the UDSF
-restore). The probe reads the static file the sidecar publishes (busybox httpd),
-so it runs no check per probe.
+initialDelaySeconds guess). failureThreshold x 1 s is the start-up budget, in
+this order:
+  1. startupProbe.nf.<nf> (values), when set;
+  2. else startupProbe.failureThreshold (values, default 60 s: the AMF writer-lease
+     acquire budget is 30 s, plus the UDSF restore), but at least the caller's
+     failureThreshold, the NF's own default (SMF 120 s for its writer-lease wait, UDSF
+     restore and NRF registration; UPF 180 s).
+A missing startupProbe block (helm upgrade --reuse-values from a chart without it)
+keeps these defaults. The probe reads the static file the sidecar publishes (busybox
+httpd), so it runs no check per probe.
+dict: path, healthPort, failureThreshold, root (optional), nf (optional).
+firecell-5gc.nfStartupBudget returns the number alone, for probes written inline
+(the hostNetwork UPF's exec probe).
 */}}
 {{- define "firecell-5gc.nfStartupProbe" -}}
 startupProbe:
@@ -332,8 +341,36 @@ startupProbe:
     path: {{ .path | default "/health" }}
     port: {{ .healthPort | default 9090 }}
   periodSeconds: 1
-  failureThreshold: {{ .failureThreshold | default 60 }}
+  failureThreshold: {{ include "firecell-5gc.nfStartupBudget" . }}
   timeoutSeconds: 1
+{{- end -}}
+
+{{- define "firecell-5gc.nfStartupBudget" -}}
+{{- $sp := dict -}}
+{{- with .root }}{{ $sp = .Values.startupProbe | default dict }}{{ end -}}
+{{- $g := 60 -}}
+{{- if not (kindIs "invalid" $sp.failureThreshold) -}}
+{{- $g = include "firecell-5gc.nfStartupBudgetValue" (list "startupProbe.failureThreshold" $sp.failureThreshold) | int64 -}}
+{{- end -}}
+{{- $ft := int64 $g -}}
+{{- with .failureThreshold }}{{ if gt (int64 .) $ft }}{{ $ft = int64 . }}{{ end }}{{ end -}}
+{{- with .nf -}}
+{{- $o := index ($sp.nf | default dict) . -}}
+{{- if not (kindIs "invalid" $o) -}}
+{{- $ft = include "firecell-5gc.nfStartupBudgetValue" (list (printf "startupProbe.nf.%s" .) $o) | int64 -}}
+{{- end -}}
+{{- end -}}
+{{- $ft -}}
+{{- end -}}
+
+{{- /* (list name value): value as whole seconds 1..3600, or fail naming the value. */ -}}
+{{- define "firecell-5gc.nfStartupBudgetValue" -}}
+{{- $raw := index . 1 -}}
+{{- $ft := include "firecell-5gc.wholeNumber" $raw -}}
+{{- if or (not $ft) (lt (int64 $ft) 1) (gt (int64 $ft) 3600) -}}
+{{- fail (printf "%s %v: the start-up budget in seconds, a whole number 1..3600" (index . 0) $raw) -}}
+{{- end -}}
+{{- $ft -}}
 {{- end -}}
 
 {{/*

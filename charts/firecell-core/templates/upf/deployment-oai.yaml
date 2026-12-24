@@ -1012,10 +1012,11 @@ spec:
                 {{- else }}
                 - pgrep -f '[o]ai_upf' >/dev/null
                 {{- end }}
-            # fast-recovery R2: every 1 s from 0 s (was 15 s + 5 s period); same 180 s budget.
+            # Every 1 s from 0 s (was 15 s + 5 s period); the UPF's own
+            # 180 s budget, or startupProbe (values) when larger or set for the UPF.
             initialDelaySeconds: 0
             periodSeconds: 1
-            failureThreshold: 180
+            failureThreshold: {{ include "firecell-5gc.nfStartupBudget" (dict "failureThreshold" 180 "root" $ "nf" "upf") }}
             timeoutSeconds: 1
           readinessProbe:
             exec:
@@ -1049,7 +1050,7 @@ spec:
             failureThreshold: 10
             timeoutSeconds: 5
           {{- else }}
-          {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $healthPort "failureThreshold" 180) | nindent 10 }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "healthPort" $healthPort "failureThreshold" 180 "root" $ "nf" "upf") | nindent 10 }}
           readinessProbe:
             httpGet:
               path: /health
