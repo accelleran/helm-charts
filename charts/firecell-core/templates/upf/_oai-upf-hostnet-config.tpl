@@ -117,7 +117,9 @@
        leaves the association with no peer address, so the member sends it no heartbeat,
        never declares that seat lost, never holds its sessions and never deletes a dead
        seat's copies. With smfs empty the peer address is the UDP source (needs
-       smf.activeActive.n4NoMasquerade, which the seats already require, LIM-69). */ -}}
+       smf.activeActive.n4NoMasquerade, which the seats already require, LIM-69).
+       FIXME(LIM-100): a single or takeover HA item with a static smfs has the same missing
+       heartbeat for seats 1 and up; refused for pair members only (the dead-seat copies). */ -}}
 {{- $smfAa := $v.smf.activeActive | default dict -}}
 {{- if and $smfs (eq (toString ($h.mode | default "")) "pair") $v.smf.enabled $smfAa.enabled (gt (int64 (include "firecell-5gc.wholeNumber" ($smfAa.replicas | default 1) | default "1")) 1) -}}
 {{- fail (printf "%s: smfs must be empty on a UPF pair member with SMF seats (smf.activeActive.replicas %v): seats 1 and up are not in a static list, and the member then sends them no heartbeat, so a lost seat is never detected and its copies are never deleted (LIM-100). Leave smfs empty: the member takes each SMF's address from its PFCP source" $appName $smfAa.replicas) -}}
