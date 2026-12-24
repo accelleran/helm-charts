@@ -1529,6 +1529,24 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
       misses: {{ dig "n4Hb" "misses" 3 $u | int }}
     smf_silence_hold_s: {{ $u.smfSilenceHoldS | default 300 | int }}
     mirror_lease_ms: {{ $u.mirrorLeaseMs | default 1000 | int }}
+    {{- /* G2 (accelleran/cn5g-upf#239): upf.ha.seat_expiry_s, pair members only, and only
+           when upf.ha.upf.seatExpiryS is set (unset: no line, the UPF default 0 = off,
+           and the hostnet ConfigMap and its checksum stay as before). An integer 0-3600;
+           the UPF refuses a higher value at start and warns below 21 (the SMF adoption
+           bound, LIM-101). An older UPF image refuses the unknown key at start (AD-208).
+           FIXME(LIM-86): a member held by ha.pin or ha.takeoverPin takes its config text
+           from the pin verbatim, so this key has no effect on it until the pin is
+           removed. */}}
+    {{- if and (eq $h.mode "pair") (hasKey $u "seatExpiryS") (not (kindIs "invalid" $u.seatExpiryS)) (ne (toString $u.seatExpiryS) "") }}
+    {{- $se := $u.seatExpiryS }}
+    {{- if not (or (kindIs "int" $se) (kindIs "int64" $se) (and (kindIs "float64" $se) (eq (float64 (int64 $se)) $se))) }}
+    {{- fail (printf "upf.ha.upf.seatExpiryS must be an integer of seconds, 0 (off) to 3600 (got %v)" $se) }}
+    {{- end }}
+    {{- if or (lt (int64 $se) 0) (gt (int64 $se) 3600) }}
+    {{- fail (printf "upf.ha.upf.seatExpiryS must be 0 (off) to 3600 (got %v)" $se) }}
+    {{- end }}
+    seat_expiry_s: {{ int64 $se }}
+    {{- end }}
 {{- else if eq .part "agent" }}
 {{- /* UPF HA agent (LLD §7.3), read by the upf-ha-agent sidecar from this file. */}}
 ha_agent:
