@@ -1,0 +1,56 @@
+{{- if eq (include "firecell-nms.backend.o1KeySecretName" .) "nms-o1-netconf-key" }}
+{{- $netconf := (.Values.backend.o1 | default dict).netconf | default dict }}
+{{- if ne ($netconf.key | default dict).source "existingSecret" }}
+{{- /*
+The NMS's own key for the O1 NETCONF login (backend.o1.netconf.key.source helm): ECDSA P-256,
+made on the first install and read back from the live Secret on every later render, so an
+upgrade never changes it. lookup finds nothing under helm template or a client-side dry run:
+those render a new key each time. Kept on uninstall, because every RAN element holds its
+public half.
+*/}}
+{{- $key := "" }}
+{{- $live := lookup "v1" "Secret" .Release.Namespace "nms-o1-netconf-key" }}
+{{- if and $live $live.data (hasKey $live.data "private-key") }}
+{{- $key = index $live.data "private-key" | b64dec }}
+{{- else }}
+{{- $key = genPrivateKey "ecdsa" }}
+{{- end }}
+{{- /*
+The OpenSSH public key line, derived from the private key: a P-256 private key (SEC1 or PKCS#8)
+ends with its public key, the BIT STRING 03 42 00 and the point 04||X||Y (65 bytes). The line is
+base64 of three length-prefixed strings: "ecdsa-sha2-nistp256", "nistp256" and the point.
+*/}}
+{{- $der := regexReplaceAll "(?s)-----[A-Z ]+-----|\\s" $key "" | b64dec }}
+{{- $n := len $der }}
+{{- if or (lt $n 68) (not (contains ("KoZIzj0DAQc=" | b64dec) $der)) (ne (substr (int (sub $n 68)) (int (sub $n 64)) $der | b64enc) "A0IABA==") }}
+{{- fail "Secret nms-o1-netconf-key does not hold the ECDSA P-256 key this chart makes: for your own key set backend.o1.netconf.key.source to existingSecret and name its Secret" }}
+{{- end }}
+{{- $blob := print ("AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABB" | b64dec) (substr (int (sub $n 65)) $n $der) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nms-o1-netconf-key
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "firecell-nms.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  private-key: {{ $key | b64enc }}
+---
+# Not a secret: the public half, for authorized_keys in the Secret of every RAN element.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nms-o1-netconf-public-key
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "firecell-nms.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+data:
+  authorized_keys: |
+    ecdsa-sha2-nistp256 {{ $blob | b64enc }} firecell-nms
+{{- end }}
+{{- end }}

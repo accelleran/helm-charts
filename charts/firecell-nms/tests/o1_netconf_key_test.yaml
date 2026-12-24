@@ -1,0 +1,203 @@
+# The NMS's key for the O1 NETCONF login: a Secret named in the values, the refusals, and the
+# fallback and host-key store values. The key the chart makes: o1_netconf_key_generated_test.yaml.
+suite: O1 NETCONF key login, fallback and host-key store
+release:
+  name: t
+  namespace: firecell-nms
+templates:
+  - templates/backend/api.yaml
+  - templates/backend/worker.yaml
+  - templates/backend/control-plane.yaml
+  - templates/backend/configmap.yaml
+  - templates/backend/o1-netconf-key.yaml
+tests:
+  - it: the control plane mounts the chart's key read-only by default
+    template: templates/backend/control-plane.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts: &key
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_KEY_FILE, value: /etc/firecell-nms/o1-netconf-key/private-key}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: o1-netconf-key, mountPath: /etc/firecell-nms/o1-netconf-key, readOnly: true}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: o1-netconf-key
+            secret:
+              secretName: nms-o1-netconf-key
+              optional: false
+              items: [{key: private-key, path: private-key}]
+              defaultMode: 0440
+
+  - it: the API gets the key too
+    template: templates/backend/api.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts: *key
+
+  - it: the worker gets the key too
+    template: templates/backend/worker.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts: *key
+
+  - it: a named Secret replaces the chart's key
+    template: templates/backend/control-plane.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    set:
+      backend.o1.netconf.key: {source: existingSecret, existingSecret: site-key}
+      backend.o1.netconf.optional: true
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: o1-netconf-key
+            secret:
+              secretName: site-key
+              optional: true
+              items: [{key: private-key, path: private-key}]
+              defaultMode: 0440
+
+  - it: makes no key when a Secret is named, also under the chart's own name
+    template: templates/backend/o1-netconf-key.yaml
+    set:
+      backend.o1.netconf.key: {source: existingSecret, existingSecret: nms-o1-netconf-key}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: key.source none makes no key
+    template: templates/backend/o1-netconf-key.yaml
+    set:
+      backend.o1.netconf.key.source: none
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: key.source none mounts none, and the fallback and host-key store are the backend's
+    template: templates/backend/api.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      backend.o1.netconf.key.source: none
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_KEY_FILE}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_DEFAULT_FALLBACK}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_HOSTKEY_STORE}
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf-key}
+          any: true
+
+  - it: refuses a password Secret next to the key
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.existingSecret: o1-netconf
+    asserts:
+      - failedTemplate:
+          errorPattern: "^backend.o1.netconf.existingSecret names a password, but the NMS logs in with its key"
+
+  - it: refuses a password in extraEnv next to the key
+    template: templates/backend/worker.yaml
+    set:
+      backend.extraEnv:
+        - {name: O1_NETCONF_PASSWORD, value: secret}
+    asserts:
+      - failedTemplate:
+          errorPattern: "^backend.extraEnv sets O1_NETCONF_PASSWORD, but the NMS logs in with its key"
+
+  - it: takes another user for the key from extraEnv
+    template: templates/backend/api.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      backend.extraEnv:
+        - {name: O1_NETCONF_USER, value: nms}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_USER, value: nms}
+
+  - it: refuses O1_NETCONF_KEY_FILE in extraEnv next to the key
+    template: templates/backend/worker.yaml
+    set:
+      backend.extraEnv:
+        - {name: O1_NETCONF_KEY_FILE, value: /x}
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.extraEnv sets O1_NETCONF_KEY_FILE, which backend.o1.netconf also sets: remove it from extraEnv"
+
+  - it: refuses an unknown key.source
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.key.source: secret
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.key.source must be helm, existingSecret or none (got secret)"
+
+  - it: refuses key.source existingSecret without a name
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.key.source: existingSecret
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.key.existingSecret is required when key.source is existingSecret"
+
+  - it: refuses a named key Secret with key.source helm
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.key.existingSecret: site-key
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.key.existingSecret is set, but key.source is helm: set key.source to existingSecret"
+
+  - it: refuses an unknown key under backend.o1.netconf.key
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.key.secret: site-key
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.key.secret: unknown key (known: existingSecret, source)"
+
+  - it: defaultFallback false and hostKeyStore tmp are passed as strings
+    template: templates/backend/worker.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      backend.o1.netconf.defaultFallback: false
+      backend.o1.netconf.hostKeyStore: tmp
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_DEFAULT_FALLBACK, value: "false"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_HOSTKEY_STORE, value: tmp}
+
+  - it: refuses a defaultFallback that is not a bool
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.defaultFallback: "no"
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.defaultFallback must be true or false (got no)"
+
+  - it: refuses an unknown hostKeyStore
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.hostKeyStore: disk
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.hostKeyStore must be db or tmp (got disk)"
+
+  - it: refuses a hostKeyStore that is not a string (YAML no is a boolean)
+    template: templates/backend/worker.yaml
+    set:
+      backend.o1.netconf.hostKeyStore: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "backend.o1.netconf.hostKeyStore must be a string, db or tmp; quote it (got false)"
