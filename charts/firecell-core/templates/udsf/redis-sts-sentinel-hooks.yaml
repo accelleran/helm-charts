@@ -19,8 +19,9 @@ udsf-redis-sentinel-off (D2: live failover true, this release false): checks
   monitor earlier would leave two primaries), runs SENTINEL REMOVE udsf on each Sentinel ("No such master" counts
   as done) and checks that none monitors udsf at the end.
 No auth-pass is set: the StatefulSet layout sets no requirepass. With
-  udsf.redis.networkPolicy.enabled, Sentinel (26379) and Redis (6379) take ingress only from the
-  UDSF pods, the udsf-redis pods, these Jobs and udsf.redis.networkPolicy.extraFrom.
+  udsf.redis.networkPolicy.enabled (and networkPolicies.enabled), Sentinel (26379) and Redis
+  (6379) take ingress only from the UDSF pods, the udsf-redis pods, the chart's Redis Jobs and
+  udsf.redis.networkPolicy.extraFrom.
 */ -}}
 {{- if and .Values.udsf.enabled (eq (.Values.udsf.redis.layout | default "standalone") "statefulset") }}
 {{- include "firecell-5gc.udsfRedisValidate" . }}
