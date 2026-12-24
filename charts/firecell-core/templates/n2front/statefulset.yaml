@@ -1,0 +1,360 @@
+{{- if (.Values.n2front).enabled }}
+{{- $chk := include "firecell-5gc.n2frontChecks" . | fromYaml }}
+{{- $n := .Values.n2front }}
+{{- $ns := .Values.global.namespace }}
+{{- $nets := list }}
+{{- range $i, $m := $n.network.masterInterfaces }}
+{{- $nets = append $nets (dict "name" (printf "%s-%d" ($n.network.nadNamePrefix | default "n2-front-path") (add1 $i)) "namespace" $ns "interface" (printf "net%d" (add1 $i))) }}
+{{- end }}
+{{- $image := printf "%s:%s" $n.image.repository (toString $n.image.tag) }}
+# AD-152 (LLD-N2-FRONT §10.2, §3.3): the N2 front, one pod per front endpoint.
+# Endpoint ID = ordinal. Containers sctp-holder (owns every SCTP socket) and n2f
+# (NGAP logic) share the Unix socket /run/n2f/holder.sock (mode 0600, same UID).
+# No Service for N2 (N2D-1): the gNBs reach the Multus addresses directly. The headless
+# Service n2-front (service.yaml) carries only the MnS port of n2f (N2-10, AD-286).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: n2-front
+  namespace: {{ $ns }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: n2-front
+    tier: core-network
+spec:
+  replicas: {{ include "firecell-5gc.wholeNumber" $n.replicas }}
+  # The headless Service n2-front (MnS only, N2-10): the pods' DNS subdomain.
+  serviceName: n2-front
+  # The endpoints are peers: no start order.
+  podManagementPolicy: Parallel
+  # LLD-N2-FRONT §10.5: a holder restart drops that endpoint's associations, so pods
+  # are replaced one at a time by the operator (drain first, §7.13); the logic image
+  # is patched in place.
+  updateStrategy:
+    type: OnDelete
+  selector:
+    matchLabels:
+      app: n2-front
+  template:
+    metadata:
+      labels:
+        app: n2-front
+        tier: core-network
+        firecell.io/role: core-nf
+      annotations:
+        # One macvlan network per SCTP path, IPAM none (n2front.network).
+        k8s.v1.cni.cncf.io/networks: {{ toJson $nets | squote }}
+        # N2F_SEATS and N2F_EXT_ADDRS are read once at start: a change restarts the pods
+        # (updateStrategy OnDelete: on their next deletion).
+        checksum/aa-seats: {{ include "firecell-5gc.amfAaSeats" . | sha256sum }}
+        checksum/n2front-ext-addrs: {{ toJson $chk.extAddrs | sha256sum }}
+    spec:
+      {{- /* R12 (rc-03 port of #1970): the front looks up the UDSF (N2F_UDSF_URI) for its
+             endpoint and seat leases, so it takes the same pod dnsConfig as the NFs. */}}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" .Values.n2front "indent" 6) }}
+      {{- /* Keep the fronts off the RAN witness node (LLD-N2-FRONT §10.2; AD-548: no 5GC NF
+             workload on it): n2front.nodeSelector, else with ha.placement.mode spread the
+             ha.placement.coreNodes strategy: label = ha.placement.coreNodeLabel as the
+             nodeSelector (AD-547 N1-C3), notLabel = the NotIn nodeAffinity on
+             ha.placement.ranNodeLabel, any = none (the RAN node's NoSchedule taint). */}}
+      {{- $n2fSel := $n.nodeSelector }}
+      {{- $n2fAff := dict }}
+      {{- $haS := include "firecell-5gc.haSettings" $ | fromJson }}
+      {{- if and (not $n2fSel) (eq $haS.mode "spread") }}
+      {{- if eq $haS.coreNodes "label" }}
+      {{- $n2fSel = $haS.coreNodeLabel }}
+      {{- else }}
+      {{- $n2fAff = include "firecell-5gc.haCoreNodeAffinity" $haS | fromYaml }}
+      {{- end }}
+      {{- end }}
+      affinity:
+        {{- with $n2fAff }}
+        nodeAffinity:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        podAntiAffinity:
+          # Hard: two endpoints on one node would fail together.
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: n2-front
+              topologyKey: kubernetes.io/hostname
+      {{- with $n2fSel }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        {{- range $c := list (dict "name" "sctp-holder" "bin" "/usr/local/bin/n2f-sctp-holder") (dict "name" "n2f" "bin" "/usr/local/bin/n2f") }}
+        - name: {{ $c.name }}
+          image: {{ $image }}
+          imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+          # N2F_EXT_ADDRS is per endpoint: read key N2F_ENDPOINT_ID of ConfigMap
+          # n2-front-ext-addrs, then exec the binary.
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              f="/etc/n2f/ext-addrs/${N2F_ENDPOINT_ID}"
+              if [ -z "${N2F_ENDPOINT_ID}" ] || [ ! -s "$f" ]; then
+                echo "n2-front: no N2F_EXT_ADDRS for endpoint '${N2F_ENDPOINT_ID}' ($f, n2front.extAddrs)" >&2
+                exit 2
+              fi
+              N2F_EXT_ADDRS="$(cat "$f")"
+              export N2F_EXT_ADDRS
+              exec {{ $c.bin }}
+          env:
+            - name: TZ
+              value: {{ $.Values.global.timezone }}
+            - name: N2F_SITE
+              value: {{ $chk.site | quote }}
+            # The StatefulSet ordinal: pod label apps.kubernetes.io/pod-index, set by the
+            # StatefulSet controller from Kubernetes 1.28 (PodIndexLabel, on by default).
+            - name: N2F_ENDPOINT_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
+            - name: N2F_AMF_NAME
+              value: {{ $n.amfName | toString | quote }}
+            - name: N2F_PLMN
+              value: {{ include "firecell-5gc.n2frontPlmn" $ | quote }}
+            - name: N2F_AMF_REGION_ID
+              value: {{ $.Values.coreConfig.amf.amfRegionId | toString | quote }}
+            # coreConfig.amf.amfSetId is hex for the AMF; the front reads it as decimal.
+            - name: N2F_AMF_SET_ID
+              value: {{ include "firecell-5gc.amfSetIdDecimal" $ | quote }}
+            - name: N2F_SEATS
+              valueFrom:
+                configMapKeyRef:
+                  name: oai-amf-aa-seats
+                  key: N2F_SEATS
+            - name: N2F_EXT_PORT
+              value: {{ include "firecell-5gc.wholeNumber" $n.extPort | quote }}
+            - name: N2F_HOLDER_SOCK
+              value: /run/n2f/holder.sock
+            - name: N2F_HOLDER_MAX_ASSOCS
+              value: {{ include "firecell-5gc.wholeNumber" $n.holderMaxAssocs | quote }}
+            {{- if and (eq $c.name "sctp-holder") (eq (toString ($n.extLinkBounce | default false)) "true") }}
+            # n2front.extLinkBounce: at serving start the holder bounces each N2F_EXT_IFACES
+            # link once (gARP / unsolicited NA to the gNB after a pod replacement). Its
+            # sysctls come from the tuning plugin in the n2-front NADs.
+            - name: N2F_EXT_LINK_BOUNCE
+              value: "1"
+            {{- end }}
+            {{- range $k := list (list "relativeAmfCapacity" "N2F_RELATIVE_AMF_CAPACITY") (list "setupWaitMs" "N2F_SETUP_WAIT_MS") (list "fanoutWaitMs" "N2F_FANOUT_WAIT_MS") (list "holdUnreachableMs" "N2F_HOLD_UNREACHABLE_MS") (list "holdNoSeatMs" "N2F_HOLD_NO_SEAT_MS") }}
+            {{- $v := index $n (index $k 0) }}
+            {{- if eq (index $k 0) "holdUnreachableMs" }}
+            {{- /* n2front.holdUnreachableMode (fixed: the value as before; seatLease: TTL + G + 1 s) */}}
+            {{- with (include "firecell-5gc.n2frontHoldUnreachableMs" $) }}
+            - name: N2F_HOLD_UNREACHABLE_MS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- else if not (kindIs "invalid" $v) }}
+            - name: {{ index $k 1 }}
+              value: {{ include "firecell-5gc.wholeNumber" $v | quote }}
+            {{- end }}
+            {{- end }}
+            {{- /* n2front.internalSctp: the SCTP profile of the associations to the AMF seats
+                   (N2F_INT_*, read by both sctp-holder and n2f; cn5g-n2-front
+                   src/sctp/sctp_profile.cpp apply_env). Rendered only when set; empty = the
+                   built-in internal profile (no heartbeat, kernel path defaults). */}}
+            {{- range $k := list (list "hbIntervalMs" "N2F_INT_HB_INTERVAL_MS") (list "pathMaxRetrans" "N2F_INT_PATH_MAX_RETRANS") (list "assocMaxRetrans" "N2F_INT_ASSOC_MAX_RETRANS") }}
+            {{- $v := index ($n.internalSctp | default dict) (index $k 0) }}
+            {{- if not (kindIs "invalid" $v) }}
+            - name: {{ index $k 1 }}
+              value: {{ include "firecell-5gc.wholeNumber" $v | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if eq $c.name "n2f" }}
+            {{- /* AD-375: logic-only values (n2f load_config, cn5g-n2-front src/config/n2f_config.cpp
+                   :247/:248/:251 at 51f9ead), rendered only when set; checked in n2frontChecks. */}}
+            {{- range $k := list (list "rcuProbe" "N2F_RCU_PROBE") (list "probeVerify" "N2F_PROBE_VERIFY") (list "imageHoldMaxMs" "N2F_IMAGE_HOLD_MAX_MS") }}
+            {{- $v := index $n (index $k 0) }}
+            {{- if not (kindIs "invalid" $v) }}
+            - name: {{ index $k 1 }}
+              value: {{ include "firecell-5gc.wholeNumber" $v | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if eq $chk.tnla.mode "multi" }}
+            # N2 multi-TNLA (n2front.tnla): every endpoint as {ordinal}={address}; n2f drops its own.
+            - name: N2F_TNLA_MODE
+              value: "multi"
+            - name: N2F_TNLA_PEERS
+              value: {{ $chk.tnla.peers | quote }}
+            {{- range $k := list (list "weight" "N2F_TNLA_WEIGHT") (list "retryMs" "N2F_TNLA_RETRY_MS") }}
+            {{- if hasKey $chk.tnla (index $k 0) }}
+            - name: {{ index $k 1 }}
+              value: {{ index $chk.tnla (index $k 0) | toString | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if and (eq $c.name "sctp-holder") (not (kindIs "invalid" $n.holderStatsMs)) }}
+            # N2-10a (accelleran/cn5g-n2-front#34): the period of holder-stats.json in /run/n2f.
+            - name: N2F_HOLDER_STATS_MS
+              value: {{ include "firecell-5gc.wholeNumber" $n.holderStatsMs | quote }}
+            {{- end }}
+            {{- if eq $c.name "n2f" }}
+            # N2-10a (accelleran/cn5g-n2-front#34): the FCAPS MnS of the front, in n2f only.
+            # AD-286: in Kubernetes it starts only when its listen host equals POD_IP (the pod
+            # CNI address, compared as inet_pton results); without POD_IP it stays off (one
+            # error line, N2 still served). FCAPS_MNS_LISTEN_HOST, FCAPS_MNS_ROOT and
+            # FCAPS_MNS_ADVERTISE_HOST are not set here: operator overrides only.
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: N2F_MNS
+              value: {{ ternary "1" "0" $chk.mnsOn | quote }}
+            {{- end }}
+            {{- if eq $c.name "sctp-holder" }}
+            # N2-6a (accelleran/cn5g-n2-front#19): the holder holds its endpoint lease in
+            # the UDSF and adds N2F_EXT_ADDRS (addr/prefix) to N2F_EXT_IFACES under it.
+            # AD-203: the holder runs as UID 0; the only peer it accepts on its socket is
+            # the n2f container's UID (n2front.runAsUser). [P] name, owner lane8.
+            - name: N2F_HOLDER_PEER_UID
+              value: {{ $n.runAsUser | quote }}
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: N2F_UDSF_URI
+              value: {{ printf "%s://%s:%v" (ternary "https" "http" $.Values.global.sbi.tls.enabled) ($.Values.udsf.host | default $.Values.udsf.serviceName | default "oai-udsf") ($.Values.udsf.sbiPort | default 8080) | quote }}
+            {{- if $.Values.global.sbi.tls.enabled }}
+            - name: N2F_UDSF_TLS_CA
+              value: /etc/firecell/sbi-tls/ca.crt
+            {{- if $.Values.global.sbi.tls.requireClientCert }}
+            # The UDSF requires a client certificate (global.sbi.tls.requireClientCert):
+            # the front's own SBI certificate (Secret <secretPrefix>-n2-front).
+            - name: N2F_UDSF_TLS_CERT
+              value: /etc/firecell/sbi-tls/tls.crt
+            - name: N2F_UDSF_TLS_KEY
+              value: /etc/firecell/sbi-tls/tls.key
+            {{- end }}
+            {{- end }}
+            - name: N2F_EXT_IFACES
+              value: {{ join "," (slice (list "net1" "net2") 0 (len $n.network.masterInterfaces)) | quote }}
+            {{- with $n.endpointLeaseTtlS }}
+            - name: N2F_ENDPOINT_LEASE_TTL_S
+              value: {{ include "firecell-5gc.wholeNumber" . | quote }}
+            {{- end }}
+            {{- with $n.udsfRpcTimeoutMs }}
+            - name: N2F_UDSF_RPC_TIMEOUT_MS
+              value: {{ include "firecell-5gc.wholeNumber" . | quote }}
+            {{- end }}
+            {{- if $chk.compat.on }}
+            # N2-6c (accelleran/cn5g-n2-front#30): the compatibility address for single-TNLA
+            # gNBs, held under the role lease n2front.<site>.role-addr-0 by one front at a
+            # time; the holder adds it to the listed interface itself (no IPAM).
+            - name: N2F_COMPAT_ADDRS
+              value: {{ $chk.compat.addrs | quote }}
+            - name: N2F_COMPAT_IFACES
+              value: {{ $chk.compat.ifaces | quote }}
+            # The UDSF's UDSF_ADOPTION_GRACE_MS (the holder does not read it from the UDSF).
+            - name: N2F_UDSF_ADOPTION_GRACE_MS
+              value: {{ $chk.compat.graceMs | int64 | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with include "firecell-5gc.n2frontProbeEnv" (dict "root" $ "c" $c.name) | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            # The front's UDSF leases are n2front.{site}.seat-{id} (the UDSF seat grammar
+            # K-1, LLD-N2-FRONT §5.2), role-ngc-* and role-addr-0. FIXME(owner: lane3): the
+            # holder serves only with the UDSF in cas-on mode (UDSF_CAS_ALLOWED=true on every
+            # UDSF replica plus the Redis mode key, `udsf mode cas-on`). The chart sets
+            # UDSF_CAS_ALLOWED when the front is on; until it also runs the mode switch
+            # (FIXME(AD-201)), the holder refuses to serve (reason config) until an operator
+            # runs it.
+          securityContext:
+            {{- if eq $c.name "sctp-holder" }}
+            # AD-203 (lane12 #1988 I1): the holder runs as UID 0 so that NET_ADMIN is
+            # effective. For a non-root UID, capabilities.add only sets the bounding set
+            # (no file or ambient capabilities), so the address add would fail with EPERM.
+            # Root here has no capability but NET_ADMIN (drop ALL), no privilege
+            # escalation, a read-only root filesystem and the runtime seccomp profile.
+            # Its group is the n2f group, so the socket it creates in /run/n2f is group
+            # n2f (no CAP_CHOWN needed); its peer check accepts N2F_HOLDER_PEER_UID.
+            # N2-6a: NET_ADMIN adds and removes the N2 addresses under the endpoint lease
+            # (the link bounce too: netlink and sysctl). N2-6c: NET_RAW only with
+            # n2front.compat, for the ARP announcement (AF_PACKET) and the unsolicited NA
+            # (raw ICMPv6) of the compatibility address (AD-187 R2-I1, AD-203).
+            # FIXME(owner: lane8) [P]: the holder's peer check and socket mode for a root
+            # holder (N2F_HOLDER_PEER_UID, group-writable socket), and the .18 check of
+            # both cases (UID 10001: CapEff 0; UID 0 + NET_ADMIN only: ip addr add works).
+            runAsUser: 0
+            runAsGroup: {{ $n.runAsUser }}
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - NET_ADMIN
+                {{- if $chk.compat.on }}
+                - NET_RAW
+                {{- end }}
+            {{- else }}
+            runAsUser: {{ $n.runAsUser }}
+            runAsGroup: {{ $n.runAsUser }}
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            {{- end }}
+          {{- /* n2front.probes (templates/n2front/_probes.tpl): unset = no probe. The N2 front
+                 owner's rule: no probe depends on the lease-gated listener (SCTP 38412) or the
+                 N2 address. startup holderReady = holder socket present, and for n2f a fresh
+                 holder-stats.json with logic_up; liveness holderStats = sctp-holder only;
+                 logicLiveness heartbeat = n2f (N2F_LOGIC_HEARTBEAT_MS, accelleran/cn5g-n2-front#50).
+                 No readiness probe: no Service uses it. */}}
+          {{- with include "firecell-5gc.n2frontProbes" (dict "root" $ "c" $c.name) | trim }}
+          {{- . | nindent 10 }}
+          {{- end }}
+          {{- if and (eq $c.name "n2f") $chk.mnsOn }}
+          # N2-10a: the MnS listens on POD_IP:9091 (the fixed fcaps port; no port env).
+          ports:
+            - name: mns
+              containerPort: 9091
+              protocol: TCP
+          {{- end }}
+          volumeMounts:
+            - name: run-n2f
+              mountPath: /run/n2f
+            {{- /* sctp-holder: client certificate for the UDSF. n2f: the MnS on 9091 serves mutual
+                   TLS with the same files; without them it would stay cleartext. */}}
+            {{- if and $.Values.global.sbi.tls.enabled (or (eq $c.name "sctp-holder") $chk.mnsOn) }}
+            - name: sbi-tls
+              mountPath: /etc/firecell/sbi-tls
+              readOnly: true
+            {{- end }}
+            - name: ext-addrs
+              mountPath: /etc/n2f/ext-addrs
+              readOnly: true
+          resources:
+            {{- toYaml ($n.resources | default dict) | nindent 12 }}
+        {{- end }}
+      volumes:
+        # holder.sock, holder-stats.json (written by sctp-holder, read by n2f; N2-10a) and the
+        # empty FCAPS_CM_DATASTORE default cm.json: a few KiB, so tmpfs (Q-3b). The holder
+        # (UID 0, group n2front.runAsUser) writes the stats file 0640, readable by n2f through
+        # that group. sizeLimit: a guard; it counts against the pod memory.
+        - name: run-n2f
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: ext-addrs
+          configMap:
+            name: n2-front-ext-addrs
+        {{- if .Values.global.sbi.tls.enabled }}
+        - name: sbi-tls
+          secret:
+            secretName: {{ printf "%s-n2-front" .Values.global.sbi.tls.secretPrefix }}
+        {{- end }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

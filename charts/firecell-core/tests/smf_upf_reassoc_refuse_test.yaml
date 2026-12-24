@@ -1,0 +1,46 @@
+# SMF-UPF-REASSOC-F1: smf.upfReassocIntervalMs outside 1000-60000 ms, or not a whole
+# number, fails the render (one template: failedTemplate reports the first one).
+suite: smf upf reassociation interval refusals
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'below the floor (999) fails'
+    set:
+      smf.upfReassocIntervalMs: 999
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfReassocIntervalMs 999: a whole number 1000-60000 ms'
+  - it: 'above the cap (60001) fails'
+    set:
+      smf.upfReassocIntervalMs: 60001
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfReassocIntervalMs 60001: a whole number 1000-60000 ms'
+  - it: 'a fraction fails'
+    set:
+      smf.upfReassocIntervalMs: 2000.5
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfReassocIntervalMs 2000.5: a whole number 1000-60000 ms'
+  - it: 'text fails'
+    set:
+      smf.upfReassocIntervalMs: 2s
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfReassocIntervalMs 2s: a whole number 1000-60000 ms'
+  - it: 'a quoted leading zero fails (not read as octal)'
+    set:
+      smf.upfReassocIntervalMs: "02000"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfReassocIntervalMs 02000: a whole number 1000-60000 ms'

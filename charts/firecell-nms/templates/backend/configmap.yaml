@@ -12,6 +12,7 @@ metadata:
     app.kubernetes.io/component: backend
 data:
   FIRECELL_NMS_NG_UDR_URL: {{ include "firecell-nms.backend.coreUrl" (list . "udr" "oai-udr") | quote }}
+  FIRECELL_NMS_NG_UDM_URL: {{ include "firecell-nms.backend.coreUrl" (list . "udm" "oai-udm") | quote }}
   FIRECELL_NMS_NG_PCF_URL: {{ include "firecell-nms.backend.coreUrl" (list . "pcf" "oai-pcf") | quote }}
   FIRECELL_NMS_NG_IMS_URL: {{ include "firecell-nms.backend.coreUrl" (list . "ims" "ims") | quote }}
   FIRECELL_NMS_NG_RECEIVER_BASE_URL: {{ include "firecell-nms.backend.url" . | quote }}
@@ -19,13 +20,15 @@ data:
   {{- with $be.endpoints.extdnProbe }}
   FIRECELL_NMS_NG_EXTDN_PROBE_URL: {{ . | quote }}
   {{- end }}
-  {{- with $be.branding.configMap }}
+  {{- with dig "branding" "configMap" "nms-branding" $be }}
   FIRECELL_NMS_NG_BRANDING_CONFIGMAP: {{ . | quote }}
   FIRECELL_NMS_NG_BRANDING_NAMESPACE: {{ $.Release.Namespace | quote }}
   {{- end }}
   FIRECELL_NMS_NG_ALLOWED_WS_ORIGINS_JSON: {{ $be.config.allowedWsOriginsJson | quote }}
   FIRECELL_NMS_NG_DEFAULT_SNSSAIS_JSON: {{ $be.config.defaultSnssaisJson | quote }}
-  FIRECELL_NMS_NG_DEFAULT_PLMN: {{ $be.config.defaultPlmn | quote }}
+  {{- with $be.config.defaultPlmn }}
+  FIRECELL_NMS_NG_DEFAULT_PLMN: {{ . | quote }}
+  {{- end }}
   {{- with $be.config.seedDnnsJson }}
   FIRECELL_NMS_NG_SEED_DNNS_JSON: {{ . | quote }}
   {{- end }}
@@ -46,6 +49,7 @@ data:
   FIRECELL_NMS_NG_QOS_RECONCILE_INTERVAL: {{ $be.config.qosReconcileIntervalSeconds | quote }}
   FIRECELL_NMS_NG_QOS_MAX_RULES: {{ $be.config.qosMaxRules | quote }}
   FIRECELL_NMS_NG_TRUST_GATEWAY_HEADERS: {{ $be.config.trustGatewayHeaders | quote }}
+  FIRECELL_NMS_NG_RAN_PM_UE_ENABLED: {{ dig "config" "ranPmUeEnabled" true $be | quote }}
   {{- with .Values.supportLogs }}
   FIRECELL_NMS_NG_LOG_STORE_NAMESPACE: {{ .logStore.namespace | quote }}
   FIRECELL_NMS_NG_LOG_STORE_SERVICE: {{ .logStore.service | quote }}

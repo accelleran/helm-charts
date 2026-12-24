@@ -19,6 +19,28 @@ global:
   storageClass: "local-path"
 
 # --- Backend ---
+# -- Spread of nms-api, nms-worker and nms-front over the servers
+# (LLD-MGMT-PLANE-HA M1, MG-2, MG-18). "preferred" renders as before: nms-api
+# prefers other servers, the others have no rule, so after a node loss both
+# nms-api pods can stay on the surviving server. "required": never two pods of
+# the same Deployment revision on one server (matchLabelKeys pod-template-hash,
+# Kubernetes 1.33+), plus a PodDisruptionBudget minAvailable 1 for each of them
+# with 2 or more replicas. With "required", each workload needs as many servers
+# that take management pods as it has replicas, or its extra pods stay Pending.
+# "required" fails the render below Kubernetes 1.33 (offline helm template or
+# lint: pass --kube-version). While one of two servers is down, a rollout of a
+# workload with 2 replicas cannot finish (its second new pod has no free
+# server), so do not upgrade then. The PDBs let unready pods be evicted, but
+# they keep the last ready pod: while one of two servers is down, a drain of the
+# other one (for example a k3s upgrade) waits until the first server returns,
+# or until the operator accepts the NMS outage (kubectl drain
+# --disable-eviction). Kept on purpose (MG-2: x2 + PDB); recorded as AD-27, to
+# discuss.
+# FIXME(limitation): 2 nms-worker replicas (backend.worker.replicas) assume the
+# worker's job claims (DB lease, skip_locked) are safe with two workers; not yet
+# proven (LLD-MGMT-PLANE-HA NI-3, product question in accelleran/helm-charts#1979).
+spread: preferred
+
 backend:
   # -- Backend image (API, worker, control plane, migration and bootstrap).
   image:
@@ -46,6 +68,31 @@ backend:
   # exceed terminationGracePeriodSeconds plus the migration time. Keep the
   # Helm / HelmRelease timeout above it.
   progressDeadlineSeconds: 1200
+
+  # The token Grafana presents on POST /api/alarms/webhook. The Secret is created
+  # by the installer, never by the chart, and mounted optional: while it does not
+  # exist nothing is mounted and the webhook takes posts without a token; once it
+  # exists every post needs it (the backend reads the file again, no restart).
+  alarmWebhookToken:
+    # -- Secret with key `token` (one token per line, for rotation).
+    secretName: nms-alarm-webhook-token
+
+  # SBI security towards the core (TLS and OAuth2, nms-backend docs/sbi-security.md).
+  # firecell-core (0.3.0 on, nms.sbiClientCert) writes the NMS's client
+  # certificate into this namespace as Secret clientCertSecret (ca.crt,
+  # tls.crt, tls.key). The chart mounts it optional at /etc/firecell/sbi-tls in
+  # the API, worker and control plane: with it the backend speaks HTTP/2 over
+  # mutual TLS and gets OAuth2 tokens from the NRF when the core issues them;
+  # without it, cleartext HTTP/1.1 as before. Nothing to set for either core.
+  # With a backend that has nms-backend#401, a Secret that appears, a new CA or
+  # a renewed certificate is picked up while the NMS runs (the backend restarts
+  # itself for the first two). An older backend image ignores the mount.
+  # Whether the NMS accepts a core without TLS or OAuth2 is the NMS setting
+  # FIRECELL_NMS_NG_SBI_POLICY (nms-cm Settings, audited), not a chart value.
+  sbi:
+    # -- The Secret firecell-core writes (its nms.sbiClientCert.secretName). Minimum image: the first
+    # nms-backend release after 6.0.1 (accelleran/nms-backend#401; no tag yet). 6.0.1 ignores the mount.
+    clientCertSecret: sbi-tls-nms
 
   api:
     # -- API replicas (at least 2).
@@ -108,6 +155,8 @@ backend:
   endpoints:
     # -- UDR provisioning API. Empty: `http://oai-udr.<rbac.coreNamespace>.svc.cluster.local:8080`.
     udr: ""
+    # -- UDM API (Nudm_UECM dereg-amf: a locked or deleted SIM is deregistered from the AMF). Empty: `http://oai-udm.<rbac.coreNamespace>.svc.cluster.local:8080`. Minimum image: the first nms-backend release after 6.0.1 (accelleran/nms-backend#297; no tag yet); 6.0.1 ignores it.
+    udm: ""
     # -- PCF API. Empty: `http://oai-pcf.<rbac.coreNamespace>.svc.cluster.local:8080`.
     pcf: ""
     # -- IMS API. Empty: `http://ims.<rbac.coreNamespace>.svc.cluster.local:8080`.
@@ -128,7 +177,7 @@ backend:
     # Zitadel's sign-in pages. The chart never creates it, so upgrades keep
     # it. nms-api may get, update and delete it, and create ConfigMaps in the
     # namespace (Kubernetes cannot narrow create by name). Empty turns the
-    # feature off.
+    # feature off; null keeps the default.
     configMap: nms-branding
 
   config:
@@ -136,15 +185,19 @@ backend:
     allowedWsOriginsJson: "[]"
     # -- JSON object array of extra S-NSSAIs given to new subscribers.
     defaultSnssaisJson: "[]"
+    # -- PLMN (MCC+MNC) a new NMS starts with. Empty is not passed: an
+    # nms-backend with accelleran/nms-backend#497 then reads it from the AMF and
+    # refuses SIMs until then; the pinned 6.0.1 has no #497 and seeds "00101".
     defaultPlmn: "00101"
-    # -- Level-1 "Data network" instances the bootstrap seeds on an EMPTY
-    # catalogue, in the order of firecell-core `coreConfig.dnns` (the order
-    # numbers the instances, and the SMF and UPF number their DNNs the same
-    # way). The default is firecell-core's default. Change both together.
-    # Empty keeps the backend's built-in seed (a DNN called "default").
+    # -- DNNs a new NMS starts with, as a JSON array of `dnn`, `ipv4Subnet` and
+    # `pduSessionType`, in the order of firecell-core `coreConfig.dnns` (the
+    # order numbers them on the SMF and UPF). The default is firecell-core's
+    # default. Empty is not passed: an nms-backend with #497 then reads them
+    # from the core; 6.0.1 seeds a DNN called "default".
     seedDnnsJson: '[{"dnn":"oai","ipv4Subnet":"12.1.1.0/25","pduSessionType":"IPV4"},{"dnn":"ims","ipv4Subnet":"14.1.1.0/25","pduSessionType":"IPV4V6"}]'
-    # -- The first slice the bootstrap seeds: firecell-core's default
-    # `coreConfig.nssai[0]` and the RAN charts' `gnb.slices[0]`.
+    # -- Slice a new NMS starts with: firecell-core's default
+    # `coreConfig.nssai[0]` and the RAN charts' `gnb.slices[0]`. Empty is not
+    # passed: an nms-backend with #497 then reads the slices from the core.
     seedSliceJson: '{"sst":1,"sd":"000001"}'
     cmConfigMapKey: cm.json
     southboundTimeoutSeconds: 6
@@ -161,7 +214,66 @@ backend:
     qosMaxRules: 4
     # -- Believe X-Forwarded-User / -Groups from oauth2-proxy. Requires
     # networkPolicy.enabled: the backend does not check tokens on this path.
+    # Superseded by backend.auth (JWT mode); the two cannot both be on.
     trustGatewayHeaders: false
+    # -- Per-UE PM over O1: the NMS collects the DU `ue-metrics` and CU-CP
+    # `ue-context` lists and writes the UE_MONITORING series behind the
+    # Device Performance per-UE panels and the RRC connected/idle label.
+    # Off, every UE shows as idle. Needs O1 on in the RAN, where
+    # firecell-du and firecell-cu turn the per-UE lists on by default.
+    ranPmUeEnabled: true
+
+  # --- Zitadel identity (JWT mode) ---
+  # The API validates the Zitadel access token oauth2-proxy forwards
+  # (X-Forwarded-Access-Token) or a caller sends (Authorization: Bearer):
+  # signature, issuer, project audience and client, then introspects it for
+  # the current roles. Only the API pods get these settings and keys.
+  auth:
+    # -- Turn JWT mode on. Cannot be combined with backend.config.trustGatewayHeaders. Minimum image: the first nms-backend release after 6.0.1 (accelleran/nms-backend#139 and #284; no tag yet). 6.0.1 has no JWT mode: keep it off with 6.0.1.
+    enabled: false
+    # -- Zitadel issuer, e.g. `https://auth.<domain>`. Required when enabled.
+    issuer: ""
+    # The ids Zitadel only knows at runtime. The API reads them from this
+    # ConfigMap, mounted as files, and picks up changes without a restart.
+    configMap:
+      # -- ConfigMap with the keys `project-id` (the project id the token
+      # audience must contain) and `client-ids-json` (JSON list of the client
+      # ids, azp, whose tokens are accepted). The Flux recipe's OIDC ensure
+      # loop writes it.
+      name: nms-oidc
+      # -- Render the ConfigMap from the two values below, for tests or
+      # installs without the Flux recipe. Never together with the recipe's
+      # ensure loop: both write the same ConfigMap and Helm reverts the
+      # loop's writes on upgrade.
+      create: false
+      # -- Project id (`project-id`). Required when create.
+      projectId: ""
+      # -- Client ids (`client-ids-json`). Required when create.
+      clientIds: []
+    introspection:
+      # -- Secret with the API app's Zitadel JSON key under `key.json`, the
+      # key it introspects tokens with. It carries the app's client id.
+      # Required when enabled.
+      existingSecret: ""
+      # -- Seconds one token's introspection answer is reused.
+      cacheSeconds: 15
+    # -- Secret with the CA that signs Zitadel's certificate (the Gateway's),
+    # key `caBundle.key`. Empty: the system trust store.
+    caBundle:
+      existingSecret: ""
+      key: ca.crt
+    # -- Revealing the OP needs a sign-in at most this many seconds old.
+    # 0: no check.
+    opRevealMaxAuthAgeSeconds: 0
+    # User management (/api/admin/users) through a Users-org service account.
+    userManagement:
+      # -- Turn the user screens on. Needs auth.enabled.
+      enabled: false
+      # -- Zitadel API base URL. Empty: the issuer.
+      apiUrl: ""
+      # -- Secret with the service account's Zitadel JSON key under
+      # `key.json`. Required when enabled.
+      existingSecret: ""
 
   # O1 NETCONF login the backend uses on the RAN elements, the same
   # credential as their firecell-du / firecell-cu `o1.netconf.existingSecret`
@@ -242,6 +354,11 @@ acs:
     digest: ""
   # -- Log level of fc-acs (FC_ACS_LOG_LEVEL).
   logLevel: info
+  # -- Base URL CPEs upload PM files to (FC_ACS_PM_UPLOAD_BASE_URL), the CPE-facing address of the
+  # plain-HTTP or CWMP listener, e.g. http://<node-ip>:<NodePort>. Empty: fc-acs builds it from each CPE's
+  # Host header, which lacks the port on some CPEs (the Askey) behind a non-default port. Minimum image: the
+  # first fc-acs release after v6.0.1 (accelleran/nms-agents#54; no tag yet); v6.0.1 ignores it.
+  pmUploadBaseUrl: ""
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {cpu: "1", memory: 512Mi}
@@ -316,7 +433,9 @@ networkPolicy:
   oauth2ProxyLabel: oauth2-proxy
   # -- More NetworkPolicyPeers allowed to the API besides nms-front,
   # oauth2-proxy and rbac.coreNamespace: the Grafana that posts alerts to
-  # /api/alarms/webhook, the platform monitor that pushes FCAPS.
+  # /api/alarms/webhook, the platform monitor that pushes FCAPS, host-network
+  # NFs (node addresses). Admitted on 8080 and on 8443 (MnS notifications over
+  # mutual TLS).
   extraFrom: []
   # -- More NetworkPolicyPeers allowed to nms-front besides oauth2-proxy,
   # e.g. a landing page that probes /healthz.
@@ -340,6 +459,12 @@ victoriaMetrics:
   retentionPeriod: 7d
   maxLabelsPerTimeseries: 50
   maxConcurrentInserts: 16
+  # -- How far back from now a query stops (VictoriaMetrics -search.latencyOffset).
+  # Empty: VictoriaMetrics' default, 30s, which hides the newest 30 s of samples
+  # from every query, so every Grafana alarm rule sees a change about 30 s late.
+  # The NMS writes its samples directly (no scrape delay), so a few seconds are
+  # enough; the installer sets it (for example "5s").
+  searchLatencyOffset: ""
   resources:
     requests:
       memory: 256Mi
@@ -350,6 +475,9 @@ victoriaMetrics:
 
 # --- nginx frontend ---
 front:
+  # -- nms-front replicas (stateless nginx). 2 with spread "required" on a site
+  # with two servers that take management pods.
+  replicas: 1
   # -- NMS frontend (nginx) image. Needs a CM-enabled build that talks to
   # the new backend.
   image:
@@ -367,7 +495,8 @@ front:
   # built-in console, `<nms-api>/ui`.
   cmUrl: ""
   # -- VictoriaMetrics base URL for the Device Performance charts
-  # (/metrics-api/ -> <metricsUrl>/api/v1/). Empty: the in-chart VictoriaMetrics.
+  # (/metrics-api/query and /metrics-api/query_range -> <metricsUrl>/api/v1/query(_range);
+  # every other /metrics-api/ path is 404). Empty: the in-chart VictoriaMetrics.
   metricsUrl: ""
   # -- External Grafana base URL (the chart has no Grafana of its own). The UI
   # links to <origin>/grafana/...; /grafana/ redirects there, path and query

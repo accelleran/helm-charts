@@ -1,0 +1,19 @@
+{{- if (.Values.n2front).enabled }}
+{{- $_ := include "firecell-5gc.n2frontChecks" . }}
+# AD-152 (LLD-N2-FRONT §10.2): at most one front endpoint down for a voluntary
+# disruption; a gNB keeps its TNLA to the other endpoint.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: n2-front
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: n2-front
+    tier: core-network
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: n2-front
+{{- end }}

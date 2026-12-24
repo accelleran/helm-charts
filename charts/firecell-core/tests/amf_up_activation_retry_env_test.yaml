@@ -1,0 +1,74 @@
+# amf.upActivationRetry (AD-556): AMF_UP_ACTIVATION_RETRY on the AMF container. The default
+# (none) renders no env item, as before the key existed.
+suite: amf up activation retry env
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default none: no AMF_UP_ACTIVATION_RETRY"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_UP_ACTIVATION_RETRY
+          any: true
+
+  - it: "a null map is none"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.upActivationRetry: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_UP_ACTIVATION_RETRY
+          any: true
+
+  - it: "an empty mode is none"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.upActivationRetry.mode: ""
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_UP_ACTIVATION_RETRY
+          any: true
+
+  - it: "transport renders AMF_UP_ACTIVATION_RETRY=transport"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.upActivationRetry.mode: transport
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_UP_ACTIVATION_RETRY
+            value: "transport"
+
+  - it: "transport with warm standby too"
+    template: templates/amf/deployment.yaml
+    set:
+      udsf.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.enabled: true
+      amf.upActivationRetry.mode: transport
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_UP_ACTIVATION_RETRY
+            value: "transport"
+
+  - it: "an unknown mode fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.upActivationRetry.mode: always
+    asserts:
+      - failedTemplate:
+          errorMessage: 'amf.upActivationRetry.mode must be one of [none transport] (got "always")'

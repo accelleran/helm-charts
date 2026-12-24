@@ -94,8 +94,28 @@ pod IP:
 
 Then re-attach the UE (power off/on) and ping the N6 gateway.
 
-> **Reminder:** the pod IP is ephemeral. This workaround must be re-applied
-> after any UPF pod recreate until the upstream SMF fix lands.
+> **Reminder:** the pod IP is ephemeral. This manual workaround must be re-applied
+> after any UPF pod recreate if running an older chart without the wrapper below.
+>
+> **Chart mitigation (`firecell-core` 0.2.0+):** when `upf.hostNetwork=false` and
+> `upf.multus.enabled=true`, the SMF Deployment wraps startup with `smf-init` and
+> a background `smf-watchdog` that resolves `oai-upf-pod`, injects `n3_local_ipv4`,
+> and restarts SMF automatically if the UPF pod IP changes. Running with
+> `upf.hostNetwork=true` (recommended for production/HA UPF) avoids this path altogether.
+>
+> **Stable UPF Node ID (default on this path):** with `upf.pfcpNodeIdFqdn` unset, the
+> single Multus UPF's PFCP Node ID is its headless Service name
+> `oai-upf-pod.<namespace>.svc.cluster.local` (`upf.pfcpNodeIdFqdnAuto: false` keeps the
+> pod IP). The SMF's `upfs[]` entry for that name carries `n3_local_ipv4`, so `smf-init`
+> injects no pod-IP entry. A UPF pod replace then keeps the PDU sessions; with the pod IP
+> as Node ID the SMF released them with 5GSM cause #39 (.30.11, 9 Dec 2026).
+> `smf-watchdog` still restarts the SMF once after a UPF pod replace, but only when the
+> name has settled on the new pod's address alone. The Service also publishes the
+> terminating pod's address, so until then the name has both addresses; taking the
+> first one gave two SMF restarts and a stale address on .30.11. `smf-init` also waits up
+> to 30 s for a single address.
+> Changing an existing site from the pod-IP Node ID to the name releases the sessions
+> stored under the old Node ID once, at the change.
 
 ---
 
@@ -105,6 +125,10 @@ Then re-attach the UE (power off/on) and ping the N6 gateway.
 (`192.168.30.11`), against `upf.hostNetwork=false` + `upf.multus.enabled=true`
 (macvlan N3 on `enp1s0f0np0`, N6 on `enp1s0f1np1`), eBPF datapath
 (`enable_bpf_datapath: yes`, `enable_snat: yes`).
+
+> **Note:** this is a historical lab investigation captured on an October 2026
+> build. For the current supported colocated vs separated UPF datapath setups,
+> see [cu-upf-deployment-options.md](./cu-upf-deployment-options.md).
 
 ### Symptom
 

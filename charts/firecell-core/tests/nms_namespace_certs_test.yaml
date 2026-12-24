@@ -1,0 +1,120 @@
+# The certificates the chart writes into the NMS namespace: the NMS's own (nms.sbiClientCert) and the
+# platform monitor's (nms.platformMonitorCert), both on by default.
+suite: certificates in the NMS namespace
+templates:
+  - templates/sbi-security/generated.yaml
+tests:
+  - it: "off: the NMS certificate, none for the platform monitor"
+    set:
+      nms.platformMonitorCert.enabled: false
+    kubernetesProvider: &nmsNamespace
+      scheme: &scheme
+        "v1/Namespace":
+          gvr: {version: "v1", resource: "namespaces"}
+          namespaced: false
+        "v1/Secret":
+          gvr: {version: "v1", resource: "secrets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: firecell-nms}
+    asserts:
+      - containsDocument: {apiVersion: v1, kind: Secret, name: sbi-tls-nms, namespace: firecell-nms}
+        documentSelector: {path: metadata.name, value: sbi-tls-nms}
+      - equal: {path: metadata.labels.app, value: firecell-nms}
+        documentSelector: {path: metadata.name, value: sbi-tls-nms}
+      - containsDocument:
+          apiVersion: v1
+          kind: Secret
+          name: sbi-tls-platform-monitor
+          any: true
+        not: true
+
+  - it: "default: the platform monitor's certificate beside the NMS's"
+    kubernetesProvider: *nmsNamespace
+    asserts:
+      - containsDocument: {apiVersion: v1, kind: Secret, name: sbi-tls-nms, namespace: firecell-nms}
+        documentSelector: {path: metadata.name, value: sbi-tls-nms}
+      - containsDocument: {apiVersion: v1, kind: Secret, name: sbi-tls-platform-monitor, namespace: firecell-nms}
+        documentSelector: {path: metadata.name, value: sbi-tls-platform-monitor}
+      - equal: {path: type, value: kubernetes.io/tls}
+        documentSelector: {path: metadata.name, value: sbi-tls-platform-monitor}
+      - equal: {path: metadata.labels.app, value: firecell-platform-monitor}
+        documentSelector: {path: metadata.name, value: sbi-tls-platform-monitor}
+      - matchRegex: {path: 'data["tls.crt"]', pattern: "^-----BEGIN CERTIFICATE-----", decodeBase64: true}
+        documentSelector: {path: metadata.name, value: sbi-tls-platform-monitor}
+      - matchRegex: {path: 'data["tls.key"]', pattern: "^-----BEGIN RSA PRIVATE KEY-----", decodeBase64: true}
+        documentSelector: {path: metadata.name, value: sbi-tls-platform-monitor}
+      - matchRegex: {path: 'data["ca.crt"]', pattern: "^-----BEGIN CERTIFICATE-----", decodeBase64: true}
+        documentSelector: {path: metadata.name, value: sbi-tls-platform-monitor}
+
+  - it: "the platform monitor's certificate does not need the NMS's"
+    kubernetesProvider: *nmsNamespace
+    set:
+      nms.sbiClientCert.enabled: false
+      nms.platformMonitorCert.secretName: monitor-tls
+    asserts:
+      - containsDocument: {apiVersion: v1, kind: Secret, name: monitor-tls, namespace: firecell-nms}
+        documentSelector: {path: metadata.name, value: monitor-tls}
+      - containsDocument: {apiVersion: v1, kind: Secret, name: sbi-tls-nms, any: true}
+        not: true
+
+  - it: "without the NMS namespace: neither, and the install does not fail"
+    kubernetesProvider:
+      scheme: *scheme
+      objects: []
+    asserts:
+      - notFailedTemplate: {}
+      - containsDocument: {apiVersion: v1, kind: Secret, name: sbi-tls-nms, any: true}
+        not: true
+      - containsDocument: {apiVersion: v1, kind: Secret, name: sbi-tls-platform-monitor, any: true}
+        not: true
+
+  - it: "source secrets: the chart makes none"
+    kubernetesProvider: *nmsNamespace
+    set:
+      global.sbi.tls.source: secrets
+    asserts:
+      - containsDocument: {apiVersion: v1, kind: Secret, name: sbi-tls-platform-monitor, any: true}
+        not: true
+---
+suite: install notes for the certificates in the NMS namespace
+templates:
+  - templates/NOTES.txt
+tests:
+  - it: "no NMS namespace, default values: a warning for each certificate"
+    asserts:
+      - matchRegexRaw:
+          pattern: "WARNING: the NMS SBI client certificate \\(Secret sbi-tls-nms\\) was not\ncreated: namespace firecell-nms does not exist"
+      - matchRegexRaw:
+          pattern: "WARNING: the certificate of the platform monitor \\(Secret sbi-tls-platform-monitor\\) was not\ncreated: namespace firecell-nms does not exist"
+
+  - it: "no NMS namespace, the monitor's off: only the NMS's"
+    set:
+      nms.platformMonitorCert.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "WARNING: the NMS SBI client certificate"
+      - notMatchRegexRaw:
+          pattern: "certificate of the platform monitor"
+
+  - it: "with the NMS namespace: no warning"
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace":
+          gvr: {version: "v1", resource: "namespaces"}
+          namespaced: false
+        "v1/Secret":
+          gvr: {version: "v1", resource: "secrets"}
+          namespaced: true
+        "v1/ConfigMap":
+          gvr: {version: "v1", resource: "configmaps"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: firecell-nms}
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "was not\ncreated: namespace"

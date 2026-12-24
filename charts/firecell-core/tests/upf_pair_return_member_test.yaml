@@ -1,0 +1,102 @@
+# PAIR-RETURN-MEMBER: upf.instances[].ha.agent.pairReturn overrides upf.ha.agent.pairReturn for
+# one pair member, so turning resync on for a fenced member does not roll its peer.
+suite: upf pair return per member
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-PRM-1 member 1 override: member 1's agent has UPF_HA_PAIR_RETURN resync"
+    values:
+      - values/upf-pair-return-member1.yaml
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-1
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content:
+            name: UPF_HA_PAIR_RETURN
+            value: resync
+  - it: "U-PRM-2 member 1 override: member 0's agent has no UPF_HA_PAIR_RETURN"
+    values:
+      - values/upf-pair-return-member1.yaml
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-0
+    asserts:
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content:
+            name: UPF_HA_PAIR_RETURN
+            value: resync
+  - it: "U-PRM-3 the chart-wide value still applies to both members"
+    values:
+      - values/upf-pair-edge-ports-fixed.yaml
+    set:
+      upf.ha.agent.pairReturn: resync
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-0
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content:
+            name: UPF_HA_PAIR_RETURN
+            value: resync
+  - it: "U-PRM-4 a member's off wins over a chart-wide resync"
+    values:
+      - values/upf-pair-return-member1-off.yaml
+    set:
+      upf.ha.agent.pairReturn: resync
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-1
+    asserts:
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content:
+            name: UPF_HA_PAIR_RETURN
+            value: resync
+  - it: "U-PRM-5 member 0 pinned, member 1 override: member 0 keeps its pinned agent image and no env, member 1 gets resync"
+    values:
+      - values/upf-pair-return-member1-pin0.yaml
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-0
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers
+          content:
+            name: upf-ha-agent
+          any: true
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].image
+          value: registry.example/cn5g-upf-ha-agent:live
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content:
+            name: UPF_HA_PAIR_RETURN
+            value: resync
+  - it: "U-PRM-6 member 0 pinned, member 1 override: member 1 still gets resync"
+    values:
+      - values/upf-pair-return-member1-pin0.yaml
+    template: templates/upf/deployment-oai.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-upf-central-1
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content:
+            name: UPF_HA_PAIR_RETURN
+            value: resync

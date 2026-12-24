@@ -1,0 +1,162 @@
+# UDSF x2 (LLD-REDIS-HA §7.4, RH-24): a required one-per-node anti-affinity term once
+# udsf.replicas > 1; the UDSF env text; NetworkPolicy udsf-redis (RH-15 mitigation, off by
+# default; cp-isolation leaves udsf-redis out only when it is on).
+suite: udsf replicas anti-affinity, env text, udsf-redis NetworkPolicy
+templates:
+- templates/udsf/deployment.yaml
+- templates/network-policies/udsf-redis.yaml
+- templates/network-policies/cp-isolation.yaml
+tests:
+- it: 'one UDSF replica: no anti-affinity term (as before)'
+  template: templates/udsf/deployment.yaml
+  asserts:
+  - notExists:
+      path: spec.template.spec.affinity
+- it: 'two UDSF replicas: required anti-affinity on kubernetes.io/hostname for app oai-udsf'
+  template: templates/udsf/deployment.yaml
+  set:
+    udsf.replicas: 2
+    udsf.cmInRedis: true
+  asserts:
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+      value:
+      - labelSelector:
+          matchLabels:
+            app: oai-udsf
+        topologyKey: kubernetes.io/hostname
+- it: 'two UDSF replicas: the term is added to udsf.affinity (node affinity kept)'
+  template: templates/udsf/deployment.yaml
+  set:
+    udsf.replicas: 2
+    udsf.cmInRedis: true
+    udsf.affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+          - matchExpressions:
+            - key: firecell.io/core
+              operator: In
+              values:
+              - 'true'
+  asserts:
+  - exists:
+      path: spec.template.spec.affinity.nodeAffinity
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
+      value: oai-udsf
+- it: 'UDSF env text: WAIT and NF-wide durable are read by cn5g-udsf (no stale FIXME)'
+  template: templates/udsf/deployment.yaml
+  set:
+    udsf.redis.layout: statefulset
+  capabilities:
+    majorVersion: '1'
+    minorVersion: '35'
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_WAIT_MS
+        value: '0'
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_NFWIDE_DURABLE
+        value: 'false'
+- it: 'udsf-redis NetworkPolicy: off by default'
+  template: templates/network-policies/udsf-redis.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'udsf-redis NetworkPolicy: off with networkPolicies.enabled false'
+  template: templates/network-policies/udsf-redis.yaml
+  set:
+    udsf.redis.networkPolicy.enabled: true
+    networkPolicies.enabled: false
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'udsf-redis NetworkPolicy: off with an external Redis (no in-chart udsf-redis pod)'
+  template: templates/network-policies/udsf-redis.yaml
+  set:
+    udsf.redis.networkPolicy.enabled: true
+    udsf.redis.mode: external
+    udsf.redis.external.host: redis.example
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: 'udsf-redis NetworkPolicy: 6379/26379/6390 from the UDSF, udsf-redis and the Redis Jobs only'
+  template: templates/network-policies/udsf-redis.yaml
+  set:
+    udsf.redis.networkPolicy.enabled: true
+  asserts:
+  - isKind:
+      of: NetworkPolicy
+  - equal:
+      path: spec.podSelector
+      value:
+        matchLabels:
+          app: udsf-redis
+  - equal:
+      path: spec.policyTypes
+      value:
+      - Ingress
+  - equal:
+      path: spec.ingress[0].ports
+      value:
+      - protocol: TCP
+        port: 6379
+      - protocol: TCP
+        port: 26379
+      - protocol: TCP
+        port: 6390
+  - equal:
+      path: spec.ingress[0].from
+      value:
+      - podSelector:
+          matchLabels:
+            app: oai-udsf
+      - podSelector:
+          matchLabels:
+            app: udsf-redis
+      - podSelector:
+          matchExpressions:
+          - key: app.kubernetes.io/component
+            operator: In
+            values:
+            - udsf-redis-converge
+            - udsf-redis-sentinel-on
+            - udsf-redis-sentinel-off
+            - udsf-mode-cas-on
+            - postflight-verify
+- it: 'udsf-redis NetworkPolicy: extraFrom peers are appended'
+  template: templates/network-policies/udsf-redis.yaml
+  set:
+    udsf.redis.networkPolicy.enabled: true
+    udsf.redis.networkPolicy.extraFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  asserts:
+  - equal:
+      path: spec.ingress[0].from[3]
+      value:
+        namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+- it: cp-isolation leaves udsf-redis out when its own policy is on
+  template: templates/network-policies/cp-isolation.yaml
+  set:
+    udsf.redis.networkPolicy.enabled: true
+  documentIndex: 0
+  asserts:
+  - contains:
+      path: spec.podSelector.matchExpressions[0].values
+      content: udsf-redis
+- it: cp-isolation keeps udsf-redis by default
+  template: templates/network-policies/cp-isolation.yaml
+  documentIndex: 0
+  asserts:
+  - notContains:
+      path: spec.podSelector.matchExpressions[0].values
+      content: udsf-redis

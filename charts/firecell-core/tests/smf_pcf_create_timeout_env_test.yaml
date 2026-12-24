@@ -1,0 +1,92 @@
+# smf.pcfCreateTimeoutMs (accelleran/cn5g-smf#326): the SMF's wait for the PCF's
+# answer to Npcf_SMPolicyControl_Create. Empty or null renders nothing.
+suite: smf pcf create timeout env
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'default: not rendered'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_PCF_CREATE_TIMEOUT_MS}
+          any: true
+  - it: 'null: not rendered'
+    set:
+      smf.pcfCreateTimeoutMs: null
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_PCF_CREATE_TIMEOUT_MS}
+          any: true
+  - it: '100 renders SMF_PCF_CREATE_TIMEOUT_MS'
+    set:
+      smf.pcfCreateTimeoutMs: 100
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content:
+            name: SMF_PCF_CREATE_TIMEOUT_MS
+            value: "100"
+  - it: '2500 renders SMF_PCF_CREATE_TIMEOUT_MS'
+    set:
+      smf.pcfCreateTimeoutMs: 2500
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content:
+            name: SMF_PCF_CREATE_TIMEOUT_MS
+            value: "2500"
+  - it: '7000 renders SMF_PCF_CREATE_TIMEOUT_MS'
+    set:
+      smf.pcfCreateTimeoutMs: 7000
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content:
+            name: SMF_PCF_CREATE_TIMEOUT_MS
+            value: "7000"
+  - it: '99 fails'
+    set:
+      smf.pcfCreateTimeoutMs: 99
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.pcfCreateTimeoutMs 99: a whole number 100-7000, no leading zero'
+  - it: '7001 fails'
+    set:
+      smf.pcfCreateTimeoutMs: 7001
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.pcfCreateTimeoutMs 7001: a whole number 100-7000, no leading zero'
+  - it: '0500 fails'
+    set:
+      smf.pcfCreateTimeoutMs: "0500"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.pcfCreateTimeoutMs 0500: a whole number 100-7000, no leading zero'
+  - it: 'true fails'
+    set:
+      smf.pcfCreateTimeoutMs: true
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.pcfCreateTimeoutMs true: a whole number 100-7000, no leading zero'
+  - it: '1s fails'
+    set:
+      smf.pcfCreateTimeoutMs: "1s"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.pcfCreateTimeoutMs 1s: a whole number 100-7000, no leading zero'

@@ -23,6 +23,10 @@ CREATE TABLE `SlicePolicyDecision_PccRuleIds` (
   `object_id_SdIsSet` TINYINT(1) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id_Sst`,
+               `object_id_Sd`,
+               `object_id_SdIsSet`,
+               `index`),
   CONSTRAINT `SlicePolicyDecision_PccRuleIds_object_id_fk`
     FOREIGN KEY (`object_id_Sst`,
                  `object_id_Sd`,

@@ -77,7 +77,18 @@ cuCp:
         sectorIds: []
         # -- Report interval in ms (120, 240, 480, 640, 1024 or 2048). Must stay below ocudu's ue_meas_max_age_ms (3000), or every report is dropped as stale.
         intervalMs: 1024
+  mobility:
+    # -- Hand a UE over when its measurement report names a better neighbour (ocudu cu_cp.mobility.trigger_handover_from_measurements; ocudu's own default is false). Only event reports (A3 and the like, with the offset, hysteresis and time to trigger of their report configuration) can trigger it: the periodic report of cuCp.o1.ueContext.measReport is rendered with periodic_ho_rsrp_offset_db -1 and never does. Without neighbour cells nothing happens. An O1 write to mobility/trigger-handover-from-measurements is kept in the O1 overlay and wins over this value across upgrades.
+    triggerHandoverFromMeasurements: true
   resources: {}
+  # N2 (CU-CP to AMF) SCTP. Unset renders nothing and ocudu's defaults apply
+  # (sctp_assoc_max_retx 10, rto 120/120/500 ms: about 4 s with no answer
+  # before the CU-CP aborts N2, releases every UE and deactivates its cells).
+  # assocMaxRetx (1-65535) is rendered as cu_cp.amf.sctp_assoc_max_retx; 80
+  # keeps the association for about 40 s, so an AMF holder move (new holder
+  # in ~25 s) is seen only when the new holder answers.
+  # amfSctp:
+  #   assocMaxRetx: 80
   # -- Raw Ocudu cu_cp YAML merged over the generated config (wins on conflict).
   extraConfig:
     log:

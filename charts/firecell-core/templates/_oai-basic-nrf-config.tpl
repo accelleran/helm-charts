@@ -31,6 +31,7 @@
 # Log level for all the NFs
 log_level:
   general: {{ $v.coreConfig.logLevel }}
+  {{- include "firecell-5gc.logLevelPerNf" (dict "ctx" $ctx "indent" 2) }}
 
 # If you enable registration, the other NFs will use the NRF discovery mechanism
 register_nf:
@@ -74,7 +75,11 @@ nfs:
       api_version: v1
       interface_name: {{ if $hostNet }}{{ $stub }}{{ else }}eth0{{ end }}
     n2:
-      interface_name: {{ if $hostNet }}{{ $stub }}{{ else }}eth0{{ end }}
+      {{- /* N2D-1 (NA-1): with amf.n2Address the AMF binds NGAP on net1 (cs
+             local_interface reads the address from the interface). An AMF image
+             without the lease-gated N2 address reads net1's address at config
+             validation, before the lease, finds none and does not start. */}}
+      interface_name: {{ if $hostNet }}{{ $stub }}{{ else if include "firecell-5gc.amfN2Address" $ctx }}net1{{ else }}eth0{{ end }}
       port: 38412
   smf:
     host: {{ include "firecell-5gc.oaiSbiHost" (dict "ctx" $ctx "name" "oai-smf" "clusterDNS" (and $useClusterDNS (not $smfHostNet))) }}
@@ -379,6 +384,19 @@ smf:
   {{- fail (printf "coreConfig.smf.locationApiRoot must start with https:// with global.sbi.tls.enabled: the AMF calls it over TLS (got %q)" .) }}
   {{- end }}
   location_api_root: {{ . | quote }}
+  {{- else }}
+  {{- if include "firecell-5gc.smfAaWorkload" $ctx }}
+  {{- /* AD-214 (GS-11): the seats put the set-level URI (Service oai-smf, Ready seats only)
+         in the Location header, so the AMF's next request may reach any seat. */}}
+  location_api_root: {{ include "firecell-5gc.smfAaSetUri" $ctx | quote }}
+  {{- else if include "firecell-5gc.smfUdsfOn" $ctx }}
+  {{- /* Deployment oai-smf (one pod, or the smf.warmStandby pair whose Service selects the
+         lease holder only) with the UDSF: the SM contexts outlive the pod, and the AMF keeps
+         the Location apiRoot in its UDSF record. The SMF's own default is its pod IP, which a
+         pod replace or a takeover leaves stale (P0-R-3q: 23 s data stall after an AMF
+         restart). The Service apiRoot survives both (TS 29.500 6.10.4). */}}
+  location_api_root: {{ include "firecell-5gc.smfServiceApiRoot" $ctx | quote }}
+  {{- end }}
   {{- end }}
   {{- with $v.coreConfig.smf.mbs }}
   mbs:
@@ -474,12 +492,17 @@ smf:
     {{- if hasKey $v.coreConfig.smf "enableEthernetPdu" }}
     enable_ethernet_pdu: {{ $v.coreConfig.smf.enableEthernetPdu }}
     {{- end }}
+  {{- /* An HA item's host is its PFCP Node ID (ha.pfcpNodeId, UF-37; an FQDN or its
+         own N4 IPv4 address): the SMF compares the Node ID with the host. Only with
+         upf.enabled, the same gate as the HA checks (deployment-oai.yaml) and the
+         smf.upf_ha block: with the UPFs outside this release an item keeps the plain
+         host, so an unchecked or missing pfcpNodeId never reaches the SMF. */}}
   upf_pool:
   {{- if $v.upf.instances }}
   {{- range $v.upf.instances }}
   {{- $upfInst := . }}
   {{- if dig "inSmfPool" true $upfInst }}
-    - host: {{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}
+    - host: {{ if and $v.upf.enabled (include "firecell-5gc.upfHaOn" (dict "ctx" $ctx "inst" $upfInst)) }}{{ get (get $upfInst "ha" | default dict) "pfcpNodeId" | default "" | toString | trim }}{{ else }}{{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}{{ end }}
       port: 8805
       state: {{ dig "poolState" "ACTIVE" $upfInst | upper | quote }}
       n3_interface: {{ $upfInst.n3Interface | default $v.upf.n3Interface | quote }}
@@ -511,7 +534,17 @@ smf:
   {{- range $v.upf.instances }}
   {{- $upfInst := . }}
   {{- if dig "inSmfPool" true $upfInst }}
-    - host: {{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}
+  {{- if $upfInst.smfUpfInfo }}
+  {{- if not (kindIs "map" $upfInst.smfUpfInfo) }}
+  {{- fail (printf "upf.instances[] oai-upf%s: smfUpfInfo must be a map (the SMF upfs[].upf_info, TS 29.510 UpfInfo), got %s" ($upfInst.suffix | default "" | toString) (kindOf $upfInst.smfUpfInfo)) }}
+  {{- end }}
+  {{- /* The SMF finds an N9 edge by comparing an N9 item's endpointFqdn or ipv4EndpointAddresses
+         with the peer's upfs[].host, so that host must be known. */}}
+  {{- if not ($upfInst.pfcpHost | default $upfInst.hostPfcpIP) }}
+  {{- fail (printf "upf.instances[] oai-upf%s: smfUpfInfo needs pfcpHost or hostPfcpIP: it becomes the SMF upfs[].host, which the peer's N9 items (endpointFqdn) must name" ($upfInst.suffix | default "" | toString)) }}
+  {{- end }}
+  {{- end }}
+    - host: {{ if and $v.upf.enabled (include "firecell-5gc.upfHaOn" (dict "ctx" $ctx "inst" $upfInst)) }}{{ get (get $upfInst "ha" | default dict) "pfcpNodeId" | default "" | toString | trim }}{{ else }}{{ $upfInst.pfcpHost | default $upfInst.hostPfcpIP }}{{ end }}
       port: 8805
       config:
         enable_upf_wo_nf_discovery: {{ $v.coreConfig.smf.enableUpfWoNfDiscovery | default "yes" }}
@@ -523,8 +556,12 @@ smf:
         {{- if $ipv6On }}
         enable_cp_relay: {{ if include "firecell-5gc.upfCpRelay" (dict "ctx" $ctx "inst" $upfInst) }}yes{{ else }}no{{ end }}
         {{- end }}
-      {{- /* Per-UPF dnnUpfInfoList on static pool entry (OAI-SMF DNN match; top-level nssai breaks fcdevelop). */}}
-      {{- if $upfInst.dnns }}
+      {{- /* smfUpfInfo: the whole upf_info, verbatim (interfaces, DNAIs, NWI map for UL CL).
+             Otherwise per-UPF dnnUpfInfoList on static pool entry (OAI-SMF DNN match; top-level nssai breaks fcdevelop). */}}
+      {{- if $upfInst.smfUpfInfo }}
+      upf_info:
+        {{- toYaml $upfInst.smfUpfInfo | nindent 8 }}
+      {{- else if $upfInst.dnns }}
       upf_info:
         sNssaiUpfInfoList:
           {{- if $upfInst.nssai }}
@@ -567,6 +604,7 @@ smf:
         enable_cp_relay: yes
         {{- end }}
   {{- end }}
+  {{- include "firecell-5gc.upfHaSmfConfig" $ctx }}
   ue_dns:
     primary_ipv4: {{ $v.coreConfig.dns.primaryIpv4 | quote }}
     secondary_ipv4: {{ $v.coreConfig.dns.secondaryIpv4 | quote }}

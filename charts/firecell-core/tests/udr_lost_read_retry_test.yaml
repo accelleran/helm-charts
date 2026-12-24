@@ -1,0 +1,53 @@
+# UDR-MYSQL-STALE-F1: udr.lostReadRetryMs -> UDR_DB_LOST_READ_RETRY_MS (cn5g-udr#82):
+# a read that lost its MySQL connection waits this long for the reconnect and runs once more.
+suite: udr lost read retry
+templates:
+  - templates/udr/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-UDRLR-1 unset: no env (as before)"
+    template: templates/udr/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDR_DB_LOST_READ_RETRY_MS
+            value: "1000"
+  - it: "U-UDRLR-2 1000 renders the env"
+    set:
+      udr.lostReadRetryMs: 1000
+    template: templates/udr/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDR_DB_LOST_READ_RETRY_MS
+            value: "1000"
+  - it: "U-UDRLR-3 above 10000 is refused"
+    set:
+      udr.lostReadRetryMs: 10001
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.lostReadRetryMs 10001: a whole number 0-10000"
+  - it: "U-UDRLR-4 negative is refused"
+    set:
+      udr.lostReadRetryMs: -1
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.lostReadRetryMs -1: a whole number 0-10000"
+  - it: "U-UDRLR-5 null: no env (as unset)"
+    set:
+      udr.lostReadRetryMs: null
+    template: templates/udr/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDR_DB_LOST_READ_RETRY_MS
+            value: "0"

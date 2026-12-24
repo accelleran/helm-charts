@@ -30,7 +30,7 @@ From a checkout of this repository, use the chart paths instead: `helm install r
 Any Ocudu YAML key can be added through `cuCp.extraConfig` and `cuUp.extraConfig`.
 
 ### 2.1 NMS Access
-With `nms.rbac` (the default), the release grants ServiceAccount `nms` of the [`firecell-nms`](../firecell-nms) release in `nms.namespace` what the NMS needs here:
+With `nms.rbac` (the default), the release grants ServiceAccounts `nms` and `nms-control-plane` of the [`firecell-nms`](../firecell-nms) release in `nms.namespace` what the NMS needs here:
 
 - RoleBinding `<release>-nms` to the firecell-nms chart's ClusterRole `nms-ran-<nms namespace>`: reads of pods and their logs, ConfigMaps, events, and Deployments, ReplicaSets, StatefulSets and DaemonSets.
 - Role and RoleBinding `<release>-nms-lifecycle`: get, patch and update on `deployments` and `deployments/scale` for `cu-cp` and `cu-up`, so the NMS can restart, stop and start them.
@@ -38,6 +38,9 @@ With `nms.rbac` (the default), the release grants ServiceAccount `nms` of the [`
 The NMS and the CU can be installed in either order: the bindings grant nothing until the NMS's ServiceAccount and ClusterRole exist.
 
 Every install and upgrade also writes ConfigMap `<release>-release-info` (label `firecell.io/release-info: "true"`) in the release namespace, for the NMS support bundles and drift checks, since the NMS reads no Helm release Secret. `release.json` holds the release, namespace, chart (`<name>-<version>`), appVersion, revision, render time (`renderedAt`, UTC), a SHA-256 digest of the values (`valuesDigest`) and the image of every container the chart renders (`images`, keyed `<workload>/<container>`, taken from the rendered pods themselves). `history.json` keeps up to 20 earlier `release.json` records, newest first, read back from the live ConfigMap with `lookup`; it starts empty after `helm template` or a client-side dry run. Neither holds any values content or anything from a Secret. `helm rollback` reapplies the stored manifest of the target revision, so the record and its history roll back with it.
+
+### 2.2 Upgrading
+- **Handover from measurement reports is on** (`cuCp.mobility.triggerHandoverFromMeasurements`, default `true`; ocudu's own default is `false`). An install that relied on ocudu's default hands UEs over after the upgrade once neighbour cells are configured. Set the key to `false` to keep the old behaviour. A value written over O1 (`mobility/trigger-handover-from-measurements`, for example from nms-cm) stays in the O1 overlay and wins over the chart value.
 
 ## 3. Node prerequisites
 - Multus with the macvlan and static IPAM plugins when `cuUp.n3.enabled`.
@@ -54,6 +57,7 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 | cuCp.enabled | bool | `true` | Deploy CU-CP and its headless F1/E1 Service. |
 | cuCp.extraConfig | object | `{"log":{"all_level":"warning","cu_level":"info","e1ap_level":"warning","f1ap_level":"info","filename":"stdout","hex_max_size":0,"ngap_level":"info","pdcp_level":"warning","rrc_level":"info"},"metrics":{"enable_log":false},"o2":{"bind_addr":"0.0.0.0","enabled":true,"port":9093},"pcap":{"e1ap_enable":false,"e1ap_filename":"/tmp/logs/cu_cp_e1ap.pcap","f1ap_enable":false,"f1ap_filename":"/tmp/logs/cu_cp_f1ap.pcap","ngap_enable":false,"ngap_filename":"/tmp/logs/cu_cp_ngap.pcap"}}` | Raw Ocudu cu_cp YAML merged over the generated config (wins on conflict). |
 | cuCp.image | string | `""` | Image override (defaults to global.image). |
+| cuCp.mobility.triggerHandoverFromMeasurements | bool | `true` | Hand a UE over when its measurement report names a better neighbour (ocudu cu_cp.mobility.trigger_handover_from_measurements; ocudu's own default is false). Only event reports (A3 and the like, with the offset, hysteresis and time to trigger of their report configuration) can trigger it: the periodic report of cuCp.o1.ueContext.measReport is rendered with periodic_ho_rsrp_offset_db -1 and never does. Without neighbour cells nothing happens. An O1 write to mobility/trigger-handover-from-measurements is kept in the O1 overlay and wins over this value across upgrades. |
 | cuCp.nodeSelector | object | `{}` | nodeSelector override (defaults to global.nodeSelector). |
 | cuCp.o1 | object | `{"enabled":false,"netconfVerbosity":"warning","restartOnColdCommit":false,"statePath":"","ueContext":{"enabled":true,"maxUes":256,"measReport":{"intervalMs":1024,"sectorIds":[]}},"yangSearchPath":"/usr/local/yang"}` | NETCONF (netopeer2) so the NMS can read /ocudu-performance ue-context. |
 | cuCp.o1.netconfVerbosity | string | `"warning"` | netopeer2 log level: error, warning, info (a few [INF] lines per NMS request) or debug; 0-3 also accepted. Images built before the entrypoint read NETCONF_VERBOSITY always log at info. |

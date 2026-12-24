@@ -30,7 +30,7 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.rbac.coreNamespace | quote }}
-        {{- if .Values.acs.enabled }}
+        {{- if (.Values.acs | default dict).enabled }}
         # fc-acs posts CPE faults to the FCAPS ingest.
         - podSelector:
             matchLabels:
@@ -42,6 +42,19 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    # MnS notifications over mutual TLS: core NFs, and extraFrom as on 8080
+    # (host-network NFs arrive as node traffic, not from coreNamespace). The
+    # backend checks each client certificate against the NF it pinned.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.rbac.coreNamespace | quote }}
+        {{- range $np.extraFrom }}
+        - {{ toYaml . | nindent 10 | trim }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8443
 ---
 # nms-front forwards the identity headers too, so it is closed the same way:
 # oauth2-proxy and the listed peers only.
@@ -70,7 +83,7 @@ spec:
       ports:
         - protocol: TCP
           port: 80
-{{- if .Values.acs.enabled }}
+{{- if (.Values.acs | default dict).enabled }}
 ---
 # fc-acs: its northbound API (8080) for the NMS API, workers and control plane only; CWMP
 # (7547, and 7548 for plain HTTP) from anywhere, since CPE connect from outside the cluster.

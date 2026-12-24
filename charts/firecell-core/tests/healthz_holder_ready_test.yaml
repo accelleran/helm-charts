@@ -1,0 +1,91 @@
+# fc-ha 14 Dec (server A cut from B+C 120 s): the SMF that took the lease after the cut
+# published its ready marker and its holder label at once, but stayed NotReady for 33 s.
+# Its lease attempts during the cut were answered 503 (not "held by another"), so the
+# standby-answered file was stale, and the healthz sidecar kept the standby rule until the
+# kubelet rewrote the downward-API labels file with the holder label (42 s after the PATCH).
+# The phones' Service Requests in that window found no oai-smf endpoint.
+# global.healthzHolderReady: labels (default, the rule as before) | marker (the ready
+# marker plus a passing check makes the pod Ready whatever the labels file shows).
+suite: healthz sidecar holder readiness (global.healthzHolderReady)
+templates:
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "smf warm standby, default: the holder needs the labels file (rule as before)"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.enabled: true
+      smf.readyMarker.enabled: true
+      smf.warmStandby.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'if \{ \[ "\$\{_nh\}" = 1 \] && \[ "\$\{_ans\}" = 1 \]; \} \|\| \{ \[ "\$\{_nh\}" = 0 \] && \[ -e "\$\{READY_FILE\}" \]; \}; then'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'healthzHolderReady'
+  - it: "smf warm standby, labels set explicitly: same as the default"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.enabled: true
+      smf.readyMarker.enabled: true
+      smf.warmStandby.enabled: true
+      global.healthzHolderReady: labels
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\{ \[ "\$\{_nh\}" = 0 \] && \[ -e "\$\{READY_FILE\}" \]; \}; then'
+  - it: "smf warm standby, marker: the ready marker counts without the holder line"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.enabled: true
+      smf.readyMarker.enabled: true
+      smf.warmStandby.enabled: true
+      global.healthzHolderReady: marker
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'if \{ \[ "\$\{_nh\}" = 1 \] && \[ "\$\{_ans\}" = 1 \]; \} \|\| \[ -e "\$\{READY_FILE\}" \]; then'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\{ \[ "\$\{_nh\}" = 0 \] && \[ -e "\$\{READY_FILE\}" \]; \}; then'
+      # the not-healthy branch is unchanged: no /ready for a holder whose check fails
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'if \[ "\$\{_nh\}" = 1 \] && \[ "\$\{_ans\}" = 1 \] && \[ -e /tmp/www/alive \]; then'
+  - it: "amf warm standby, marker: same rule"
+    template: templates/amf/deployment.yaml
+    set:
+      udsf.enabled: true
+      amf.readyMarker.enabled: true
+      amf.warmStandby.enabled: true
+      global.healthzHolderReady: marker
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'if \{ \[ "\$\{_nh\}" = 1 \] && \[ "\$\{_ans\}" = 1 \]; \} \|\| \[ -e "\$\{READY_FILE\}" \]; then'
+  - it: "an unknown value fails the render"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.enabled: true
+      smf.readyMarker.enabled: true
+      smf.warmStandby.enabled: true
+      global.healthzHolderReady: always
+    asserts:
+      - failedTemplate:
+          errorMessage: "global.healthzHolderReady must be labels or marker (got always)"
+  - it: "a YAML false (off/no) fails the render instead of falling back to labels"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.enabled: true
+      smf.readyMarker.enabled: true
+      smf.warmStandby.enabled: true
+      global.healthzHolderReady: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "global.healthzHolderReady must be labels or marker (got false)"

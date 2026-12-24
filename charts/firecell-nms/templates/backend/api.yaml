@@ -40,15 +40,7 @@ spec:
           labelSelector:
             matchLabels:
               app: nms-api
-      affinity:
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                topologyKey: kubernetes.io/hostname
-                labelSelector:
-                  matchLabels:
-                    app: nms-api
+      {{- with (include "firecell-nms.spreadAffinity" (dict "root" . "app" "nms-api" "keep" true) | trim) }}{{ . | nindent 6 }}{{- end }}
       initContainers:
         {{- include "firecell-nms.backend.schemaCheck" (dict "root" . "name" "wait-for-schema" "untilHead" true) | nindent 8 }}
       containers:
@@ -63,14 +55,26 @@ spec:
           env:
             {{- include "firecell-nms.backend.env" . | nindent 12 }}
             {{- include "firecell-nms.acs.clientEnv" . | nindent 12 }}
+            - name: FIRECELL_NMS_NG_ALARM_WEBHOOK_TOKEN_FILE
+              value: {{ printf "%s/token" (include "firecell-nms.backend.alarmWebhookTokenDir" .) | quote }}
+            {{- with include "firecell-nms.backend.authEnv" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
           ports:
             - {name: http, containerPort: 8080}
+            # MnS notifications over mutual TLS from the core NFs whose MnS
+            # answers over TLS. The backend opens it only when Secret
+            # sbi-tls-nms is mounted.
+            - {name: mns-tls, containerPort: 8443}
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
             failureThreshold: 30
+          {{- /* JWT mode: /readyz also waits for the mounted OIDC ids, so a pod
+          without them stays out of the Service and holds the rollout. Older
+          images have no /readyz; JWT mode needs a newer one anyway. */}}
           readinessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: {{ ternary "/readyz" "/healthz" (dig "auth" "enabled" false $be) }}, port: http}
             periodSeconds: 5
             failureThreshold: 3
           livenessProbe:
@@ -83,6 +87,13 @@ spec:
             - {name: kubeconfig, mountPath: /etc/firecell-nms/kubeconfig, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             {{- include "firecell-nms.acs.clientMount" . | nindent 12 }}
+            {{- include "firecell-nms.backend.sbiMount" . | nindent 12 }}
+            - name: alarm-webhook-token
+              mountPath: {{ include "firecell-nms.backend.alarmWebhookTokenDir" . }}
+              readOnly: true
+            {{- with include "firecell-nms.backend.authMounts" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with (include "firecell-nms.backend.o1KeyMount" .) }}{{ . | nindent 12 }}{{- end }}
       volumes:
         - name: kubeconfig
@@ -91,10 +102,20 @@ spec:
             defaultMode: 0444
         - {name: tmp, emptyDir: {}}
         {{- include "firecell-nms.acs.clientVolume" . | nindent 8 }}
+        {{- include "firecell-nms.backend.sbiVolume" . | nindent 8 }}
+        - name: alarm-webhook-token
+          secret:
+            secretName: {{ dig "alarmWebhookToken" "secretName" "nms-alarm-webhook-token" $be }}
+            optional: true
+            defaultMode: 0440
+        {{- with include "firecell-nms.backend.authVolumes" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with (include "firecell-nms.backend.o1KeyVolume" .) }}{{ . | nindent 8 }}{{- end }}
 ---
 # The API, the FCAPS notification receiver and the Grafana alert webhook
-# (/api/alarms/webhook) all listen here.
+# (/api/alarms/webhook) all listen on 8080. 8443 is the same receiver over
+# mutual TLS, for core NFs that serve their MnS over TLS.
 apiVersion: v1
 kind: Service
 metadata:
@@ -110,3 +131,6 @@ spec:
     app: nms-api
   ports:
     - {name: http, port: 8080, targetPort: http}
+    - {name: mns-tls, port: 8443, targetPort: mns-tls}
+
+{{- include "firecell-nms.spreadPdb" (dict "root" . "app" "nms-api" "replicas" .Values.backend.api.replicas) }}

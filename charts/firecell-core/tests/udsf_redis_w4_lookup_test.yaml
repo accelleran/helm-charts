@@ -1,0 +1,375 @@
+# W-4 §3 one change per release: the chart compares the values with the live
+# udsf-redis-w4-state ConfigMap (lookup, mocked with kubernetesProvider). Only the UDSF
+# Deployment is listed (it includes firecell-5gc.udsfRedisAddr, which validates).
+suite: udsf redis W-4 one change per release (lookup)
+templates:
+- templates/udsf/deployment.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'one change (U2: instances 1 -> 3) renders'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '1'
+        durability: a
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+  asserts:
+  - isKind:
+      of: Deployment
+- it: refuses two changes in one release
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b-redis
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '1'
+        durability: a
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+  asserts:
+  - failedTemplate:
+      errorPattern: changes instances, durability
+- it: refuses durability a -> b (skips b-redis)
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: a
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+  asserts:
+  - failedTemplate:
+      errorPattern: a -> b skips a step
+- it: refuses a templateRevision bump together with a step
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.templateRevision: 2
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '1'
+        durability: a
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+  asserts:
+  - failedTemplate:
+      errorPattern: changes instances, templateRevision
+- it: refuses statefulset -> standalone
+  set: {}
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '1'
+        durability: a
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+  asserts:
+  - failedTemplate:
+      errorPattern: statefulset -> standalone is not a W-4 step
+- it: refuses the cut-over from the standalone Deployment with 3 copies
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: udsf-redis
+        namespace: firecell-core
+  asserts:
+  - failedTemplate:
+      errorPattern: cut-over from the standalone Redis
+- it: allows the cut-over with 1 copy
+  set:
+    udsf.redis.layout: statefulset
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: udsf-redis
+        namespace: firecell-core
+  asserts:
+  - isKind:
+      of: Deployment

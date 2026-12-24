@@ -1,0 +1,124 @@
+# UDR-PXC-WRITER-LOSS-F1: udr.dbReconnect {attemptMs, pauseMs} -> UDR_DB_RECONNECT_ATTEMPT_MS /
+# UDR_DB_RECONNECT_PAUSE_MS (cn5g-udr#87): the pace of the UDR's MySQL reconnect worker.
+# Unset, null or an empty map renders nothing (as before); 0, false or "" fails. U-UDRRC-1..13.
+suite: udr db reconnect
+templates:
+  - templates/udr/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-UDRRC-1 unset: no env (as before)"
+    template: templates/udr/deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "UDR_DB_RECONNECT_ATTEMPT_MS")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "UDR_DB_RECONNECT_PAUSE_MS")]
+  - it: "U-UDRRC-2 null: no env"
+    set:
+      udr.dbReconnect: null
+    template: templates/udr/deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "UDR_DB_RECONNECT_ATTEMPT_MS")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "UDR_DB_RECONNECT_PAUSE_MS")]
+  - it: "U-UDRRC-3 500 / 100 render both, once"
+    set:
+      udr.dbReconnect:
+        attemptMs: 500
+        pauseMs: 100
+    template: templates/udr/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDR_DB_RECONNECT_ATTEMPT_MS, value: "500"}
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDR_DB_RECONNECT_PAUSE_MS, value: "100"}
+          count: 1
+  - it: "U-UDRRC-4 only pauseMs: only its env; 0 and 1000 at the ends"
+    set:
+      udr.dbReconnect:
+        pauseMs: 0
+    template: templates/udr/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDR_DB_RECONNECT_PAUSE_MS, value: "0"}
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "UDR_DB_RECONNECT_ATTEMPT_MS")]
+  - it: "U-UDRRC-5 attemptMs 0 (blocking) and 1000 are accepted"
+    set:
+      udr.dbReconnect:
+        attemptMs: 1000
+    template: templates/udr/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDR_DB_RECONNECT_ATTEMPT_MS, value: "1000"}
+  - it: "U-UDRRC-6 attemptMs 99 is refused"
+    set:
+      udr.dbReconnect:
+        attemptMs: 99
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.dbReconnect.attemptMs 99: 0 or a whole number 100-1000"
+  - it: "U-UDRRC-7 pauseMs 5001 or a string is refused"
+    set:
+      udr.dbReconnect:
+        pauseMs: "100ms"
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.dbReconnect.pauseMs 100ms: a whole number 0-5000"
+  - it: "U-UDRRC-8 an unknown key is refused (typo guard)"
+    set:
+      udr.dbReconnect:
+        attemptMS: 500
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.dbReconnect.attemptMS: unknown key"
+  - it: "U-UDRRC-9 not a map is refused"
+    set:
+      udr.dbReconnect: 500
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.dbReconnect must be a map"
+  - it: "U-UDRRC-10 0 is refused (not skipped as empty)"
+    set:
+      udr.dbReconnect: 0
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.dbReconnect must be a map"
+  - it: "U-UDRRC-11 false (an unquoted off) is refused"
+    set:
+      udr.dbReconnect: false
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.dbReconnect must be a map"
+  - it: "U-UDRRC-12 an empty string is refused"
+    set:
+      udr.dbReconnect: ""
+    template: templates/udr/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.dbReconnect must be a map"
+  - it: "U-UDRRC-13 an empty map renders nothing"
+    set:
+      udr.dbReconnect: {}
+    template: templates/udr/deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "UDR_DB_RECONNECT_ATTEMPT_MS")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "UDR_DB_RECONNECT_PAUSE_MS")]

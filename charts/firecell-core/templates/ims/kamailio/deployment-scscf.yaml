@@ -10,7 +10,7 @@ metadata:
     app: ims-scscf
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ include "firecell-5gc.dbClientReplicas" (dict "root" . "n" 1) }}
   strategy:
     type: Recreate
   selector:
@@ -27,10 +27,12 @@ spec:
       priorityClassName: {{ .Values.ims.priorityClassName | default .Values.ims.priorityClassName }}
       hostNetwork: {{ include "firecell-5gc.flag" (list .Values.ims.scscf.hostNetwork true) }}
       dnsPolicy: ClusterFirstWithHostNet
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.ims.scscf "parent" $.Values.ims "indent" 6) }}
       initContainers:
         {{- if .Values.ims.cxGateway.enabled }}
-        {{- include "firecell-5gc.waitForMysql" . | nindent 8 }}
+        {{- include "firecell-5gc.waitForImsMysql" . | nindent 8 }}
         {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" (dig "scscf" dict $.Values.ims) "parent" $.Values.ims "nodeLossClass" (ternary "nodeBound" "stateless" (eq (include "firecell-5gc.flag" (list $.Values.ims.scscf.hostNetwork true)) "true")) "indent" 6) }}
       containers:
         - name: scscf
           image: {{ .Values.ims.imageOverride | default (printf "%s/%s:%s" .Values.global.imageRegistry .Values.ims.image (.Values.ims.imageTag | default .Values.global.pkgVersion)) }}

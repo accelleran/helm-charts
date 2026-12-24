@@ -12,6 +12,20 @@ CU-CP Ocudu config (YAML).
   "supported_tracking_areas" (list (dict
     "tac" $v.gnb.tac
     "plmn_list" (list (dict "plmn" (toString $v.gnb.plmn) "tai_slice_support_list" $slices)))) -}}
+{{- /* cuCp.amfSctp.assocMaxRetx: N2 SCTP association max retransmissions (ocudu cu_cp.amf.sctp_assoc_max_retx,
+       SCTP_ASSOCINFO). Unset: nothing rendered, ocudu's default (10) applies, about 4 s to abort with no answer.
+       cuCp.extraConfig.cu_cp.amf.sctp_assoc_max_retx still wins over it (merged last). */ -}}
+{{- $amfSctp := $v.cuCp.amfSctp | default dict -}}
+{{- $retx := index $amfSctp "assocMaxRetx" -}}
+{{- if and (hasKey $amfSctp "assocMaxRetx") (not (kindIs "invalid" $retx)) }}
+{{- if not (regexMatch "^[0-9]+$" (toString $retx)) }}
+{{- fail (printf "cuCp.amfSctp.assocMaxRetx must be a whole number 1-65535 (got %v)" $retx) }}
+{{- end }}
+{{- if or (lt ($retx | int) 1) (gt ($retx | int) 65535) }}
+{{- fail (printf "cuCp.amfSctp.assocMaxRetx must be 1-65535 (got %v)" $retx) }}
+{{- end }}
+{{- $_ := set $amf "sctp_assoc_max_retx" ($retx | int) -}}
+{{- end }}
 {{- $base := dict
   "gnb_id" $v.gnb.gnbId
   "gnb_id_bit_length" $v.gnb.gnbIdBitLength
@@ -63,13 +77,30 @@ CU-CP Ocudu config (YAML).
 {{- $ncis = append $ncis $nci -}}
 {{- $cells = append $cells (dict "nr_cell_id" $nci "periodic_report_cfg_id" 1) -}}
 {{- end }}
+{{- /* periodic_ho_rsrp_offset_db -1: this report only feeds ue-context, it never triggers a handover
+       (ocudu's default, written out so the handover default below cannot turn it into one). */ -}}
 {{- $_ := set $base.cu_cp "mobility" (dict
   "cells" $cells
-  "report_configs" (list (dict "report_cfg_id" 1 "report_type" "periodical" "report_interval_ms" $interval))) -}}
+  "report_configs" (list (dict "report_cfg_id" 1 "report_type" "periodical" "report_interval_ms" $interval "periodic_ho_rsrp_offset_db" -1))) -}}
 {{- end }}
 {{- end }}
 {{- $_ := set $base "o1" $o1 -}}
 {{- end }}
+{{- /* cuCp.mobility.triggerHandoverFromMeasurements: handover on a measurement report naming a better neighbour.
+       Unset or null keeps true; an explicit false renders false. An O1 write of the leaf lives in the overlay, which
+       is applied over this file at boot, so a stored choice survives a chart upgrade. extraConfig still wins. */ -}}
+{{- $mob := $v.cuCp.mobility | default dict -}}
+{{- $trigger := true -}}
+{{- if and (hasKey $mob "triggerHandoverFromMeasurements") (not (kindIs "invalid" (index $mob "triggerHandoverFromMeasurements"))) }}
+{{- $trigger = index $mob "triggerHandoverFromMeasurements" -}}
+{{- if not (kindIs "bool" $trigger) }}
+{{- fail (printf "cuCp.mobility.triggerHandoverFromMeasurements must be true or false (got %v)" $trigger) }}
+{{- end }}
+{{- end }}
+{{- if not (hasKey $base.cu_cp "mobility") }}
+{{- $_ := set $base.cu_cp "mobility" dict -}}
+{{- end }}
+{{- $_ := set $base.cu_cp.mobility "trigger_handover_from_measurements" $trigger -}}
 {{- include "firecell-cu.merge" (dict "dst" $base "src" $v.cuCp.extraConfig) | fromJson | toYaml -}}
 {{- end }}
 

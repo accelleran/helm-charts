@@ -1,0 +1,79 @@
+# upf.ha.agent.pairReturn (cn5g-upf UPF_HA_PAIR_RETURN): off (default) renders no
+# variable (byte-identical render, golden comparison in the PR test plan); resync sets
+# UPF_HA_PAIR_RETURN=resync on the agent of both pair members, and only in pair mode;
+# any other value fails the render.
+suite: upf ha pair return
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'off (default): no UPF_HA_PAIR_RETURN on the pair agents'
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-pair.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content: {name: UPF_HA_PAIR_RETURN, value: resync}
+        documentIndex: 0
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content: {name: UPF_HA_PAIR_RETURN, value: resync}
+        documentIndex: 1
+  - it: 'resync: UPF_HA_PAIR_RETURN=resync on both members'
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-pair.yaml
+    set:
+      upf.ha.agent.pairReturn: resync
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content: {name: UPF_HA_PAIR_RETURN, value: resync}
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content: {name: UPF_HA_PAIR_RETURN, value: resync}
+        documentIndex: 1
+  - it: 'resync outside pair mode (takeover): no variable'
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-takeover.yaml
+    set:
+      upf.ha.agent.pairReturn: resync
+    asserts:
+      - hasDocuments:
+          count: 2
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content: {name: UPF_HA_PAIR_RETURN, value: resync}
+        documentIndex: 1
+  - it: 'an unquoted off (YAML boolean false) is off, not a render failure'
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-pair.yaml
+    set:
+      upf.ha.agent.pairReturn: false
+    asserts:
+      - hasDocuments:
+          count: 2
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "upf-ha-agent")].env
+          content: {name: UPF_HA_PAIR_RETURN, value: resync}
+        documentIndex: 0
+  - it: 'an unknown value fails the render'
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-pair.yaml
+    set:
+      upf.ha.agent.pairReturn: flush
+    asserts:
+      - failedTemplate:
+          errorMessage: 'upf.ha.agent.pairReturn "flush": off or resync'

@@ -37,11 +37,21 @@ data:
 {{- $name := printf "%s-%s" $prefix $nf }}
 {{- $old := lookup "v1" "Secret" $ns $name }}
 {{- $data := dict }}
-{{- if and $caKept $old $old.data (hasKey $old.data "tls.crt") (hasKey $old.data "tls.key") }}
+{{- /* AD-214 / AD-181: a kept certificate must hold the DNS names this release wants. The
+       Secret carries annotation firecell.io/sbi-dns-names (sha256 of the names) only when
+       they differ from the base names (today: the SMF with its seat names); a Secret without
+       it holds the base names. A change of names re-issues that one certificate, signed by
+       the same CA; every other NF keeps its certificate. */}}
+{{- $wantNames := include "firecell-5gc.sbiCertDnsNames" (dict "ctx" $ "nf" $nf) | fromYamlArray }}
+{{- $baseSha := include "firecell-5gc.sbiCertDnsNames" (dict "ctx" $ "nf" $nf "base" true) | fromYamlArray | join "," | sha256sum }}
+{{- $wantSha := $wantNames | join "," | sha256sum }}
+{{- $haveSha := $baseSha }}
+{{- with $old }}{{- with .metadata.annotations }}{{- with (index . "firecell.io/sbi-dns-names") }}{{- $haveSha = . }}{{- end }}{{- end }}{{- end }}
+{{- if and $caKept $old $old.data (hasKey $old.data "tls.crt") (hasKey $old.data "tls.key") (eq $haveSha $wantSha) }}
 {{- $data = dict "tls.crt" (index $old.data "tls.crt") "tls.key" (index $old.data "tls.key") }}
 {{- else }}
 {{- $svc := include "firecell-5gc.sbiCertService" (dict "ctx" $ "nf" $nf) }}
-{{- $names := include "firecell-5gc.sbiCertDnsNames" (dict "ctx" $ "nf" $nf) | fromYamlArray }}
+{{- $names := $wantNames }}
 {{- /* Server and client authentication: each NF is both on the SBI (mutual TLS). */}}
 {{- $cert := genSignedCert $svc nil $names $days $ca }}
 {{- $data = dict "tls.crt" ($cert.Cert | b64enc) "tls.key" ($cert.Key | b64enc) }}
@@ -55,36 +65,39 @@ metadata:
   labels:
     {{- include "firecell-5gc.labels" $ | nindent 4 }}
     app: {{ include "firecell-5gc.sbiCertService" (dict "ctx" $ "nf" $nf) }}
+  {{- if ne $wantSha $baseSha }}
+  annotations:
+    firecell.io/sbi-dns-names: {{ $wantSha }}
+  {{- end }}
 type: kubernetes.io/tls
 data:
   tls.crt: {{ index $data "tls.crt" }}
   tls.key: {{ index $data "tls.key" }}
   ca.crt: {{ $ca.Cert | b64enc }}
 {{- end }}
-{{- if include "firecell-5gc.nmsSbiClientCertRendered" . }}
-{{- /* The NMS client certificate (Lane 2, NMS-SBI-TLS-DESIGN.md): signed by the same CA, put
-       straight into the NMS namespace for the NMS-NG to mount. CN firecell-nms, no SAN (a
-       client certificate; Sprig genSignedCert sets server and client auth). Kept like the NF
-       certificates: reused while the CA is kept. */}}
-{{- $nmsNs := include "firecell-5gc.nmsNamespace" . }}
-{{- $name := .Values.nms.sbiClientCert.secretName | default "sbi-tls-nms" }}
-{{- $old := lookup "v1" "Secret" $nmsNs $name }}
+{{- /* The certificates for the NMS namespace (Lane 2, NMS-SBI-TLS-DESIGN.md): signed by the same
+       CA, put straight there for the NMS-NG and the platform monitor to mount. Server and client
+       authentication (Sprig genSignedCert sets both). Kept like the NF certificates: reused while
+       the CA is kept. */}}
+{{- range $c := (include "firecell-5gc.nmsNamespaceCerts" . | fromYamlArray) }}
+{{- $nmsNs := include "firecell-5gc.nmsNamespace" $ }}
+{{- $old := lookup "v1" "Secret" $nmsNs $c.secretName }}
 {{- $data := dict }}
 {{- if and $caKept $old $old.data (hasKey $old.data "tls.crt") (hasKey $old.data "tls.key") }}
 {{- $data = dict "tls.crt" (index $old.data "tls.crt") "tls.key" (index $old.data "tls.key") }}
 {{- else }}
-{{- $cert := genSignedCert "firecell-nms" nil nil $days $ca }}
+{{- $cert := genSignedCert $c.cn nil $c.dnsNames $days $ca }}
 {{- $data = dict "tls.crt" ($cert.Cert | b64enc) "tls.key" ($cert.Key | b64enc) }}
 {{- end }}
 ---
 apiVersion: v1
 kind: Secret
 metadata:
-  name: {{ $name }}
+  name: {{ $c.secretName }}
   namespace: {{ $nmsNs }}
   labels:
-    {{- include "firecell-5gc.labels" . | nindent 4 }}
-    app: firecell-nms
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app: {{ $c.cn }}
 type: kubernetes.io/tls
 data:
   tls.crt: {{ index $data "tls.crt" }}

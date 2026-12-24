@@ -1,4 +1,8 @@
 {{- if .Values.nrf.enabled }}
+{{- $nrfAa := include "firecell-5gc.nrfAa" . }}
+{{- /* AD-550: nrf.ha.mode activeActive = nrf.activeActive.enabled; replicas nrf.ha.replicas,
+       else nrf.activeActive.replicas (templates/_nf-ha.tpl). */}}
+{{- $nfHa := dict "root" $ "nf" "nrf" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +13,15 @@ metadata:
     app: oai-nrf
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ include "firecell-5gc.nfHaReplicas" $nfHa }}
   selector:
     matchLabels:
       app: oai-nrf
   strategy:
     type: RollingUpdate
+    {{- with (include "firecell-5gc.nfHaRollingUpdate" $nfHa) }}
+    {{- . | nindent 4 }}
+    {{- end }}
   template:
     metadata:
       labels:
@@ -26,6 +33,35 @@ spec:
         {{- include "firecell-5gc.configChecksum" . | nindent 8 }}
     spec:
       priorityClassName: {{ .Values.nrf.priorityClassName }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.nrf "indent" 6) }}
+      {{- /* AD-547: fenced node-loss class with two or more A-A replicas; with
+             ha.placement.mode spread the NRF-7 preferred term joins the affinity (next to
+             the core nodeAffinity) instead of the block below. */}}
+      {{- $nrfFenced := not (empty (and $nrfAa (gt (int64 (include "firecell-5gc.nfHaReplicas" $nfHa)) 1))) }}
+      {{- /* AD-550: nrf.ha.spread required: never two NRF replicas on one node (required term,
+             maxSurge 0); preferred (default): NRF-7 below. */}}
+      {{- $nrfRequired := include "firecell-5gc.nfHaRequiredSpread" $nfHa }}
+      {{- $nrfSpread := not (empty (and $nrfAa (eq (include "firecell-5gc.haSettings" $ | fromJson).mode "spread"))) }}
+      {{- $nrfPlacementNf := $.Values.nrf }}
+      {{- if $nrfRequired }}
+      {{- $nrfPlacementNf = include "firecell-5gc.nfHaPlacementNf" (dict "root" $ "nf" "nrf" "app" "oai-nrf") | fromYaml }}
+      {{- else if $nrfSpread }}
+      {{- $nrfPlacementNf = include "firecell-5gc.seatSpreadPlacementNf" (dict "root" $ "nf" $.Values.nrf "app" "oai-nrf") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $nrfPlacementNf "nodeLossClass" (ternary "fenced" "stateless" $nrfFenced) "indent" 6) }}
+      {{- if and $nrfAa (not $nrfRequired) (not $nrfSpread) (not (include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nrf "indent" 0) | fromYaml).affinity) }}
+      # NRF-7: spread the NRF replicas over the nodes when possible (no nrf.affinity or
+      # global.affinity given).
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: oai-nrf
+      {{- end }}
       containers:
         - name: nrf
           image: {{ .Values.nrf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.nrf.image "imageTag" .Values.nrf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -41,6 +77,36 @@ spec:
             {{- with .Values.nrf.fcaps.seedConfigPath }}
             - name: FCAPS_SEED_CONFIG
               value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if $nrfAa }}
+            # NRF-7 (LLD-NRF-AA §9): the registry, heartbeat markers and subscriptions in
+            # the UDSF, shared by every replica; one NRF instance ID for all of them.
+            - name: NRF_SHARED_STORE
+              value: udsf
+            - name: NRF_INSTANCE_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: oai-nrf-instance
+                  key: NRF_INSTANCE_ID
+            - name: NRF_UDSF_ENDPOINT
+              value: {{ include "firecell-5gc.nrfUdsfEndpoint" . | quote }}
+            # AD-112 gate item 3: the UDSF client in CAS enforced mode (unfenced, conditional
+            # writes); the NRF start stops after about 11 s without a cas-on UDSF. Older NRF
+            # images ignore it.
+            - name: NRF_STORE_CAS
+              value: {{ include "firecell-5gc.nrfStoreCas" . | quote }}
+            # NRF-5 (NOTE-NRF5-ROLE-LEASE): the site of the role lease nrf.<site>.role-leader
+            # and its owner (the pod UID). Older NRF images ignore both.
+            - name: NF_SITE
+              value: {{ include "firecell-5gc.nfSite" . | quote }}
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            {{- range $k, $v := ((.Values.nrf.activeActive | default dict).env | default dict) }}
+            - name: {{ $k }}
+              value: {{ $v | toString | quote }}
             {{- end }}
             {{- end }}
           ports:
@@ -64,15 +130,16 @@ spec:
               {{- end }}
           resources:
             {{- toYaml .Values.nrf.resources | nindent 12 }}
+          {{- include "firecell-5gc.nfStartupProbe" (dict "root" $ "nf" "nrf") | nindent 10 }}
           readinessProbe:
             httpGet:
               path: /health
               port: 9090
-            initialDelaySeconds: 20
-            periodSeconds: 5
-            failureThreshold: 5
-            timeoutSeconds: 3
-          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 45 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
+            initialDelaySeconds: 0
+            periodSeconds: 2
+            failureThreshold: 3
+            timeoutSeconds: 2
+          {{- include "firecell-5gc.nfLivenessProbe" (dict "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "nrf" "healthPath" "/nnrf-nfm/v1/nf-instances") | nindent 8 }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "nrf")) }}

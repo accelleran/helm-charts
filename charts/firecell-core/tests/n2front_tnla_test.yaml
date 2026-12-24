@@ -1,0 +1,136 @@
+# N2 multi-TNLA chart key n2front.tnla (cn5g-n2-front docs/MULTI-TNLA.md §4): mode single
+# (default) renders nothing; multi renders N2F_TNLA_MODE and N2F_TNLA_PEERS (every endpoint,
+# {ordinal}={first extAddrs address}) on n2f only, plus N2F_TNLA_WEIGHT / N2F_TNLA_RETRY_MS
+# when set. Base: examples/fc-ha-setup3.yaml (two endpoints).
+suite: N2 front multi-TNLA
+templates:
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "single (default): no N2F_TNLA_* in either container"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_MODE}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_PEERS}
+          any: true
+
+  - it: "multi: mode and every endpoint's first address on n2f, nothing on sctp-holder"
+    set:
+      n2front.tnla.mode: multi
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_MODE, value: "multi"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_PEERS, value: "0=192.168.30.150,1=192.168.30.151"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_WEIGHT}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_TNLA_MODE}
+          any: true
+
+  - it: "multi: weight and retryMs rendered when set"
+    set:
+      n2front.tnla.mode: multi
+      n2front.tnla.weight: 50
+      n2front.tnla.retryMs: 10000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_WEIGHT, value: "50"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_RETRY_MS, value: "10000"}
+
+  - it: "single ignores weight and retryMs"
+    set:
+      n2front.tnla.weight: 50
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_WEIGHT}
+          any: true
+
+  - it: "refused: an unknown mode"
+    set:
+      n2front.tnla.mode: dual
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.mode \"dual\": single or multi"
+
+  - it: "refused: multi with one endpoint"
+    set:
+      n2front.tnla.mode: multi
+      n2front.replicas: 1
+      n2front.extAddrs:
+        - ["192.168.30.150/24"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.mode multi needs at least 2 front endpoints"
+
+  - it: "refused: multi with another extPort"
+    set:
+      n2front.tnla.mode: multi
+      n2front.extPort: 38413
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.mode multi needs n2front.extPort 38412"
+
+  - it: "refused: multi without the RCU probe"
+    set:
+      n2front.tnla.mode: multi
+      n2front.rcuProbe: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.mode multi needs the RCU probe"
+
+  - it: "refused: weight 0"
+    set:
+      n2front.tnla.mode: multi
+      n2front.tnla.weight: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.weight 0: a whole number 1-255"
+
+  - it: "refused: retryMs below 1000"
+    set:
+      n2front.tnla.mode: multi
+      n2front.tnla.retryMs: 999
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.retryMs 999: a whole number 1000-600000"
+
+  - it: "refused: an IPv6 wildcard first address in any spelling"
+    set:
+      n2front.tnla.mode: multi
+      n2front.compat.addrs: []
+      n2front.compat.ifaces: []
+      n2front.extAddrs:
+        - ["0:0::0/64"]
+        - ["fd00::151/64"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.mode multi: n2front.extAddrs\\[0\\] 0:0::0 is a wildcard address"
+
+  - it: "multi: IPv6 endpoint addresses as peers"
+    set:
+      n2front.tnla.mode: multi
+      n2front.extAddrs:
+        - ["fd00::150/64"]
+        - ["fd00::151/64"]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_PEERS, value: "0=fd00::150,1=fd00::151"}

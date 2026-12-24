@@ -1,0 +1,34 @@
+# AD-337b: refusals of amf.activeActive.site on the AMF seats (the suite lists only the AMF
+# templates, so each refusal is attributed to them). The front's equality refusal is in
+# n2front_compat_refusals_test.yaml.
+suite: a-a site refusals
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.enabled: true
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+tests:
+  - it: "refuses an amf.activeActive.site outside the NF grammar"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.site: Fc_Ha
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.site \"Fc_Ha\": 1-32 characters a-z, 0-9 and - .*nf_seat.cpp :229/:241 at 4938e72\\) \\(AD-337b\\)"
+
+  - it: "refuses a site longer than 32 characters"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.site: abcdefghijklmnopqrstuvwxyz0123456
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.site \"abcdefghijklmnopqrstuvwxyz0123456\": 1-32 characters"

@@ -1,0 +1,32 @@
+# helm-unittest values (UF-68): the HC-1 takeover case with ha.probe (each pod its own node), render only.
+# note: "for a restart-elsewhere instance the N4 address moves too: make upfc-n4 a lease
+# item with the same address on both nodes"). Render only.
+upf:
+  hostNetwork: true
+  serviceType: ClusterIP
+  xdpAttachMode: generic
+  sbiInterface: eno8303
+  n3IP: ""
+  n6Cidr: ""
+  ha:
+    agent:
+      image: registry.example/cn5g-upf-ha-agent:test
+  instances:
+    - suffix: "-central"
+      n3IP: 192.168.26.104
+      n3Interface: upfc-n3
+      n4Interface: upfc-n4
+      n6Interface: upfc-n6
+      remoteN6Gw: 192.168.30.1
+      pfcpHost: 192.168.26.111
+      ha:
+        mode: takeover
+        pfcpNodeId: upf-central.n4.fc-ha.example
+        nodes: [fc-ha-a, fc-ha-b]
+        peerNode: fc-ha-b
+        vips: {n3: 192.168.26.104/24, n4: 192.168.26.111/24, n6: 192.168.30.166/24}
+        witness: ["192.168.30.37:7790"]
+        probe:
+          addrs:
+            fc-ha-a: {n4: 192.168.26.131, n3: 192.168.26.141}
+            fc-ha-b: {n4: 192.168.26.132}

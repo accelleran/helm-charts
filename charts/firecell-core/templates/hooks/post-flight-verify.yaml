@@ -85,7 +85,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if .Values.mysql.enabled }}
+      {{- if eq (include "firecell-5gc.dbOwned" .) "true" }}
       initContainers:
         - name: mysql-schema-verify
           image: {{ .Values.mysql.imageOverride | default (printf "%s/%s" .Values.global.imageRegistry .Values.mysql.image) }}
@@ -109,9 +109,9 @@ spec:
             - -c
             - |
               set -e
-              echo "[post-flight:mysql] Waiting for MySQL service (mysql:3306)..."
+              echo "[post-flight:mysql] Waiting for MySQL service ({{ include "firecell-5gc.dbJobHost" . }}:3306)..."
               tries=0
-              until mysqladmin ping -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" --silent 2>/dev/null; do
+              until mysqladmin ping -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" --silent 2>/dev/null; do
                 tries=$((tries + 1))
                 if [ "${tries}" -ge 30 ]; then
                   echo "[post-flight:mysql] FATAL: MySQL did not respond to ping within timeout" >&2
@@ -119,24 +119,32 @@ spec:
                 fi
                 sleep 3
               done
+              {{- if eq (include "firecell-5gc.dbSchemaJobOn" .) "true" }}
+              # database.mode pxc: the schema Job loads the init scripts; this check never loads
+              # them itself (a load here would leave tables without the Job's completion row).
+              echo "[post-flight:mysql] Waiting for the schema Job's completion row (firecell_meta.schema_init)..."
+              until [ "$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" -N -e "SELECT COUNT(*) FROM firecell_meta.schema_init WHERE id='init-scripts'" 2>/dev/null)" = "1" ]; do
+                sleep 3
+              done
+              {{- end }}
               echo "[post-flight:mysql] MySQL is reachable. Checking ${MYSQL_DB} schema..."
-              AUTH_TBL_CNT=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';" 2>/dev/null || echo 0)
+              AUTH_TBL_CNT=$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';" 2>/dev/null || echo 0)
               if [ "${AUTH_TBL_CNT}" = "0" ]; then
                 echo "[post-flight:mysql] AuthenticationSubscription missing; applying init SQL scripts..."
                 for f in /docker-entrypoint-initdb.d/*.sql; do
                   [ -f "${f}" ] || continue
-                  mysql --force -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < "${f}" 2>/dev/null || true
+                  mysql --force -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < "${f}" 2>/dev/null || true
                 done
               fi
-              AUTH_TBL_CNT=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';" 2>/dev/null || echo 0)
+              AUTH_TBL_CNT=$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='AuthenticationSubscription';" 2>/dev/null || echo 0)
               if [ "${AUTH_TBL_CNT}" = "0" ]; then
                 echo "[post-flight:mysql] FATAL: AuthenticationSubscription table still missing in ${MYSQL_DB}" >&2
                 exit 1
               fi
-              USERS_CNT=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='users';" 2>/dev/null || echo 0)
+              USERS_CNT=$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DB}' AND table_name='users';" 2>/dev/null || echo 0)
               if [ "${USERS_CNT}" = "0" ] && [ -f /docker-entrypoint-initdb.d/02-oai-db-ims-supplement.sql ]; then
                 echo "[post-flight:mysql] Applying 02-oai-db-ims-supplement.sql..."
-                mysql --force -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < /docker-entrypoint-initdb.d/02-oai-db-ims-supplement.sql
+                mysql --force -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" < /docker-entrypoint-initdb.d/02-oai-db-ims-supplement.sql
               fi
               # Callback URIs are longer than the varchar(50) of older schemas (an AMF
               # deregCallbackUri is ~85 characters); widen them in databases created
@@ -146,14 +154,22 @@ spec:
               # kept here for upgrades with that Job off.
               for tc in Amf3GppAccessRegistration.deregCallbackUri Amf3GppAccessRegistration.pcscfRestorationCallbackUri SdmSubscriptions.callbackReference SmfRegistrations.deregCallbackUri SmfRegistrations.pcscfRestorationCallbackUri; do
                 t="${tc%%.*}"; c="${tc#*.}"
-                COL=$(mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema='${MYSQL_DB}' AND table_name='${t}' AND column_name='${c}' AND character_maximum_length < 255;" 2>/dev/null || true)
+                COL=$(mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -N -e "SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema='${MYSQL_DB}' AND table_name='${t}' AND column_name='${c}' AND character_maximum_length < 255;" 2>/dev/null || true)
                 [ -n "${COL}" ] || continue
                 NN=""; [ "${COL}" = "NO" ] && NN=" NOT NULL"
                 echo "[post-flight:mysql] Widening ${t}.${c} to varchar(255)"
-                mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "ALTER TABLE \`${t}\` MODIFY \`${c}\` varchar(255)${NN};"
+                mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "ALTER TABLE \`${t}\` MODIFY \`${c}\` varchar(255)${NN};"
               done
+              # AD-378: the SIM lock table (02e-sim-lock.sql, CREATE TABLE IF NOT EXISTS) for a
+              # database that neither the init scripts nor the pre-upgrade Job reached: an
+              # install over a kept MySQL volume, or an upgrade with hooks.dbUpgrade off. A
+              # no-op where it exists. Its USE line is dropped: the database is MYSQL_DB.
+              echo "[post-flight:mysql] Creating OperatorSpecificData (SIM lock) if missing"
+              # The pipe has no pipefail: check the file first, so a missing script fails the step.
+              [ -s /docker-entrypoint-initdb.d/02e-sim-lock.sql ] || { echo "[post-flight:mysql] FATAL: 02e-sim-lock.sql missing from the init scripts" >&2; exit 1; }
+              sed -e '/^USE oai_db;$/d' /docker-entrypoint-initdb.d/02e-sim-lock.sql | mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}"
               echo "[post-flight:mysql] Ensuring Version table is seeded (${DB_VERSION_SEED})..."
-              mysql -h mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "
+              mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "
                 CREATE TABLE IF NOT EXISTS Version (version VARCHAR(64) PRIMARY KEY);
                 INSERT INTO Version (version)
                 SELECT '${DB_VERSION_SEED}' FROM DUAL
@@ -280,8 +296,8 @@ spec:
               }
 
               # 1. Verify enabled TCP Services & Endpoints
-              {{- if .Values.mysql.enabled }}
-              wait_tcp_service "mysql" "3306" "MySQL database"
+              {{- if eq (include "firecell-5gc.dbOwned" .) "true" }}
+              wait_tcp_service "{{ include "firecell-5gc.dbJobHost" . }}" "3306" "MySQL database"
               {{- end }}
               {{- if .Values.nrf.enabled }}
               wait_tcp_service "oai-nrf" "8080" "NRF SBI"
@@ -308,7 +324,32 @@ spec:
               wait_tcp_service "oai-smf" "8080" "SMF SBI"
               {{- end }}
               {{- if .Values.udsf.enabled }}
-              wait_tcp_service "udsf-redis" "{{ .Values.udsf.redis.port | default 6379 }}" "UDSF Redis"
+              {{- $udsfRedis := include "firecell-5gc.udsfRedisAddr" . | fromYaml }}
+              {{- if eq $udsfRedis.mode "sentinel-sidecar" }}
+              {{- /* The sidecar's 127.0.0.1 is local to the UDSF pod: probe the instances, any one is enough
+                     (a single Redis node down must not fail an upgrade). */}}
+              _try=0
+              _ok=""
+              echo "[post-flight] Checking UDSF Redis instances ({{ join " " $udsfRedis.instances }}), any one..."
+              while [ -z "${_ok}" ] && [ "${_try}" -lt "${RETRIES}" ]; do
+                for _hp in {{ join " " $udsfRedis.instances }}; do
+                  if tcp_probe "${_hp%:*}" "${_hp##*:}"; then
+                    _ok="${_hp}"
+                    break
+                  fi
+                done
+                if [ -z "${_ok}" ]; then
+                  _try=$((_try + 1))
+                  sleep "${INTERVAL}"
+                fi
+              done
+              [ -n "${_ok}" ] || fail "No UDSF Redis instance is reachable after ${RETRIES} attempts"
+              echo "[post-flight]   OK: UDSF Redis instance ${_ok} is reachable"
+              {{- else if eq $udsfRedis.mode "external" }}
+              wait_tcp_addr "{{ $udsfRedis.host }}" "{{ $udsfRedis.port }}" "UDSF Redis (external)"
+              {{- else }}
+              wait_tcp_service "{{ $udsfRedis.host }}" "{{ $udsfRedis.port }}" "UDSF Redis"
+              {{- end }}
               wait_tcp_service "{{ .Values.udsf.serviceName | default "oai-udsf" }}" "{{ .Values.udsf.sbiPort | default 8080 }}" "UDSF SBI"
               {{- end }}
               {{- if .Values.ims.enabled }}
@@ -493,22 +534,28 @@ spec:
               [ -n "${KUBERNETES_SERVICE_HOST:-}" ] || fail "KUBERNETES_SERVICE_HOST is not set"
               TOKEN=$(cat "${TOKEN_FILE}")
 
-              {{- if .Values.amf.enabled }}
+              {{- if include "firecell-5gc.amfN2Address" . }}
+              # N2D-1: Service oai-amf has no NGAP port; N2 is on the AMF pod's net1.
+              echo "[post-flight] Skipping the oai-amf NGAP SCTP 38412 endpoint check: amf.n2Address is on (N2D-1), so N2 is on the lease holder's address {{ .Values.amf.n2Address.cidr }} on net1, not on the Service"
+              {{- else if .Values.amf.enabled }}
               # EndpointSlices (discovery.k8s.io/v1): the v1 Endpoints API is deprecated since
               # Kubernetes 1.33. Endpoints only where the EndpointSlice list does not answer.
-              echo "[post-flight] Verifying AMF NGAP SCTP port 38412 (EndpointSlices of Service oai-amf)..."
+              {{- /* AD-152: with the N2 front, oai-amf has no NGAP port; the seats serve NGAP behind
+                     their headless Service. */}}
+              {{- $ngapSvc := ternary ((.Values.amf.activeActive).headlessServiceName | default "oai-amf-aa") "oai-amf" (eq (include "firecell-5gc.n2frontOn" .) "true") }}
+              echo "[post-flight] Verifying AMF NGAP SCTP port 38412 (EndpointSlices of Service {{ $ngapSvc }})..."
               _try=0
               AMF_EP_OK=0
               AMF_EP_JSON=""
               while [ "${_try}" -lt "${RETRIES}" ]; do
-                AMF_EP_JSON=$(k8s_get "/apis/discovery.k8s.io/v1/namespaces/${NS}/endpointslices?labelSelector=kubernetes.io%2Fservice-name%3Doai-amf" "${TOKEN}" || true)
+                AMF_EP_JSON=$(k8s_get "/apis/discovery.k8s.io/v1/namespaces/${NS}/endpointslices?labelSelector=kubernetes.io%2Fservice-name%3D{{ $ngapSvc }}" "${TOKEN}" || true)
                 if echo "${AMF_EP_JSON}" | grep -qE '"kind":[[:space:]]*"EndpointSliceList"'; then
                   if echo "${AMF_EP_JSON}" | grep -qE '"port":[[:space:]]*38412' && echo "${AMF_EP_JSON}" | grep -qE '"ready":[[:space:]]*true'; then
                     AMF_EP_OK=1
                     break
                   fi
                 else
-                  AMF_EP_JSON=$(k8s_get "/api/v1/namespaces/${NS}/endpoints/oai-amf" "${TOKEN}" || true)
+                  AMF_EP_JSON=$(k8s_get "/api/v1/namespaces/${NS}/endpoints/{{ $ngapSvc }}" "${TOKEN}" || true)
                   if echo "${AMF_EP_JSON}" | grep -q '"addresses"' && echo "${AMF_EP_JSON}" | grep -qE '"port":[[:space:]]*38412'; then
                     AMF_EP_OK=1
                     break
@@ -518,8 +565,8 @@ spec:
                 sleep "${INTERVAL}"
               done
               [ -n "${AMF_EP_JSON}" ] || fail "no answer from the Kubernetes API at ${KUBERNETES_SERVICE_HOST} (the hook image needs an HTTP client that completes TLS with the API server)"
-              [ "${AMF_EP_OK}" -eq 1 ] || fail "oai-amf has no ready endpoint with NGAP SCTP port 38412"
-              echo "[post-flight]   OK: oai-amf has a ready endpoint with NGAP SCTP port 38412"
+              [ "${AMF_EP_OK}" -eq 1 ] || fail "{{ $ngapSvc }} has no ready endpoint with NGAP SCTP port 38412"
+              echo "[post-flight]   OK: {{ $ngapSvc }} has a ready endpoint with NGAP SCTP port 38412"
               {{- end }}
 
               {{- if and .Values.smf.enabled .Values.upf.enabled (eq (include "firecell-5gc.flag" (list $post.verifyPfcpAssociation true)) "true") }}
@@ -527,7 +574,8 @@ spec:
               _try=0
               PFCP_OK=0
               while [ "${_try}" -lt "${RETRIES}" ]; do
-                PODS_JSON=$(k8s_get "/api/v1/namespaces/${NS}/pods?labelSelector=app%3Doai-smf" "${TOKEN}" || true)
+                {{- /* W3H: with warm standby only the lease holder has the N4 association. */}}
+                PODS_JSON=$(k8s_get "/api/v1/namespaces/${NS}/pods?labelSelector=app%3Doai-smf{{ if (.Values.smf.warmStandby | default dict).enabled }}%2Cfirecell.io%2Flease%3Dholder{{ end }}" "${TOKEN}" || true)
                 [ -n "${PODS_JSON}" ] || fail "Failed to query Kubernetes API for oai-smf pods"
                 SMF_POD=$(echo "${PODS_JSON}" | tr '}' '\n' | grep -v '"deletionTimestamp"' | grep -v '"Terminating"' | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\(oai-smf-[^"]*\)".*/\1/p' | head -n 1)
                 if [ -n "${SMF_POD}" ]; then
@@ -546,13 +594,19 @@ spec:
               {{- end }}
 
               echo "[post-flight] Kubernetes API checks PASSED."
-      {{- if .Values.mysql.enabled }}
+      {{- if eq (include "firecell-5gc.dbOwned" .) "true" }}
       volumes:
         - name: init-scripts
           configMap:
             name: mysql-init-scripts
       {{- end }}
-{{- if and .Values.upf.enabled .Values.upf.hostNetwork }}
+{{- /* UPF HA items (upf.instances[].ha) are left out: their N3/N6 addresses are VIPs that
+       only the agent holding the lease adds, their pods are pinned to ha.nodes (not
+       upf.nodeSelector), and the standby or fenced node never has them. With only HA
+       items there is nothing this Job can check, so it is not rendered. */ -}}
+{{- $dpPlain := 0 }}
+{{- range (.Values.upf.instances | default (list dict)) }}{{- if not (include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" .)) }}{{- $dpPlain = add1 $dpPlain }}{{- end }}{{- end }}
+{{- if and .Values.upf.enabled .Values.upf.hostNetwork (gt $dpPlain 0) }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -578,13 +632,15 @@ spec:
       restartPolicy: Never
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
-      {{- with .Values.upf.nodeSelector }}
+      {{- /* I1 (lane12 #1966): the same chain as the UPF pods, upf.* then global.*
+             (firecell-5gc.upfPlacementValue), so the Job lands where the UPF does. */}}
+      {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "key" "nodeSelector")) }}
       nodeSelector:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.upf.tolerations }}
+      {{- with (include "firecell-5gc.upfPlacementValue" (dict "root" $ "key" "tolerations")) }}
       tolerations:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
       {{- if .Values.upf.affinity }}
       affinity:
@@ -642,7 +698,15 @@ spec:
                   "hostPfcpIP"      .Values.upf.hostPfcpIP
               ) }}
               {{- end }}
+              {{- /* FIXME(chart): this Job runs on one node (upf.nodeSelector) and checks every
+                     instance there, so instances placed on other nodes (per-instance nodeSelector)
+                     fail it. The real fix is one Job per instance with that instance's placement.
+                     Until then hooks.postFlight.verifyUpfDatapath: false skips checks 1-3. */}}
+              {{- if eq (include "firecell-5gc.flag" (list $post.verifyUpfDatapath true)) "true" }}
               {{- range $idx, $inst := $instances }}
+              {{- if include "firecell-5gc.upfHaOn" (dict "ctx" $ "inst" $inst) }}
+              echo "[post-flight:datapath]   skip oai-upf{{ $inst.suffix | default "" }}: UPF HA item (VIPs move with the lease)"
+              {{- else }}
               N3_IF="{{ coalesce $inst.n3Interface $.Values.upf.n3Interface }}"
               N3_IP="{{ coalesce $inst.n3IP $.Values.upf.n3IP }}"
               N6_CIDR="{{ coalesce $inst.n6Cidr $.Values.upf.n6Cidr }}"
@@ -700,6 +764,10 @@ spec:
                   fi
                 fi
               fi
+              {{- end }}
+              {{- end }}
+              {{- else }}
+              echo "[post-flight:datapath]   SKIP: per-instance N3 IP, PFCP macvlan and N6 policy-routing checks (hooks.postFlight.verifyUpfDatapath false)"
               {{- end }}
 
               # 4. Verify UPF PFCP UDP port 8805 (0x2265) and GTP-U UDP port 2152 (0x0868) are bound

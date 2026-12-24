@@ -1,6 +1,12 @@
 # Firecell 5G Core - Simplified (non-HA) Deployment
 # This values file configures a single-replica deployment of all 5GC NFs.
 
+startupProbe:
+  # -- Start-up budget of the core NF containers: the startup probe's failureThreshold, with periodSeconds 1, so seconds. The kubelet restarts an NF that is not up within it. Every NF gets at least this value; the SMF has its own default 120 (writer-lease wait, UDSF restore and NRF registration) and the UPF 180, used when larger. Whole seconds 1..3600. Above the Deployment's progressDeadlineSeconds (600 by default, 1200 for the SMF) a slow start is reported as a failed rollout before the budget ends.
+  failureThreshold: 60
+  # -- Per-NF start-up budget (failureThreshold, in seconds at periodSeconds 1), which wins over failureThreshold and the NF's own default: keys amf, ausf, eir, nef, nrf, nssf, pcf, smf, udm, udr, udsf, upf (any other key is refused), for example {smf: 180}.
+  nf: {}
+
 global:
   # Namespace for all resources
   namespace: firecell-core
@@ -10,6 +16,62 @@ global:
   # The busybox used by every initContainer in this chart. Composed from
   # imageRegistry when unset; name it in full to pull it from anywhere else.
   busyboxImage: docker.io/library/busybox:1.38.0-glibc
+  # How long the wait-for-nrf init container of every NF waits for the NRF
+  # (firecell-5gc.waitForNrf). block (the default): until the NRF answers.
+  # bounded: at most timeoutSeconds (1..600), then the NF starts anyway and
+  # retries its NRF registration in its heartbeat loop, so a pod restarted
+  # or rescheduled while the NRF is down (a second copy replaced after a
+  # server loss) is not stuck in init. For sites that run NFs in HA modes.
+  # nrfWait:
+  #   mode: block        # block | bounded
+  #   timeoutSeconds: 30
+  # When the healthz sidecar of a warm-standby NF (W3H, AMF/SMF/NSSF) makes the
+  # lease holder Ready. labels (the default): by the downward-API labels file
+  # (holder line + ready marker; without the holder line the standby rule).
+  # marker: also as soon as the NF published its ready marker and its health
+  # check passes, without waiting for the labels file (which lags the holder
+  # label by up to the kubelet sync period, about 1 min).
+  # healthzHolderReady: labels   # labels | marker
+  # Pod placement for every NF Deployment/StatefulSet except the UPF (not the
+  # hook Jobs). Four keys: nodeSelector, tolerations, affinity,
+  # topologySpreadConstraints. Each pod takes each key from the first block
+  # that has it:
+  #   1. its own block: <nf>.* (amf, smf, nrf, ...), udsf.redis.* for the UDSF
+  #      Redis (its only source), mysql.*, fcAcsAgent.*, extDn.*; for the Kamailio IMS pods
+  #      ims.pcscf.*, ims.icscf.*, ims.scscf.*, ims.cxGateway.*, ims.rxN5Iwf.*,
+  #      ims.pcscf.alternative.* (ims.* for the Asterisk IMS pod);
+  #   2. ims.* (Kamailio IMS pods only);
+  #   3. global.*.
+  # A key that is present but empty ({} or []) counts as set: use it to keep
+  # one pod out of a global value, e.g. mysql.tolerations: []. The UDSF Redis
+  # never takes global.* (LLD-REDIS-HA L4): only udsf.redis.*. A key set
+  # nowhere renders nothing and the scheduler decides. affinity and
+  # topologySpreadConstraints are copied as written: an NF's affinity replaces
+  # the global one, the two are not merged.
+  # The UPF keeps its own rule: upf.instances[].*, then upf.*; nodeSelector and
+  # tolerations then fall back to global.*, affinity does not; an empty value
+  # there counts as not set. The hostNetwork UPF hook Jobs (pre-flight,
+  # post-flight, post-delete) follow upf.* then global.* the same way.
+  # Example, a multi-node site that keeps the core on its central node:
+  #   nodeSelector: {site: central}
+  # Example, core NFs on any node labelled firecell.io/core=true, evicted from
+  # a lost node after 60 s instead of the Kubernetes default of 300 s:
+  #   nodeSelector: {firecell.io/core: "true"}
+  #   tolerations:
+  #     - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  #     - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  # Example, spread the core NF pods over the nodes. Every core NF pod carries
+  # the label firecell.io/role: core-nf (MySQL and the UDSF Redis do not):
+  #   topologySpreadConstraints:
+  #     - maxSkew: 1
+  #       topologyKey: kubernetes.io/hostname
+  #       whenUnsatisfiable: ScheduleAnyway
+  #       labelSelector: {matchLabels: {firecell.io/role: core-nf}}
+  # affinity and topologySpreadConstraints have no default key in this file, so
+  # existing value sets render unchanged; examples/values-fcha-round2.yaml
+  # shows a full overlay.
+  nodeSelector: {}
+  tolerations: []
   imagePullPolicy: IfNotPresent
   imagePullSecrets:
     - name: dockerhub-regcred
@@ -60,7 +122,25 @@ global:
   # certificate carries. So discovery works with TLS when both are rc-02 feature wave images
   # (from the code; not run on the lab). An AMF profile without an fqdn (an older AMF image) is
   # skipped, and the NEF falls back to the static AMF peer (nef.config.peers.amf).
+  # CHART-BUMP-ROLL-F1: configChecksumScope (not set = data) picks what the checksum/*
+  # pod annotations of ConfigMaps and Secrets hash: "data" = data, binaryData and
+  # stringData only, so a chart version or pkgVersion bump restarts no NF; "manifest" =
+  # the whole rendered manifest, labels included (before: every chart bump restarts
+  # every NF). Switching it changes every checksum once (one restart of each NF).
+  # configChecksumScope: data
   sbi:
+    # -- B-EPS-F1: SBI client retry of the AMF, AUSF, UDM and SMF (env SBI_CLIENT_RETRY; cn5g-common-src http_connect_retry.hpp). "off" (default): one attempt, as before. "once": one retry on a fresh connection after a connect failure (any method), or after no answer to an idempotent request (GET, PUT, DELETE); a POST or PATCH that may have reached the peer is never resent. Needs NF images with that common-src. Quote it ("off"): YAML 1.1 reads an unquoted off as false.
+    clientRetry: "off"
+    # B-EPS-F1: Services of these NFs (ausf, udm, udsf, eir) get internalTrafficPolicy
+    # Local, so a caller reaches only the copy on its own node and a lost node's pods
+    # (still endpoints for ~16 s) are never called. Unset (default): Cluster, as before.
+    # Needs ausf/udm/eir ha.mode activeActive and udsf.replicas 2 or more. No fallback:
+    # while the local copy is not Ready (rolling update, crash, both copies on one node),
+    # calls from that node fail; a caller on a node without a copy (an NMS pod there, for
+    # its MnS calls) gets no answer. Warm-standby NFs (udr, nef, pcf, nssf) are refused.
+    # nrf (AMF-NRF-DEADBACKEND-F1) needs nrf.activeActive with 2 or more replicas; every NF
+    # and the NMS (NRF MnS) then call the NRF replica on their own node.
+    # nodeLocalServices: [ausf, udm, udsf, eir, nrf]
     tls:
       enabled: true
       # Mutual TLS: a client must present a certificate the CA verifies. verifyPeer: the NFs verify
@@ -107,6 +187,113 @@ global:
       # Lifetime of a token issued by the NRF (60..86400; NRF default 3600).
       tokenValiditySeconds: 3600
 
+  # Pod dnsConfig (Kubernetes PodDNSConfig: nameservers, searches, options) for every 5GC
+  # workload of this chart: the NFs, the UDSF and its Redis, MySQL, the IMS pods, ext-dn, the
+  # ACS agent and the N2 front (not the hook Jobs). Empty (the default): no dnsConfig is rendered and each pod gets
+  # the resolv.conf of its dnsPolicy, as before. A workload's own dnsConfig (<nf>.dnsConfig; for
+  # the IMS pods also ims.dnsConfig above ims.pcscf.dnsConfig etc.) replaces this one, and
+  # <nf>.dnsConfig: {} turns it off for that workload. Workload keys: the NF names, udsf.redis,
+  # mysql, extDn, fcAcsAgent, n2front, ims, ims.pcscf, ims.pcscf.alternative, ims.icscf, ims.scscf,
+  # ims.cxGateway, ims.rxN5Iwf.
+  # The kubelet merges it into the resolv.conf of the dnsPolicy (ClusterFirst; the hostNetwork
+  # pods use ClusterFirstWithHostNet, which keeps the cluster DNS): nameservers and searches are
+  # appended, options are merged by name with these winning (ndots:2 replaces the ClusterFirst
+  # ndots:5). Nameservers: the chart refuses more than 3 configured, but under ClusterFirst /
+  # ClusterFirstWithHostNet the kubelet also adds the cluster DNS and keeps at most 3 in
+  # resolv.conf (the extra ones are dropped with a warning event), so configure at most 2 there.
+  # The hostNetwork UPF already renders a dnsConfig from
+  # upf.dnsServers / upf.dnsSearchDomains with ndots:2; this one is merged over it.
+  # Why (fast-recovery review 2 Dec, R12): when a node dies its CoreDNS replica stays a Service
+  # endpoint until the node is NotReady (~50 s); with the glibc defaults (timeout 5 s, attempts 2,
+  # resolv.h RES_TIMEOUT / RES_DFLRETRY) a lookup sent to it stalls for seconds, and the AMF/SMF
+  # lost their UDSF lease that way (AA-PLAT-12/13; AA-PLAT-11/12 re-runs 2 Dec: 46.5-50 s of
+  # degraded lookups until the dead node was NotReady). The window itself shrinks only with faster
+  # node detection (galaxy node-timing draft); these options cut each failed try to 1 s.
+  # Suggested, not lab-tested (target AA-DNS-02):
+  #   dnsConfig:
+  #     options:
+  #       - name: timeout
+  #         value: "1"
+  #       - name: attempts
+  #         value: "2"
+  #       - name: ndots
+  #         value: "2"
+  dnsConfig: {}
+  # K8S-DEADEP-F1: the API server the warm-standby holder-label clients (AMF, SMF,
+  # UDR, PCF, NEF) call (templates/_helpers.tpl firecell-5gc.kubeApiEnv).
+  # service (default): the kubernetes Service, whose endpoints keep a lost server's
+  # API server for a while; node: the pod's own node (status.hostIP) on nodePort,
+  # which needs an API server on every node that runs these pods and the node IPs
+  # in the API server certificate. node has no fallback to another server.
+  # kubeApi:
+  #   endpoint: service            # service | node
+  #   nodePort: 6443               # with node; the k3s server port
+
+# --- Node survival: placement across servers and node-loss eviction (AD-547) ---
+# Two strategy keys; the defaults render exactly what the chart rendered before.
+# They act through the placement helper (the global.* comment above), on every NF
+# Deployment/StatefulSet that uses it. Never on MySQL, the UDSF Redis (both
+# layouts) or the UPF (its own placement keys); n2front only through ha.placement.
+ha:
+  placement:
+    # -- single-site: the values decide (global.*, <nf>.*), as before. spread: every
+    # core workload gets the core-node nodeAffinity of coreNodes (unless its affinity
+    # already has a nodeAffinity), single-copy workloads (class stateless) also a
+    # topologySpreadConstraints (maxSkew 1 per hostname, ScheduleAnyway, on
+    # firecell.io/role: core-nf) unless one is set, and n2front takes the same node choice
+    # when n2front.nodeSelector is empty. The two-copy workloads keep
+    # their anti-affinity terms (warm standby: required, one per node; AMF seats and
+    # NRF active-active: preferred). The UDSF front needs udsf.replicas 2 or more
+    # (AD-557), one replica per node. Node-bound workloads (class nodeBound) keep
+    # their own pin. A global.nodeSelector still applies on top (for example site: central
+    # pins everything back to one node); NOTES.txt warns about it.
+    mode: single-site
+    # -- Which nodes take core workloads with mode spread (AD-563; one key, three
+    # strategies):
+    #   any       (default) the chart selects no nodes. The RAN/witness node's NoSchedule
+    #             taint (node-role.firecell/ran, set by the platform install) keeps every
+    #             pod that does not tolerate it off that node; no node label is needed, so
+    #             no pod waits for a label. NOTES.txt warns when global.tolerations
+    #             tolerates that taint.
+    #   label     only the nodes with every coreNodeLabel pair (a required nodeAffinity;
+    #             n2front takes it as its nodeSelector). Label the core servers first:
+    #             without the label every core pod stays Pending.
+    #   notLabel  every node that does not carry a ranNodeLabel pair (NotIn; a node
+    #             without the key passes, so an unlabelled node is never excluded).
+    coreNodes: any
+    # -- (object) The node label of the nodes that may run core workloads (the core
+    # servers, not the RAN/witness node), one or more key: value pairs (all must
+    # match). Used only with mode spread and coreNodes label.
+    coreNodeLabel:
+      firecell.io/core: "true"
+    # -- (object) The node label of the RAN/witness node that core workloads avoid, one
+    # or more key: value pairs (a node with any of them is avoided), for example
+    # site: ran. Used only with mode spread and coreNodes notLabel.
+    ranNodeLabel: {}
+    # -- true: the render fails while a node-bound single copy remains (the list
+    # NOTES.txt prints with mode spread: MySQL, the standalone UDSF Redis, a
+    # hostNetwork UPF without HA, the hostNetwork IMS pods, a one-endpoint n2front).
+    # The acceptance gate for "the loss of any one server keeps the service up".
+    strict: false
+  nodeLoss:
+    # -- NoExecute tolerations for node.kubernetes.io/not-ready and unreachable, per
+    # node-loss class: how long a pod stays bound to a lost node before it is evicted
+    # and rescheduled. Each class: null (default) adds nothing (Kubernetes adds 300 s),
+    # a whole number of seconds, or never (no seconds: never evicted). Appended to
+    # global.tolerations (a key already there is left alone) unless the workload sets
+    # tolerations itself (<nf>.tolerations, even []). Classes: fenced = lease-fenced
+    # two-copy workloads (AMF, SMF and NSSF warm standby, AMF/SMF seats, NRF with 2 or
+    # more active-active replicas); stateless = single copies without a fence (AUSF,
+    # UDM, UDR, PCF, NEF, EIR, UDSF front, single NRF/NSSF/AMF/SMF, ext-dn, ACS agent);
+    # nodeBound = tied to one node (the hostNetwork IMS pods). A workload's own class:
+    # <nf>.ha.nodeLossClass (fenced, stateless or nodeBound; for the IMS pods also
+    # ims.ha.nodeLossClass). Suggested with R7 node timings: fenced 30, stateless 10,
+    # nodeBound never (examples/values-ha-spread.yaml).
+    tolerationSeconds:
+      fenced: null
+      stateless: null
+      nodeBound: null
+
 # --- Namespace Management ---
 # Set create: false when using `helm upgrade --install --create-namespace` or when
 # the namespace is pre-created externally (e.g., to hold registry pull secrets).
@@ -126,6 +313,16 @@ namespace:
 # Both can point to the same interface for single-NIC lab setups,
 # but assign IPs from different ranges so MetalLB distinguishes pools.
 network:
+  # Who serves type LoadBalancer Services (AMF N2 VIP, fc-acs-agent, UPF):
+  #   metallb: metallb.universe.tf annotations (and the pools below when
+  #            metallb.enabled);
+  #   cilium:  lbipam.cilium.io/ips annotations. The CiliumLoadBalancerIPPool
+  #            and CiliumL2AnnouncementPolicy belong to the platform, not this
+  #            chart; set metallb.enabled: false. The AMF Service then
+  #            defaults to externalTrafficPolicy Cluster (see
+  #            amfExternalTrafficPolicy).
+  loadBalancer:
+    provider: metallb
   metallb:
     enabled: true
     cp:
@@ -140,11 +337,24 @@ network:
     ingress:
       poolRange: "192.0.2.100/32"
       l2Interface: eth0
-  # oai-amf Service type. Keep LoadBalancer when the gNB is off-cluster and
-  # reaches N2 through a VIP. Set ClusterIP for a pod-networked RAN, where the
+  # Type of the AMF's outside Service oai-amf-external (SBI and NGAP; oai-amf itself is
+  # always ClusterIP and also carries the management port). Keep LoadBalancer when the
+  # gNB is off-cluster and reaches N2 through a VIP. Set ClusterIP for a pod-networked RAN, where the
   # gNB resolves the headless oai-amf-n2 Service and NGAP is pod-to-pod;
   # amfExternalIP is then unused and the address can be returned to the pool.
   amfServiceType: LoadBalancer
+  # AMF LoadBalancer externalTrafficPolicy. Empty: Local with MetalLB, Cluster
+  # with Cilium. With Cluster, Cilium elects the node that announces the VIP
+  # among the L2 announcement policy's nodes, wherever the AMF pod runs, so the
+  # VIP can sit on a node without an AMF endpoint and moves only when that
+  # node's L2 lease expires. With Local, Cilium (1.20.2, the version galaxy
+  # installs: pkg/l2announcer hasLocalBackends) announces only from nodes with
+  # a local, alive backend of the Service, so the VIP follows the AMF pod
+  # (warm standby: the lease holder, which the Service selects), and no SNAT
+  # sits in front of SCTP. While no AMF endpoint is ready, nobody announces
+  # the VIP (the Service has no backend then either). Warm-standby sites set
+  # Local; the empty default is unchanged.
+  amfExternalTrafficPolicy: ""
 
   # External IPs — always override from sites/*/site.yaml generated values
   amfExternalIP: "192.0.2.101"
@@ -158,6 +368,12 @@ network:
 mysql:
   enabled: true
   image: mysql:8.4
+  # PriorityClass of the MySQL pod. Empty (default): no priorityClassName, priority 0, as
+  # before. At priority 0 it is queued behind the NFs that need it when capacity is short, and
+  # could be preempted by them with priorityClasses.corePreemptionPolicy PreemptLowerPriority
+  # (fast-recovery review R14). Suggested firecell-prio-crit (as AMF, UDR, NRF); not lab-tested
+  # (later: AA-PLAT-09 at load).
+  priorityClassName: ""
   # Full image reference, winning over registry + image composition.
   # image is "mysql:8.4" (includes a tag); without this override the chart
   # would ask Hub for accelleran/mysql:8.4.
@@ -182,14 +398,226 @@ mysql:
       memory: 2Gi
       cpu: 1000m
 
+# --- Subscriber database strategy ---
+database:
+  # MYSQL-ZOMBIE-CONN-F1: wait_timeout and interactive_timeout of the server (single: mysqld
+  # arguments; pxc: configuration [mysqld]), whole seconds 60-28800. A client pod lost with its
+  # node leaves its connections open until then (MySQL default 28800 s). Unset: the server
+  # default, as before. The DB clients reconnect after an idle close (UDR, PCF, EIR, NMS, IMS
+  # cx-gateway); Kamailio pings every 300 s, so keep it well above that. Setting it restarts
+  # the single MySQL pod / rolls the PXC members once.
+  # waitTimeoutSeconds: 900
+  # -- The subscriber database strategy: single (the one-copy StatefulSet mysql above), pxc
+  # (a three-member Percona XtraDB Cluster through the Percona Operator, database.pxc) or
+  # external (a database the site runs; it provides the Secret mysql-secrets and the
+  # schema). Every DB client reaches the database as the Service mysql:3306 in every mode,
+  # so a mode switch changes no NF config. Empty: mysql.enabled decides, as before (true =
+  # single, false = external). single with mysql.enabled false is refused.
+  mode: ""
+  # -- true: every database client (UDR, PCF, EIR, fc-acs-agent, the Kamailio CSCFs and the
+  # Cx gateway) renders with 0 replicas. For the revisions of a database migration (single to
+  # pxc): no client writes while the data is copied. Scaling with kubectl alone would be
+  # undone by the next helm upgrade.
+  holdClients: false
+  pxc:
+    # -- Name of the PerconaXtraDBCluster (mode pxc): a DNS label of at most 22 characters.
+    # The operator names its pods <clusterName>-pxc-0..2 and <clusterName>-haproxy-0..1.
+    clusterName: firecell-db
+    # -- crVersion of the PerconaXtraDBCluster: the Percona Operator release installed on the
+    # cluster (a platform prerequisite). The chart refuses mode pxc when the API
+    # pxc.percona.com/v1 is absent.
+    crVersion: 1.20.0
+    # -- PXC image: the 8.4 build the operator release lists as tested (operator 1.20.0:
+    # 8.4.8-8.1). A site with a registry mirror sets the full reference.
+    image: percona/percona-xtradb-cluster:8.4.8-8.1
+    # -- Number of data members: 3 or 5 (the operator's HA sizes; every member is a full copy
+    # and a vote, a majority keeps the cluster writable).
+    size: 3
+    # -- (list) kubernetes.io/hostname of each data member's node, one per member (size
+    # entries, all different): a required nodeAffinity to these nodes plus a required pod
+    # anti-affinity per hostname puts exactly one member on each. Empty: anti-affinity per
+    # hostname only, the scheduler picks the nodes.
+    nodes: []
+    # -- With nodes set: create each member's data claim (datadir-<clusterName>-pxc-<n>)
+    # before the operator does, with its node chosen (nodes[n]), so member n always runs on
+    # nodes[n] and member 0, the one HAProxy writes to first, on nodes[0]. Needs a node-local
+    # provisioner that honours volume.kubernetes.io/selected-node (local-path does). false:
+    # the scheduler picks which node gets which member.
+    pinOrdinals: true
+    # -- (list) Tolerations of the data members. The default lets a member run on the RAN /
+    # witness node (taint node-role.firecell/ran) and keeps every member bound to its node
+    # when the node is lost or marked out-of-service: its volume is node-local, so a
+    # replacement could not start anywhere else, and the Galera quorum is the fence.
+    tolerations:
+      - {key: node-role.firecell/ran, operator: Exists, effect: NoSchedule}
+      - {key: node.kubernetes.io/out-of-service, operator: Exists, effect: NoExecute}
+      - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute}
+      - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute}
+    priorityClassName: firecell-prio-crit
+    # -- Data member resources: requests = limits (Guaranteed QoS), fractional CPU so the
+    # static CPU manager keeps the member in the shared pool on a RAN node. The memory limit
+    # also disables the operator's autotuning for the keys set in configuration.
+    resources:
+      requests: {cpu: 1500m, memory: 2Gi}
+      limits: {cpu: 1500m, memory: 2Gi}
+    storage:
+      size: 6Gi
+      storageClass: ""          # Empty = the cluster default (local-path on k3s)
+    # -- Seconds a data member gets to stop (the operator's sample value).
+    gracePeriod: 600
+    # -- mysqld settings of the data members (my.cnf text, read after the operator's own).
+    # Galera timers: a lost member is suspected after 3 s (default 5 s) and evicted after
+    # 10 s (default 15 s); gcache 1G so a member that was away rejoins by IST; pc.weight=10
+    # is the operator's own value, kept because this line replaces it. Buffer pool,
+    # connections and TempTable sized for oai_db (MBs) and about 200 clients. Empty: the
+    # operator's defaults (and its autotuning).
+    configuration: |
+      [mysqld]
+      pxc_strict_mode=ENFORCING
+      wsrep_provider_options="pc.weight=10;evs.suspect_timeout=PT3S;evs.inactive_timeout=PT10S;gcache.size=1G"
+      innodb_buffer_pool_size=256M
+      max_connections=200
+      temptable_max_ram=64M
+    # -- (list) SST/IST donor order, as member ordinals: the chart appends
+    # wsrep_sst_donor=<clusterName>-pxc-<n>,... with a trailing comma (any other member when
+    # none of them can) to configuration. Default 2, 1: the member on the third node first,
+    # then the second, so the writer (member 0) is not the donor while another can be.
+    # Empty: the operator's choice.
+    sstDonors: [2, 1]
+    # -- The operator's own pod disruption budget for the data members.
+    podDisruptionBudget:
+      maxUnavailable: 1
+    # -- TLS between members (gcomm, SST) and on the client port: the operator issues the
+    # certificates (with cert-manager when present). false needs the operator's unsafeFlags.tls.
+    tls: true
+    haproxy:
+      # -- internalTrafficPolicy of the endpoint Service mysql in mode pxc (it selects the
+      # HAProxy pods). Local: a client uses the HAProxy on its own node only, so a lost node
+      # takes no client of the other node with it; a node with no HAProxy pod has no
+      # database. Cluster: any HAProxy pod.
+      internalTrafficPolicy: Local
+      # -- HAProxy image of the operator release (operator 1.20.0: percona/haproxy:2.8.18-1).
+      image: percona/haproxy:2.8.18-1
+      # -- Number of HAProxy pods: one on each node that runs database clients (with Local,
+      # a client node without one has no database). At least 2.
+      size: 2
+      # -- (list) kubernetes.io/hostname of each HAProxy pod's node (size entries, all
+      # different), as database.pxc.nodes. Empty: anti-affinity per hostname only.
+      nodes: []
+      # -- (list) Tolerations of the HAProxy pods: bound to their node when it is lost or
+      # marked out-of-service (with Local a HAProxy serves only its own node, so a moved one
+      # would serve nobody). No RAN taint: no database client runs on the RAN node.
+      tolerations:
+        - {key: node.kubernetes.io/out-of-service, operator: Exists, effect: NoExecute}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute}
+      priorityClassName: firecell-prio-crit
+      # -- Resources of the haproxy container (the operator's sidecar gets the operator's
+      # defaults). Start values, not measured.
+      resources:
+        requests: {cpu: 300m, memory: 256Mi}
+        limits: {memory: 512Mi}
+      # -- Health check of each data member by every HAProxy: HA_SERVER_OPTIONS of the
+      # operator's server lines (operator default: check inter 10000 rise 1 fall 2). Every 1 s,
+      # 2 failures mark a member down (its sessions are closed), 3 passes mark it up again.
+      serverOptions: resolvers kubernetes check inter 1000 rise 3 fall 2 weight 1 on-marked-down shutdown-sessions
+      # -- HA_CONNECTION_TIMEOUT: seconds one health check may take (operator default 10). A
+      # lost node answers nothing, so a member is marked down after about fall x
+      # max(inter, this timeout): 1 s keeps that near 2 s.
+      checkTimeoutSeconds: 1
+      # -- Readiness probe of the HAProxy pods: back in the Service about 1-2 s after a
+      # restart. The operator turns initialDelaySeconds 0 into 15 (CheckNSetDefaults,
+      # operator pkg/apis/pxc/v1/pxc_types.go), so the smallest delay is 1. timeoutSeconds is
+      # also the readiness script's own timeout (READINESS_CHECK_TIMEOUT).
+      readinessProbes:
+        initialDelaySeconds: 1
+        periodSeconds: 1
+        timeoutSeconds: 1
+        failureThreshold: 2
+        successThreshold: 1
+      podDisruptionBudget:
+        maxUnavailable: 1
+      gracePeriod: 30
+  migration:
+    # -- Mode pxc: copy the single MySQL's data into the cluster on this revision (the Job
+    # <release>-db-migrate, post-install/post-upgrade, before the schema Job). Set it only on
+    # the revision that switches from single to pxc, together with holdClients true; it
+    # refuses a target that already has tables in the source schemas, and a source table
+    # without a PRIMARY KEY. A later run with the done row in firecell_meta.migration does
+    # nothing.
+    fromSingle: false
+    # -- The single StatefulSet's data claim (kept by Kubernetes after the StatefulSet is gone).
+    sourceClaim: mysql-data-mysql-0
+    # -- Seconds the Job waits for an SQL answer through mysql:3306.
+    waitSeconds: 900
+    # -- Also compare each table's CHECKSUM TABLE on the source with the members' (the members
+    # are always compared with each other, and row counts with the source). false if a
+    # checksum differs for a reason that is not the data (another row format).
+    compareSourceChecksum: true
+    timeoutSeconds: 1800
+  schemaJob:
+    # -- Mode pxc (with hooks.enabled): the Job <release>-db-schema-r<revision> (a plain Job of
+    # each revision; the post-install/post-upgrade hook <release>-db-schema only on the copy
+    # revision, migration.fromSingle) loads the init scripts into an empty database through
+    # mysql:3306, creates mysql.user, and runs the pre-upgrade Job's steps
+    # (hooks.dbUpgrade.pcfPrimaryKeys applies); the DB clients wait for its completion row.
+    # false: nothing loads the schema into the cluster and the clients wait for SQL only.
+    enabled: true
+    # -- Seconds the Job waits for an SQL answer through mysql:3306 (a new cluster needs a few
+    # minutes for its three members).
+    waitSeconds: 900
+    # -- Fail the Job when a base table without a PRIMARY KEY remains in any non-system
+    # schema (strict mode ENFORCING refuses DML on it).
+    strictModeCheck: true
+    timeoutSeconds: 1200
+    backoffLimit: 1
+  external:
+    # -- Mode external: the site database's address. A DNS name renders the Service mysql as
+    # an ExternalName (port 3306 only); an IPv4 address renders a Service mysql without a
+    # selector and an EndpointSlice to host:port. Empty: no Service mysql (the clients use
+    # coreConfig.database.host, as with mysql.enabled false before).
+    host: ""
+    # -- Mode external: the TCP port of the site database (another port than 3306 needs an
+    # IPv4 host).
+    port: 3306
+
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
   enabled: true
+  # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it. ha.placement.mode spread needs 2 or more (AD-557): with one replica, the loss of its node leaves no UDSF endpoint.
+  replicas: 1
+  pdb:
+    # -- LLD-REDIS-HA §9.5: minAvailable of the UDSF PodDisruptionBudget, rendered only with udsf.replicas 2 or more.
+    minAvailable: 1
+  # -- LLD-REDIS-HA C-10 / RH-31: UDSF_CM_IN_REDIS. The UDSF keeps its ProvMnS CM overlay in the Redis key udsf-meta:cm instead of the FCAPS_CM_DATASTORE file, so every replica serves the same CM; dbHost/dbPort then come from DB_HOST/DB_PORT only. Switching it on does not carry over the file overlay: CM values set through the MnS fall back to the seed unless set again (LLD §8.9 cut-over note). Needs a UDSF image that reads UDSF_CM_IN_REDIS (an older image ignores it).
+  cmInRedis: false
+  # -- AD-201: UDSF_CAS_ALLOWED on every UDSF replica, so the replica takes part in the UDSF cas-on mode (the A-A seat leases, fences and owner rules need it). Forced on with amf.activeActive.enabled, smf.activeActive.enabled, n2front.enabled or nrf.activeActive.enabled. It does not switch the mode on: that is the one-time command `udsf mode cas-on` with `--replicas N` (README §3.7).
+  casAllowed: false
+  # One-shot Job `udsf mode cas-on --replicas <replicas>` (W-4 U7 / D6,
+  # AD-201, AD-215), a post-install/post-upgrade hook. It first runs EXISTS
+  # udsf-meta:migration-lock on every Redis copy and fails ("a udsf migrate run
+  # is in progress, retry after it ends") when one has it; it never passes
+  # --force. Off by default: the mode stays the one-time manual command
+  # (README §3.7). The Job re-runs on every upgrade while enabled; that is
+  # safe (cas-on on cas-on re-runs the checks, no flip) but not during a
+  # `udsf migrate` run.
+  casOnJob:
+    enabled: false
+    # The UDSF replica count to record (--replicas).
+    replicas: 1
+  # -- NRF-7: the operator's statement that the UDSF store is already in mode cas-on (`udsf mode cas-on` was run, or udsf.casOnJob ran in an earlier release). Required (true) when the NRF runs activeActive with nrf.activeActive.storeCas enforced: the render fails without it, because the NRF replicas stop after about 11 s on a cas-off store and the cas-on Job, a post-install/post-upgrade hook, cannot run before them in the same release. The mode lives in the UDSF Redis: after a store cut-over that starts empty (for example the move to udsf.redis.layout statefulset) the store is cas-off again, so run cas-on again before keeping this true. Not read otherwise.
+  casOnConfirmed: false
   image: cn5g-udsf
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
   imageOverride: ""
+  # PriorityClass of the UDSF pod. Empty (default): no priorityClassName, priority 0, as
+  # before. At priority 0 it is queued behind the NFs that need it when capacity is short, and
+  # could be preempted by them with priorityClasses.corePreemptionPolicy PreemptLowerPriority
+  # (fast-recovery review R14). Suggested firecell-prio-crit (as AMF, UDR, NRF); not lab-tested
+  # (later: AA-PLAT-09 at load).
+  priorityClassName: ""
   serviceName: oai-udsf
   # The name the NFs dial (nfs.udsf.host; with hostNetwork NFs <host>.<namespace>.svc.cluster.local).
   # With global.sbi.tls it must be in the UDSF certificate: source certManager adds it when it
@@ -197,13 +625,295 @@ udsf:
   host: oai-udsf
   sbiPort: 8080
   healthPath: /nudsf-data-mgmt/v1/healthz
+  # UE/session store strategy as one profile (unset by default: the udsf.redis
+  # keys alone decide, as before). The profile names the values the low-level
+  # keys must have and the render fails on a conflict, naming the keys; it does
+  # not set them, so it never skips a W-4 step (set sentinel at U5, leave it unset
+  # during the U1-U4 climb).
+  #   single    one data copy: layout standalone + mode standalone, or layout
+  #             statefulset with instances 1, durability a, failover false.
+  #   sentinel  layout statefulset, instances 3, durability b, failover true,
+  #             templateRevision 2, udsf.replicas >= 2 and cmInRedis true.
+  #   external  layout standalone with mode external or sentinel-sidecar.
+  #   cluster   reserved, refused.
+  # store:
+  #   mode: sentinel
   redis:
+    # Where the UDSF finds Redis (LLD-REDIS-HA §9.1 / RH-14):
+    #   standalone       (default) the chart's udsf-redis Deployment + Service
+    #                    (image, persistence and resources below apply only here).
+    #   external         one master-only Redis at external.host:port, outside
+    #                    this chart.
+    #   sentinel-sidecar an HAProxy sidecar in the UDSF pod on 127.0.0.1:port
+    #                    forwards to the instance of sentinel.instances that
+    #                    reports role:master (RH-4 option b3). The Redis/Sentinel
+    #                    StatefulSet is not in this chart (RH-11). Needs
+    #                    sentinel.writeFenceAcknowledged: true (RH-2, RH-7).
+    #   sentinel-client  not supported yet: needs the UDSF Sentinel client.
+    # Only standalone renders udsf-redis (Deployment, Service, PVC).
+    mode: standalone
+    # W-4 (LLD-REDIS-HA §9.7, W-4 design rev 5, AD-209/AD-222/AD-264): where the
+    # chart runs the UDSF Redis.
+    #   standalone   (default) the udsf-redis Deployment and Service, as before.
+    #   statefulset  StatefulSet udsf-redis (Valkey, pinned below) with
+    #                `instances` copies, per-instance Services udsf-redis-<n>
+    #                and the UDSF on 127.0.0.1 through the HAProxy sidecar of
+    #                sentinel-sidecar mode, with the instances as backends.
+    #                Needs Kubernetes >= 1.32. Leave `mode` at standalone: the
+    #                layout sets the client path itself.
+    # The keys below apply only to layout statefulset. Change at most one of
+    # layout, instances, durability, failover, appendfsync and
+    # templateRevision per release (the render checks it against the live
+    # udsf-redis-w4-state ConfigMap), and durability one step at a time.
+    # Up: instances 3 (U2), durability b-redis (U3), durability b (U4),
+    # failover true (U5), appendfsync everysec (U6). Down: the reverse.
+    # No `helm rollback` across a step: go back with the opposite step as a
+    # forward release. A Flux HelmRelease that carries a step sets
+    # spec.upgrade.remediation {retries: 0, remediateLastFailure: false}
+    # explicitly, so a failed upgrade is left failed and never rolled back.
+    layout: standalone
+    # 1 or 3 copies (2 is refused). 3 needs three nodes (required
+    # anti-affinity on kubernetes.io/hostname).
+    instances: 1
+    # a: no replica fence (min-replicas-to-write 0), UDSF WAIT 0, HAProxy check
+    #    on role:master only. Needs nothing else; the only choice with 1 copy.
+    # b-redis: min-replicas-to-write 1 with min-replicas-max-lag 2 on every
+    #    copy (RH-2), the UDSF as in a. The intermediate step (W-4 R2-L1).
+    # b: as b-redis, plus UDSF_WAIT_MS 200 (RH-29), UDSF_NFWIDE_DURABLE true
+    #    and the min_slaves_good_slaves check (RH-23). Needs
+    #    sentinel.writeFenceAcknowledged: true (the UDSF build runs WAIT, RH-7).
+    # b-redis and b need instances 3. The Redis side is set by the
+    # udsf-redis-converge pre-upgrade hook (CONFIG SET + CONFIG REWRITE on
+    # each copy), never by a pod restart.
+    durability: a
+    # Sentinel failover (W-4 `sentinel: on`, U5): the pre-upgrade hook
+    # udsf-redis-sentinel-on adds the udsf monitor (quorum 2,
+    # down-after-milliseconds 2000, failover-timeout 10000, parallel-syncs 1)
+    # on every Sentinel; false again (D2) removes it (udsf-redis-sentinel-off,
+    # which needs udsf-redis-0 as the primary). true needs instances 3,
+    # durability b, templateRevision 2 on every copy and an upgrade from U4.
+    # The agent of revision 2 is stage 0 of the on-mode (AD-549): a copy
+    # joins the primary the Sentinels name, and a copy the Sentinels name
+    # never restarts as primary (it waits for the failover). FIXME(limitation):
+    # rules 2/2a (fast restart from the own AOF), the automatic cold start
+    # (rules 3, 5-7; use coldStart.force) and the §8.5 planned moves are not
+    # in stage 0, so every restart of the primary, a roll included, is a
+    # failover (write gap about 1.5-6.6 s).
+    failover: false
+    # always (D-a, LLD-11) or everysec (RH-6). everysec needs failover true.
+    appendfsync: always
+    # Revision of the agent scripts (the immutable ConfigMap
+    # udsf-redis-agent-r<templateRevision>); a change is a planned Redis
+    # roll and counts as the one change of its release.
+    #   1  off-mode only (W-4a, today).
+    #   2  stage 0 of the on-mode (needed for failover true). Without a
+    #      Sentinel monitor it decides as revision 1; it also announces each
+    #      copy at its Service ClusterIP (replica-announce-ip, sentinel
+    #      announce-ip). Set it at U1 (no extra roll), or as its own release
+    #      before U5.
+    templateRevision: 1
+    # coldStart.force (unset by default): rule 8 (LLD-REDIS-HA §8.11),
+    # agent revision 2. After a full stop with failover true every copy
+    # HOLDs (no automatic cold start in stage 0). The runbook compares the
+    # copies and sets the ordinal of the newest one here; that copy starts
+    # as primary (only while no other copy answers ROLE master) and the
+    # others join it. Read from the udsf-redis-knobs ConfigMap without a pod
+    # restart. Remove it after the run.
+    # coldStart:
+    #   force: 1
+    statefulset:
+      # Valkey (BSD-3-Clause, RH-12), pinned by index digest: the data,
+      # Sentinel and agent containers and the converge hook use it.
+      image: valkey/valkey:9.1.4-alpine@sha256:56729e68bdda139cbd3f6a2538683dc3523325fc5711ea1a379938f1b37893f0
+      # Pull secrets of the udsf-redis pods (not global.imagePullSecrets:
+      # the pod template takes no chart-wide value, §9.7 item 3).
+      imagePullSecrets: []
+      # Cluster DNS domain of the per-instance Service names that the UDSF
+      # sidecar dials (udsf-redis-<n>.<namespace>.svc.<clusterDomain>:6379).
+      clusterDomain: cluster.local
+      # Guaranteed QoS (RH-33): each value is rendered as request and limit.
+      # CPU in millicores, never a whole number of CPUs (§9.6). Changing one
+      # is a planned Redis roll.
+      resources:
+        redis:
+          cpu: 1500m
+          memory: 768Mi
+        sentinel:
+          cpu: 200m
+          memory: 64Mi
+        haAgent:
+          cpu: 500m
+          memory: 320Mi
     image: redis:7-alpine
     # Full image reference, winning over the verbatim image above.
     # Same escape hatch every workload has: without it a registry mirror
     # or retag cannot be named.
     imageOverride: ""
+    # PriorityClass of the UDSF Redis pod (the AMF/SMF lease and context store). Empty
+    # (default): no priorityClassName, priority 0, as before. Suggested firecell-prio-crit (R14).
+    priorityClassName: ""
+    # Placement of the UDSF Redis pods, from these keys only (never global.*, never
+    # ha.placement): nodeSelector, tolerations, affinity (unset by default: the
+    # scheduler decides, as before). Layout statefulset: nodeSelector and tolerations
+    # as written (tolerations after the chart's own NoExecute not-ready, unreachable
+    # and out-of-service ones), from affinity only affinity.nodeAffinity; the required
+    # one-copy-per-node pod anti-affinity on kubernetes.io/hostname is always kept.
+    # instances 3 needs three nodes the copies may run on: on a site whose third
+    # node is the RAN host, tolerate its taint (examples/fc-ha-store/u1-statefulset.yaml).
+    # Set the placement in U1: a change later rolls every copy, so it is its own
+    # release, never inside a W-4 step (the render refuses a step that also changes
+    # the live pod template, and an instances raise with fewer schedulable nodes).
+    # nodeSelector: {}
+    # tolerations:
+    #   - {key: node-role.firecell/ran, operator: Equal, value: "true", effect: NoSchedule}
+    # affinity:
+    #   nodeAffinity: {}
+    # The port the UDSF dials (DB_PORT). standalone: the udsf-redis port;
+    # external: the port of external.host; sentinel-sidecar: the sidecar's
+    # listen port on 127.0.0.1.
     port: 6379
+    # Redis AUTH for the UDSF (env DB_PASSWORD) and the sidecar health check.
+    # existingSecret "" = no AUTH (today). Not allowed with standalone: the
+    # chart's udsf-redis has no requirepass.
+    auth:
+      existingSecret: ""
+      passwordKey: password
+    # mode external: a single master-only Redis (host name or IPv4 address,
+    # without ':' and without a port; the port is udsf.redis.port).
+    external:
+      host: ""
+    # modes sentinel-*.
+    sentinel:
+      # Used by sentinel-client (not supported yet); the sidecar does not ask
+      # the Sentinels, it checks each instance's role.
+      masterName: udsf
+      # host:port of each Redis instance (the sidecar backends), e.g. the
+      # per-instance ClusterIP Services of RH-13 (one stable address per
+      # instance; a headless pod name disappears while its pod is down).
+      # The host is a fully qualified name
+      # (redis-0.<namespace>.svc.cluster.local) or an IPv4 address: HAProxy
+      # re-resolves names at run time with its own DNS client, which does
+      # not use the resolv.conf search list. A name that does not resolve
+      # when the sidecar starts leaves that server down until it resolves;
+      # HAProxy still starts.
+      instances: []
+      # host:port of each Sentinel (sentinel-client, not supported yet).
+      sentinels: []
+      # Required for sentinel-sidecar (the render fails without it). By
+      # setting true the operator confirms two safety prerequisites that this
+      # chart cannot enforce:
+      #   1. every Redis instance runs min-replicas-to-write >= 1 together
+      #      with min-replicas-max-lag (LLD-REDIS-HA RH-2), so an old primary
+      #      cut off from its replicas refuses writes;
+      #   2. the UDSF build runs WAIT after the lease scripts
+      #      (LLD-REDIS-HA RH-7), so a lease write counts only once a replica
+      #      has it.
+      # Without both, a sidecar that still sees the old primary as
+      # role:master (failover window, partition) routes lease writes to it,
+      # and they are lost after the failover.
+      writeFenceAcknowledged: false
+      # Lease adoption grace G in ms, rendered as UDSF_ADOPTION_GRACE_MS on
+      # the UDSF container in sentinel-sidecar only (nothing in the other
+      # modes). LLD-REDIS-HA §5.2 / RH-21: the invariant
+      # G >= delta_max - 2.85 s + skew + 0.115 s, because a renew acked by
+      # WAIT can still be lost in a failover. delta_max is the send gap
+      # between two renews: about 5.25 s with the send-based renew schedule
+      # of the lease-holding NFs (RH-22), 7 s with the older "sleep after the
+      # answer" loop. So G = 3000 is enough only with the send-based
+      # schedule, 4500 otherwise. The render fails below 4500 unless
+      # sendBasedRenewSchedule is true, and below 3000 in any case.
+      # cn5g-udsf reads it (rc-03 config/config.go, C-9; default 2000 when
+      # unset).
+      adoptionGraceMs: 4500
+      # true only when every lease-holding NF on the site (AMF, SMF) runs
+      # the send-based renew schedule (RH-22: next renew = previous send +
+      # renew interval, deadline from the send time on CLOCK_BOOTTIME). It
+      # only allows adoptionGraceMs down to 3000; it changes nothing else.
+      sendBasedRenewSchedule: false
+      # WAIT 1 <waitMs> after every lease and CAS script that wrote
+      # (UDSF_WAIT_MS, LLD-REDIS-HA RH-7 gate, RH-29). Must stay below the
+      # Redis read timeout (1 s, C-3). 0 turns WAIT off and is refused
+      # while nfWideDurable is true.
+      waitMs: 200
+      # UDSF_NFWIDE_DURABLE (LLD-REDIS-HA RH-28, request LR-1): the
+      # NF-wide leases (amf-control-plane, smf-control-plane) also run WAIT,
+      # set PEXPIRE = TTL + adoptionGraceMs and refuse other owners until
+      # then. cn5g-udsf reads it (rc-03 config/config.go, LR-1) and refuses to
+      # start with it and waitMs 0.
+      nfWideDurable: true
+      sidecar:
+        # Official HAProxy image, 3.2 LTS branch (docs.haproxy.org, 2 Dec
+        # 2026: 3.4 and 3.2 are LTS), pinned to a patch tag: 3.2.28-alpine
+        # was the newest 3.2.x-alpine on Docker Hub on 2 Dec 2026. Verbatim:
+        # a mirror goes here as a full reference.
+        image: haproxy:3.2.28-alpine
+        # Health check interval (HAProxy "inter"); fall 2, rise 1.
+        checkInterval: 500ms
+        maxconn: 1024
+        # What the sidecar's DNS resolver (run-time re-resolution of the instance
+        # names through the cluster DNS) does when the DNS stops answering.
+        # - drop (default, as before): HAProxy's hold defaults, a server whose name
+        #   does not resolve for 30 s is taken out; with all of them out the UDSF
+        #   answers 503 and leaves its Service.
+        # - keep: timeout, refused and other failures keep the last address
+        #   (hold 24h); NXDOMAIN still drops it after 30 s. For a partition that
+        #   cuts the CoreDNS copy the resolver's socket is bound to (fc-ha 14 Dec,
+        #   server A isolated: the UDSF on B lost every server at +31 s).
+        dnsFailure: drop
+        # HTTP monitor frontend of the sidecar (all pod addresses):
+        # GET /ready = 200 while at least one instance passes the
+        # role:master check, 503 otherwise. Must differ from udsf.redis.port,
+        # udsf.sbiPort and udsf.fcaps.mnsPort.
+        monitorPort: 8405
+        # Readiness probe of the sidecar on /ready. While it fails, the UDSF
+        # pod is not Ready and leaves the UDSF Service. Trade-off: 2 s x 5
+        # = about 10 s before the pod leaves, so a Sentinel failover of
+        # 3-6 s (no primary for that time) does not flap the UDSF out of its
+        # Service; requests in that window get the UDSF's store error
+        # instead. A smaller product removes a pod with no primary sooner
+        # but drops it during every failover.
+        readinessProbe:
+          periodSeconds: 2
+          failureThreshold: 5
+          timeoutSeconds: 1
+        timeouts:
+          connect: 1s
+          # HAProxy "timeout check" (LLD-REDIS-HA §7.2, RH-23): 300ms, so a
+          # hung primary is marked DOWN within inter x fall + 0.3 s.
+          check: 300ms
+          # client/server idle timeout, above the go-redis pool IdleTimeout (5 min).
+          idle: 10m
+        resources:
+          requests:
+            memory: 32Mi
+            cpu: 10m
+          limits:
+            memory: 128Mi
+            cpu: 200m
+    # udsf.redis.networkPolicy.enabled (unset = off): NetworkPolicy udsf-redis
+    # (with networkPolicies.enabled): the in-chart Redis ports 6379, 26379 and
+    # 6390 take ingress only from the UDSF pods, the udsf-redis pods and the
+    # chart's Redis Jobs (converge, Sentinel on/off, cas-on, post-flight),
+    # plus extraFrom (NetworkPolicyPeer entries, for example a monitoring
+    # namespace); cp-isolation then leaves the udsf-redis pods out. Recommended
+    # with layout statefulset.
+    # networkPolicy:
+    #   enabled: true
+    #   extraFrom: []
+    # Redis persistence (fast-recovery R4 / FR-8): with enabled true, Redis keeps
+    # an append-only file on a PVC, so a Redis pod restart no longer wipes every
+    # UE/session context and writer lease in the UDSF (AA-UDSF-03). Off by
+    # default (user, 2 Dec 2026): it needs a StorageClass, and the RWO claim pins
+    # Redis to the node of the volume (local-path).
+    persistence:
+      enabled: false
+      size: 1Gi
+      # "" = the cluster's default StorageClass.
+      storageClassName: ""
+      # always: fsync after every write (no acknowledged write lost on a crash;
+      # slower writes). everysec: fsync once per second (up to ~1 s of writes lost
+      # on a power loss; a Redis process crash loses nothing, the page cache stays).
+      appendfsync: always
     resources:
       requests:
         memory: 64Mi
@@ -218,7 +928,9 @@ udsf:
     limits:
       memory: 512Mi
       cpu: 1000m
-  # FIXME(limitation) (applies to every <nf>.fcaps block; Lane 5, F18-N3): with fcaps.enabled false (the default)
+  # fcaps.enabled is true by default on the NFs the NMS manages (AMF, SMF, UPF, NRF, AUSF, UDM, PCF, UDR): the NMS
+  # registers them through the Service's mns port, which only fcaps.enabled declares. UDSF, EIR and NEF stay off.
+  # FIXME(limitation) (applies to every <nf>.fcaps block; F18-N3): with fcaps.enabled false
   # an FCAPS-built NF image still serves its MnS on :9091, but only on the pod IP: no container or Service port is
   # declared. Its CM datastore is an emptyDir at fcaps.datastore.mountPath (FCAPS_CM_DATASTORE is set), so a CM
   # PATCH survives a container restart in the same pod (helm-charts #1914; before, it was in the container's
@@ -275,7 +987,7 @@ nrf:
       memory: 2Gi
       cpu: 2000m
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     intentMode: configmap
     datastore:
@@ -291,10 +1003,41 @@ nrf:
       name: oai-nrf-cm-intent
       optional: true
     seedConfigPath: /openair-nrf/etc/config.yaml
+  activeActive:
+    # -- NRF-7 (LLD-NRF-AA §9): run `replicas` NRF pods as one NRF instance on the shared store: NRF_SHARED_STORE=udsf (registry, heartbeat markers and subscriptions in the UDSF), one NRF_INSTANCE_ID (ConfigMap oai-nrf-instance, kept on uninstall), NRF_UDSF_ENDPOINT from udsf.host and udsf.sbiPort, NF_SITE (firecell-5gc.nfSite) and POD_UID for the NRF-5 role lease nrf.<site>.role-leader. It also forces UDSF_CAS_ALLOWED on the UDSF. More than one replica adds a preferred pod anti-affinity (unless nrf.affinity or global.affinity is set) and PodDisruptionBudget oai-nrf (maxUnavailable 1). The OAuth2 signing key is already one Secret for every replica (global.sbi.oauth2). Needs udsf.enabled and an NRF image with the expiry owner NRF-5 (cn5g-nrf#80); more than one replica is refused with nrf.fcaps.intentMode pvc (one ReadWriteOnce claim). Off: the NRF renders as before (one replica, memory store).
+    enabled: false
+    # -- NRF-7, gate AD-112: no longer required (AD-550 D-N4-3: the NRF image has the expiry owner NRF-5, cn5g-nrf#80, and the UDSF client in CAS enforced mode); accepted and ignored, so older values files still render. An NRF image without NRF-5 sends no SUSPENDED or NF_DEREGISTERED for a lost NF on the shared store.
+    preview: false
+    # -- NRF-7: the number of NRF replicas, 1-8. The heartbeat values of LLD-NRF-AA §8 (NRF-D3: heartbeat 2 s, miss factor 2, grace 4 s, the image defaults) need coreConfig.nrf.heartbeat 2; the chart keeps 50 unless it is set.
+    replicas: 2
+    # -- NRF-7, AD-112 gate item 3: NRF_STORE_CAS, the CAS mode of the NRF's UDSF client. enforced (default): conditional writes as an unfenced client; needs the UDSF in mode cas-on (`udsf mode cas-on`, or udsf.casOnJob), else the NRF start stops after about 11 s. off: last-writer-wins, allowed with one replica only.
+    storeCas: enforced
+    # -- NRF-7: NRF_INSTANCE_ID, a UUID v4 shared by every replica. Empty: the ID in the live ConfigMap oai-nrf-instance, else a new one (stored there).
+    instanceId: ""
+    # -- NRF-7: other NRF_* variables of the shared store (for example NRF_HB_MISS_FACTOR, NRF_HB_GRACE_MS, NRF_CACHE_REFRESH_MS; cn5g-nrf src/nrf_app/store/nrf_store_config.hpp), name to value; empty or unset = the image default. NRF_SHARED_STORE, NRF_INSTANCE_ID, NRF_UDSF_ENDPOINT and NRF_STORE_CAS are refused here (the chart sets them).
+    env: {}
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive (= activeActive.enabled above)
+  #   replicas: 2         # when set, replaces activeActive.replicas (1-8)
+  #   spread: preferred   # preferred (NRF-7, default) | required (never two on one node)
 
 # --- UDR (Unified Data Repository) ---
 udr:
   enabled: true
+  # Second copy (AD-550, templates/_nf-ha.tpl and _nf-ws.tpl). warmStandby: two
+  # replicas on two servers, the UDSF writer-lease holder (udr-control-plane) serves;
+  # needs udsf.enabled and the UDR image with the writer lease and the holder label.
+  # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
+  # and the Services select it (lease ServiceAccount, Role and admission policy,
+  # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # ha:
+  #   mode: none                   # none | warmStandby
+  #   steering: holderLabel        # holderLabel | readiness
+  #   leaseTtlSeconds: 15          # 3..15
+  #   readinessFailureThreshold: 2
+  #   minReadySeconds: 40
   image: cn5g-udr
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
@@ -308,6 +1051,10 @@ udr:
     - -o
   configMountPath: /openair-udr/etc/config.yaml
   waitForMysql: true
+  # lostReadRetryMs: 1000       # UDR-MYSQL-STALE-F1: UDR_DB_LOST_READ_RETRY_MS, 0..10000 ms; a read that lost its MySQL connection waits this long for the reconnect and runs once more (unset: 503 at once, as before). Needs cn5g-udr#82.
+  # dbReconnect:                # UDR-PXC-WRITER-LOSS-F1: the MySQL reconnect worker's pace (unset: 1 s blocking attempts, 500 ms pause, as before). Needs cn5g-udr#87.
+  #   attemptMs: 500             # UDR_DB_RECONNECT_ATTEMPT_MS: 0 (blocking) or 100..1000 ms per attempt
+  #   pauseMs: 100               # UDR_DB_RECONNECT_PAUSE_MS: 0..5000 ms between attempts
   # Process binds SBI on 8080 only. Do not advertise containerPort 80 — nothing
   # listens there (see templates/udr/service.yaml: Service port 80 maps to 8080).
   ports:
@@ -322,7 +1069,7 @@ udr:
       memory: 2Gi
       cpu: 2000m
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     # Same two modes as the AMF and SMF; see amf.fcaps.intentMode for the cost
     # of each. The UDR was written against 1.0.7 from the start, so `pvc` is
@@ -388,7 +1135,7 @@ udm:
   #         -----END PRIVATE KEY-----
   extraSuciProfiles: []
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     intentMode: configmap
     datastore:
@@ -404,6 +1151,12 @@ udm:
       name: oai-udm-cm-intent
       optional: true
     seedConfigPath: /openair-udm/etc/config.yaml
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 
 # --- AUSF (Authentication Server Function) ---
@@ -436,7 +1189,7 @@ ausf:
       memory: 2Gi
       cpu: 2000m
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     intentMode: configmap
     datastore:
@@ -452,6 +1205,12 @@ ausf:
       name: oai-ausf-cm-intent
       optional: true
     seedConfigPath: /openair-ausf/etc/config.yaml
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive (only with global.sbi.tls.enabled false)
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 # --- EIR (5G Equipment Identity Register, cn5g-eir) ---
 # On by default (user decision, 17 Nov). The image must be pullable as imageRegistry/cn5g-eir:
@@ -535,6 +1294,12 @@ eir:
     # Local policy (L3-06-5, not a TS 29.511 rule): a PEI bound to another SUPI/GPSI
     # answers BLACKLISTED (SIM lock). Seed of the FCAPS switch peiSupiBindingCheckEnabled.
     peiSupiBindingCheck: true
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | activeActive
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 # --- NEF (Network Exposure Function, cn5g-nef) ---
 # On by default (user decision, 17 Nov). The image must be pullable as imageRegistry/cn5g-nef:
@@ -546,6 +1311,18 @@ eir:
 # entries are read by the NEF but not used by this feature.
 nef:
   enabled: true
+  # Second copy (AD-550, templates/_nf-ha.tpl and _nf-ws.tpl). warmStandby: two
+  # replicas on two servers, the UDSF writer-lease holder (nef-control-plane) serves;
+  # needs udsf.enabled and the NEF image with the writer lease and the holder label.
+  # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
+  # and the Services select it (lease ServiceAccount, Role and admission policy,
+  # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # ha:
+  #   mode: none                   # none | warmStandby
+  #   steering: holderLabel        # holderLabel | readiness
+  #   leaseTtlSeconds: 15          # 3..15
+  #   readinessFailureThreshold: 2
+  #   minReadySeconds: 40
   image: cn5g-nef
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
@@ -583,9 +1360,8 @@ nef:
     # The NEF's own HTTP/1.1 and HTTP/2 ports (image defaults 80 and 8080). sbiPort is the T8 API
     # for AFs (HTTP/1.1). sbiHttp2Port also carries the AMF's (SMF's, UDM's) event notifications
     # when the NEF gives an HTTP/2 callback URI: with global.sbi.tls (h2 only on that port) or
-    # USE_HTTP2 (cn5g-nef c2176392, Lane 1). The Service exposes both. FIXME(limitation): an HTTP
-    # request over TLS to sbiPort crashes the NEF (cn5g-nef, pre-existing; Lane 1): the probes run
-    # the image's healthcheck.sh (a process check), never HTTP to sbiPort.
+    # USE_HTTP2 (cn5g-nef c2176392). The Service exposes both. The probes run the image's
+    # healthcheck.sh (a process check), not HTTP to sbiPort.
     sbiPort: 80
     sbiHttp2Port: 8080
     # yes: the NEF calls its peers over HTTP/2 and gives them its HTTP/2 callback URI (USE_HTTP2).
@@ -661,16 +1437,196 @@ nssf:
     # "configuration" key of that file to replace all of it; the NSSF needs nsiInfoList,
     # taInfoList and amfInfoList in it.
     sliceConfig: {}
+  # Writer-lease warm standby (AD-504; cn5g-nssf nssf_writer_lease): two replicas on
+  # different nodes (required pod anti-affinity); the one that holds the UDSF writer lease
+  # nssf-control-plane serves, the other waits for it (no SBI server, no NRF registration,
+  # no ready marker) and takes over when the holder is lost, deleted or demotes itself.
+  # Steering by readiness (AD-510): only the holder is Ready (healthz sidecar /ready = SBI
+  # listening AND the NSSF's ready marker), so the oai-nssf Service sends the standby
+  # nothing; no Kubernetes API access from the NSSF, no RBAC, no holder label. Startup and
+  # liveness read the sidecar's /alive (a waiting NSSF touches its standby file).
+  # RollingUpdate maxSurge 0 / maxUnavailable 1; FIXME(limitation): a rollout then waits
+  # on the old holder until that pod is deleted (the standby is never Ready), and a
+  # helm --wait upgrade times out. NSSF env: NSSF_UDSF_ENDPOINT (udsf.host, udsf.sbiPort,
+  # https with global.sbi.tls), NSSF_INSTANCE_NAME (<namespace>/oai-nssf: both replicas
+  # register the same NF instance ID), POD_UID (the lease owner), NF_READY_FILE,
+  # NF_STANDBY_FILE, NF_STANDBY_ANSWERED_FILE. Needs udsf.enabled and an NSSF image with
+  # the writer lease (an older image ignores the env and serves on both pods). The NSSF
+  # keeps no state in the UDSF: NSSAI availability updates sent to the old holder are lost
+  # at a takeover.
+  # Not set by default, so the default render (and release.json valuesDigest) stays as
+  # before; to turn it on set nssf.warmStandby.enabled=true. The keys and their defaults:
+  # warmStandby:
+  #   enabled: false
+  #   # Seconds a new pod must stay Ready before it counts as available (covers the 30 s
+  #   # /alive window), as amf.warmStandby.minReadySeconds.
+  #   minReadySeconds: 40
+  #   # failureThreshold of the readiness probe (1 s period), 1 or more.
+  #   readinessFailureThreshold: 2
+  #   # NSSF_UDSF_LEASE_TTL_SECONDS, 3..15; unset or empty: the NSSF default 15.
+  #   leaseTtlSeconds: ""
+  # AD-550 high availability, one key per NF (templates/_nf-ha.tpl, README §3.12). Not set
+  # by default, so the default render and release.json valuesDigest stay as before:
+  # ha:
+  #   mode: none          # none (or off) | warmStandby (= warmStandby.enabled above) | activeActive
+  #   replicas: 2         # activeActive: 2-8 Ready replicas, each its own NF instance
+  #   spread: required    # required: never two on one node (one per server) | preferred
 
 # --- AMF (Access and Mobility Management Function) ---
 amf:
   enabled: true
   image: cn5g-amf
+  # -- terminationGracePeriodSeconds of the AMF pods (Deployment or A-A seats). The AMF's SIGTERM stop up to its UDSF lease release takes up to: the holder label removal 1.5 s (amf.warmStandby only) + HTTP/2 stop 4.5 s + UDSF flush 5 s + NRF deregistration 1 s + one lease call (A-A off: coreConfig.httpRequestTimeoutMs; A-A on: at most 2.5 s), the flush and the lease call only with the UDSF. Empty (the default): derived, the Kubernetes default 30 or that sum rounded up to whole seconds, whichever is larger. A number: used as it is, and the render refuses one below the sum, since the kubelet would kill the AMF before the release and the lease would free only at its expiry.
+  terminationGracePeriodSeconds: ""
+  # Fast-recovery Q2 "ready means serving": the AMF publishes a marker file
+  # (NF_READY_FILE, in an in-memory emptyDir) only while it serves: UDSF restore
+  # done and writer lease held. The readiness probe then reads the healthz
+  # sidecar's /ready (listener checks AND marker); startup and liveness stay on
+  # /health. Needs an image with accelleran/cn5g-amf#239: an older image never
+  # writes the marker and the pod never turns Ready. Default off.
+  readyMarker:
+    enabled: false
+  # N2 receive stall detection (accelleran/cn5g-amf#336, AMF_N2_STALL_ACTION): an N2
+  # SCTP association that stays up but delivers nothing (a TSN hole from the gNB that no
+  # retransmission fills, e.g. a 1500-byte bundle the path MTU drops without ICMP).
+  # - off (default): nothing rendered, today's AMF.
+  # - log: one error line per stall.
+  # - abort: also aborts that association, so the gNB sets N2 up again.
+  # timeoutS: how long the hole must stay, whole seconds 5..600. Images without #336
+  # ignore both.
+  n2Stall:
+    action: "off"
+    timeoutS: 30
+  # Service Request UP activation (accelleran/cn5g-amf#337, AMF_SR_UP_ACTIVATION): the
+  # Service Request waits for the SMF's answers to the UP activation (about 2.1 s at
+  # most). A mass return from idle then queues every UE behind the UEs before it.
+  # - inline (default): nothing rendered, today's AMF (the Service Request runs on the
+  #   one NAS thread).
+  # - lane: Service Requests run on per-UE lanes (workers threads, whole number 1..64),
+  #   and the UE's later NAS messages wait behind its own; other UEs go on.
+  # Images without #337 ignore both.
+  srUpActivation:
+    mode: "inline"
+    workers: 8
+  # Registration legs on the per-UE lanes (accelleran/cn5g-amf#339, AMF_N1_UE_LANES): a
+  # registration burst queues every UE's legs behind the SBI answers of the UEs before.
+  # - off (default): nothing rendered, today's AMF.
+  # - uplink: the uplink NAS messages of each UE run on its lane (the workers are
+  #   srUpActivation.workers above; Service Requests take the lanes too). The AMF refuses
+  #   it, with a warning, when it computes the authentication vectors itself.
+  # Images without #339 ignore it.
+  n1UeLanes:
+    mode: "off"
+  # UP activation retry (AMF_UP_ACTIVATION_RETRY, AD-556): a UP activation request to
+  # the SMF that fails in transport (no connection, e.g. Service oai-smf without a
+  # ready endpoint just after an SMF takeover; no answer).
+  # - none (default): nothing rendered, today's AMF (one attempt plus the SMF
+  #   reselection; the session is reported to the UE as not re-activated).
+  # - transport: the AMF retries within the Service Request wait (which grows by the
+  #   retry budget, about 3.5 s).
+  # Images without the strategy ignore it.
+  upActivationRetry:
+    mode: "none"
+  # Create SM Context retry (AMF_SMF_CREATE_RETRY): a Create SM Context that fails.
+  # - none (default): nothing rendered, today's AMF (one request; the session context is
+  #   dropped and the UE retries after T3580 = 16 s).
+  # - other-seat: after a connect failure, 503 or 500 NF_FAILOVER (a closed SMF seat) the
+  #   AMF sends the Create once more to another SMF seat (NRF selection:
+  #   coreConfig.amf.enableSmfSelection "yes"; with the configured Service, to the same
+  #   Service). Never after no answer (the seat may have created it). The failed seat is
+  #   skipped for 30 s. With
+  #   global.sbi.clientRetry once the AMF does not resend (the SBI client may already
+  #   have), it only skips the seat.
+  # Images without the strategy ignore it.
+  smfCreateRetry:
+    mode: "none"
+  # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md),
+  # rollout design W3H (CONTRACT-N2-ADDRESS-LEASE-GATED.md 5.2):
+  # two replicas on different nodes (required pod anti-affinity); the one that
+  # holds the UDSF writer lease serves, the other waits for it (WS-1/WS-2: no
+  # listener, no NRF registration, no ready marker) and takes over when the
+  # active pod is lost, deleted or demotes itself.
+  # Both pods are Ready while alive. The lease holder labels its own pod
+  # firecell.io/lease=holder (and sets controller.kubernetes.io/pod-deletion-cost
+  # "1000", so a rollout replaces the standby first); every AMF Service selects
+  # app=oai-amf AND firecell.io/lease=holder, so only the holder gets N2/SBI/MnS
+  # traffic. A pod with the holder label is Ready only with the ready marker
+  # (healthz /ready reads the pod labels from a downward-API file), so a stale
+  # label never routes traffic to a pod that does not serve.
+  # RollingUpdate maxSurge 0 / maxUnavailable 1 (a rollout replaces one pod at
+  # a time). Startup and liveness read the sidecar's /alive: /health passes
+  # (the active, as without warm standby) OR the standby file the NF touches
+  # while it waits or starts is at most 30 s old (a hung wait loop is restarted).
+  # The chart adds ServiceAccount oai-amf-lease (pods get/list/patch in the core
+  # namespace) and a ValidatingAdmissionPolicy that lets it change only that
+  # label and annotation on oai-amf pods, add them only on its own pod (bound
+  # token) and remove them from any oai-amf pod; the policy is also created as
+  # a pre-install/pre-upgrade hook copy so it exists before the Role. NF env:
+  # POD_NAME, POD_NAMESPACE, NF_LEASE_LABEL, NF_LEASE_SELECTOR. The readiness
+  # probe uses failureThreshold 1 (3 without warm standby).
+  # Needs: UDSF, readyMarker.enabled, images with accelleran/cn5g-amf#241
+  # (wait forever), #239 (ready marker) and the holder-label handling
+  # (FIXME: link the cn5g-amf PR; an image without it never labels the holder,
+  # so the AMF Services have no endpoint).
+  # NMS impact: accelleran/cn5g-amf#240, plus the Service selectors and the
+  # pod label firecell.io/lease (the standby pod is Ready but serves no MnS).
+  # Kubernetes: ValidatingAdmissionPolicy v1 needs 1.30 or later; the chart
+  # refuses to render warm standby below that. firecell-6 (firecell-6-ansible,
+  # firecell-6-flux, fc-ha) runs k3s v1.35.8+k3s1; galaxy vanilla k3s
+  # (ci-scripts/fs/firecell-5gc-nms-k8s-vanilla) pins v1.29.2+k3s1, where warm
+  # standby does not render until that pin is raised.
+  # minReadySeconds (default 40): a new pod counts as available only after it
+  # has been Ready this long, so a rollout deletes the old holder only after
+  # the new standby stayed alive past the 30 s /alive window.
+  # Default off (product chart, WS-10).
+  # Requires NF images that write the standby answered file
+  # (NF_STANDBY_ANSWERED_FILE; accelleran/cn5g-amf#255 or later). With older
+  # images a warm standby is never Ready (safe, but no standby is listed).
+  warmStandby:
+    enabled: false
+    minReadySeconds: 40
+    # Readiness failureThreshold with warm standby (review L8): 2 tolerates one
+    # failed check.sh run of the sidecar; a holder that loses its lease (marker
+    # cleared, no SIGTERM) leaves the endpoints in about 2-3 s typically, 3.5 s
+    # worst case. 1 is faster but drops a healthy holder on a single slow check;
+    # 0 is refused.
+    readinessFailureThreshold: 2
+    # -- WS-F3 (HLD W-12): how the Services move to the holder label when warm standby is switched on. immediate: at this apply (entering from one instance, the old pod holds the lease without the label until the rollout stops it: no endpoint meanwhile, fc-ha 10 Dec AMF ~2 min). holderFirst: a pre-upgrade hook Job labels the single Ready pod firecell.io/lease=holder when no pod carries the label, so it serves until a standby takes the lease (templates/hooks/warm-standby-switch.yaml; image hooks.postFlight.apiImage, else the MySQL image). Needs hooks.enabled: with hooks.enabled false holderFirst acts as immediate.
+    switchMode: immediate
+    # -- WS1-F1: seconds (0..30) a standby that was Ready and has just become the lease holder stays Ready, with its ready marker published, while the sidecar's check.sh still fails (fc-ha 12 Dec: the new holder dropped out of the endpoints for ~3 s right after takeover, so SBI calls to it failed). 0 (default): no grace, the sidecar renders as before. A holder without the marker is never kept Ready.
+    takeoverReadyGraceS: 0
+  # Holder step-down (AD-556 O1, LLD-HOLDER-STEP-DOWN), one strategy key. "off": as
+  # before. "probeAge" (needs warmStandby.enabled): the healthz sidecar records every
+  # kubelet probe; the holder gives its writer lease up when it has not been probed
+  # for probeAgeSeconds and a standby advertises itself healthy in the UDSF (k3s
+  # stopped on the holder's node while the API is up elsewhere); a standby whose
+  # kubelet is silent or that cannot reach the K8s API does not take the lease. The
+  # CL-2 rule: advertProbeAgeSeconds (and apiFreshSeconds) + advertTtlSeconds + the
+  # UDSF lease grace G + 1 s probe skew + coreConfig.httpRequestTimeoutMs (a
+  # standby's last advert renew can land that late) below probeAgeSeconds. G:
+  # adoptionGraceMs (the UDSF's UDSF_ADOPTION_GRACE_MS, 2000-60000; required when
+  # udsf.host names another UDSF), else udsf.redis.sentinel.adoptionGraceMs on a
+  # Sentinel or statefulset Redis layout, else 2000; the SMF also gets it as
+  # SMF_UDSF_ADOPTION_GRACE_MS. Unset
+  # probeAgeSeconds is the larger of 20 and the smallest whole number that keeps
+  # the rule (26 with httpRequestTimeoutMs 10000); a set value that breaks it
+  # fails the render. Quote "off".
+  # Unset = off (the template defaults below), so the release values stay as before.
+  # holderStepDown:
+  #   mode: "off"
+  #   probeAgeSeconds: 20  # unset: from the CL-2 rule (above)
+  #   confirmChecks: 2
+  #   advertProbeAgeSeconds: 6
+  #   advertTtlSeconds: 6
+  #   # 0: no API check (probe age only)
+  #   apiFreshSeconds: 5
+  #   adoptionGraceMs: 2000  # unset: the UDSF's G as above
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
   imageOverride: ""
-  # Kubernetes Service type for oai-amf (NGAP must be reachable off-cluster).
+  # Kubernetes Service type for oai-amf-external (NGAP must be reachable off-cluster);
+  # ClusterIP renders no oai-amf-external. oai-amf is always ClusterIP.
   # Empty falls back to network.amfServiceType ("LoadBalancer" by default).
   # Anything but LoadBalancer drops the MetalLB annotations below — a pool/VIP
   # annotation on a ClusterIP Service is dead config.
@@ -679,7 +1635,92 @@ amf:
   headlessN2:
     enabled: false
     serviceName: oai-amf-n2
-    publishNotReadyAddresses: true
+    # Unset: true, or false with amf.warmStandby.enabled (W3H: a pod that still
+    # has the holder label but is not Ready must leave the N2 DNS answer).
+    # Set it to keep that value in both modes.
+    # publishNotReadyAddresses: true
+  # Per-seat active-active (AD-130): one list of AMF seats that renders both
+  # AMF_AA_SEAT_POINTERS (read by every AMF seat; position = seat index) and
+  # N2F_SEATS (read by the N2 front), so the two cannot drift. With seats set,
+  # the chart renders ConfigMap oai-amf-aa-seats with both values. With
+  # enabled (AD-152) the AMF runs as one StatefulSet pod per seat (instead of
+  # Deployment oai-amf) and the N2 front (n2front) may be enabled. Empty
+  # seats: nothing rendered.
+  activeActive:
+    # -- AD-152: run the AMF as StatefulSet `statefulSetName`, one pod per seat (replicas = number of seats, podManagementPolicy Parallel), with headless Service `headlessServiceName`, instead of Deployment `oai-amf`; Service `oai-amf` stays over all seats. Needs `seats`. Refused with `amf.warmStandby.enabled`, `amf.n2Address.enabled`, `amf.fcaps.intentMode` pvc, and with the UDSF on unless `preview`. Every seat gets AMF_ACTIVE_ACTIVE, AMF_AA_SEAT_POINTERS (ConfigMap oai-amf-aa-seats), STATEFULSET_NAME and AMF_INSTANCE_NAME (the pod name). The shared AMF config keeps one served GUAMI with `coreConfig.amf.amfPointer` (= seat 0).
+    enabled: false
+    # -- AD-152: render the per-seat AMF with the UDSF on (udsf.enabled or coreConfig.amf.enableUdsf yes). The AMF has the seat leases (amf.<site>.seat-<n>) and lazy and bulk adoption; the seats (with the new GUTI after an adoption behind `reguti`) are not lab-tested, so seat mode is not for production. Without preview the render fails.
+    preview: false
+    # -- (int) AMF_UDSF_LEASE_TTL_SECONDS on every seat: the seat lease TTL, a whole number 3-15 s (renewed every TTL/3). A lost seat becomes adoptable TTL + the UDSF's adoption grace after its last renew, so a shorter TTL shortens the time its UEs wait; it also leaves less room for a slow UDSF or a Redis failover before a healthy seat loses its lease. Empty: not rendered, the AMF default 15.
+    leaseTtlSeconds: null
+    # -- (int) AMF_UDSF_ADOPTION_GRACE_MS on every seat: the UDSF's UDSF_ADOPTION_GRACE_MS (2000-60000), which the AMF cannot read from the UDSF and uses for its park hold cap (TTL + G + 1 s). Empty: this chart's UDSF value on a Sentinel or statefulset Redis layout (udsf.redis.sentinel.adoptionGraceMs), else not rendered (the AMF default 2000, the cn5g-udsf default). Required when the seats use the UDSF (udsf.enabled or coreConfig.amf.enableUdsf yes) and udsf.host names another UDSF (not this chart's UDSF Service): that UDSF's UDSF_ADOPTION_GRACE_MS; the render fails without it.
+    adoptionGraceMs: null
+    # -- AMF_AA_REGUTI on every seat (A-G4, amf_reguti_strategy.hpp): none (today: an adopted UE keeps the lost seat's GUTI), cuc (a CONFIGURATION UPDATE COMMAND with a new GUTI after adoption and a new GUTI in every mobility and periodic Accept) or nextRegistration (no CUC; the new GUTI at the next registration). Empty: not rendered, the AMF default none.
+    reguti: ""
+    # -- AD-337b: the site of the AMF and SMF seat leases (amf.<site>.seat-<n>, smf.<site>.seat-<n>), NF_SITE on the seats, 1-32 characters a-z, 0-9 and -. Empty: site0, the NFs' default. With the N2 front on, n2front.site must equal it. Changing it renames the seat leases, and nothing adopts the old lease's records yet: a renamed AMF seat restores none of them; a renamed SMF seat keeps its sessions in memory but cannot write their records until the old lease's expiry plus the adoption grace, after which only a write carrying the record's generation (If-Match) takes a record over (any other write gets 428), and an SMF that restores only its own records skips them. Drain the AMF and SMF seats first. Upgrade: a release with the front on and n2front.site other than site0 but no amf.activeActive.site now fails to render (that config never worked: the front looked for seat leases the AMF never took, n2f-seat-leases-missing); drain the seats, then set both keys to the same value.
+    site: ""
+    # -- AD-152: AMF_AA_SEAT0_INSTANCE_ID for every seat, written only when set. FIXME(L3-A1): read by the AMF identity PR (not yet).
+    seat0InstanceId: ""
+    # -- AD-152: AMF_AA_SEAT0_INSTANCE_NAME for every seat, written only when set. FIXME(L3-A1): read by the AMF identity PR (not yet).
+    seat0InstanceName: ""
+    # -- AD-130 seats, in seat order (index = position, 0-31). Each entry: `pointer`, the seat's AMF Pointer, exactly 2 hex digits 00-3F as a quoted string, unique; seat 0 must be `coreConfig.amf.amfPointer`. Optional `address`: the seat's N2 address(es) for the front, host[:port] or [IPv6]:port, or a list on one port, unique across seats (default `<statefulSetName>-<index>.<headlessServiceName>.<namespace>.svc.<clusterDomain>:38412`). At most 32 seats until the AMF raises kMaxUsableSeat 31 (accelleran/cn5g-amf#273; codec fix accelleran/cn5g-common-src#141). With `--set`, use `--set-string` for pointers like 10.
+    seats: []
+    # -- AD-130: the per-seat AMF StatefulSet name, used for the default seat addresses (the AMF reads its seat from the hostname <statefulSetName>-<n>). AD-152: also the StatefulSet's name and its STATEFULSET_NAME env; a DNS label of at most 52 characters.
+    statefulSetName: oai-amf-aa
+    # -- AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses. AD-152: rendered with `enabled` (clusterIP None, publishNotReadyAddresses false, SCTP 38412 and the SBI ports); must differ from `oai-amf` and from `amf.headlessN2.serviceName`. publishNotReadyAddresses true (AD-199-upd): the N2 front re-resolves a seat at every reconnect, and a draining, not-Ready seat must stay reachable until its drain ends. It cannot be changed later for the same `statefulSetName` (a StatefulSet's serviceName is immutable, so `helm upgrade` fails).
+    headlessServiceName: oai-amf-aa
+    # -- AD-152 L1, AD-202: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-amf, or the seat StatefulSet) still exists: in one apply the old AMF pod runs its grace period next to the starting seats, all matching the AMF Services. The make-before-break migration (R-1) is not built yet; until then use a maintenance window (`amf.enabled: false` first, which stops the AMF service and does not meet R-1) or this switch. `helm rollback` skips the check.
+    allowDirectSwitch: false
+    # -- AD-130: the cluster DNS domain of the default seat addresses.
+    clusterDomain: cluster.local
+  # N2D-1, lease-gated N2 address on the AMF pod
+  # (CONTRACT-N2-ADDRESS-LEASE-GATED.md, items CH-1 to CH-11).
+  # The gNB reaches the AMF at one address that lives on the AMF pod, on a
+  # Multus macvlan interface net1 (NetworkAttachmentDefinition nadName, IPAM
+  # none). The CNI never configures the address: the AMF adds it on net1 only
+  # while it holds the UDSF writer lease amf-control-plane, and removes it
+  # before its lease deadline; the n2-addr-guard sidecar removes it once that
+  # deadline has passed (a hung or crash-looping AMF). The guard never adds it.
+  # With it on, Service oai-amf is ClusterIP with the SBI/MnS ports only (no
+  # LoadBalancer address, no NGAP port; amf.serviceType and
+  # network.amfServiceType are not used), and the post-flight hook skips its
+  # NGAP endpoint check. The chart refuses it without the UDSF, with
+  # amf.headlessN2.enabled and with the N2 front (n2front.enabled).
+  # Limits: net1 bypasses Cilium NetworkPolicy; in macvlan bridge mode a gNB
+  # on the AMF's own node cannot reach the address.
+  # Needs AMF images with the lease-gated N2 address (FIXME: link the
+  # cn5g-amf PR); an older AMF image does not start (its config validation reads the address of net1 before it holds the lease, and net1 has none).
+  # Default off.
+  n2Address:
+    # -- N2D-1: put the N2 address on the AMF pod (macvlan net1), added and removed by the AMF under the UDSF writer lease. Needs AMF images with the lease-gated N2 address (FIXME: link the cn5g-amf PR); an older AMF image does not start (its config validation reads the address of net1 before it holds the lease, and net1 has none). Off: the chart renders as without this block.
+    enabled: false
+    # -- N2D-1: the N2 address with its prefix length, a.b.c.d/nn (e.g. 192.0.2.158/24). Required when enabled. The AMF gets it as N2_ADDR_CIDR.
+    cidr: ""
+    # -- N2D-1: parent NIC of the macvlan net1, on the N2 L2 segment. It must have this name on every node that can run the AMF. Required when enabled.
+    masterInterface: ""
+    # -- N2D-1: optional next hop for N2 traffic off the address's subnet (N2_GATEWAY; the AMF adds a policy route). Empty: no route, the gNBs are on the subnet.
+    gateway: ""
+    # -- N2D-1: gratuitous ARPs the AMF sends after it adds the address (N2_GARP_COUNT, at 0/50/200 ms). 1 or more.
+    garpCount: 3
+    # -- N2D-1: ARP probes (RFC 5227 style, 100 ms apart) the AMF sends before it adds the address; any reply means another pod still holds it, and the AMF does not add it (N2_PROBE_COUNT). 1 or more.
+    probeCount: 3
+    # -- N2D-1: name of the NetworkAttachmentDefinition for net1.
+    nadName: oai-amf-n2
+    # -- N2D-1: macvlan mode of net1 (bridge, private, vepa or passthru). In bridge mode a node cannot reach its own macvlan children, so a gNB on the AMF's node cannot reach the address.
+    mode: bridge
+    guard:
+      # -- N2D-1 guard sidecar n2-addr-guard: how often it compares the lease deadline the AMF writes with the clock, in ms (50 to 1000).
+      intervalMs: 250
+      # -- N2D-1 guard sidecar image (busybox sh and ip). Empty: global.busyboxImage.
+      image: ""
+      # -- N2D-1 guard sidecar resources. Each interval it forks sleep, and ip and grep whenever the deadline has passed (always on a standby pod, which holds no lease), so a few processes per interval; the CPU limit leaves room for that, so CFS throttling does not delay a removal.
+      resources:
+        requests:
+          memory: 4Mi
+          cpu: 5m
+        limits:
+          memory: 16Mi
+          cpu: 50m
   priorityClassName: firecell-prio-crit
   command:
     - /openair-amf/bin/oai_amf
@@ -705,9 +1746,11 @@ amf:
       memory: 4Gi
       cpu: 4000m
   # --- FCAPS Configuration Management (CM PoC) ---
-  # Off by default: the stock image has no FCAPS and would expose a dead port.
+  # On by default: the NMS registers the AMF through the Service's mns port. The cn5g-amf
+  # images from 6.0.1 are FCAPS builds (WITH_FCAPS); with a non-FCAPS image set it false,
+  # or the Service declares a port nothing answers on.
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     # Where the NF's intent document comes from.
     #
@@ -737,10 +1780,216 @@ amf:
     # capability manifest models yet. Empty disables the digest.
     seedConfigPath: /openair-amf/etc/config.yaml
 
+# --- N2 front (AD-152, LLD-N2-FRONT §10.2) ---
+# The NGAP front of the per-seat AMF: the gNBs' SCTP peer (TNLAs on Multus
+# macvlan), forwarding to the AMF seats over the pod network. Needs
+# amf.activeActive.enabled with seats. Preview: not yet run with a real gNB;
+# probes opt-in (n2front.probes, see README §3.7).
+n2front:
+  # -- AD-152: render StatefulSet n2-front (containers sctp-holder and n2f), its PodDisruptionBudget, ConfigMap n2-front-ext-addrs and one NetworkAttachmentDefinition per path. Needs `amf.activeActive.enabled` with seats and Kubernetes 1.28 or later (N2F_ENDPOINT_ID comes from the pod label apps.kubernetes.io/pod-index).
+  enabled: false
+  # -- AD-152: preview gate for the N2 front (not yet run with a real gNB on a cluster; the n2front.probes strategies are not lab-tested). `n2front.enabled` without `preview: true` fails the render.
+  preview: false
+  # -- n2front.extLinkBounce: the holder bounces each N2 path link (net1, net2) once at serving start (env N2F_EXT_LINK_BOUNCE=1), so a gNB re-learns the new pod's MAC at once after a pod replacement. The n2-front NADs then chain the CNI `tuning` plugin, which sets net.ipv4.conf.<if>.arp_notify, net.ipv6.conf.<if>.keep_addr_on_down and net.ipv6.conf.<if>.ndisc_notify to 1 on each path (not safe-listed sysctls; /proc/sys is read-only in the container). Needs the `tuning` binary next to `macvlan` in the nodes' CNI bin directory (the containernetworking/plugins release). false: the NADs are plain macvlan and the holder does not bounce. Limit: a link down drops the routes on that interface and the holder re-adds none (cn5g-n2-front has no N2F_EXT_ROUTES); with IPAM none the NADs add no route today, so keep it that way while the bounce is on.
+  extLinkBounce: true
+  # -- n2front.extLinkBounce hard precondition: IPv6 must be enabled in the node kernel. On a node booted with ipv6.disable=1, /proc/sys/net/ipv6/conf/<if>/ does not exist, the tuning plugin fails CNI ADD and the n2-front pod does not start (net.ipv6.conf.*.disable_ipv6=1 as a sysctl is fine: the directory stays). The chart cannot see the kernel command line; set extLinkBounce false on such nodes.
+  # -- N2-6c (accelleran/cn5g-n2-front#30): the compatibility address for single-TNLA gNBs (for the migration, today's single-AMF N2 address, AD-206 MG-D3). One front holds it at a time under the role lease n2front.<site>.role-addr-0 and adds it itself (netlink, no IPAM), so it must be addable on the listed path of both front pods. Empty addrs: off (no compatibility address, no NET_RAW).
+  compat:
+    # -- N2F_COMPAT_ADDRS: 1-2 addr/prefix entries, for example ["192.0.2.158/24"]; no wildcard, none also in extAddrs, no v4-mapped IPv6 (with compat on also not in extAddrs, any spelling: accelleran/cn5g-n2-front#33). Duplicates are compared as text, so two spellings of one IPv6 address are not caught.
+    addrs: []
+    # -- N2F_COMPAT_IFACES: one N2 path per address (net1, net2).
+    ifaces: []
+    # -- N2F_UDSF_ADOPTION_GRACE_MS. Empty: the UDSF's UDSF_ADOPTION_GRACE_MS as this chart sets it (udsf.redis.sentinel.adoptionGraceMs on a Sentinel site), else 2000. AD-283: with this chart's UDSF an explicit value must equal that G (above it two fronts hold the compatibility address at once, below it none does for a while). Only when udsf.host names another UDSF (not this chart's UDSF Service) may it differ, and it is then required: set it equal to that UDSF's UDSF_ADOPTION_GRACE_MS. On SIGTERM the holder needs ceil((G - 850 + 2 x UDSF RPC) / 1000) + 1 s of the pods' 30 s grace period; the render checks it.
+    adoptionGraceMs: ""
+  image:
+    # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required, no default: for example ghcr.io/accelleran/cn5g-n2-front (CI tags pr-<N>-<sha>, edge-<sha>).
+    repository: ""
+    # -- AD-152: N2 front image tag. Required.
+    tag: ""
+  # AD-547 strategy keys for the container probes (templates/n2front/_probes.tpl). No probe depends on the lease-gated SCTP listener or the N2 address (LLD-N2-FRONT §10.2).
+  probes:
+    # -- n2front.probes.startup: "" or none (default): no startup probe. holderReady: sctp-holder starts once /run/n2f/holder-stats.json comes from this container's holder process (holder_start_boottime_ms not before the container's PID 1 start) and was written after its start-up (stats_writes >= 1, so the socket is bound) and its Unix socket /run/n2f/holder.sock exists (bound before any lease); n2f once holder-stats.json was written since this n2f container started, is fresh (statsMaxAgeMs) and says "logic_up":true (n2f connected to the holder). Files left in the shared /run/n2f by a previous container do not count. The first stats write after the bind comes at once when n2f connects, else after holderStatsMs, so periodSeconds x startupFailureThreshold must be at least holderStatsMs plus two periods (checked at render). A container that does not start within that window is restarted.
+    startup: ""
+    # -- n2front.probes.liveness: "" or none (default): no liveness probe. holderStats: sctp-holder is restarted when /run/n2f/holder-stats.json (rewritten by the holder loop every holderStatsMs) is older than statsMaxAgeMs for livenessFailureThreshold probes. A holder restart drops every SCTP association of that endpoint. The n2f liveness is logicLiveness.
+    liveness: ""
+    # -- n2front.probes.logicLiveness: "" or none (default): no liveness probe on n2f. heartbeat: the chart sets N2F_LOGIC_HEARTBEAT_MS=logicHeartbeatMs on n2f, which then writes /run/n2f/logic-heartbeat.json from its main loop, and n2f is restarted when that file is older than logicMaxAgeMs for livenessFailureThreshold probes (a hung logic; holder-stats logic_up cannot show it). Needs an n2-front image with accelleran/cn5g-n2-front#50: an older n2f writes no file and is restarted in a loop.
+    logicLiveness: ""
+    # -- (int) N2F_LOGIC_HEARTBEAT_MS with logicLiveness heartbeat, 100-60000. Empty: 2000.
+    logicHeartbeatMs: null
+    # -- (int) Largest age (ms) of logic-heartbeat.json that counts as fresh (CLOCK_BOOTTIME), above 2 x logicHeartbeatMs, at most 600000. Empty: 5 x logicHeartbeatMs, at least 10000.
+    logicMaxAgeMs: null
+    # -- (int) Probe period (s), 1-300. Empty: 5.
+    periodSeconds: null
+    # -- (int) Probe timeout (s), 1-60, below periodSeconds. Empty: 2.
+    timeoutSeconds: null
+    # -- (int) Startup probe failures before a restart, 1-1000. Empty: 24 (2 min at 5 s).
+    startupFailureThreshold: null
+    # -- (int) Liveness probe failures before a restart, 1-100. Empty: 3.
+    livenessFailureThreshold: null
+    # -- (int) Largest age (ms) of holder-stats.json that counts as fresh, measured on CLOCK_BOOTTIME (written_boottime_ms against /proc/uptime). Above 2 x holderStatsMs, at most 600000. Empty: 6 x holderStatsMs (5000 when empty), at least 30000.
+    statsMaxAgeMs: null
+  # -- AD-152 N2-6a: N2F_ENDPOINT_LEASE_TTL_S of the holder's UDSF endpoint lease, 3-15 s. Empty: the holder default (3).
+  endpointLeaseTtlS: null
+  # -- AD-152 N2-6a: N2F_UDSF_RPC_TIMEOUT_MS of the holder's UDSF calls. Empty: the holder default (500).
+  udsfRpcTimeoutMs: null
+  # -- N2-10a (accelleran/cn5g-n2-front#34): N2F_HOLDER_STATS_MS, the period at which sctp-holder writes holder-stats.json into the shared /run/n2f (read by n2f for its PM and holder alarms), 1000-60000. Empty: the holder default (5000).
+  holderStatsMs: null
+  mns:
+    # -- N2-10a: N2F_MNS. The FCAPS MnS of the front (ManagedElement=1, VsFirecellN2FrontEndpoint; read-only ProvMnS, alarms, PM) on 9091/TCP of the n2f container, in Kubernetes only on POD_IP (AD-286), behind the headless Service n2-front and, with network policies on, NetworkPolicy n2-front-mns. false: N2F_MNS=0, no port. n2-front has no writable CM in this release; FCAPS_CM_DATASTORE points into the pod's emptyDir and holds nothing.
+    enabled: true
+  # -- AD-152: front endpoints (StatefulSet replicas), 1-255; N2F_ENDPOINT_ID = ordinal. Hard pod anti-affinity puts each on its own node.
+  replicas: 2
+  # -- AD-152: N2F_SITE, part of the front's UDSF lease IDs, 1-32 characters a-z, 0-9 and -. Required with the front on, and must equal amf.activeActive.site (site0 when that is empty), the site of the AMF seat leases the front looks for (AD-337b).
+  site: ""
+  # -- AD-152: N2F_AMF_NAME, the AMF Name in NG Setup Response, the same on every front. Required; a PrintableString of at most 150 characters (TS 38.413).
+  amfName: ""
+  # -- AD-152: N2F_EXT_ADDRS per front endpoint, index = ordinal: one list of 1-2 numeric `address/prefix` entries per endpoint (one per path), unique, for example `[["10.0.1.10/24","10.0.2.10/24"],["10.0.1.11/24","10.0.2.11/24"]]`. Rendered into ConfigMap n2-front-ext-addrs (key = ordinal); the `sctp-holder` container adds them on `net1`/`net2` under its UDSF endpoint lease (N2-6a, `NET_ADMIN`), while the NADs use IPAM none.
+  extAddrs: []
+  # -- AD-152: N2F_EXT_PORT, the SCTP port towards the gNBs (1-65535).
+  extPort: 38412
+  # -- AD-152: N2F_HOLDER_MAX_ASSOCS, the holder's association cap: at least 2 x seats + 1, at most 65536.
+  holderMaxAssocs: 4096
+  # -- AD-152: N2F_RELATIVE_AMF_CAPACITY (0-255).
+  relativeAmfCapacity: 255
+  # -- AD-152: N2F_SETUP_WAIT_MS (100-60000).
+  setupWaitMs: 3000
+  # -- AD-152: N2F_FANOUT_WAIT_MS (100-60000).
+  fanoutWaitMs: 3000
+  # -- AD-152: N2F_HOLD_UNREACHABLE_MS (0-60000), with holdUnreachableMode fixed.
+  holdUnreachableMs: 6000
+  # -- N2F_HOLD_UNREACHABLE_MS strategy: how long the front holds an uplink, and keeps the adopter it chose, for a seat it cannot reach. fixed: holdUnreachableMs (today). seatLease: the AMF seat lease TTL (amf.activeActive.leaseTtlSeconds, else 15 s) + the seats' adoption grace (amf.activeActive.adoptionGraceMs or this chart's UDSF value, else 2000 ms) + 1 s, the time a lost seat needs to become adoptable (the AMF parks a UE for the same sum); holdUnreachableMs is then not used. With fixed and a hold below that sum, uplinks of a lost seat's UEs are dropped before any seat may adopt them.
+  holdUnreachableMode: fixed
+  # -- AD-152: N2F_HOLD_NO_SEAT_MS (0-60000).
+  holdNoSeatMs: 6000
+  # -- The SCTP profile of the front's associations to the AMF seats (N2F_INT_*, both containers). Each key is rendered only when set; empty = the built-in internal profile (RTO 100-400 ms, no heartbeat, kernel path defaults). Without a heartbeat a seat whose node is lost stays "up" until a send to it fails, so new UEs keep going to it meanwhile.
+  internalSctp:
+    # -- (int) N2F_INT_HB_INTERVAL_MS, 0-60000 (0: kernel default).
+    hbIntervalMs: null
+    # -- (int) N2F_INT_PATH_MAX_RETRANS, 0-100 (0: kernel default).
+    pathMaxRetrans: null
+    # -- (int) N2F_INT_ASSOC_MAX_RETRANS, 0-100 (empty: the built-in 4).
+    assocMaxRetrans: null
+  tnla:
+    # -- N2 multi-TNLA (cn5g-n2-front docs/MULTI-TNLA.md): `single` (default: nothing rendered, one TNLA per gNB as today) or `multi`: N2F_TNLA_MODE=multi on n2f, and N2F_TNLA_PEERS from extAddrs (each endpoint's first address, {ordinal}={address}). Each endpoint then advertises the others to its gNBs (AMF CONFIGURATION UPDATE, TNL Association to Add List), and binds a TNLA a gNB adds towards it from the gNB's NG-C image. Needs at least 2 endpoints, extPort 38412, the RCU probe (rcuProbe empty or 1), and gNBs that support several TNLAs per AMF and send RAN CONFIGURATION UPDATE first on an added TNLA.
+    mode: single
+    # -- (int) N2F_TNLA_WEIGHT, the TNL Address Weight Factor of every endpoint, 1-255 (0 would refuse new UEs on every TNLA). Empty: not rendered, the n2f default 100. Only with mode multi.
+    weight: null
+    # -- (int) N2F_TNLA_RETRY_MS, 1000-600000: the no-answer timer of an advertisement and the first retry of a peer the gNB failed to set up. Empty: not rendered, the n2f default 30000. Only with mode multi.
+    retryMs: null
+  # -- (int) AD-375: N2F_RCU_PROBE on n2f, the number 0 or 1 (a quoted value is refused). 1: a joining AMF seat gets the RAN CONFIGURATION UPDATE probe first, which needs an AMF with accelleran/cn5g-amf#274; 0: the NG SETUP REQUEST replay first, for an AMF without it. Empty: not rendered, the n2f default (1).
+  rcuProbe: null
+  # -- (int) AD-375: N2F_PROBE_VERIFY on n2f, the number 0 or 1 (a quoted value is refused). 1: a seat that joins by the RCU probe is admitted only once its AMF CONFIGURATION UPDATE names its GUAMI; set it once the AMF images send that update on every RCU bind (A-6b). It has no effect with rcuProbe 0, where no seat joins by the probe. Empty: not rendered, the n2f default (0).
+  probeVerify: null
+  # -- (int) AD-375: N2F_IMAGE_HOLD_MAX_MS on n2f, a number 100-5000 (a quoted value is refused): the longest a restarted front holds a restored gNB's seats for its image read. When set it must be below holdUnreachableMs and holdNoSeatMs (empty: their n2f default 6000). Empty: not rendered, the n2f default (2000); that default is not checked against the holds (neither n2f nor the chart does), so with a hold of 2000 or less set imageHoldMaxMs below it.
+  imageHoldMaxMs: null
+  network:
+    # -- AD-152: host interfaces for the N2 Multus macvlan networks, one per SCTP path (1 or 2); path i is NetworkAttachmentDefinition `<nadNamePrefix>-<i+1>`, attached as net<i+1>, IPAM none.
+    masterInterfaces: []
+    # -- AD-152: macvlan mode of the N2 networks.
+    mode: bridge
+    # -- AD-152: name prefix of the N2 NetworkAttachmentDefinitions.
+    nadNamePrefix: n2-front-path
+  # -- AD-152: nodeSelector of the front pods. Keep them off the RAN witness node (LLD-N2-FRONT §10.2). Empty: with ha.placement.mode spread the node choice of ha.placement.coreNodes (AD-547, AD-563: label = ha.placement.coreNodeLabel as the nodeSelector, notLabel = a NotIn nodeAffinity on ha.placement.ranNodeLabel, any = none), else none.
+  nodeSelector: {}
+  # -- AD-152: resources of each front container (sctp-holder and n2f). Empty: none set (no sizing measured yet).
+  resources: {}
+  # -- AD-152, AD-203: UID and GID of the n2f container (non-root) and GID of sctp-holder. sctp-holder runs as UID 0 with only NET_ADMIN (drop ALL, no privilege escalation, read-only root filesystem), so that it can add its N2 addresses; it accepts only this UID on its socket (`N2F_HOLDER_PEER_UID`).
+  runAsUser: 10001
+
 # --- SMF (Session Management Function) ---
 smf:
   enabled: true
   image: cn5g-smf
+  # Fast-recovery Q2 "ready means serving": the SMF publishes a marker file
+  # (NF_READY_FILE, in an in-memory emptyDir) only while it serves: UDSF restore
+  # done and writer lease held. The readiness probe then reads the healthz
+  # sidecar's /ready (listener checks AND marker); startup and liveness stay on
+  # /health. Needs an image with accelleran/cn5g-smf#180: an older image never
+  # writes the marker and the pod never turns Ready. Default off.
+  readyMarker:
+    enabled: false
+  # Fast-recovery Q4 warm standby (WS-6, LLD-WARM-STANDBY-SINGLE-WRITER.md),
+  # rollout design W3H (CONTRACT-N2-ADDRESS-LEASE-GATED.md 5.2):
+  # two replicas on different nodes (required pod anti-affinity); the one that
+  # holds the UDSF writer lease serves, the other waits for it (WS-1/WS-2: no
+  # listener, no NRF registration, no ready marker) and takes over when the
+  # active pod is lost, deleted or demotes itself.
+  # Both pods are Ready while alive. The lease holder labels its own pod
+  # firecell.io/lease=holder (and sets controller.kubernetes.io/pod-deletion-cost
+  # "1000", so a rollout replaces the standby first); every SMF Service selects
+  # app=oai-smf AND firecell.io/lease=holder, so only the holder gets SBI/N4/MnS
+  # traffic. A pod with the holder label is Ready only with the ready marker
+  # (healthz /ready reads the pod labels from a downward-API file), so a stale
+  # label never routes traffic to a pod that does not serve.
+  # RollingUpdate maxSurge 0 / maxUnavailable 1 (a rollout replaces one pod at
+  # a time). Startup and liveness read the sidecar's /alive: /health passes
+  # (the active, as without warm standby) OR the standby file the NF touches
+  # while it waits or starts is at most 30 s old (a hung wait loop is restarted).
+  # The chart adds ServiceAccount oai-smf-lease (pods get/list/patch in the core
+  # namespace) and a ValidatingAdmissionPolicy that lets it change only that
+  # label and annotation on oai-smf pods, add them only on its own pod (bound
+  # token) and remove them from any oai-smf pod; the policy is also created as
+  # a pre-install/pre-upgrade hook copy so it exists before the Role. NF env:
+  # POD_NAME, POD_NAMESPACE, NF_LEASE_LABEL, NF_LEASE_SELECTOR. The readiness
+  # probe uses failureThreshold 1 (3 without warm standby).
+  # Needs: UDSF, readyMarker.enabled, images with accelleran/cn5g-smf#181
+  # (wait forever), #180 (ready marker) and the holder-label handling
+  # (FIXME: link the cn5g-smf PR; an image without it never labels the holder,
+  # so the SMF Services have no endpoint). Not with smf.hostNetwork: that
+  # Service has fixed Endpoints, the chart refuses the combination.
+  # NMS impact: accelleran/cn5g-amf#240, plus the Service selectors and the
+  # pod label firecell.io/lease (the standby pod is Ready but serves no MnS).
+  # Kubernetes: ValidatingAdmissionPolicy v1 needs 1.30 or later; the chart
+  # refuses to render warm standby below that. firecell-6 (firecell-6-ansible,
+  # firecell-6-flux, fc-ha) runs k3s v1.35.8+k3s1; galaxy vanilla k3s
+  # (ci-scripts/fs/firecell-5gc-nms-k8s-vanilla) pins v1.29.2+k3s1, where warm
+  # standby does not render until that pin is raised.
+  # minReadySeconds (default 40): a new pod counts as available only after it
+  # has been Ready this long, so a rollout deletes the old holder only after
+  # the new standby stayed alive past the 30 s /alive window.
+  # Default off (product chart, WS-10).
+  # Requires NF images that write the standby answered file
+  # (NF_STANDBY_ANSWERED_FILE; accelleran/cn5g-smf#198 or later). With older
+  # images a warm standby is never Ready (safe, but no standby is listed).
+  warmStandby:
+    enabled: false
+    minReadySeconds: 40
+    # Readiness failureThreshold with warm standby (review L8): 2 tolerates one
+    # failed check.sh run of the sidecar; a holder that loses its lease (marker
+    # cleared, no SIGTERM) leaves the endpoints in about 2-3 s typically, 3.5 s
+    # worst case. 1 is faster but drops a healthy holder on a single slow check;
+    # 0 is refused.
+    readinessFailureThreshold: 2
+    # -- WS-F3 (HLD W-12): how the Services move to the holder label when warm standby is switched on. immediate: at this apply (entering from one instance, the old pod holds the lease without the label until the rollout stops it: no endpoint meanwhile, fc-ha 10 Dec SMF ~1.5 min). holderFirst: a pre-upgrade hook Job labels the single Ready pod firecell.io/lease=holder when no pod carries the label, so it serves until a standby takes the lease (templates/hooks/warm-standby-switch.yaml; image hooks.postFlight.apiImage, else the MySQL image). Needs hooks.enabled: with hooks.enabled false holderFirst acts as immediate.
+    switchMode: immediate
+    # -- WS1-F1: seconds (0..30) a standby that was Ready and has just become the lease holder stays Ready, with its ready marker published, while the sidecar's check.sh still fails (fc-ha 12 Dec: the new holder dropped out of the endpoints for ~3 s right after takeover, so SBI calls to it failed). 0 (default): no grace, the sidecar renders as before. A holder without the marker is never kept Ready.
+    takeoverReadyGraceS: 0
+  # Holder step-down (AD-556 O1, LLD-HOLDER-STEP-DOWN), one strategy key. "off": as
+  # before. "probeAge" (needs warmStandby.enabled): the healthz sidecar records every
+  # kubelet probe; the holder gives its writer lease up when it has not been probed
+  # for probeAgeSeconds and a standby advertises itself healthy in the UDSF (k3s
+  # stopped on the holder's node while the API is up elsewhere); a standby whose
+  # kubelet is silent or that cannot reach the K8s API does not take the lease. The
+  # CL-2 rule: advertProbeAgeSeconds (and apiFreshSeconds) + advertTtlSeconds + the
+  # UDSF lease grace G + 1 s probe skew + coreConfig.httpRequestTimeoutMs (a
+  # standby's last advert renew can land that late) below probeAgeSeconds. G:
+  # adoptionGraceMs (the UDSF's UDSF_ADOPTION_GRACE_MS, 2000-60000; required when
+  # udsf.host names another UDSF), else udsf.redis.sentinel.adoptionGraceMs on a
+  # Sentinel or statefulset Redis layout, else 2000; the SMF also gets it as
+  # SMF_UDSF_ADOPTION_GRACE_MS. Unset
+  # probeAgeSeconds is the larger of 20 and the smallest whole number that keeps
+  # the rule (26 with httpRequestTimeoutMs 10000); a set value that breaks it
+  # fails the render. Quote "off".
+  # Unset = off (the template defaults below), so the release values stay as before.
+  # holderStepDown:
+  #   mode: "off"
+  #   probeAgeSeconds: 20  # unset: from the CL-2 rule (above)
+  #   confirmChecks: 2
+  #   advertProbeAgeSeconds: 6
+  #   advertTtlSeconds: 6
+  #   # 0: no API check (probe age only)
+  #   apiFreshSeconds: 5
+  #   adoptionGraceMs: 2000  # unset: the UDSF's G as above
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
@@ -784,6 +2033,23 @@ smf:
   n4Interface: eth0
   # Time before Deployment marks ProgressDeadlineExceeded (image pull + Multus + NRF wait).
   progressDeadlineSeconds: 1200
+  # -- accelleran/cn5g-smf#198: terminationGracePeriodSeconds of Deployment oai-smf,
+  # also SMF_TERMINATION_GRACE_SECONDS (1-1000000000). The seats use
+  # smf.activeActive.terminationGracePeriodSeconds instead.
+  terminationGracePeriodSeconds: 30
+  # -- accelleran/cn5g-smf#198: SMF_SHUTDOWN_DRAIN_BUDGET_MS, the bound of the SMF's whole SIGTERM shutdown,
+  # 1-3600000 ms; empty = not set, the SMF default 20000. The SMF refuses to start unless
+  # budget + 5000 <= terminationGracePeriodSeconds x 1000, and so does the render: a grace
+  # below 25 s also needs a lower budget.
+  shutdownDrainBudgetMs: ""
+  # SMF-UPF-REASSOC-F1: upfReassocIntervalMs (not set = the SMF default: 10 s for 7
+  # attempts, then 30 s) is SMF_UPF_REASSOC_INTERVAL_MS (accelleran/cn5g-smf#320), the wait
+  # in ms (1000-60000) between the PFCP reassociation attempts of a configured UPF
+  # (smf.upfs[]) after its association was lost. Below about 4000 the requests overlap
+  # (each answered one sets the association up again at the UPF; PSRI on, no session lost).
+  # 2000 bounds the extra wait after a UPF is back to 2 s. Commented, so the default render
+  # and release.json valuesDigest stay as before.
+  # upfReassocIntervalMs: 2000
   # Explicit PFCP bind IP — must match the Multus secondary NIC IP when Multus is enabled.
   # When set: UPF connects to this IP directly (no ClusterIP SNAT = no PFCP split-peer).
   # When empty: UPF uses ClusterIP DNS (subject to SNAT — known PFCP instability).
@@ -795,15 +2061,117 @@ smf:
   sbiInterface: cni0
   # MnS/FCAPS (:9091) bind interface. Empty => falls back to sbiInterface. Set per-instance
   # (e.g. the PFCP macvlan) so N hostNetwork UPFs on one host don't collide on the shared SBI IP.
-  # Requires a FCAPS image that reads nfs.<nf>.mns.interface_name.
+  # PAIR-PORT-F1: when set (here or upf.instances[].mnsInterface) the UPF config gets the
+  # top-level fcaps.mns.interface_name the UPF image reads, and FCAPS_MNS_LISTEN_HOST is not
+  # rendered for that UPF (its producer is then not reached through the Service). Unset, a
+  # hostNetwork UPF with fcaps on listens on the node IP (FCAPS_MNS_LISTEN_HOST from the pod
+  # IP), not on every node address. Where the node IP also carries N3 or N6, set mnsInterface
+  # or filter 9091 on the host. The
+  # MnS port is fixed (9091) in the UPF. Two hostNetwork upf.instances[] items that can run on
+  # one node are refused when their healthz ports or MnS producers collide; an item placed by
+  # a node label is checked only with upf.instances[].nodes (a list of node names, used by
+  # that check only), e.g. nodes: [fc-ha-b].
   mnsInterface: ""
   # k3s cni0 bridge IP where hostNetwork SMF listens for SBI (Service Endpoints when hostNetwork).
   sbiClusterIP: "10.42.0.1"
   hostPfcpMacvlan: smf-n4-mac
   hostPfcpIP: ""
   pfcpParentInterface: ""
-  fcaps:
+  # UPF pair standby eligibility (accelleran/cn5g-smf#295, SMF_UPF_PAIR_SYNC_DONE): a pair
+  # member becomes an eligible STANDBY only when every SMF seat sends SYNC_DONE in its
+  # mirror heartbeats.
+  # - off (default): nothing rendered, today's SMF (SYNC_DONE never sent).
+  # - sessions: SYNC_DONE towards a member when it holds an accepted copy of every
+  #   session the SMF has on its peer, at the member's current restart counter, and no
+  #   suspect. Without a bulk sync, a member that restarted, and every member after an SMF
+  #   restart, stays not in sync until the older sessions are released.
+  # Only used with UPF pair mode (SMF_UPF_CONTINUITY pair); images without #295 ignore it.
+  upfPair:
+    syncDone: "off"
+    # UPF pair orphans (SMF_UPF_PAIR_ORPHAN): when a promotion is observed in a pair,
+    # the sessions of the member that lost the active role that the promotion does not
+    # redirect (no in-sync copy on the new active: copy pending, suspect or disabled, an
+    # establishment in flight, a session set up before pair mode) have no user plane.
+    # - keep (default): nothing rendered, today's SMF (those sessions are kept).
+    # - release: the SMF releases them with 5GSM cause #39 "reactivation requested",
+    #   paced, at most once each, so the UE sets them up again on the active member.
+    # Another value fails the render. Only used with UPF pair mode (SMF_UPF_CONTINUITY
+    # pair); SMF images without the strategy ignore it.
+    orphan: keep
+  # GTP-U Error Indication reports from the UPF (accelleran/cn5g-smf#300,
+  # SMF_ERROR_INDICATION_REPORT, STALE-RETURN-F1): what the SMF does with a PFCP Session
+  # Report of type ERIR (a gNB answered DL data with a GTP-U Error Indication, e.g. after a
+  # server return left the session on a tunnel the gNB had released).
+  # - ignore (default): nothing rendered, today's SMF (the report is answered, no action).
+  # - restore: a session whose UP connection is ACTIVATED with no procedure in flight is
+  #   released with 5GSM cause #39 "reactivation requested", so the UE sets it up again
+  #   with a new N3 tunnel and no user action.
+  # Unset or null is ignore; another value fails the render. Needs the UPF to send the
+  # reports (upf.errorIndicationReport report). SMF images without #300 ignore it.
+  errorIndicationReport: ignore
+  # User plane of sessions refused while their UPF was gone (accelleran/cn5g-smf#308,
+  # SMF_UPF_RETURN_REDRIVE): after a node failure took the UPF down, the SMF refused the
+  # UP activation / AN release of its sessions ("no UPF association"); when the UPF is
+  # back nothing asked the UE to activate them, and the UE waited for its own retry.
+  # - off (default): nothing rendered, today's SMF.
+  # - page: on the UPF's N4 restore the SMF sends each such session an
+  #   N1N2MessageTransfer with a PDU Session Resource Setup (paging for a CM-IDLE UE),
+  #   once per return, paced; same PDU session and UE IP.
+  # Unset, null or an unquoted off is off; another value fails the render. SMF images
+  # without #308 ignore it.
+  upfReturnRedrive: "off"
+  # IPv4 addresses of a DNN's dynamic pool kept for static subscribers
+  # (accelleran/cn5g-smf#356, SMF_UE_IPV4_STATIC_EXCLUDE, STATIC-IN-DYNAMIC-POOL-F1):
+  # without it a static address inside the pool can be handed out dynamically before its
+  # subscriber attaches, who then gets no IP until that session ends. Each item is an
+  # address, an a-b range or a CIDR (quoted); unset or empty renders nothing, as before.
+  # IPv4 only. SMF images without #356 ignore it.
+  # ueIpv4StaticExclude:
+  #   oai: ["12.1.1.3-12.1.1.8"]
+  # -- SMF_PCF_CREATE_TIMEOUT_MS, 100-7000 ms (empty: 1000). How long the SMF waits for the PCF's answer to Npcf_SMPolicyControl_Create before the session goes on with the default rules. The AMF's Nsmf timeout must stay above the total time of the SMF's answer. Needs an SMF image with accelleran/cn5g-smf#326 (rc-03; on master through #339), which no SMF tag has yet (latest v6.0.1); older images ignore it.
+  pcfCreateTimeoutMs: ""
+  # -- Writer lease smf-control-plane (warm standby and single SMF; not the A-A seat lease). Empty = the SMF default.
+  writerLease:
+    # -- SMF_UDSF_WRITER_LEASE_TTL_S, 7-15 s (empty: 15). Renew every TTL/3 s, margin 3 s: a standby takes over about TTL + 0.5 s + restore/N4 after the holder's server is lost. Needs an SMF image with accelleran/cn5g-smf#310.
+    ttlSeconds: ""
+    # -- SMF_UDSF_LEASE_RPC_TIMEOUT_MS, 200-5000 ms (empty: the HTTP request timeout, coreConfig). Bounds the writer lease acquire and renew only; renew + this + 1 s must stay below TTL - 3 s (the SMF warns at start otherwise). Needs an SMF image with accelleran/cn5g-smf#311.
+    rpcTimeoutMs: ""
+    # restoreRetryMs: 8000         # SMF_UDSF_RESTORE_RETRY_MS, 0-20000 ms (unset: one restore listing, as before). PCF-START-READ-EXIT-F1: the start-up UDSF restore listing is retried this long while the lease is held. Needs an SMF image with accelleran/cn5g-smf#328.
+  activeActive:
+    # -- AD-214 (LLD-SMF-SEATS-DELTA §4, S-D1): run the SMF as StatefulSet `statefulSetName`, one pod per seat (`replicas`, podManagementPolicy Parallel, RollingUpdate one seat at a time), with the headless governing Service `headlessServiceName` (publishNotReadyAddresses true: each seat's FQDN `<pod>.<headlessServiceName>.<namespace>.svc.<clusterDomain>` keeps resolving while it starts or drains; PFCP Node ID of seats 1 and up, the seat channel, MnS 9091) instead of Deployment `oai-smf`. Service `oai-smf` stays the Ready-only set-level SBI Service; nothing uses the headless name as an SBI target. Needs the UDSF and `preview`; refused with `smf.hostNetwork`, `smf.fcaps.intentMode` pvc, and with more than one seat on the Multus static N4 address. Default off: the default render keeps the Deployment (the non-HA 1-seat profile is a separate change, PLAN-HA-SWITCH §8).
     enabled: false
+    # -- AD-214, AD-287: render the seats. cn5g-smf has the seat lease and record, per-SUPI owner and restore by owner, SCID partitions, lookup and forward of a miss, adoption with re-key on N4, UE IP reservations and the associations per seat; the seat drain (S-5) is not built and seat mode is not lab-tested, so it is not for production. Without it the render fails.
+    preview: false
+    # -- AD-214, AD-287: the number of SMF seats, 1-32. More than 1 on the pod network needs `n4NoMasquerade`; more than 1 with the Multus static N4 address is refused. More than one seat needs a cn5g-smf image that gates seat >= 1 on the UDSF ownerMarker (accelleran/cn5g-smf#281); an older image keeps seats >= 1 not Ready.
+    replicas: 1
+    # -- AD-214: the StatefulSet name (a DNS label of at most 52 characters) and its STATEFULSET_NAME env; the SMF takes its seat from the hostname <statefulSetName>-<n>.
+    statefulSetName: oai-smf-aa
+    # -- AD-214: the headless governing Service (DNS-1035 label, not `oai-smf`). It cannot be changed later for the same `statefulSetName` (a StatefulSet's serviceName is immutable).
+    headlessServiceName: oai-smf-aa
+    # -- AD-214: the cluster DNS domain of the per-seat FQDNs and of the set-level URI.
+    clusterDomain: cluster.local
+    # -- AD-214: the <Set ID> of SMF_SET_ID `set<setId>.smfset.5gc.mnc<MNC, 3 digits>.mcc<MCC>` (the NfSetId form, LLD-SBI §6); the same string goes into the PFCP SMF Set ID IE. 1-16 lower-case letters or digits.
+    setId: "1"
+    # -- AD-214: SMF_ADVERTISE_NF_SET, the nfSetIdList in the seats' NRF profiles. Keep false until the NRF slice lands (LLD-SBI §9).
+    advertiseNfSet: false
+    # -- AD-220: SMF_AA_MPAS, "Multiple PFCP Associations to the same SMF Set" (the CP Function Features MPAS bit and the SMF Set ID IE in PFCP Association Setup, TS 29.244 5.22.3); acts only with the seats and SMF_SET_ID. Not supported before cn5g-smf P3 (TS 29.244 V18.10.0 5.22.3 items 1, 5, 6 and 8); keep false.
+    mpas: false
+    # -- AD-490 (1): SMF_AA_UPF_HOLD_S, the UPF hold duration in seconds (0-86400) for a lost SMF's sessions (matching upf.support_features.smf_unreachable_hold_s). Unset/null: not set (SMF uses its default).
+    upfHoldS: null
+    # -- (int) accelleran/cn5g-smf#311: SMF_AA_SEAT_LEASE_TTL_S, the seat lease TTL in seconds (3-15); a lost seat becomes adoptable after TTL + the UDSF's adoption grace. Empty: not rendered (the SMF default 15 s).
+    leaseTtlSeconds: null
+    # -- (int) accelleran/cn5g-smf#311: SMF_UDSF_ADOPTION_GRACE_MS on every seat, the UDSF's UDSF_ADOPTION_GRACE_MS (2000-60000), which the SMF cannot read from the UDSF and uses for its park hold cap (TTL + G + 1 s). Empty: this chart's UDSF value on a Sentinel or statefulset Redis layout (udsf.redis.sentinel.adoptionGraceMs), else not rendered (the SMF default 2000, the cn5g-udsf default). Required when udsf.host names another UDSF (not this chart's UDSF Service): that UDSF's UDSF_ADOPTION_GRACE_MS; the render fails without it. Same rule as amf.activeActive.adoptionGraceMs.
+    adoptionGraceMs: null
+    # -- AD-214: SMF_AA_DRAIN_TIMEOUT_S, the bound of a seat's drain (S-D6), 1-3600 s. The preStop hook waits at most this + 5 s.
+    drainTimeoutS: 120
+    # -- AD-214; accelleran/cn5g-smf#198: terminationGracePeriodSeconds of the seats (also SMF_TERMINATION_GRACE_SECONDS); empty = drainTimeoutS + 5 (preStop wait) + ceil(smf.shutdownDrainBudgetMs / 1000) + 5, 150 s at the defaults, and a smaller value is refused (§3.3).
+    terminationGracePeriodSeconds: ""
+    # -- AD-214: the site asserts that SMF → UPF N4 traffic from the pod network is not masqueraded (the UPF N4 subnet is excluded from SNAT; galaxy change, AD-204). Needed for more than one seat without Multus: each seat's CP F-SEID must be the source address of its own PFCP association (AD-190-upd), or the UPF deletes the sessions moved to it at the drain.
+    n4NoMasquerade: false
+    # -- AD-214: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-smf or its pods, or the seat StatefulSet or its pods) still exists. The make-before-break migration to seat 0 (§3.8) is not built yet; until then use a maintenance window (`smf.enabled: false` first, which stops the SMF service and does not meet R-1) or this switch. `helm rollback` skips the check.
+    allowDirectSwitch: false
+  fcaps:
+    enabled: true
     mnsPort: 9091
     # Where the NF's intent document comes from. Same two modes as the AMF —
     # see amf.fcaps.intentMode for what each one costs.
@@ -835,6 +2203,21 @@ smf:
 # --- PCF (Policy Control Function) ---
 pcf:
   enabled: true
+  # Second copy (AD-550, templates/_nf-ha.tpl and _nf-ws.tpl). warmStandby: two
+  # replicas on two servers, the UDSF writer-lease holder (pcf-control-plane) serves;
+  # needs udsf.enabled and the PCF image with the writer lease and the holder label.
+  # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
+  # and the Services select it (lease ServiceAccount, Role and admission policy,
+  # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # ha:
+  #   mode: none                   # none | warmStandby
+  #   steering: holderLabel        # holderLabel | readiness
+  #   leaseTtlSeconds: 15          # 3..15
+  #   recoveryReadRetryMs: 8000    # PCF-START-READ-EXIT-F1: retry the startup UDSF read this long (ms, 0..60000) while the lease is held; unset/0 = one try
+  #   readinessFailureThreshold: 2
+  #   minReadySeconds: 40
+  #   # The PCF then puts the Service host (nfs.pcf.host) in the Location it gives
+  #   # the SMF (cn5g-pcf PCF_API_ROOT_HOST), so a takeover keeps it valid.
   image: cn5g-pcf
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
@@ -863,7 +2246,7 @@ pcf:
       memory: 2Gi
       cpu: 2000m
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     # Same two modes as the AMF and SMF; see amf.fcaps.intentMode for the cost
     # of each. The PCF was written against 1.0.7 from the start, so `pvc` is
@@ -890,16 +2273,27 @@ pcf:
 # --- UPF (User Plane Function) ---
 upf:
   enabled: true
+  # PriorityClass of the UPF pods. Empty (default): firecell-prio-high, as the template wrote
+  # it before this key existed (R14 named the UPF as having none: it had this one, hard-coded).
+  priorityClassName: ""
   oaiImage: cn5g-upf
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   oaiImageTag: ""
   # Full reference for the OAI UPF, winning over registry + oaiImage + oaiImageTag.
   oaiImageOverride: ""
-  # Kubernetes Service type for the GTP-U Service(s).
-  # Anything but LoadBalancer drops the MetalLB annotations below — a pool/VIP
-  # annotation on a ClusterIP Service is dead config.
+  # Kubernetes Service type of the N3 address (GTP-U and PFCP), Service oai-upf<suffix>-n3.
+  # ClusterIP: no -n3 Service. Anything but LoadBalancer drops the MetalLB annotations: a
+  # pool/VIP annotation on a ClusterIP Service is dead config. The Service oai-upf<suffix>
+  # (PFCP, GTP-U and the management port) is always ClusterIP.
   serviceType: LoadBalancer
   hostNetwork: true
+  # LIM-87: what the checksum annotations of a hostNetwork UPF without UPF HA hash.
+  # Unset or all: every NF's config and every UPF instance's hostnet ConfigMap (a config
+  # change of any other UPF, a pair member included, restarts it). own: its own hostnet
+  # ConfigMap data only, as UPF HA pods do. Switching to own restarts each such UPF once.
+  # Under own, a healthz-scripts change reaches the UPF in place after the kubelet
+  # ConfigMap sync (up to about a minute), not by a restart, as for UPF HA pods.
+  # hostnetChecksumScope: own
   privileged: true
   # Multus secondary NICs when hostNetwork=false: eth0 (pod/CNI) stays SBI+N4;
   # Multus attaches net1 (N3) then net2 (N6). Requires Multus CNI + macvlan/ipvlan.
@@ -975,6 +2369,27 @@ upf:
     n6GatewayNdRetries: 12
   # When true, n3-ip-init automatically creates n3Interface (e.g. upf-n3) as a
   # bridge-mode macvlan on n4Interface and adds an on-link route to remoteN6Gw.
+  # GTP-U Error Indication report to the SMF (accelleran/cn5g-upf#202,
+  # UPF_ERROR_INDICATION_REPORT, STALE-RETURN-F1), for every upf.instances[] item that sets
+  # no errorIndicationReport of its own (an item's value wins):
+  # - ignore (default): nothing rendered, today's UPF (an Error Indication is dropped).
+  # - report: the PFCP session(s) whose FAR forwards to the remote F-TEID named in the
+  #   Error Indication are reported to their SMF (Session Report, type ERIR), at most once
+  #   per session and F-TEID per second.
+  # Unset or null is ignore; another value fails the render. UPF images without #202
+  # ignore it.
+  errorIndicationReport: ignore
+  # UDP source port of the PFCP Requests the UPF sends (LIM-69,
+  # UPF_PFCP_REQUEST_SOURCE_PORT), for every upf.instances[] item that sets no
+  # pfcpRequestSourcePort of its own (an item's value wins):
+  # - allocated (default): nothing rendered, today's UPF (an ephemeral port).
+  # - 8805: Requests leave from the PFCP port. With the SMF pod masqueraded to its node
+  #   IP towards the UPF N4 subnet, a Request from 8805 matches the conntrack entry of the
+  #   SMF's own pod:8805 <-> UPF:8805 flow and reaches the SMF; from an ephemeral port it
+  #   does not, and the UPF's Heartbeats are never answered (LIM-54).
+  # Unset or null is allocated; another value fails the render. UPF images without the
+  # strategy ignore it.
+  # pfcpRequestSourcePort: "8805"
   autoCreateN3Macvlan: false
   # When true and cilium_host exists on the node, datapath-init injects the
   # cilium_host pod-CIDR route into the UPF policy routing table so traffic from
@@ -994,6 +2409,25 @@ upf:
   # an SMF older than v6.0 rc-02 P20 (a new Recovery Time Stamp in every Heartbeat) talks to
   # this UPF, e.g. during a mixed-version upgrade or an SMF rollback.
   deleteSessionsOnSmfRestart: ""
+  # OAI UPF (cn5g-upf upf.smfs): the N4 IPv4 addresses of the SMFs this UPF opens its PFCP
+  # associations to, for example ["10.0.4.10"]. The UPF then sends the heartbeats on these
+  # associations and so notices when the SMF is lost. Needs registerNf "no" (coreConfig.registerNf
+  # or the instance's): a UPF that registers at the NRF opens no association by itself, and the
+  # render refuses the list. Quoted IPv4 addresses only (no names: the list must not need DNS).
+  # An SMF-initiated association whose Node ID is an FQDN is also accepted only from an address
+  # in this list. Empty: no list (the SMF opens the association, as before). An instance's own
+  # `smfs` replaces this list for that instance.
+  smfs: []
+  # OAI UPF (cn5g-upf upf.support_features.smf_unreachable_hold_s): seconds the UPF keeps the
+  # PFCP sessions of an SMF that stopped answering its PFCP heartbeats (TS 23.527 4.4.3.1: "not
+  # reachable for a preconfigured time"), 0 to 86400, added to the heartbeat detection time. The
+  # held sessions keep forwarding with their last rules; they go back to the SMF when it returns,
+  # or to another SMF that takes them over, and what is left at the end of the time is deleted.
+  # Empty: not written (the UPF default 0: the sessions are deleted when the heartbeat fails).
+  # Above 0 it needs `smfs`: the UPF sends heartbeats only on the associations it opened.
+  # Needs a UPF image that reads the key; an older UPF ignores it without a warning and holds
+  # nothing. An instance's own `smfUnreachableHoldS` replaces this value for that instance.
+  smfUnreachableHoldS: ""
   # OAI UPF (cn5g-upf upf.gtpu_error_indication_restart_holdoff_s, accelleran/cn5g-upf#68):
   # seconds after the UPF start in which it sends no GTP-U Error Indication for a G-PDU that
   # matches no PDR (TS 23.527 4.3.2), both datapaths; 0..3600, 0 = none. "" (unset): not
@@ -1002,13 +2436,21 @@ upf:
   # A UPF image without accelleran/cn5g-upf#68 ignores it.
   gtpuErrorIndicationRestartHoldoffS: ""
   # OAI UPF (cn5g-upf upf.pfcp_node_id_fqdn, accelleran/cn5g-upf#67): the PFCP Node ID of the UPF as an
-  # FQDN (TS 29.244 5.8.1), also its NRF profile fqdn. "" (unset): not written, the Node ID is the N4 IPv4
-  # address. When set, the SMF's upf_pool[].host and upfs[].host become the same string (the SMF compares
-  # the Node ID exactly and resolves the name for N4, so it must resolve to the UPF's N4 address), and
-  # upf.pfcpHost must be unset or equal. Single UPF only (not upf.instances[]). Needs a UPF and an SMF with
-  # FQDN Node ID support; an older UPF ignores the key and sends its IPv4 address, which the SMF then
-  # does not match. The render fails on a value the UPF refuses.
+  # FQDN (TS 29.244 5.8.1), also its NRF profile fqdn. "" (unset): see pfcpNodeIdFqdnAuto; otherwise not
+  # written, the Node ID is the N4 IPv4 address. When set, the SMF's upf_pool[].host and upfs[].host become
+  # the same string (the SMF compares the Node ID exactly and resolves the name for N4, so it must resolve
+  # to the UPF's N4 address), and upf.pfcpHost must be unset or equal. Single UPF only (not
+  # upf.instances[]). Needs a UPF and an SMF with FQDN Node ID support; an older UPF ignores the key and
+  # sends its IPv4 address, which the SMF then does not match. The render fails on a value the UPF refuses.
   pfcpNodeIdFqdn: ""
+  # With pfcpNodeIdFqdn "" on the single pod-network UPF with Multus (hostNetwork false,
+  # multus.enabled, no instances[], no pfcpHost), the Node ID is the UPF's headless Service name,
+  # oai-upf-pod.<global.namespace>.svc.cluster.local, so it survives a UPF pod replace (the pod IP does
+  # not: the SMF then releases the sessions with 5GSM cause #39). An existing site that changes from the
+  # pod-IP Node ID to this name releases the sessions stored under the old Node ID once, at the change.
+  # false: keep the pod IP as Node ID (a UPF or SMF image without FQDN Node ID support). hostNetwork
+  # and instances[] UPFs are not affected.
+  pfcpNodeIdFqdnAuto: true
   # OAI UPF only: Layer-2 Ethernet PDU sessions (cn5g-upf support_features.enable_eth_pdu).
   # Default no — set true only when SMF/UE use Ethernet PDU; does not remove XDP "ETH PDU"
   # fallback trace strings (see cn5g-upf UserPlaneComponent / pfcp_session_lookup_xdp_kernel).
@@ -1053,7 +2495,7 @@ upf:
       memory: 1Gi
       cpu: 1000m
   fcaps:
-    enabled: false
+    enabled: true
     mnsPort: 9091
     # Same two modes as the AMF and SMF; see amf.fcaps.intentMode for the cost
     # of each. The UPF was written against 1.0.7 from the start, so `pvc` is
@@ -1070,8 +2512,10 @@ upf:
       # Must equal nf_instance.instance_name for the UPF NE in the NMS. A
       # mismatch mounts EMPTY and the UPF reverts to its seed with nothing
       # logged: `optional: true` cannot tell a missing ConfigMap from a
-      # misnamed one. First slice is one NE (`upf-1` / `oai-upf`); extra
-      # hostNetwork instances need their own NE and ConfigMap.
+      # misnamed one. This name is used by the single UPF and by an instance
+      # with suffix "". An upf.instances[] entry with a suffix always mounts
+      # `oai-upf<suffix>-cm-intent` (its Deployment name + -cm-intent), so its
+      # NMS NE needs instance_name `oai-upf<suffix>`.
       name: oai-upf-cm-intent
       optional: true
     # Hashed raw for seedSha256 — the only signal covering parameters no
@@ -1085,8 +2529,259 @@ upf:
     # Alarm dispatch interval (FCAPS_NOTIFY_INTERVAL_SEC). UPF default 30 s.
     notifyIntervalSec: 5
 
+  # UPF hot-standby pairs (active-active/plan/LLD-UPF-SEAMLESS-FAILOVER.md, HC-1). Off
+  # unless an upf.instances[] item sets ha.mode (see the instances example below); then
+  # the chart-wide settings here apply. With no instance in HA mode nothing of this
+  # renders. HA mode needs upf.hostNetwork true, upf.serviceType other than
+  # LoadBalancer, Kubernetes 1.29 or later (native sidecar), and the host macvlans of
+  # galaxy host_macvlans in lease mode (service_addresses: lease, own_address set) on
+  # every node an instance can run on. Pair mode also needs net.ipv4.ip_nonlocal_bind=1
+  # on the members' nodes (galaxy upf_ip_nonlocal_bind: true in their host_vars,
+  # accelleran/galaxy#57, GX-1; UP-11): without it the UPF exits at start. Needed only
+  # until the UPF image has UP-11 with IP_FREEBIND on the pair standby's N3/N9/paging
+  # sockets (in progress); N4 uses a plain bind() on its own address. A
+  # hostNetwork pod cannot set net.* sysctls, and the render cannot check it.
+  ha:
+    # HA strategy of every upf.instances[] item that sets no ha.mode of its own (one
+    # strategy key for UPF survival; an item's ha.mode always wins, and an item opts out
+    # with ha.mode none, off or false):
+    # - none (default): no HA, today's render;
+    # - takeover: restart elsewhere (two Deployments of one UPF, fenced claim under the
+    #   witness lease; see upf.instances[].ha.mode takeover);
+    # - pair: hot-standby pair (each item one member; ha.pairId and ha.member per item);
+    # - nplus1: reserved for N+1 restoration; the render refuses it until the SMF
+    #   continuity provider for it exists.
+    # The item still gives its own ha.nodes, ha.vips, ha.pfcpNodeId and ha.probe.
+    strategy: none
+    # How UPF pods share servers (required pod anti-affinity):
+    # - group (default): the pods of one HA group never share a node (pair members, a
+    #   takeover pod and its own primary); nothing else is added.
+    # - primaries: in addition, no two UPF pods that are not takeover pods share a node
+    #   (items without HA included). A takeover pod waits fenced until it claims, so it
+    #   may run next to another UPF instance, e.g. the central takeover pod on the edge
+    #   server. Use it instead of a hand-written "one UPF per host" anti-affinity, which
+    #   would also keep the takeover pod away.
+    antiAffinity: group
+    # Witnesses of every HA item that sets no ha.witness of its own: a host:port list,
+    # one witness or three. Three (one on each server, galaxy upf_witness) with a
+    # majority: an instance holds its lease only while two of the three grant it, so
+    # losing any one server, its witness included, does not stop a UPF that still
+    # reaches the other two. Rendered into ha_agent as witnesses: [{address, port}]
+    # (one witness: witness {address, port}, as before). The witness hosts are not
+    # pods of this chart. Every HA item uses the same set.
+    witness: []
+    # The HA agent (LLD §4.1; cn5g-upf UP-7): a native sidecar of each UPF pod
+    # (initContainers[] with restartPolicy Always), so it starts before the UPF and
+    # stops after it. It owns the probes, the role lease, the kernel lease map and the
+    # service addresses; the UPF never adds or removes them.
+    agent:
+      # Required in HA mode; no default image exists yet (UP-7). The render fails
+      # without it.
+      image: ""
+      # Empty: global.imagePullPolicy.
+      imagePullPolicy: ""
+      # FIXME(limitation): the agent's command line is not defined yet (UP-7). Empty:
+      # the image entrypoint. The chart also passes the settings as environment
+      # (UPF_HA_*) and mounts the UPF config, which carries ha_agent (LLD §7.3).
+      command: []
+      args: []
+      # No CPU limit (LLD P2-10: a CFS-throttled agent lets its 150 ms lease run out on
+      # a healthy member); the render fails on resources.limits.cpu.
+      # Exclusive CPU: production needs an exclusive integer CPU for the agent (LLD
+      # R-5, rev 3 C8); "no CPU limit" is for the lab only. Kubernetes gives one only
+      # with the kubelet static CPU manager policy and a Guaranteed pod (every
+      # container, the init containers too, with requests equal to limits and an
+      # integer CPU). This chart does not render that yet: its init containers and
+      # the healthz sidecar carry no or fractional resources.
+      resources:
+        requests:
+          cpu: 100m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+      # Agent state kept across pod restarts on the node (send counter, relocated
+      # mark; LLD §7.3 counter_state, §15.6): <stateHostPath>/<instance>, mounted at
+      # /var/lib/upf-ha in the agent and the clean-up step.
+      stateHostPath: /var/lib/firecell/upf-ha
+      # Pair return (cn5g-upf UPF_HA_PAIR_RETURN, pair mode only): off (default,
+      # today: a member fenced by a restart or a lease lapse stays FENCED and
+      # refuses the bulk sync) or resync (it moves to SYNCING once its peer holds
+      # the role; a former active deletes its stale sessions first, LLD
+      # UPF-SEAMLESS-FAILOVER §4.11 item 1). Needs an SMF with the pair bulk
+      # sync. off (also an unquoted off, YAML false) renders no variable; any other
+      # value fails the render. Per member: upf.instances[].ha.agent.pairReturn
+      # (same values) overrides this for that member only, so turning it on for a
+      # fenced member leaves its peer's pod template unchanged, e.g.
+      #   instances: [{suffix: -central-b, ha: {member: 1, agent: {pairReturn: resync}}}]
+      pairReturn: "off"
+      # Startup probe of the agent (ready file /run/upf-ha/agent.ready): seconds.
+      startupWaitSeconds: 120
+      # timeoutSeconds of the agent's startup and liveness exec probes.
+      probeTimeoutSeconds: 3
+      # Liveness of the agent (review of accelleran/helm-charts#1974, Low):
+      # the agent writes its CLOCK_BOOTTIME seconds (the /proc/uptime
+      # format) into /run/upf-ha/agent.alive (UPF_HA_ALIVE_FILE) at least
+      # once a second. The probe fails when that value is older than
+      # maxAgeSeconds against /proc/uptime, older than agent.start (the
+      # current agent's start; a file left by the previous agent),
+      # or more than 2 s in the future, so a hung agent is restarted.
+      # agent.ready is checked the same way (no age limit) by the
+      # startup probe. Agent contract: firecell-5gc.upfHaAgentSidecar.
+      # CLOCK_BOOTTIME, not mtime: a wall-clock step does not trip it.
+      # The restart does not fence anything; the lease expiry does (§4.14).
+      # FIXME(limitation): the file is the chart's proposal; UP-7 (agent)
+      # defines it. With an agent image that does not write agent.alive yet,
+      # set enabled: false, or the kubelet restarts the sidecar every ~6 s.
+      liveness:
+        enabled: true
+        maxAgeSeconds: 10
+        periodSeconds: 2
+        failureThreshold: 3
+      # ha_agent in the UPF config (LLD §7.3; key names as the LLD gives them).
+      config:
+        probePeriodMs: 50
+        tLeaseMs: 150
+        tReqMs: 150
+        tPeerOnlyMaxMs: 5000
+        n4SwitchHoldMs: 10000
+        upfDeadFenceMs: 2000
+        garpMs: [0, 50, 200]
+    # upf.ha in the UPF config (LLD §7.3).
+    upf:
+      n4Hb:
+        intervalMs: 1000
+        timeoutMs: 500
+        misses: 3
+      smfSilenceHoldS: 300
+      mirrorLeaseMs: 1000
+      # support_features.smf_unreachable_hold_s of every HA item that sets no
+      # smfUnreachableHoldS of its own (empty: upf.smfUnreachableHoldS, as for items
+      # without HA). Keep it above the time the SMF holder needs to move to the other
+      # server, so the UPF does not drop its sessions during that move. Above 0 it needs
+      # smfs on the item (see upf.smfUnreachableHoldS).
+      smfUnreachableHoldS: ""
+      # TEIDs of a takeover item's two pods: shared (default) gives both [1, 2^32-1];
+      # halves gives the primary pod [1, 2^31-1] and the takeover pod [2^31, 2^32-1]
+      # (upf.ha.teid_half low / high in each pod's config), so a session the takeover
+      # pod creates during the restore cannot take a TEID the restore still needs.
+      # halves needs a UPF image that reads upf.ha.teid_half; an older one refuses the
+      # unknown key at start.
+      takeoverTeid: shared
+    # smf.upf_ha in the SMF config (LLD §7.2), written when a pair exists.
+    smf:
+      standbyWriteTimeoutMs: 300
+      mirrorHbIntervalMs: 250
+      roleReportWaitMs: 1000
+    # W-3: the SMF's connection to the witness SMF API (UP-7w-smf; LLD-UPF-SEAMLESS-FAILOVER
+    # §15.16, cn5g-upf#167): TLS 1.3 with mutual authentication on witnessApi.port of the
+    # witness host, plus Ed25519-signed request tokens. Off by default: cn5g-smf does not
+    # read smf.upf_ha.witness_api yet (personal-1's SM chain). With enabled true the chart
+    # writes the witness_api block into smf.upf_ha, issues the SMF client certificate and
+    # the witness server certificate with cert-manager (one issuer for both), and mounts
+    # the TLS Secret, the SMF key set and the witness public keys into the SMF pods as
+    # whole directories (never subPath: a subPath mount never sees a rotation).
+    # NTP on the SMF nodes and the witness host is an install requirement: cert-manager
+    # sets notBefore to the signing time (no backdating), so a skewed clock refuses a
+    # freshly renewed certificate until the skew has passed.
+    witnessApi:
+      enabled: false
+      # TCP port of the witness SMF API on the witness host (witness.smf_api.port). The
+      # address is the host of the pair's ha.witness entry (the same witness).
+      port: 7791
+      # The witness's TLS name (smf.upf_ha.witness_api.server_name): a lowercase DNS name
+      # without '*'. It is the dnsName of the witness server certificate.
+      serverName: ""
+      # SMF request timeout (smf.upf_ha.witness_api.request_timeout_ms): at most 1000,
+      # the §5.7 U1 one-second no-holder rule.
+      requestTimeoutMs: 1000
+      # Client identity granularity: set = one identity, certificate and key for every
+      # SMF pod of this release. Per seat follows the C-3 SMF seat design (not decided).
+      identityScope: set
+      # The SMF's TLS identity (witness.smf_api.clients[].identity): a lowercase DNS name
+      # without '*', the dnsName of the SMF client certificate.
+      clientIdentity: ""
+      # Secret with the SMF's Ed25519 signing key, in the member key layout of LLD §7.3
+      # (signer smf). The site creates it; the chart never generates keys. Mounted at
+      # smf.upf_ha.witness_api.key_dir.
+      keySecret: ""
+      # ConfigMap with the witness's public key(s) (signer witness), mounted at
+      # smf.upf_ha.witness_api.public_keys_dir.
+      witnessPublicKeysConfigMap: ""
+      # cert-manager: one issuer signs the witness server and the SMF client certificates.
+      # Default (issuerRef.name ""): the chart's own witness CA, not the SBI CA (a CA
+      # change closes every witness connection, §15.16): self-signed Issuer
+      # upf-witness-selfsigned, CA Certificate upf-witness-ca, CA Issuer upf-witness-ca.
+      certificates:
+        # An existing issuer instead of the chart's witness CA.
+        issuerRef:
+          name: ""
+          kind: Issuer
+        # Leaf certificates: short-lived, no CRL or OCSP (§15.16, R-16).
+        duration: 24h
+        renewBefore: 12h
+        # The chart's witness CA certificate.
+        caDuration: 87600h
+        caRenewBefore: 720h
+      # The galaxy upf_witness role copies Secret upf-witness-server-tls to the witness
+      # host every 15 min (§15.16 "Chart and galaxy (W-3)"). The chart gives it a
+      # ServiceAccount upf-witness-tls-reader whose Role can only get that Secret
+      # (resourceNames). No long-lived token: before each copy a root helper on the
+      # witness node mints a 1 h bound token for it (TokenRequest).
+      tlsReader:
+        enabled: true
+    # Rollout guard (pair and takeover groups). The pods of a group are separate
+    # Recreate Deployments with no rollout order between them, so a release that
+    # changes the pod template of all of them restarts them at the same time (pair:
+    # cold start, LLD §15.2; takeover: restart gap, §15.7). Each HA Deployment carries
+    # the sha256 of its pod template (annotation firecell.io/upf-ha-pod-template); the
+    # render compares it with the live Deployment's and fails when every pod of a
+    # group would change. Upgrade such a group in two releases with ha.pin (see
+    # upf.instances[].ha.pin below), or set allowPairRestart true to accept the group
+    # restart for this release (maintenance window).
+    # The check needs the live Deployments: helm install/upgrade and Flux look them up;
+    # helm template, helm install --dry-run=client and helm lint cannot, and then check
+    # nothing (the NOTES warning stays). A live Deployment without the annotation (an
+    # older chart) counts as changed.
+    # Removing a pin (step 2) is refused while another pod of the group is not fully
+    # available (live Deployment availableReplicas/updatedReplicas, observedGeneration).
+    # Available is not "in sync": check the pair's standby is in sync first.
+    # Rollback: helm rollback (and Flux rollback remediation) re-applies a stored
+    # release without rendering the chart, so this guard does not run and both pods of
+    # a group restart at once. For HA groups recover with a forward upgrade (pin one
+    # pod, as above) instead of helm rollback, and keep Flux upgrade remediation from
+    # rolling this release back (HelmRelease spec.upgrade.remediation). A pre-rollback
+    # hook cannot refuse this cleanly: it runs as a Job after the rollback is decided,
+    # it sees neither the target revision's manifests nor the chart's fingerprints
+    # (only by reading the release Secret, which needs extra RBAC), and a failed hook
+    # leaves the release failed in the middle of the remediation it was meant to help.
+    # While true, each pair/takeover Deployment carries the annotation
+    # firecell.io/upf-ha-allow-pair-restart and NOTES warn: set it back to false after
+    # the upgrade.
+    allowPairRestart: false
+    # For renders without cluster access only (helm template in CI): the live
+    # fingerprints, Deployment name -> firecell.io/upf-ha-pod-template annotation, e.g.
+    #   kubectl -n <ns> get deploy -l tier=core-network -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.annotations.firecell\.io/upf-ha-pod-template}{"\n"}{end}'
+    # A Deployment the chart finds by lookup uses the live annotation instead. An entry
+    # may also be {podTemplate: <annotation>, pinned: <firecell.io/upf-ha-pinned or "">,
+    # available: true|false}, which lets the pin-removal check run without a cluster;
+    # a plain string skips that check.
+    liveFingerprints: {}
+    # Pod and Service (ClusterIP) networks of the cluster: an IPv4
+    # upf.instances[].ha.pfcpNodeId inside either is refused (a pod address is not a
+    # stable Node ID; a ClusterIP is a virtual Service address the UPF does not own:
+    # no local interface carries it and PFCP replies leave from the pod or host
+    # address, so it cannot be a stable PFCP Node ID or N4 peer address). Defaults:
+    # the k3s ones.
+    podCidr: 10.42.0.0/16
+    serviceCidr: 10.43.0.0/16
+    # Cluster DNS domain: an FQDN upf.instances[].ha.pfcpNodeId ending in .svc or in
+    # this domain (Service and pod records) is refused (it resolves to a ClusterIP or a
+    # pod IP). Default: the Kubernetes default.
+    clusterDomain: cluster.local
+
   # Multi-UPF instance list. When non-empty, replaces legacy single-UPF config.
-  # Each entry produces one independent Deployment + Service (type: upf.serviceType).
+  # Each entry produces one independent Deployment + ClusterIP Service, plus an N3 Service
+  # oai-upf<suffix>-n3 (type: upf.serviceType) unless that is ClusterIP.
   # Leave empty for single-UPF operation (backward compatible).
   instances: []
   # instances:
@@ -1100,7 +2795,243 @@ upf:
   #     dnns: ["oai"]                     # per-UPF DNN steering (e.g. oai/oai2)
   #     hostPfcpMacvlan: "smf-pfcp-mac"   # unique per instance
   #     hostPfcpIP: "10.x.x.y"            # PFCP source IP (not in any MetalLB pool)
-  #     pfcpHost: "10.x.x.y"
+  #     pfcpHost: "10.x.x.y"              # SMF upf_pool[]/upfs[].host; empty = hostPfcpIP
+  #     # The SMF's upfs[].upf_info for this UPF, written verbatim (camelCase
+  #     # TS 29.510 UpfInfo). Replaces the sNssai/dnns upf_info built from
+  #     # dnns/nssai. Needed for UL CL: the SMF builds its UPF graph from
+  #     # interfaceUpfInfoList (N3/N6/N9 items with networkInstance) and the
+  #     # DNAI-to-NWI map; the UPF's NRF profile carries neither. An N9 item
+  #     # names its peer by that peer's upfs[].host (pfcpHost / hostPfcpIP) in
+  #     # endpointFqdn or ipv4EndpointAddresses, so with smfUpfInfo set the
+  #     # host must be set (the render fails otherwise).
+  #     # hostNetwork only. NRF registration of this UPF (register_nf.general);
+  #     # unset = coreConfig.registerNf. A registered UPF is named in the SMF by
+  #     # its NRF profile's fqdn, else its last ipv4Addresses (cn5g-upf: the
+  #     # address of nfs.upf.n4.interface_name). When that is not this
+  #     # instance's upfs[].host (pfcpHost / hostPfcpIP), the SMF adds a second
+  #     # UPF entry with the NRF profile's upf_info, which has no interfaces or
+  #     # DNAIs. A UL CL instance (smfUpfInfo) should therefore not register
+  #     # ("no"), or register only with an N4 address (or fqdn) equal to pfcpHost.
+  #     registerNf: "no"
+  #     # The SMFs this UPF opens its PFCP associations to; replaces upf.smfs
+  #     # (see there). Needs registerNf "no".
+  #     smfs: ["10.x.x.z"]
+  #     # Replaces upf.smfUnreachableHoldS (see there). Above 0 needs smfs.
+  #     smfUnreachableHoldS: 1800
+  #     # FCAPS for this instance: enabled replaces upf.fcaps.enabled (MnS env,
+  #     # port, intent ConfigMap mount, Service port mns); every other fcaps
+  #     # setting stays UPF-wide. Not with upf.fcaps.intentMode pvc.
+  #     fcaps: {enabled: true}
+  #     # healthz sidecar port; default 9090 + list index, skipping 9091 (the
+  #     # MnS port): 9090, 9092, 9093, ... With hostNetwork, two instances on
+  #     # one node need different ports.
+  #     healthPort: 9094
+  #     smfUpfInfo:
+  #       interfaceUpfInfoList:
+  #         - {interfaceType: N3, networkInstance: access.oai.org, ipv4EndpointAddresses: ["10.x.x.x"]}
+  #         - {interfaceType: N9, networkInstance: internet.oai.org, endpointFqdn: "<peer pfcpHost>", ipv4EndpointAddresses: ["<own N9 IP>"]}
+  #       sNssaiUpfInfoList:
+  #         - sNssai: {sst: 1, sd: "000001"}   # quote sd, or YAML reads 1
+  #           dnnUpfInfoList:
+  #             - dnn: oai
+  #               dnaiList: [access, internet]
+  #               dnaiNwInstanceList: {access: access.oai.org, internet: internet.oai.org}
+  #     # Placement of this instance's pod. Each key, when set, replaces
+  #     # upf.nodeSelector / upf.tolerations / upf.affinity, which in turn fall
+  #     # back to global.nodeSelector / global.tolerations (affinity has no
+  #     # global value). Use it to put each hostNetwork UPF on its own site node.
+  #     nodeSelector: {site: edge}
+  #     tolerations: []
+  #     affinity: {}
+  #     # hostNetwork only. Framed routing (support_features.enable_fr) for this
+  #     # instance; unset = upf.enableFramedRouting.
+  #     enableFramedRouting: false
+  #     # hostNetwork only. N9 (UPF-to-UPF GTP-U, UL CL / branching point).
+  #     # Unset: the UPF config gets n9.interface_name and port only, and the
+  #     # UPF default enabled: false applies. With enabled: true the UPF needs
+  #     # N9 on its own netdev with its own IPv4 address (n9Interface, not the
+  #     # N3/N6/N4/SBI one; the render fails otherwise). The chart does not
+  #     # create that netdev or its address: provision it on the host.
+  #     n9Interface: upf-n9
+  #     n9:
+  #       enabled: true
+  #       # GTP-U addresses of the peer UPFs (on a UL CL: the PSA's N3 address).
+  #       # A FAR whose outer header creation address is listed leaves on N9;
+  #       # any other leaves on local N6.
+  #       peers: ["10.x.x.z"]
+  #       # Rendered only for the keys set here; unset keys keep the UPF
+  #       # defaults (enable_fast_path false, require_fallback_far true,
+  #       # ulcl_force_local_on_gap false).
+  #       failover:
+  #         enableFastPath: false        # -> enable_fast_path
+  #         requireFallbackFar: true     # -> require_fallback_far
+  #         ulclForceLocalOnGap: false   # -> ulcl_force_local_on_gap
+  #       # -> n6_downlink_needs_n9_down (cn5g-upf, load-time; rendered only when
+  #       # set). true: a packet from N6 takes the downlink PDR of an N9 tunnel
+  #       # only while that N9 peer is down (the uplink then leaves on the
+  #       # fallback FAR); while the peer is up it is dropped unless another PDR
+  #       # takes it. For a UL CL / edge UPF that must not deliver downlink from
+  #       # its own N6 while the central PSA is reachable. Needs enabled true and
+  #       # failover.enableFastPath true (the render fails otherwise).
+  #       n6DownlinkNeedsN9Down: false
+  #     # Optional UPF HA (upf.ha above; LLD-UPF-SEAMLESS-FAILOVER). Absent or mode "" = off.
+  #     ha:
+  #       mode: pair              # pair: this item is one member of a hot-standby pair;
+  #                               # the other member is a second item with the same pairId.
+  #                               # Node prerequisites (not checked): host macvlans in
+  #                               # lease mode and net.ipv4.ip_nonlocal_bind=1 (galaxy
+  #                               # upf_ip_nonlocal_bind: true; UP-11; see upf.ha above).
+  #                               # takeover (UF-25, LLD §15.7): restart elsewhere; renders a
+  #                               # second Deployment oai-upf<suffix>-takeover of the same UPF
+  #                               # (same config) pinned to nodes[1]. Both agents wait fenced
+  #                               # (no address, no XDP, UPF process not started); one claims
+  #                               # only while it holds the witness grant at epoch n+1 for
+  #                               # the UPF (one epoch per UPF, LLD §15.7 rev 3a item 2;
+  #                               # no variant without the witness lease). Needs UP-3,
+  #                               # UP-5b, UP-13 and SM-8 (§15.7 item 8).
+  #                               # Upgrades: the two Deployments (and the two members
+  #                               # of a pair) have no rollout order; an upgrade that
+  #                               # changes both pod templates restarts both at once.
+  #                               # Use two releases with ha.pin (below); the render
+  #                               # refuses the one-release upgrade unless
+  #                               # upf.ha.allowPairRestart is true (chart NOTES).
+  #                               # single (§4.13): one Deployment on nodes[0]; the agent holds
+  #                               # the UPF's service addresses under a single-member lease.
+  #       pairId: upf-central     # pair name (SMF upf_ha.pairs[].name); a DNS label,
+  #                               # not an SMF UPF host. single/takeover: the witness lease
+  #                               # name, default oai-upf<suffix>
+  #       member: 0               # 0 or 1; selects the TEID range (LLD §4.7):
+  #                               # 0 = [1, 2^31-1], 1 = [2^31, 2^32-1]
+  #       nodes: [node-a, node-b] # node of member 0, node of member 1 (same list in both
+  #                               # items); this item is pinned to nodes[member], with a
+  #                               # hard anti-affinity against the other member.
+  #                               # takeover: [instance node, takeover node]; single: [node]
+  #       peerNode: node-b        # optional check: must be nodes[1 - member] (takeover:
+  #                               # nodes[1])
+  #       vips:                   # service addresses with prefix length; the HA agent adds
+  #         n3: 192.0.2.10/24     # them on n3Interface/n6Interface/n9Interface under its
+  #         n6: 198.51.100.10/24  # lease (never the boot unit, the CNI or the chart);
+  #         n9: ""                # n9 "" = the N3 VIP: a PSA-only pair (no N9 supervision,
+  #                               # N9 GTP-U entity, N9 XDP ingress or fast path; not a
+  #                               # UL CL edge pair). A pair with n9.enabled true (helm-
+  #                               # charts#1969) needs n9 set: the UPF (UP-11) refuses to
+  #                               # load otherwise, and the render fails.
+  #                               # n4 must be empty in a pair (N4 never
+  #                               # moves); takeover needs n4 = the PFCP address (pfcpHost),
+  #                               # which moves with the UPF, and no hostPfcpMacvlan.
+  #                               # n3IP must be the n3 address; n6Cidr empty or n6.
+  #                               # Every VIP and PFCP address must be unique across
+  #                               # upf.instances[] (only a pair's two members share the
+  #                               # pair's VIPs); the render names any clash.
+  #       witness: ["192.0.2.30:7790"]   # host:port, one witness or three (one per server,
+  #                                      # majority of two); empty = upf.ha.witness
+  #       # Keys (LLD §15.1 item 3, §15.3; UF-29/UF-30): Secret and ConfigMap names only.
+  #       # The chart never creates keys or holds key bytes; the site creates these
+  #       # objects in the namespace before the install (a missing one keeps the pod from
+  #       # starting). Each member key Secret belongs to one member only: the render
+  #       # fails when two members, or a member key and a link Secret, name the same
+  #       # Secret, or when two links share one.
+  #       linkSecrets:            # HMAC link Secrets (UF-45 (a)), one per link; data keys
+  #                               # secret (>= 32 random bytes) and key_id (decimal), plus
+  #                               # next_secret/next_key_id during a rotation. Generate
+  #                               # every link secret separately. A pod mounts only its
+  #                               # own links at /run/upf-ha-auth/<link>. Same values in
+  #                               # both pair members. (ha.authSecret, one key for the
+  #                               # whole group, is refused.)
+  #         witnessM0: ""         # witness <-> member 0 (every mode); "" =
+  #                               # <pairId>-ha-link-w-m0. The witness host holds the
+  #                               # same secret (galaxy upf_witness auth_secrets m0)
+  #         witnessM1: ""         # pair only: witness <-> member 1; "" =
+  #                               # <pairId>-ha-link-w-m1
+  #         m0M1: ""              # pair only: member 0 <-> member 1; "" =
+  #                               # <pairId>-ha-link-m0-m1
+  #       memberKeySecret: ""     # this item's Ed25519 private key (FENCED tokens, YIELD,
+  #                               # relocated requests), mounted only by this member; in
+  #                               # takeover both pods are member 0 and mount it (UF-25);
+  #                               # "" = oai-upf<suffix>-ha-member-key.
+  #                               # (takeoverMemberKeySecret is refused.)
+  #       publicKeys: ""          # ConfigMap with the public keys of the group's signers
+  #                               # (pair m0, m1; single and takeover primary) and the
+  #                               # witness; "" = <pairId>-ha-public-keys.
+  #                               # The witness (not in this chart) needs the same public
+  #                               # keys.
+  #       probe:                  # required: agent path probe (UF-68, accelleran/cn5g-upf#159,
+  #                               # rc-03 40b64a08); the agent does not start without
+  #                               # own.n4. Same value in both pair members.
+  #         port: 7790            # agent probe_port (UDP), 1024-65535; unset = the agent's
+  #                               # default 7790. Both members use it (peer.port).
+  #         addrs:                # node -> that node's own macvlan addresses (galaxy
+  #                               # host_macvlans), one entry per ha.nodes node; never a
+  #                               # VIP or the lease-moved N4 address. IPv4 unicast only.
+  #           fc-ha-a: {n4: 192.0.2.11, n3: 198.51.100.11}
+  #           fc-ha-b: {n4: 192.0.2.12, n3: 198.51.100.12}
+  #                               # pair: n4 = that member's pfcpHost (its pinned N4 address,
+  #                               # = node_id_ipv4) and n3 required; own = this member's
+  #                               # node, peer = the other one. single/takeover: n4
+  #                               # required (the node's own N4 address, not pfcpHost), n3
+  #                               # optional; the takeover pod uses the nodes[1] entry.
+  #                               # The two nodes never share a probe address on a path.
+  #       ensEdge: false          # SMF upf_ha.pairs[].ens_edge
+  #                               # No teidRange: the UPF derives the TEID range from
+  #                               # member_id and refuses a teid_range key (AD-208).
+  #       pfcpNodeId: upf-central-0.example.org
+  #                               # required (proposed UF-37): this UPF's PFCP Node ID,
+  #                               # set per item, distinct across upf.instances[] (each
+  #                               # pair member has its own; a takeover item's two pods
+  #                               # share theirs); never a pod or ClusterIP address. It
+  #                               # is this UPF's host in the SMF upf_pool[], upfs[] and
+  #                               # upf_ha (the SMF compares the Node ID with the host and
+  #                               # resolves it for N4). Either
+  #                               # - an FQDN, written as upf.pfcp_node_id_fqdn; it must
+  #                               #   resolve to the N4 address (the chart cannot check
+  #                               #   the DNS record; it refuses names ending in .svc or
+  #                               #   in upf.ha.clusterDomain); or
+  #                               # - an IPv4 address, written as upf.ha.node_id_ipv4
+  #                               #   (LLD §7.3); it must be the N4 address pfcpHost/
+  #                               #   hostPfcpIP. Pair: the member's own boot-owned
+  #                               #   address (its host macvlan, e.g. upfc-n4), never a
+  #                               #   pair VIP. Single/takeover: the N4 address, which
+  #                               #   moves with the lease (vips.n4), so a restart
+  #                               #   elsewhere keeps the Node ID (UF-25).
+  #                               # Refused inside upf.ha.podCidr or upf.ha.serviceCidr:
+  #                               # a ClusterIP is a virtual Service address the UPF
+  #                               # does not own (no local interface carries it; PFCP
+  #                               # replies leave from the pod or host address), so it
+  #                               # cannot be a stable PFCP Node ID or N4 peer address.
+  #       tunDevice: ""           # upf.ha.tun_device (UP-10); "" = tun-<suffix without
+  #                               # the leading ->, or tun-<8 hex> when that is over 15
+  #                               # characters (IFNAMSIZ). Pair mode refuses tun0 and the
+  #                               # peer member's default tun-m<1-member> (the UPF
+  #                               # refuses them since UP-10, cn5g-upf#140); no '.'
+  #                               # (the UPF accepts A-Z a-z 0-9 _ - only)
+  #       pinRoot: ""             # upf.ha.pin_root and UPF_BPF_PIN_PREFIX (UP-10), under
+  #                               # /sys/fs/bpf; "" = /sys/fs/bpf/oai-upf<suffix>.
+  #                               # Two items that can run on one node (ha.nodes; an item
+  #                               # without HA: upf.nodeSelector kubernetes.io/hostname,
+  #                               # else any node) must differ in both (an item without
+  #                               # HA uses tun0 and /sys/fs/bpf/oai-upf<suffix>); the
+  #                               # render names any clash.
+  #       pin: {}                 # two-release upgrade: hold this item's pod (takeover:
+  #                               # the primary) at the values of its live objects, so
+  #                               # its pod template does not change while the other pod
+  #                               # of the group moves. All keys required:
+  #         # upfImage: <live upf container image>
+  #         #   kubectl get deploy oai-upf<suffix> -o jsonpath='{.spec.template.spec.containers[?(@.name=="upf")].image}'
+  #         # agentImage: <live agent image>
+  #         #   ... -o jsonpath='{.spec.template.spec.initContainers[?(@.name=="upf-ha-agent")].image}'
+  #         # config: |
+  #         #   <the live ConfigMap firecell-oai-upf<suffix>-hostnet (takeover pod:
+  #         #   firecell-oai-upf<suffix>-takeover-hostnet), key
+  #         #   basic_nrf_config_ebpf_oai_upf_hostnet.yaml; the chart writes it back>
+  #                               # Procedure: (1) pin the pod that serves now (pair: the
+  #                               # active member; takeover: the pod that claimed) and
+  #                               # upgrade: only the other pod restarts; (2) when it is
+  #                               # back (standby in sync / waiting fenced), remove the
+  #                               # pin and upgrade again. The pin holds images and
+  #                               # config only: a chart version that changes the UPF pod
+  #                               # template itself still restarts the held pod, and the
+  #                               # rollout guard (upf.ha.allowPairRestart) refuses it.
+  #       takeoverPin: {}         # takeover only: the same for the -takeover pod
 
 # --- IMS (Kamailio + Cx-on-UDR default; Asterisk via examples/values-ims-asterisk.yaml) ---
 ims:
@@ -1121,6 +3052,11 @@ ims:
   # hostNetwork CSCF/Cx when cluster DNS + ClusterIP reachability exist). Override
   # only if MySQL is external / on a host IP.
   mysqlHost: ""
+  # TCP port of that MySQL (for example a proxy that is not on 3306). Empty: 3306, and
+  # no MYSQL_PORT is rendered (as before). Set: MYSQL_PORT in the CSCF and Cx gateway
+  # pods, and the port the Cx gateway's and S-CSCF's wait-for-mysql init checks.
+  # 1-65535, else the render fails.
+  mysqlPort: ""
   resources:
     requests:
       memory: 512Mi
@@ -1463,6 +3399,13 @@ coreConfig:
   # debug dumps key material (Kamf, KNASint, NAS cipher keys, XRES, ...) from
   # the OAI NFs; use it only for troubleshooting.
   logLevel: info
+  # Per-NF override of logLevel, e.g. {smf: debug} to get the SMF debug lines
+  # without every NF's key material. Rendered as log_level.<nf> next to
+  # log_level.general; the NF key wins. NFs: amf, ausf, nrf, pcf, smf, udm, udr,
+  # upf (the hostNetwork UPF config gets the upf key only; the NSSF has
+  # nssf.config.logLevel). Levels: debug, info, warning, error, off.
+  # Default empty; left commented so the release-info values digest is unchanged.
+  # logLevelPerNf: {smf: debug}
   registerNf: "yes"
   httpVersion: 1
 
@@ -1596,6 +3539,10 @@ coreConfig:
     enableIms: "yes"
     enableUdsf: "yes"
     amfRegionId: "01"
+    # Hex for the AMF (1-3 digits, 000-3FF: the AMF Set ID is 10 bits). With
+    # n2front.enabled the N2 front gets the same value as decimal 0-1023
+    # (N2F_AMF_SET_ID, helper firecell-5gc.amfSetIdDecimal; "001" -> 1); the render
+    # fails outside that range (AD-152).
     amfSetId: "001"
     amfPointer: "01"
     supportedIntegrityAlgorithms:
@@ -1724,9 +3671,15 @@ coreConfig:
     # enableEthernetPdu: "no"
     # OAI key: smf.location_api_root (cn5g-smf #49). apiRoot the SMF puts in the Location of a
     # created SM context, e.g. "http://oai-smf:8080", so the AMF keeps a URI that outlives the SMF pod
-    # (TS 29.502 6.1.3.2.3.1, TS 29.500 6.10.4). Empty = SMF default (its listen address).
+    # (TS 29.502 6.1.3.2.3.1, TS 29.500 6.10.4). Empty with the UDSF on (udsf.enabled or
+    # coreConfig.smf.enableUdsf yes): the chart writes "<scheme>://oai-smf:8080" (https with
+    # global.sbi.tls) for one SMF pod and for smf.warmStandby (its Service oai-smf selects the
+    # lease holder only, so the apiRoot follows a takeover); smf.activeActive writes its set URI.
+    # Empty with the UDSF off: SMF default (its listen address, the pod IP).
     # Only with one SMF, or several that share the SM contexts through UDSF. With global.sbi.tls
-    # it must be https://, e.g. "https://oai-smf:8080" (the render fails otherwise).
+    # it must be https://, e.g. "https://oai-smf:8080" (the render fails otherwise). An SM
+    # context created before the change keeps the apiRoot the AMF stored for it until the UE
+    # sets it up again or the AMF reselects the SMF.
     locationApiRoot: ""
     enableUsageReporting: "no"
     # OAI key: enable_dl_pdr_in_pfcp_session_establishment (per-UPF under smf.upfs[].config)
@@ -1784,7 +3737,9 @@ coreConfig:
     # numbers: the render fails on a fraction or a string.
     sbiWorkerThreads: 8
 
-  # SBI HTTP client timeout (ms) — default OAI is 3000; raise on busy labs to avoid NRF heartbeat false failures
+  # SBI HTTP client timeout (ms) — default OAI is 3000; raise on busy labs to avoid NRF heartbeat false failures.
+  # With amf/smf.warmStandby.enabled the render refuses 30000 or more: a standby's blocked UDSF lease
+  # attempt would outlast the 30 s staleness limit of its standby/answered files (not-Ready, liveness).
   httpRequestTimeoutMs: 10000
 
   # NRF configuration
@@ -1859,11 +3814,54 @@ coreConfig:
     generateRandom: true
     connectionTimeout: 10
 
+# --- Priority classes ---
+# PriorityClasses (templates/priorityclasses.yaml): firecell-prio-crit 1000000 (AMF, UDR, NRF),
+# -high 900000 (SMF, UPF), -normal 800000 (PCF, UDM, AUSF, ...), -support 700000 (IMS, ext-dn),
+# -nms 500000 (NMS chart). create false: the chart renders none (they must exist already).
+priorityClasses:
+  create: true
+  # preemptionPolicy of the core classes crit, high and normal: Never (default, as before: they
+  # only go first in the scheduling queue) or PreemptLowerPriority (fast-recovery review R14:
+  # a core pod that does not fit may evict lower-priority pods, firecell-prio-nms first).
+  # support and nms stay Never. Kubernetes cannot limit the victims to one class: the scheduler
+  # "attempts to choose a set of targets with the lowest priority", so the nms pods (500000) and
+  # pods without a class (0) go first, but a crit pod may also evict high/normal/support pods
+  # when that is the only fit. PDBs are respected best effort only. PreemptLowerPriority needs
+  # udsf, udsf.redis and mysql priorityClassName set (when enabled): the render fails otherwise.
+  # preemptionPolicy of a PriorityClass is immutable: switching it on an installed release fails
+  # the upgrade until the three classes are deleted (kubectl delete priorityclass
+  # firecell-prio-crit firecell-prio-high firecell-prio-normal; crit has helm.sh/resource-policy
+  # keep). Pods take the policy at admission, so only pods created afterwards use it.
+  # NMS impact when switched on (accelleran/helm-charts#1975): the NMS pods
+  # (firecell-prio-nms) and every platform pod without a class (Flux helm-controller, CNPG,
+  # cert-manager, platform-monitor: priority 0 on fc-ha) are the first victims, so after a node
+  # loss a core NF can evict nms-db or helm-controller and stop the NMS or core-deploy.
+  # Precondition before using it: PriorityClasses for the platform controllers in galaxy
+  # (LLD-MGMT-PLANE-HA §2).
+  corePreemptionPolicy: Never
+
 # --- Network Policies ---
+
 networkPolicies:
   enabled: true
+  # -- Render the Cilium policies (CiliumNetworkPolicy, cilium.io/v2) even when the render
+  # cannot see the cluster's API list (helm template, a GitOps render). Unset: they render
+  # only when the cluster serves cilium.io/v2/CiliumNetworkPolicy.
+  ciliumPolicies: false
   # Whether to allow ingress from nms.namespace (defaults to true when fcAcsAgent enabled)
   allowNmsNamespace: true
+  # -- AD-199-upd2: callers of the AMF's MnS port 9091. With network policies on, the AMF (the per-seat AMF or the single-AMF Deployment) has its own policy (amf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other AMF port keeps the cp-isolation sources. An empty list closes 9091.
+  amfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
+  # -- Callers of the MnS port of the other control-plane NFs (AUSF, UDM, UDR, PCF, NRF, EIR, NEF, UDSF; MnS port 9091, fixed in the NFs). With network policies on, each enabled NF has its own policy (<nf>-mns, the counterpart of smf-mns): the MnS port only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace; every other port keeps the cp-isolation sources. An empty list closes the MnS port. The UPF is outside these policies.
+  nfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
+  # -- Callers of the SMF MnS port 9091 (AD-138). With network policies on, the SMF has its own
+  # policy (smf-mns): 9091 only from pods of nms.namespace with one of these app labels (the
+  # firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other SMF
+  # port keeps the cp-isolation sources. An empty list closes 9091. A host-network SMF gets
+  # no policy (NOTES warns).
+  smfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
+  # -- AD-286 (N2-10): callers of the N2 front's MnS port 9091. With network policies and n2front on, the front has its own policy (n2-front-mns): 9091 only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace and n2front.mns.enabled; SCTP on any port only from the AMF seat pods (app oai-amf); nothing else. An empty list closes 9091.
+  n2frontMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
   allowedNamespaces: []
   # CIDRs allowed to reach core NFs from outside the cluster (RAN, gNB, test hosts)
   # Example: ["10.218.184.0/24"] to allow the Multipass lab subnet
@@ -1890,6 +3888,16 @@ nms:
   sbiClientCert:
     enabled: true
     secretName: sbi-tls-nms
+  # -- Certificate for firecell-platform-monitor (mutual TLS on its MnS port 9091 and to the NMS's
+  # notification receiver): signed, kept and skipped as sbiClientCert, CN firecell-platform-monitor
+  # with the DNS names of its Service in the NMS namespace. The chart does not run the monitor: who
+  # deploys it mounts the Secret at /etc/firecell/sbi-tls; until then it has no effect. Once it is
+  # mounted, the monitor refuses cleartext on 9091, so first move its probes to the health port 9093
+  # and upgrade the NMS. Minimum image: the first nms-firecell-platform-monitor with MnS TLS. source
+  # certManager or secrets: make it yourself (README, "Certificate of the platform monitor").
+  platformMonitorCert:
+    enabled: true
+    secretName: sbi-tls-platform-monitor
 
 # --- Helm Lifecycle Hooks (Standalone Atomic Install / Upgrade / Uninstall) ---
 # preFlight.enabled, postFlight.enabled and postDelete.enabled switch one hook off each
@@ -1916,16 +3924,41 @@ hooks:
     intervalSeconds: 4
     verifyNrfRegistrations: true
     verifyPfcpAssociation: true
+    # hostNetwork UPF datapath Job (<release>-postflight-datapath): per UPF instance,
+    # the N3 IP on its N3 interface, the PFCP macvlan address and the N6 policy
+    # routing table. The Job runs on ONE node (upf.nodeSelector) and checks every
+    # instance there: with upf.instances[] placed on other nodes (per-instance
+    # nodeSelector), set this to false or the hook fails. false skips only those
+    # per-instance checks; the PFCP/GTP-U socket check stays (it needs a UPF on
+    # the Job's node). Default true; left commented so the values digest in
+    # <release>-release-info does not change for existing installs.
+    # verifyUpfDatapath: true
   # Pre-upgrade database step (templates/hooks/pre-upgrade-db.yaml), chart MySQL only: widens
-  # the callback URI columns of older schemas to varchar(255) and creates MbsSubscriptionData,
-  # which the init scripts add only on an empty data directory. No-op on an up-to-date DB.
+  # the callback URI columns of older schemas to varchar(255), creates MbsSubscriptionData and the
+  # SIM lock table OperatorSpecificData, and
+  # adds the primary keys of the PCF ODB container tables (stops, without deleting, if a table
+  # holds duplicate keys), which the init scripts add only on an empty data directory. No-op on
+  # an up-to-date DB.
   dbUpgrade:
     enabled: true
     timeoutSeconds: 180
+    # The PCF ODB primary-key step (checks for duplicate keys, adds the keys; the
+    # SliceDnnPolicyDecision tables are created when missing either way). false skips only this step, for a site that
+    # cannot remove duplicate rows before the upgrade; run sql/upgrade/pcf-odb-primary-keys.sql
+    # by hand later. The other steps of the Job still run.
+    pcfPrimaryKeys: true
   postDelete:
     enabled: true
     image: ""
     timeoutSeconds: 90
+    # true (as before): helm uninstall deletes each UPF instance's N3 interface when
+    # it is a macvlan or is named upf-n3, also with autoCreateN3Macvlan false.
+    # false: delete it only when autoCreateN3Macvlan is true, so N3 macvlans the
+    # host provisions (e.g. galaxy host_macvlans) survive an uninstall. Note that
+    # the UPF init also creates the N3 macvlan when it is missing; with false such
+    # a macvlan stays after uninstall unless autoCreateN3Macvlan is true.
+    # Default true; left commented so the values digest does not change.
+    # deleteHostN3Macvlan: true
 
 # --- Image Pull Secret ---
 # Pre-create before helm install (Docker Hub):

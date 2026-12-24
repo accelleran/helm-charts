@@ -258,6 +258,7 @@ CREATE TABLE `DnnPolicyDecision_PccRuleIds` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `DnnPolicyDecision_PccRuleIds_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `DnnPolicyDecision` (`Dnn`)
@@ -320,7 +321,8 @@ CREATE TABLE `AccessAndMobilitySubscriptionData` (
   `ptwParametersList` json DEFAULT NULL,
   `iabOperationAllowed` tinyint(1) DEFAULT NULL,
   `wirelineForbiddenAreas` json DEFAULT NULL,
-  `wirelineServiceAreaRestriction` json DEFAULT NULL
+  `wirelineServiceAreaRestriction` json DEFAULT NULL,
+  PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- Amf3GppAccessRegistration
@@ -347,7 +349,8 @@ CREATE TABLE `Amf3GppAccessRegistration` (
   `registrationTime` varchar(50) DEFAULT NULL,
   `vgmlcAddress` json DEFAULT NULL,
   `contextInfo` json DEFAULT NULL,
-  `noEeSubscriptionInd` tinyint(1) DEFAULT NULL
+  `noEeSubscriptionInd` tinyint(1) DEFAULT NULL,
+  PRIMARY KEY (`ueid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- AuthenticationStatus
@@ -358,7 +361,8 @@ CREATE TABLE `AuthenticationStatus` (
   `timeStamp` varchar(50) NOT NULL,
   `authType` varchar(25) NOT NULL,
   `servingNetworkName` varchar(50) NOT NULL,
-  `authRemovalInd` tinyint(1) DEFAULT NULL
+  `authRemovalInd` tinyint(1) DEFAULT NULL,
+  PRIMARY KEY (`ueid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- AuthenticationSubscription
@@ -375,7 +379,8 @@ CREATE TABLE `AuthenticationSubscription` (
   `vectorGenerationInHss` tinyint(1) DEFAULT NULL,
   `n5gcAuthMethod` varchar(15) DEFAULT NULL,
   `rgAuthenticationInd` tinyint(1) DEFAULT NULL,
-  `supi` varchar(20) DEFAULT NULL
+  `supi` varchar(20) DEFAULT NULL,
+  PRIMARY KEY (`ueid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- SdmSubscriptions
@@ -395,7 +400,8 @@ CREATE TABLE `SdmSubscriptions` (
   `immediateReport` tinyint(1) DEFAULT NULL,
   `report` json DEFAULT NULL,
   `supportedFeatures` varchar(50) DEFAULT NULL,
-  `contextInfo` json DEFAULT NULL
+  `contextInfo` json DEFAULT NULL,
+  PRIMARY KEY (`subsId`,`ueid`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- SessionManagementSubscriptionData
@@ -412,7 +418,8 @@ CREATE TABLE `SessionManagementSubscriptionData` (
   `sharedTraceDataId` varchar(50) DEFAULT NULL,
   `expectedUeBehavioursList` json DEFAULT NULL,
   `suggestedPacketNumDlList` json DEFAULT NULL,
-  `3gppChargingCharacteristics` varchar(50) DEFAULT NULL
+  `3gppChargingCharacteristics` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- SmfRegistrations
@@ -433,7 +440,8 @@ CREATE TABLE `SmfRegistrations` (
   `deregCallbackUri` varchar(255) DEFAULT NULL,
   `registrationReason` json DEFAULT NULL,
   `registrationTime` varchar(50) DEFAULT NULL,
-  `contextInfo` json DEFAULT NULL
+  `contextInfo` json DEFAULT NULL,
+  PRIMARY KEY (`ueid`,`subpduSessionId`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- SmfSelectionSubscriptionData
@@ -442,18 +450,11 @@ CREATE TABLE `SmfSelectionSubscriptionData` (
   `servingPlmnid` varchar(15) NOT NULL,
   `supportedFeatures` varchar(50) DEFAULT NULL,
   `subscribedSnssaiInfos` json DEFAULT NULL,
-  `sharedSnssaiInfosId` varchar(50) DEFAULT NULL
+  `sharedSnssaiInfosId` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 -- Indexes
-ALTER TABLE `AccessAndMobilitySubscriptionData` ADD PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE;
-ALTER TABLE `Amf3GppAccessRegistration` ADD PRIMARY KEY (`ueid`);
-ALTER TABLE `AuthenticationStatus` ADD PRIMARY KEY (`ueid`);
-ALTER TABLE `AuthenticationSubscription` ADD PRIMARY KEY (`ueid`);
-ALTER TABLE `SdmSubscriptions` ADD PRIMARY KEY (`subsId`,`ueid`) USING BTREE;
-ALTER TABLE `SessionManagementSubscriptionData` ADD PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE;
-ALTER TABLE `SmfRegistrations` ADD PRIMARY KEY (`ueid`,`subpduSessionId`) USING BTREE;
-ALTER TABLE `SmfSelectionSubscriptionData` ADD PRIMARY KEY (`ueid`,`servingPlmnid`) USING BTREE;
 ALTER TABLE `SdmSubscriptions` MODIFY `subsId` int(10) UNSIGNED NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=3;
 COMMIT;
 
@@ -514,34 +515,42 @@ ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefQosData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefQosData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefAltQosParams` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefAltQosParams_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefTcData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefTcData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefChgData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefChgData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefChgN3gData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefChgN3gData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefUmData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefUmData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefUmN3gData` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefUmN3gData_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 CREATE TABLE `PccRuleODB_RefQosMon` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `PccRuleODB_RefQosMon_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `PccRuleODB` (`PccRuleId`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 -- QosData
@@ -585,6 +594,7 @@ CREATE TABLE `SlicePolicyDecision` (
 CREATE TABLE `SlicePolicyDecision_PccRuleIds` (
   `object_id_Sst` INT NOT NULL, `object_id_Sd` VARCHAR(128) NOT NULL,
   `object_id_SdIsSet` TINYINT(1) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id_Sst`, `object_id_Sd`, `object_id_SdIsSet`, `index`),
   CONSTRAINT `SlicePolicyDecision_PccRuleIds_object_id_fk` FOREIGN KEY (`object_id_Sst`, `object_id_Sd`, `object_id_SdIsSet`)
   REFERENCES `SlicePolicyDecision` (`Snssai_Sst`, `Snssai_Sd`, `Snssai_SdIsSet`) ON DELETE CASCADE) ENGINE=InnoDB;
 
@@ -598,6 +608,7 @@ CREATE TABLE `SupiPolicyDecision` (
 
 CREATE TABLE `SupiPolicyDecision_PccRuleIds` (
   `object_id` VARCHAR(128) NOT NULL, `index` BIGINT UNSIGNED NOT NULL, `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`, `index`),
   CONSTRAINT `SupiPolicyDecision_PccRuleIds_object_id_fk` FOREIGN KEY (`object_id`) REFERENCES `SupiPolicyDecision` (`Supi`) ON DELETE CASCADE) ENGINE=InnoDB;
 
 -- TrafficControlDataODB

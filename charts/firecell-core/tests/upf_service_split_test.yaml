@@ -1,0 +1,185 @@
+# The UPF Service oai-upf<suffix> is always ClusterIP and carries PFCP, GTP-U and the
+# management port. The N3 address (upf.serviceType other than ClusterIP) is a separate
+# Service oai-upf<suffix>-n3 with GTP-U and PFCP only.
+suite: upf services
+templates:
+  - templates/upf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default (LoadBalancer, metallb): oai-upf is ClusterIP with the management port"
+    set:
+      network.upfExternalIP: 198.51.100.10
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: oai-upf
+      - documentIndex: 0
+        equal:
+          path: spec.type
+          value: ClusterIP
+      - documentIndex: 0
+        contains:
+          path: spec.ports
+          content:
+            name: mns
+            port: 9091
+            targetPort: 9091
+            protocol: TCP
+      - documentIndex: 0
+        notExists:
+          path: metadata.annotations
+      - documentIndex: 0
+        notExists:
+          path: spec.externalTrafficPolicy
+  - it: "default (LoadBalancer, metallb): oai-upf-n3 holds the address, GTP-U and PFCP only"
+    set:
+      network.upfExternalIP: 198.51.100.10
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: oai-upf-n3
+      - equal:
+          path: spec.type
+          value: LoadBalancer
+      - equal:
+          path: spec.externalTrafficPolicy
+          value: Local
+      - equal:
+          path: metadata.annotations["metallb.universe.tf/loadBalancerIPs"]
+          value: 198.51.100.10
+      - equal:
+          path: metadata.annotations["metallb.universe.tf/address-pool"]
+          value: firecell-up-pool
+      - equal:
+          path: metadata.labels["firecell.io/purpose"]
+          value: n3
+      - equal:
+          path: spec.selector.app
+          value: oai-upf
+      - equal:
+          path: spec.ports
+          value:
+            - name: gtpu
+              port: 2152
+              targetPort: 2152
+              protocol: UDP
+            - name: pfcp
+              port: 8805
+              targetPort: 8805
+              protocol: UDP
+  - it: "fcaps off: no management port on oai-upf"
+    set:
+      upf.fcaps.enabled: false
+    documentIndex: 0
+    asserts:
+      - notContains:
+          path: spec.ports
+          any: true
+          content:
+            name: mns
+  - it: "cilium: the -n3 Service carries the cilium address annotation"
+    set:
+      network.upfExternalIP: 198.51.100.10
+      network.loadBalancer.provider: cilium
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: 198.51.100.10
+      - notExists:
+          path: metadata.annotations["metallb.universe.tf/loadBalancerIPs"]
+  - it: "serviceType ClusterIP: only oai-upf, no -n3 Service"
+    set:
+      upf.serviceType: ClusterIP
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: oai-upf
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - contains:
+          path: spec.ports
+          any: true
+          content:
+            name: mns
+  - it: "serviceType NodePort: the -n3 Service is NodePort, without address annotations"
+    set:
+      upf.serviceType: NodePort
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.type
+          value: NodePort
+      - notExists:
+          path: metadata.annotations
+      - notExists:
+          path: spec.externalTrafficPolicy
+  - it: "two instances: one ClusterIP and one -n3 Service each, own pool per instance"
+    set:
+      network.metallb.upInstances: true
+      upf.instances:
+        - suffix: "-a"
+          n3IP: 198.51.100.11
+        - suffix: "-b"
+          n3IP: 198.51.100.12
+    asserts:
+      - hasDocuments:
+          count: 4
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: oai-upf-a
+      - documentIndex: 0
+        equal:
+          path: spec.type
+          value: ClusterIP
+      - documentIndex: 1
+        equal:
+          path: metadata.name
+          value: oai-upf-a-n3
+      - documentIndex: 1
+        equal:
+          path: metadata.annotations["metallb.universe.tf/address-pool"]
+          value: firecell-up-pool-0
+      - documentIndex: 3
+        equal:
+          path: metadata.name
+          value: oai-upf-b-n3
+      - documentIndex: 3
+        equal:
+          path: metadata.annotations["metallb.universe.tf/loadBalancerIPs"]
+          value: 198.51.100.12
+      - documentIndex: 3
+        equal:
+          path: metadata.annotations["metallb.universe.tf/address-pool"]
+          value: firecell-up-pool-1
+  - it: "suffixes \"\" and \"-n3\" with a LoadBalancer: refused, oai-upf-n3 would repeat"
+    set:
+      upf.instances:
+        - suffix: ""
+          n3IP: 198.51.100.11
+        - suffix: "-n3"
+          n3IP: 198.51.100.12
+    asserts:
+      - failedTemplate:
+          errorPattern: "upf.instances: Service oai-upf-n3 would be rendered twice"
+  - it: "suffixes \"\" and \"-n3\" with ClusterIP: accepted, no -n3 Services"
+    set:
+      upf.serviceType: ClusterIP
+      upf.instances:
+        - suffix: ""
+          n3IP: 198.51.100.11
+        - suffix: "-n3"
+          n3IP: 198.51.100.12
+    asserts:
+      - hasDocuments:
+          count: 2

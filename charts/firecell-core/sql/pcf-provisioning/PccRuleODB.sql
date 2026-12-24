@@ -64,6 +64,8 @@ CREATE TABLE `PccRuleODB_RefQosData` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`,
+               `index`),
   CONSTRAINT `PccRuleODB_RefQosData_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `PccRuleODB` (`PccRuleId`)
@@ -80,6 +82,8 @@ CREATE TABLE `PccRuleODB_RefAltQosParams` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`,
+               `index`),
   CONSTRAINT `PccRuleODB_RefAltQosParams_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `PccRuleODB` (`PccRuleId`)
@@ -96,6 +100,8 @@ CREATE TABLE `PccRuleODB_RefTcData` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`,
+               `index`),
   CONSTRAINT `PccRuleODB_RefTcData_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `PccRuleODB` (`PccRuleId`)
@@ -112,6 +118,8 @@ CREATE TABLE `PccRuleODB_RefChgData` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`,
+               `index`),
   CONSTRAINT `PccRuleODB_RefChgData_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `PccRuleODB` (`PccRuleId`)
@@ -128,6 +136,8 @@ CREATE TABLE `PccRuleODB_RefChgN3gData` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`,
+               `index`),
   CONSTRAINT `PccRuleODB_RefChgN3gData_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `PccRuleODB` (`PccRuleId`)
@@ -144,6 +154,8 @@ CREATE TABLE `PccRuleODB_RefUmData` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`,
+               `index`),
   CONSTRAINT `PccRuleODB_RefUmData_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `PccRuleODB` (`PccRuleId`)
@@ -160,6 +172,8 @@ CREATE TABLE `PccRuleODB_RefUmN3gData` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`,
+               `index`),
   CONSTRAINT `PccRuleODB_RefUmN3gData_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `PccRuleODB` (`PccRuleId`)
@@ -176,6 +190,8 @@ CREATE TABLE `PccRuleODB_RefQosMon` (
   `object_id` VARCHAR(128) NOT NULL,
   `index` BIGINT UNSIGNED NOT NULL,
   `value` TEXT NOT NULL,
+  PRIMARY KEY (`object_id`,
+               `index`),
   CONSTRAINT `PccRuleODB_RefQosMon_object_id_fk`
     FOREIGN KEY (`object_id`)
     REFERENCES `PccRuleODB` (`PccRuleId`)

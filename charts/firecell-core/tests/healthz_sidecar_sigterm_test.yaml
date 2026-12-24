@@ -1,0 +1,116 @@
+# The healthz sidecar (firecell-5gc.healthzSidecar) exits on SIGTERM. Its sh is PID 1 and
+# PID 1 gets no default signal action, so the earlier `exec busybox httpd` (httpd as PID 1)
+# ignored SIGTERM and every deleted NF pod stayed Terminating until the SIGKILL at
+# terminationGracePeriodSeconds (30 s, fc-ha 10 Dec). Now httpd runs in the background and
+# the sh traps TERM: it keeps the probe answers while /health is published (at most 5 s),
+# then stops httpd and the check loop and exits 0. An httpd that exits on its own still
+# ends the container with httpd's status. One case per sidecar shape: plain (NRF), warm
+# standby with the holder label (AMF), SMF seats, hostNetwork UPF (no container port).
+suite: healthz sidecar exits on sigterm
+templates:
+  - templates/nrf/deployment.yaml
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "plain (nrf): httpd in the background, TERM trapped, bounded linger, exit 0"
+    template: templates/nrf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[0]
+          value: /bin/sh
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: exec busybox httpd
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\n *busybox httpd -f -p 9090 -h /tmp/www &\n *_httpd=\$!\n'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\) &\n *_loop=\$!\n'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\n *trap _term TERM INT\n'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'while \[ -e /tmp/www/health \] && \[ "\$\{_t\}" -lt 5 \]; do'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'kill "\$\{_httpd\}" "\$\{_loop\}" 2>/dev/null\n *exit 0\n'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'wait "\$\{_httpd\}"\n *_rc=\$\?\n *kill "\$\{_loop\}" 2>/dev/null\n *exit "\$\{_rc\}"'
+      # the check loop itself is unchanged
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'if \[ -z "\$\{READY_FILE:-\}" \] \|\| \[ -e "\$\{READY_FILE\}" \]; then'
+
+  - it: "warm standby (amf): the holder-label /ready path is kept, the same TERM handling"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.readyMarker.enabled: true
+      amf.warmStandby.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: LEASE_HOLDER_LINE, value: 'firecell.io/lease="holder"'}
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'if \[ -r "\$\{LEASE_LABELS_FILE\}" \] && ! grep -Fqx "\$\{LEASE_HOLDER_LINE\}" "\$\{LEASE_LABELS_FILE\}"; then'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'if \{ \[ "\$\{_nh\}" = 1 \] && \[ "\$\{_ans\}" = 1 \]; \} \|\| \{ \[ "\$\{_nh\}" = 0 \] && \[ -e "\$\{READY_FILE\}" \]; \}; then'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: exec busybox httpd
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\n *trap _term TERM INT\n'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'while \[ -e /tmp/www/health \] && \[ "\$\{_t\}" -lt 5 \]; do'
+
+  - it: "smf seats: the same TERM handling (seat readiness stays the exec probe on the smf container)"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "smf")].readinessProbe.exec.command[2]
+          value: 'test -f "$NF_READY_FILE"'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: exec busybox httpd
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\n *trap _term TERM INT\n'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: 'while \[ -e /tmp/www/health \] && \[ "\$\{_t\}" -lt 5 \]; do'
+
+  - it: "hostNetwork upf: httpd on the configured health port in the background, TERM trapped"
+    template: templates/upf/deployment-oai.yaml
+    set:
+      upf.hostNetwork: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "healthz")].ports
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: exec busybox httpd
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\n *busybox httpd -f -p [0-9]+ -h /tmp/www &\n *_httpd=\$!\n'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "healthz")].command[2]
+          pattern: '\n *trap _term TERM INT\n'

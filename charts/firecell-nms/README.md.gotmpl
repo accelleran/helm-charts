@@ -33,6 +33,7 @@ Names are fixed, not derived from the release name, so other releases can rely o
 |---------|------|--------|
 | `nms-front` | 80 | UI, `/nginx-health` (nginx only), `/healthz` (the API's `/healthz` through nginx, no login) |
 | `nms-api` | 8080 | API, `/healthz`, FCAPS notification receiver, Grafana alert webhook `/api/alarms/webhook` |
+| `nms-api` | 8443 | FCAPS notification receiver over mutual TLS, for core NFs whose MnS answers over TLS (open only while Secret `sbi-tls-nms` is mounted) |
 | `nms-db` | 3306 | Backend MySQL |
 | `nms-victoria-metrics` | 8430 | VictoriaMetrics (Prometheus API) |
 | `fc-acs` | 8080 | ACS northbound API, for the NMS (only with `acs.enabled`) |
@@ -101,6 +102,9 @@ subjects:
   - kind: ServiceAccount
     name: nms
     namespace: <nms-namespace>
+  - kind: ServiceAccount
+    name: nms-control-plane
+    namespace: <nms-namespace>
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -125,9 +129,14 @@ subjects:
   - kind: ServiceAccount
     name: nms
     namespace: <nms-namespace>
+  - kind: ServiceAccount
+    name: nms-control-plane
+    namespace: <nms-namespace>
 ```
 
 Until a chart carries these, the NMS sees no pods in that namespace (element readiness is unknown), and its CM writes, support bundles and lifecycle operations there fail with Forbidden.
+
+The control plane runs as its own ServiceAccount, `nms-control-plane`; nms-api and nms-worker run as `nms`. The core, CU, DU and Domain Proxy charts bind both accounts in their namespaces; before upgrading from 0.2.2 or older, see the order in section 4. In the NMS namespace `nms` has the Role `nms-self` and, with `backend.branding.configMap`, `nms-branding`, and it alone reads the nodes; the control plane builds no support bundles and serves no branding, so it has none of these. Its one Role there, `nms-control-plane-snmp-keys`, can create Secrets (Kubernetes cannot narrow `create` by name) and read the one Secret `nms-snmp-keys`. The control plane creates that Secret, immutable, the first time the SNMP northbound module is switched on: the private sealing keys and the SNMP engine ID suffix. nms-api seals the SNMP credentials with the public key in the database, and cannot read the private key.
 
 ### 2.2 O1 NETCONF Login
 
@@ -173,7 +182,7 @@ The install completes in one pass, with or without `--wait`, which also makes it
 - The API and worker can start between `migrate` and `bootstrap`, before the catalogue is seeded. On a first install they briefly serve an empty network.
 - While the database is unreachable, the init containers log the error class and the MySQL error number: 1045 is a wrong user or password, 2003 or 2005 a server that cannot be reached yet. They never log the URL or the password.
 
-Bootstrap seeds the catalogue only when it is empty: `backend.config.seedDnnsJson` and `seedSliceJson` matter on the first install only.
+A new NMS starts with the PLMN, slice and DNNs in `backend.config.defaultPlmn`, `seedSliceJson` and `seedDnnsJson`; the defaults are firecell-core's defaults. With an nms-backend image that has accelleran/nms-backend#497, set the three to `""` to start without them: the NMS then reads them from the core once the AMF, SMF and UPF are registered, and refuses SIMs until then. Do not set them empty with the pinned 6.0.1, which seeds 00101, slice 1/000001 and a DNN called "default" instead. They matter on the first install only: an upgrade does not touch the PLMN, slices and DNNs that are there.
 
 ### 3.1 Site Logos
 
@@ -191,6 +200,7 @@ File names, sizes and checks: nms-frontend `docs/LOGO_CUSTOMIZATION.md`.
 
 ## 4. Upgrades and Rollbacks
 
+- **From 0.2.2 or older: upgrade the core, CU, DU and Domain Proxy charts first, this chart last.** The control plane now runs as `nms-control-plane`, and only those charts' new versions give that account its rights in their namespaces. With this chart upgraded first, the control plane gets Forbidden there: the NMS no longer knows whether the elements' pods are ready and does not write the Domain Proxy's allowlist, until each of those releases is upgraded too. The other order is safe: the new versions still bind `nms`, and a binding may name an account that does not exist yet. If you set `nms.rbac: false` there, add `nms-control-plane` to your own bindings instead. Keep the core's SBI TLS and OAuth2 as they are during this upgrade, and turn them on after the NMS is upgraded: 0.2.2 does not mount the client certificate and cannot reach a core that requires it.
 - **Migrations run once, before new pods serve.** On an upgrade that changes the backend image, the old control plane stops first. That takes up to `backend.terminationGracePeriodSeconds` (660s by default), while it finishes in-flight work. The new control plane then migrates. New API and worker pods wait for the migrated schema; until then the old pods keep serving.
 - **Timeouts.** New API and worker pods can wait for the grace period plus the migration, so their rollout deadline (`backend.progressDeadlineSeconds`, 1200s) must exceed the grace period; the chart refuses to render otherwise. Give `helm upgrade --timeout`, or the HelmRelease `spec.timeout`, at least 20m with the defaults, and more if you raise either value.
 - **Rolling the image back across a migration needs a manual schema downgrade.** The backend starts only on exactly its own head revision. An older image on a newer schema stops in `check-schema` / `wait-for-schema`, with `database is at migration <rev>, ahead of this image (head <old head>)`, and stays down. The API pods of the newer image keep serving: with two replicas, the rollout cannot take one away. Downgrade the schema with the newer image, from one of those pods; the older pods then start on their next retry:
@@ -202,21 +212,103 @@ File names, sizes and checks: nms-frontend `docs/LOGO_CUSTOMIZATION.md`.
 
   A downgrade can drop data that the newer schema added. Back up `nms-db-data` first.
 - **Keep Flux upgrade remediation off** (`spec.upgrade.remediation`, off by default). An automatic rollback after a failed upgrade that migrated would hit exactly this case. This holds until the backend adopts expand/contract migrations and a compatibility check, instead of exact-head equality.
+- **Taking over a release that Flux installed needs `--force-conflicts` with Helm 4.** Helm 4 applies server-side, and Flux's `helm-controller` owns the fields of the objects it installed (labels, the release-info ConfigMap, NetworkPolicy rules). A `helm upgrade --install` from the CLI then fails with `conflict occurred while applying object ... conflicts with "helm-controller"`. Suspend the HelmRelease (and the Kustomization that applies it) first, then run the upgrade with `--force-conflicts`. Objects created by hand in the release's namespace need the Helm ownership annotations (`meta.helm.sh/release-name`, `meta.helm.sh/release-namespace`) and the label `app.kubernetes.io/managed-by: Helm` before Helm can adopt them.
 
 ## 5. Gateway Identity
 
+### JWT mode (`backend.auth`)
+
+With `backend.auth.enabled=true` the API validates the Zitadel access token itself: oauth2-proxy forwards it as `X-Forwarded-Access-Token` (`pass_access_token`), machine callers send `Authorization: Bearer`. The API checks the signature against Zitadel's keys, the issuer, the project audience (`project-id`) and the client (`client-ids-json`, the `azp` claim), then introspects the token with its own API app (`introspection`) for the current roles. A forged `X-Forwarded-User` is ignored in this mode, so it cannot be combined with `backend.config.trustGatewayHeaders` (the render fails).
+
+The oauth2-proxy app in Zitadel must issue JWT access tokens (token type JWT). Zitadel's default is an opaque Bearer token, which the API rejects with 401. The Flux recipe sets this.
+
+- The ids Zitadel only knows at runtime come from the ConfigMap `backend.auth.configMap.name` (default `nms-oidc`), keys `project-id` and `client-ids-json` (a JSON list). The Flux recipe's OIDC ensure loop writes it. The API reads it as files and picks up changes without a restart. Until both keys are there, the API's readiness probe (`/readyz` in JWT mode) fails, so the pod gets no traffic and a rollout keeps the old pods; the log says which key is missing. Liveness stays on `/healthz`, so a missing ConfigMap never restarts the pod.
+- Without the recipe (tests, small installs) set `backend.auth.configMap.create=true` with `backend.auth.configMap.projectId` and `backend.auth.configMap.clientIds`, and the chart renders the ConfigMap. Never combine this with the recipe's ensure loop: both write the same ConfigMap, and Helm reverts the loop's writes on every upgrade.
+- `backend.auth.introspection.existingSecret` holds the introspection app's Zitadel JSON key under `key.json` (the API reads the app's client id from it). `backend.auth.caBundle.existingSecret` holds the CA of Zitadel's certificate under `caBundle.key`, when it is not in the system trust store. The signing keys are always read from `<issuer>/oauth/v2/keys`.
+- `backend.auth.userManagement` turns on `/api/admin/users`: the API manages Users-organisation accounts with the service account key in `userManagement.existingSecret` (under `key.json`, at `userManagement.apiUrl`, default the issuer). It finds the Users organisation, the project's owner and the project grant from that service account, which needs `project.read` (`ORG_USER_MANAGER` has it).
+- Only the `nms-api` pods get these settings and keys.
+- Roles are the five NMS roles (`basic_viewer`, `ot_manager`, `it_manager`, `si`, `super_admin`); each includes the ones below it. The installed `operator` key ranks as `si`, `viewer` as `basic_viewer`. See the backend's `docs/identity-and-preferences.md`.
+
+### Header mode (`backend.config.trustGatewayHeaders`)
+
 Behind oauth2-proxy, set `backend.config.trustGatewayHeaders=true` and `networkPolicy.enabled=true` (the first without the second fails the render). The backend then believes `X-Forwarded-User` / `-Groups` without checking a token, so the NetworkPolicies decide who can send them:
 
-- `nms-api`: port 8080 from `nms-front`, oauth2-proxy (`app.kubernetes.io/name: <networkPolicy.oauth2ProxyLabel>`), every pod in `rbac.coreNamespace` (NFs post FCAPS notifications without a token) and `networkPolicy.extraFrom`. Add the Grafana that posts alerts and the platform monitor there.
+- `nms-api`: port 8080 from `nms-front`, oauth2-proxy (`app.kubernetes.io/name: <networkPolicy.oauth2ProxyLabel>`), every pod in `rbac.coreNamespace` (NFs post FCAPS notifications without a token) and `networkPolicy.extraFrom`. Add the Grafana that posts alerts and the platform monitor there. Port 8443 (FCAPS notifications over mutual TLS) from `rbac.coreNamespace` and `networkPolicy.extraFrom` (a host-network NF arrives as node traffic: admit its node addresses there for both ports); the backend also checks each client certificate against the NF it expects.
 - `nms-front`: port 80 from oauth2-proxy and `networkPolicy.frontExtraFrom`. nginx forwards the identity headers, so it is closed too.
 
 Anything else that connects to `nms-front` or `nms-api` directly, such as a readiness probe from another namespace, needs its own entry in `frontExtraFrom` or `extraFrom`. It must not pass a client's `X-Forwarded-*` headers along.
 
 Roles come only from `X-Forwarded-Groups`. The backend reads it as a JSON object whose keys are the role names, which is the shape of Zitadel's project roles claim (`urn:zitadel:iam:org:project:roles`), for example `{"operator": {"<org-id>": "<domain>"}}`:
 
-- Reads need only an authenticated user. Writes need the `operator` role.
-- A missing, empty or malformed header means no roles, so every write answers 403 `this action needs the 'operator' role`, even for a Zitadel admin.
+- Reads need only an authenticated user. Each write needs its lowest NMS role (as in JWT mode); the installed `operator` key ranks as `si`.
+- A missing, empty or malformed header means no roles, so every write answers 403, even for a Zitadel admin.
 - For the header to carry roles, users need a grant of the project's roles in Zitadel, Zitadel has to put the roles claim into the token (assert roles on authentication), and oauth2-proxy has to read that claim as its groups (`oidc_groups_claim`).
+
+### 5.1 Alarm ingest and the webhook token
+
+`nms-front` answers 404 for `/api/alarms/webhook` and `/api/fcaps/`: Grafana and the NFs post to the `nms-api` Service directly, and a browser has no reason to reach them, so a signed-in user cannot inject an alarm through the gateway.
+
+`/metrics-api/` forwards only `/metrics-api/query` and `/metrics-api/query_range` (the Device Performance charts) to VictoriaMetrics; every other path under it is 404. VictoriaMetrics has no authentication of its own, and the rest of its `/api/v1/` writes and deletes: a written `nms_alarm_active` series would raise an alarm through Grafana, and `admin/tsdb/delete_series` would erase PM history.
+
+The alarm webhook token Secret (`backend.alarmWebhookToken.secretName`, default `nms-alarm-webhook-token`, key `token`) is created by the installer, never by the chart. It is mounted into nms-api only, at `/var/run/secrets/nms/alarm-webhook/token` (mode 0440 with the pod's fsGroup), with `optional: true`, so a release without it starts unchanged and the webhook takes posts without a token. Once the file exists every webhook post needs `Authorization: Bearer <token>` (one token per line, for rotation); the backend reads it again without a restart. Grafana's contact point must send the same token.
+
+The Galaxy recipe creates the Secret before the NMS. Without Galaxy, create it yourself and give Grafana's contact point the same value:
+
+```sh
+kubectl -n firecell-nms create secret generic nms-alarm-webhook-token --from-literal=token="$(openssl rand -hex 24)"
+```
+
+Until the Secret exists, and with `networkPolicy.enabled: false` (the default), any pod in the cluster can post alarms to `/api/alarms/webhook` through the `nms-api` Service; the 404s of `nms-front` do not cover that path. The token does not protect `/api/fcaps/`, where the NFs post without one. Only `networkPolicy.enabled: true` limits who reaches it.
+
+### SBI security towards the core
+
+firecell-core (0.3.0 on) serves its SBI over mutual TLS and HTTP/2 and checks OAuth2 tokens by default. With `nms.sbiClientCert` on and `tls.source: helm` (its defaults), it writes the NMS's client certificate into this namespace as Secret `sbi-tls-nms` (`ca.crt`, `tls.crt`, `tls.key`, signed by the core's CA). The chart mounts that Secret, with `optional: true` and mode 0440, at `/etc/firecell/sbi-tls` in nms-api, the worker and the control plane (`backend.sbi.clientCertSecret`). The backend always follows it, so there is nothing to set for either kind of core:
+
+- **Secret present:** HTTP/2 over mutual TLS to the UDR, UDM, PCF, AMF and NRF, with every core URL on https. OAuth2 tokens come from the NRF when the core issues them; the NMS registers there as an AF under an id it keeps in its database.
+- **Secret absent:** cleartext HTTP/1.1, as before.
+
+To refuse a core without TLS or OAuth2 tokens, set the NMS setting `FIRECELL_NMS_NG_SBI_POLICY` to `require-secure` in nms-cm Settings (SI, audited). The NMS then sends that core nothing, raises `nms-sbi-policy-blocked` and says why in `GET /api/sbi/status`; it still starts.
+
+The core can write the Secret only into a namespace that already exists (it uses a lookup, which `helm template` never runs). Install in this order: the namespace (the platform recipe's `namespaces` stage), then the core, then the NMS. If the core was installed first, run `helm upgrade` on it once the namespace exists. With `tls.source: certManager` the core makes no NMS certificate, so create `sbi-tls-nms` yourself, with all three keys. With only some of them (`kubectl create secret tls` writes no `ca.crt`) nms-api, the worker and the control plane stop at start with `the SBI TLS files are incomplete`.
+
+The core's Issuer `sbi-ca` works in the core namespace only. Let it sign the certificate there:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: sbi-tls-nms
+  namespace: firecell-core
+spec:
+  secretName: sbi-tls-nms
+  commonName: firecell-nms
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  usages:
+    - client auth
+    - server auth
+  issuerRef:
+    name: sbi-ca
+    kind: Issuer
+```
+
+`server auth` is for the notification receiver on port 8443, which uses the same certificate: a core NF with MnS TLS refuses a receiver without it. It needs no DNS name there, because the NFs compare the certificate's common name with the subscriber (`firecell-nms`) and check no host name. A certificate made earlier with `client auth` only has to be issued again and copied.
+
+Then copy the Secret, which cert-manager writes with `ca.crt`, into the NMS namespace:
+
+```sh
+kubectl -n firecell-core wait --for=condition=Ready certificate/sbi-tls-nms
+kubectl -n firecell-core get secret sbi-tls-nms -o json \
+  | jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' \
+  | kubectl -n firecell-nms apply --server-side -f -
+```
+
+cert-manager renews only the Secret in the core namespace: copy it again after each renewal of the certificate or of the CA `sbi-ca` (the alarm `nms-sbi-cert-expiring` reminds you). For a certificate that renews in place, use a ClusterIssuer backed by the same CA and create the Certificate in the NMS namespace.
+
+The backend picks up changes while it runs. A renewed certificate is loaded without a restart. A new CA, the Secret appearing or going away (still missing about 150 s after a check first found it gone, so a Secret the core deletes and writes again is not a change), or a new SBI policy makes each backend process restart within about two minutes, one at a time (alarm `nms-sbi-trust-changed`). Certificate expiry and token failures raise `nms-sbi-cert-expiring` and `nms-sbi-auth-failed`. `GET /api/sbi/status` (SI) shows the state. Details: nms-backend `docs/sbi-security.md`.
 
 ## 6. Support Logs
 
@@ -247,7 +339,7 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 | `northbound-token` | Token of the northbound API (32 random characters), mounted at `/etc/fc-acs/secrets/northbound-token` (`FC_ACS_NORTHBOUND_TOKEN_FILE`). |
 | `credential-key` | Key that encrypts device credentials and the TLS private key at rest in the ACS database. Losing it means re-bootstrapping every device's credentials. 48 random characters, mounted at `/etc/fc-acs/secrets/credential-key` (`FC_ACS_CREDENTIAL_KEY_FILE`). |
 
-- **Environment.** Besides the three above, `FC_ACS_LOG_LEVEL` (`acs.logLevel`), `FC_ACS_SOUTHBOUND_HTTP_PORT` (7548, or 0 when `acs.southbound.plainHttp` is false) and `FC_ACS_NMS_URL` (the `nms-api` Service, where fc-acs posts faults to the FCAPS ingest).
+- **Environment.** Besides the three above, `FC_ACS_LOG_LEVEL` (`acs.logLevel`), `FC_ACS_PM_UPLOAD_BASE_URL` (`acs.pmUploadBaseUrl`, only when set), `FC_ACS_SOUTHBOUND_HTTP_PORT` (7548, or 0 when `acs.southbound.plainHttp` is false) and `FC_ACS_NMS_URL` (the `nms-api` Service, where fc-acs posts faults to the FCAPS ingest).
 - **Ports and probes.** `southbound` 7547 (CWMP), `southbound-http` 7548 (plain HTTP for CPE that cannot do TLS, each one allowed in the ACS itself; only with `acs.southbound.plainHttp`) and `northbound` 8080 (API; liveness `GET /api/v1/health`, readiness `GET /api/v1/ready`). One replica, replaced with `Recreate`.
 - **NMS side.** With `acs.enabled`, nms-api, nms-worker and nms-control-plane (TR-069 supervision, PM collection and sync) get `FIRECELL_NMS_NG_ACS_URL` (`http://fc-acs:8080`) and `FIRECELL_NMS_NG_ACS_TOKEN_FILE`, the northbound token mounted read-only from Secret `fc-acs` (that key only).
 - **Southbound Service.** `fc-acs-southbound` is a NodePort on `acs.southbound.nodePort` (30547) and, for plain HTTP, `acs.southbound.httpNodePort` (30548) with `externalTrafficPolicy: Local`, so fc-acs sees the CPE address. With `acs.southbound.loadBalancerIP` set it is a LoadBalancer on that address (`loadBalancerIP` and the Cilium LB-IPAM annotation `lbipam.cilium.io/ips`) with `externalTrafficPolicy: Local` too: on the single-node appliance the announcing node holds the pod, and the ACS rate-limits by source address, so the CPE address must not be rewritten to the node address.

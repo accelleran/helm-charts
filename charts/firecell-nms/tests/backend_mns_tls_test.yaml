@@ -1,0 +1,72 @@
+suite: nms-api MnS TLS notification receiver (8443)
+release:
+  name: t
+  namespace: firecell-nms
+set:
+  backend.existingSecret: backend-secret-under-test
+tests:
+  - it: exposes 8443 on the nms-api container
+    template: templates/backend/api.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: mns-tls, containerPort: 8443}
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: http, containerPort: 8080}
+
+  - it: exposes 8443 on the nms-api Service next to 8080
+    template: templates/backend/api.yaml
+    documentSelector: {path: kind, value: Service}
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - {name: http, port: 8080, targetPort: http}
+            - {name: mns-tls, port: 8443, targetPort: mns-tls}
+
+  - it: admits 8443 from the core namespace (no extraFrom set)
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: true
+      rbac.coreNamespace: core-under-test
+    documentSelector: {path: metadata.name, value: nms-api}
+    asserts:
+      - lengthEqual:
+          path: spec.ingress
+          count: 2
+      # equal on the whole list: no nms-front or oauth2-proxy peer on 8443.
+      - equal:
+          path: spec.ingress[?(@.ports[0].port == 8443)].from
+          value:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: core-under-test
+      - equal:
+          path: spec.ingress[?(@.ports[0].port == 8443)].ports
+          value:
+            - {protocol: TCP, port: 8443}
+
+  # A host-network NF (UPF, SMF) arrives as node traffic: extraFrom admits
+  # its node addresses on 8443 as on 8080.
+  - it: admits extraFrom peers on 8443 as on 8080
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: true
+      rbac.coreNamespace: core-under-test
+      networkPolicy.extraFrom:
+        - ipBlock: {cidr: 192.0.2.0/24}
+    documentSelector: {path: metadata.name, value: nms-api}
+    asserts:
+      - contains:
+          path: spec.ingress[?(@.ports[0].port == 8080)].from
+          content:
+            ipBlock: {cidr: 192.0.2.0/24}
+      - equal:
+          path: spec.ingress[?(@.ports[0].port == 8443)].from
+          value:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: core-under-test
+            - ipBlock: {cidr: 192.0.2.0/24}

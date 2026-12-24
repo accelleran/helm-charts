@@ -1,4 +1,6 @@
 {{- if .Values.eir.enabled }}
+{{- /* AD-550: eir.ha.mode (templates/_nf-ha.tpl): none (default) or activeActive. */}}
+{{- $nfHa := dict "root" $ "nf" "eir" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +11,15 @@ metadata:
     app: oai-eir
     tier: core-network
 spec:
-  replicas: 1
+  replicas: {{ include "firecell-5gc.dbClientReplicas" (dict "root" . "n" (include "firecell-5gc.nfHaReplicas" $nfHa)) }}
   selector:
     matchLabels:
       app: oai-eir
   strategy:
     type: RollingUpdate
+    {{- with (include "firecell-5gc.nfHaRollingUpdate" $nfHa) }}
+    {{- . | nindent 4 }}
+    {{- end }}
   template:
     metadata:
       labels:
@@ -23,12 +28,16 @@ spec:
         firecell.io/role: core-nf
         role: active
       annotations:
-        checksum/eir-config: {{ include (print $.Template.BasePath "/eir/secret.yaml") . | sha256sum }}
+        checksum/eir-config: {{ include "firecell-5gc.manifestChecksum" (dict "ctx" . "text" (include (print $.Template.BasePath "/eir/secret.yaml") .)) }}
     spec:
       priorityClassName: {{ .Values.eir.priorityClassName }}
+      {{- include "firecell-5gc.podDnsConfig" (dict "root" $ "nf" $.Values.eir "indent" 6) }}
       initContainers:
         {{- include "firecell-5gc.waitForNrf" . | nindent 8 }}
         # The EIR creates its two tables at start and fails fast when MySQL is unreachable.
+        {{- if eq (include "firecell-5gc.dbMode" .) "pxc" }}
+        {{- include "firecell-5gc.waitForMysqlSql" (dict "root" . "host" (include "firecell-5gc.dbHost" .) "port" (include "firecell-5gc.dbPort" .)) | nindent 8 }}
+        {{- else }}
         - name: wait-for-mysql
           image: {{ .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
@@ -36,10 +45,17 @@ spec:
             - /bin/sh
             - -c
             - |
-              until nc -z "{{ .Values.coreConfig.database.host }}" {{ .Values.coreConfig.database.port | default 3306 }}; do
-                echo "MySQL not ready, retrying in 5s..."
-                sleep 5
+              until nc -z -w 1 "{{ include "firecell-5gc.dbHost" . }}" {{ include "firecell-5gc.dbPort" . }}; do
+                echo "MySQL not ready, retrying in 1s..."
+                sleep 1
               done
+        {{- end }}
+      {{- $haPlacementNf := $.Values.eir }}
+      {{- if ne (include "firecell-5gc.nfHaMode" $nfHa) "none" }}
+      {{- /* AD-550: the copies spread over the core servers (eir.ha.spread) */}}
+      {{- $haPlacementNf = include "firecell-5gc.nfHaPlacementNf" (dict "root" $ "nf" "eir" "app" "oai-eir") | fromYaml }}
+      {{- end }}
+      {{- include "firecell-5gc.placement" (dict "root" $ "nf" $haPlacementNf "nodeLossClass" (include "firecell-5gc.nfHaNodeLossClass" $nfHa) "indent" 6) }}
       containers:
         - name: eir
           image: {{ .Values.eir.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.eir.image "imageTag" .Values.eir.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
@@ -79,6 +95,19 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.eir.resources | nindent 12 }}
+          # fast-recovery R2: startup probe every 1 s, readiness from 0 s every 2 s.
+          startupProbe:
+            {{- if gt (int (include "firecell-5gc.eirHealthPort" .)) 0 }}
+            httpGet:
+              path: /health
+              port: {{ include "firecell-5gc.eirHealthPort" . }}
+            {{- else }}
+            tcpSocket:
+              port: {{ .Values.eir.config.listenPort }}
+            {{- end }}
+            periodSeconds: 1
+            failureThreshold: {{ include "firecell-5gc.nfStartupBudget" (dict "root" $ "nf" "eir") }}
+            timeoutSeconds: 1
           readinessProbe:
             {{- if gt (int (include "firecell-5gc.eirHealthPort" .)) 0 }}
             httpGet:
@@ -88,10 +117,10 @@ spec:
             tcpSocket:
               port: {{ .Values.eir.config.listenPort }}
             {{- end }}
-            initialDelaySeconds: 5
-            periodSeconds: 5
+            initialDelaySeconds: 0
+            periodSeconds: 2
             failureThreshold: 6
-            timeoutSeconds: 3
+            timeoutSeconds: 2
       volumes:
         - name: eir-config
           secret:

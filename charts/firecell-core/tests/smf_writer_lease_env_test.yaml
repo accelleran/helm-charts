@@ -1,0 +1,161 @@
+# smf.writerLease (accelleran/cn5g-smf#310, #311): writer lease TTL and lease call
+# timeout of the SMF. Empty or null renders nothing (today's SMF defaults); a set
+# value must be a whole number in range with no leading zero, else the render fails.
+suite: smf writer lease env
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'default: neither env rendered (as before)'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_LEASE_RPC_TIMEOUT_MS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_WRITER_LEASE_TTL_S}
+          any: true
+  - it: 'null: nothing rendered'
+    set:
+      smf.writerLease.ttlSeconds: null
+      smf.writerLease.rpcTimeoutMs: null
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_WRITER_LEASE_TTL_S}
+          any: true
+  - it: 'fc-ha 16 Dec pair: TTL 11 and 2000 ms rendered'
+    set:
+      smf.writerLease.ttlSeconds: 11
+      smf.writerLease.rpcTimeoutMs: 2000
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_WRITER_LEASE_TTL_S, value: "11"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_LEASE_RPC_TIMEOUT_MS, value: "2000"}
+  - it: 'quoted values are accepted'
+    set:
+      smf.writerLease.ttlSeconds: "7"
+      smf.writerLease.rpcTimeoutMs: "5000"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_WRITER_LEASE_TTL_S, value: "7"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_LEASE_RPC_TIMEOUT_MS, value: "5000"}
+  - it: 'TTL 6 fails'
+    set:
+      smf.writerLease.ttlSeconds: 6
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.ttlSeconds 6: a whole number 7-15'
+  - it: 'TTL 16 fails'
+    set:
+      smf.writerLease.ttlSeconds: 16
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.ttlSeconds 16: a whole number 7-15'
+  - it: 'TTL 11.5 fails'
+    set:
+      smf.writerLease.ttlSeconds: 11.5
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.ttlSeconds 11.5: a whole number 7-15'
+  - it: 'TTL true fails'
+    set:
+      smf.writerLease.ttlSeconds: true
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.ttlSeconds true: a whole number 7-15'
+  - it: 'timeout 5001 fails'
+    set:
+      smf.writerLease.rpcTimeoutMs: 5001
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.rpcTimeoutMs 5001: a whole number 200-5000'
+  - it: 'timeout 199 fails'
+    set:
+      smf.writerLease.rpcTimeoutMs: 199
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.rpcTimeoutMs 199: a whole number 200-5000'
+  - it: 'timeout 2s fails'
+    set:
+      smf.writerLease.rpcTimeoutMs: 2s
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.rpcTimeoutMs 2s: a whole number 200-5000'
+  - it: 'quoted TTL "010" fails (leading zero; octal in the template, 10 in the SMF)'
+    set:
+      smf.writerLease.ttlSeconds: "010"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.ttlSeconds 010: a whole number 7-15, no leading zero'
+  - it: 'quoted timeout "0500" fails (leading zero)'
+    set:
+      smf.writerLease.rpcTimeoutMs: "0500"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.rpcTimeoutMs 0500: a whole number 200-5000, no leading zero'
+  - it: 'U-SMFRR-1 default: no SMF_UDSF_RESTORE_RETRY_MS (one restore listing, as before)'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_RESTORE_RETRY_MS}
+          any: true
+  - it: 'U-SMFRR-2 restoreRetryMs 8000 renders SMF_UDSF_RESTORE_RETRY_MS'
+    set:
+      smf.writerLease.restoreRetryMs: 8000
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content:
+            name: SMF_UDSF_RESTORE_RETRY_MS
+            value: "8000"
+  - it: 'U-SMFRR-3 restoreRetryMs 0 renders 0 (one try)'
+    set:
+      smf.writerLease.restoreRetryMs: 0
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content:
+            name: SMF_UDSF_RESTORE_RETRY_MS
+            value: "0"
+  - it: 'U-SMFRR-4 restoreRetryMs 20001 fails'
+    set:
+      smf.writerLease.restoreRetryMs: 20001
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.restoreRetryMs 20001: a whole number 0-20000, no leading zero'
+  - it: 'U-SMFRR-5 quoted "08000" fails (leading zero)'
+    set:
+      smf.writerLease.restoreRetryMs: "08000"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.writerLease.restoreRetryMs 08000: a whole number 0-20000, no leading zero'

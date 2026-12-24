@@ -1,0 +1,54 @@
+{{- /*
+UDSF Redis StatefulSet (udsf.redis.layout statefulset; LLD-REDIS-HA v0.3.11
+§9 and §9.7, W-4 design rev 5). One template for 1 and 3 copies: W-4 steps
+change only spec.replicas (instances) or nothing here; the Redis settings
+they change go through the converge hook (CONFIG SET + CONFIG REWRITE), so no
+step restarts the primary. spec.template takes nothing from NF or chart-wide
+values: no common labels, no global image or placement keys, no ConfigMap
+checksum. Frozen fields (serviceName, selector, podManagementPolicy,
+volumeClaimTemplates) are fixed here, with no values keys (§9.7 item 7).
+*/ -}}
+{{- if and .Values.udsf.enabled (eq (.Values.udsf.redis.layout | default "standalone") "statefulset") }}
+{{- include "firecell-5gc.udsfRedisValidate" . }}
+{{- $r := .Values.udsf.redis }}
+{{- $st := $r.statefulset | default dict }}
+{{- $pt := include "firecell-5gc.udsfRedisPodTemplate" . }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: udsf-redis
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: udsf-redis
+    tier: udsf
+  annotations:
+    # sha256 of spec.template. It must not change across the W-4 steps, NF
+    # image tags or the chart version (LLD-REDIS-HA §9.7 items 2-3; pinned
+    # by tests/udsf_redis_w4_template_test.yaml): a change rolls every copy.
+    firecell.io/pod-template-sha256: {{ $pt | sha256sum }}
+spec:
+  replicas: {{ $r.instances | int }}
+  serviceName: udsf-redis-headless
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  minReadySeconds: 5
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app: udsf-redis
+      firecell.io/redis-layout: statefulset
+  template:
+    {{- $pt | nindent 4 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+{{- end }}

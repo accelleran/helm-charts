@@ -1,0 +1,86 @@
+# CHART-BUMP-ROLL-F1: checksum/config, checksum/healthz (and the other ConfigMap /
+# Secret checksums) hash the data only (global.configChecksumScope: data, the
+# default), so a chart version bump or a pkgVersion change no longer restarts every
+# NF; a data change still does. The golden below is the healthz-scripts data hash
+# with the default values: it changes only when the healthz scripts change (then
+# update it). tests/checksum_chart_bump.sh compares every checksum across a
+# Chart.yaml bump by rendering the chart twice.
+suite: config checksum scope
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'data scope: chart 0.3.0 gives the healthz data hash'
+    chart:
+      version: 0.3.0
+    template: templates/amf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/healthz"]
+          value: 1689a18132fac3e45a6c029e61205cf240e95a995b579c17cf58ad1f46d14782
+  - it: 'data scope: a chart version bump keeps the same hash'
+    chart:
+      version: 99.0.0-bump
+      appVersion: 99.0.0
+    template: templates/amf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/healthz"]
+          value: 1689a18132fac3e45a6c029e61205cf240e95a995b579c17cf58ad1f46d14782
+  - it: 'data scope: a pkgVersion change keeps the same hash'
+    set:
+      global.pkgVersion: other-release
+    template: templates/amf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/healthz"]
+          value: 1689a18132fac3e45a6c029e61205cf240e95a995b579c17cf58ad1f46d14782
+  - it: 'data scope: a healthz data change changes the hash'
+    set:
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+    template: templates/amf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/healthz"]
+          value: 1689a18132fac3e45a6c029e61205cf240e95a995b579c17cf58ad1f46d14782
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/healthz"]
+          pattern: ^[0-9a-f]{64}$
+  - it: 'manifest scope: the whole manifest (labels included), as before'
+    set:
+      global.configChecksumScope: manifest
+    template: templates/amf/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/healthz"]
+          value: 1689a18132fac3e45a6c029e61205cf240e95a995b579c17cf58ad1f46d14782
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/config"]
+          pattern: ^[0-9a-f]{64}$
+  - it: 'another scope fails the render'
+    set:
+      global.configChecksumScope: labels
+    template: templates/amf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'global.configChecksumScope must be data or manifest \(got "labels"\)'
