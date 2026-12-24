@@ -1,0 +1,116 @@
+# G3 (LIM-100): an HA UPF item holds the sessions of a lost SMF with smfs empty (it also
+# heartbeats the associations the SMF opened: cn5g-upf upf_ha_n4_health.hpp:41-43), and a
+# UPF pair member refuses a non-empty smfs when the SMF runs more than one seat (seats 1
+# and up are not in a static list, so the member would send them no heartbeat:
+# upf_n4.cpp:885-910, 1661-1677).
+suite: upf ha smfs with SMF seats
+templates:
+  - templates/upf/configmap-oai-hostnet.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: an HA pair member holds with smfs empty
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      upf.ha.upf.smfUnreachableHoldS: 120
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ +smf_unreachable_hold_s: 120$'
+
+  - it: an item without HA still needs smfs for a hold
+    set:
+      upf.smfUnreachableHoldS: 60
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smfUnreachableHoldS 60 needs smfs .* on a UPF without HA'
+
+  - it: refuses smfs on a pair member with two SMF seats
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+      udsf.enabled: true
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smfs must be empty on a UPF pair member with SMF seats \(smf.activeActive.replicas 2\)'
+
+  - it: a pair member with two SMF seats and smfs empty renders
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      udsf.enabled: true
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 2
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-1-hostnet
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^ +- host: '
+
+  - it: smfs on a pair member is kept with one SMF seat
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+      udsf.enabled: true
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.replicas: 1
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '10\.0\.4\.10'
+
+  - it: smfs on a pair member is kept without SMF seats (today)
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '10\.0\.4\.10'
+
+  - it: smfs on a takeover item is kept with two SMF seats (the rule is for pair members)
+    values:
+      - values/upf-ha-takeover.yaml
+    set:
+      coreConfig.registerNf: "no"
+      upf.smfs: ["10.0.4.10"]
+      udsf.enabled: true
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.replicas: 2
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '10\.0\.4\.10'
