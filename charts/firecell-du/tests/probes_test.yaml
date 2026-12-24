@@ -1,0 +1,57 @@
+suite: DU probes follow the O2 endpoint
+values:
+  - ../ci/ci-values.yaml
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: probes the O2 endpoint when O2 is on (the default)
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "odu")].readinessProbe.exec.command[2]
+          value: curl -sf -m 2 http://127.0.0.1:9090/o2/ready >/dev/null
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "odu")].startupProbe.exec.command[2]
+          value: curl -sf -m 2 http://127.0.0.1:9090/o2/health >/dev/null
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "odu")].livenessProbe.exec.command[2]
+          value: curl -sf -m 2 http://127.0.0.1:9090/o2/health >/dev/null
+
+  - it: uses the O2 port of extraConfig
+    set:
+      extraConfig.o2.port: 9190
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "odu")].readinessProbe.exec.command[2]
+          value: curl -sf -m 2 http://127.0.0.1:9190/o2/ready >/dev/null
+
+  - it: is ready on the F1-C SCTP association when O2 is off, with no start-up or liveness probe
+    set:
+      extraConfig.o2.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "odu")].readinessProbe.exec.command[2]
+          value: ss -H -A sctp state established '( dport = :38472 )' | grep -q .
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "odu")].startupProbe
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "odu")].livenessProbe
+
+  - it: treats a string "false" as O2 off
+    set:
+      extraConfig.o2.enabled: "false"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "odu")].readinessProbe.exec.command[2]
+          value: ss -H -A sctp state established '( dport = :38472 )' | grep -q .
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "odu")].livenessProbe
+
+  - it: treats a removed o2 block as O2 off, as ocudu does
+    set:
+      extraConfig.o2: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "odu")].readinessProbe.exec.command[2]
+          value: ss -H -A sctp state established '( dport = :38472 )' | grep -q .
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "odu")].startupProbe
