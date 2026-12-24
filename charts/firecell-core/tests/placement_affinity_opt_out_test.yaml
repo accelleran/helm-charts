@@ -1,4 +1,4 @@
-# An empty <nf>.affinity ({}) keeps global.affinity out (firecell-5gc.placement),
+# An empty <nf>.affinity ({} or []) keeps global.affinity out (firecell-5gc.placement),
 # also when warm standby or the seats add their anti-affinity term
 # (firecell-5gc.warmStandbyPlacementNf, firecell-5gc.seatSpreadPlacementNf).
 # Only an unset or null <nf>.affinity falls back to global.affinity.
@@ -61,6 +61,44 @@ tests:
     asserts:
       - isKind:
           of: StatefulSet
+      - notExists:
+          path: spec.template.spec.affinity.nodeAffinity
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution
+          value:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: oai-amf
+  - it: "SMF warm standby, smf.affinity []: only the anti-affinity term, no global nodeAffinity"
+    template: templates/smf/deployment.yaml
+    set:
+      udsf.enabled: true
+      smf.readyMarker.enabled: true
+      smf.warmStandby.enabled: true
+      smf.affinity: []
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity.nodeAffinity
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app: oai-smf
+  - it: "AMF seats, amf.affinity []: only the spread term, no global nodeAffinity"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.affinity: []
+    asserts:
       - notExists:
           path: spec.template.spec.affinity.nodeAffinity
       - equal:
