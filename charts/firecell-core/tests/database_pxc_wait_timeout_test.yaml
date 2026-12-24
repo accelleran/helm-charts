@@ -37,3 +37,67 @@ tests:
       path: spec.pxc.configuration
       pattern: "^\\[mysqld\\]\n# database.waitTimeoutSeconds.*\nwait_timeout=900\ninteractive_timeout=900\n?$"
     documentIndex: 1
+- it: '900 with a section after [mysqld]: the lines get their own [mysqld] header'
+  set:
+    database.waitTimeoutSeconds: 900
+    database.pxc.configuration: "[mysqld]\nmax_connections=200\n[client]\nport=3306\n"
+    database.pxc.sstDonors: [1]
+  asserts:
+  - equal:
+      path: spec.pxc.configuration
+      value: |
+        [mysqld]
+        max_connections=200
+        [client]
+        port=3306
+        [mysqld]
+        # database.waitTimeoutSeconds (MYSQL-ZOMBIE-CONN-F1): idle connections of a lost client close.
+        wait_timeout=900
+        interactive_timeout=900
+        wsrep_sst_donor=firecell-db-pxc-1,
+    documentIndex: 1
+- it: '900 with [mysqld] as the last section: no second header'
+  set:
+    database.waitTimeoutSeconds: 900
+    database.pxc.configuration: "[client]\nport=3306\n[mysqld]\nmax_connections=200\n"
+    database.pxc.sstDonors: []
+  asserts:
+  - equal:
+      path: spec.pxc.configuration
+      value: |
+        [client]
+        port=3306
+        [mysqld]
+        max_connections=200
+        # database.waitTimeoutSeconds (MYSQL-ZOMBIE-CONN-F1): idle connections of a lost client close.
+        wait_timeout=900
+        interactive_timeout=900
+    documentIndex: 1
+- it: '[mysqld] only in a comment, donors only: the donor order gets its own [mysqld] header'
+  set:
+    database.pxc.configuration: "# options go under [mysqld]\n[client]\nport=3306\n"
+    database.pxc.sstDonors: [1]
+  asserts:
+  - equal:
+      path: spec.pxc.configuration
+      value: |
+        # options go under [mysqld]
+        [client]
+        port=3306
+        [mysqld]
+        wsrep_sst_donor=firecell-db-pxc-1,
+    documentIndex: 1
+- it: 'an indented [mysqld] with a comment as the last section: no second header'
+  set:
+    database.waitTimeoutSeconds: 900
+    database.pxc.configuration: "[client]\nport=3306\n  [mysqld] # server\nmax_connections=200\n"
+    database.pxc.sstDonors: []
+  asserts:
+  - notMatchRegex:
+      path: spec.pxc.configuration
+      pattern: "max_connections=200\n\\[mysqld\\]"
+    documentIndex: 1
+  - matchRegex:
+      path: spec.pxc.configuration
+      pattern: "max_connections=200\n# database.waitTimeoutSeconds.*\nwait_timeout=900\n"
+    documentIndex: 1

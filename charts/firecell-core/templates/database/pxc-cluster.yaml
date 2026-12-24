@@ -93,7 +93,10 @@ spec:
       {{- with $cnf }}
       {{- . | trimSuffix "\n" | nindent 6 }}
       {{- end }}
-      {{- if and (or $donors $waitTo) (not (contains "[mysqld]" $cnf)) }}
+      {{- /* The appended lines belong to [mysqld]: open it unless the configuration already
+             ends in that section (another section after [mysqld] would take them). */}}
+      {{- $lastSection := regexFindAll `(?m)^[ \t]*\[[^\]\n]*\]` $cnf -1 | last | default "" | trim }}
+      {{- if and (or $donors $waitTo) (ne $lastSection "[mysqld]") }}
       [mysqld]
       {{- end }}
       {{- with $waitTo }}
