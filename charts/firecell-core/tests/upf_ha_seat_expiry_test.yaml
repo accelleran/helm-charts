@@ -1,0 +1,94 @@
+# G2 (accelleran/cn5g-upf#239): upf.ha.upf.seatExpiryS renders upf.ha.seat_expiry_s on
+# pair members only, and only when set (AD-547: unset keeps today's config, byte for
+# byte). The UPF parses seat_expiry_s (upf_config_yaml.cpp parse_ha, #239 53736bd1) and
+# refuses a value above 3600 (upf_ha_config.hpp validate).
+suite: upf ha seat expiry
+templates:
+  - templates/upf/configmap-oai-hostnet.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: not set (default) renders no seat_expiry_s
+    values:
+      - values/upf-ha-pair.yaml
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: 'seat_expiry_s'
+
+  - it: set on a pair renders it on member 0, inside upf.ha, with only keys the UPF accepts
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      upf.ha.upf.seatExpiryS: 30
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    seat_expiry_s: 30$'
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^  ha:\n(?:    (?:enabled|mode|pair|member_id|address|node_id_ipv4|control_socket|pin_root|tun_device|n4_hb|smf_silence_hold_s|mirror_lease_ms|seat_expiry_s|promotion_buff_max_mb):.*\n|      (?:n3|n6|n9|n4|interval_ms|timeout_ms|misses):.*\n|    #.*\n)*  [a-z_]+:'
+
+  - it: set on a pair renders it on member 1
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      upf.ha.upf.seatExpiryS: 30
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-1-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    seat_expiry_s: 30$'
+
+  - it: 0 (off, set explicitly) renders 0
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      upf.ha.upf.seatExpiryS: 0
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-central-0-hostnet
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: '(?m)^    seat_expiry_s: 0$'
+
+  - it: not rendered on a single item (no mirror leases there)
+    values:
+      - values/upf-ha-single.yaml
+    set:
+      upf.ha.upf.seatExpiryS: 30
+    documentSelector:
+      path: metadata.name
+      value: firecell-oai-upf-pool-hostnet
+    asserts:
+      - notMatchRegex:
+          path: data["basic_nrf_config_ebpf_oai_upf_hostnet.yaml"]
+          pattern: 'seat_expiry_s'
+
+  - it: refuses a value above 3600
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      upf.ha.upf.seatExpiryS: 3601
+    asserts:
+      - failedTemplate:
+          errorPattern: "upf.ha.upf.seatExpiryS must be 0 \\(off\\) to 3600"
+
+  - it: refuses a value that is not a whole number
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      upf.ha.upf.seatExpiryS: "30s"
+    asserts:
+      - failedTemplate:
+          errorPattern: "upf.ha.upf.seatExpiryS must be an integer of seconds"
