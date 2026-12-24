@@ -15,6 +15,12 @@
        labels firecell.io/lease=holder serves (SBI, N2, MnS), so both Services
        select it. */}}
 {{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
+{{- $ciliumLb := eq (include "firecell-5gc.lbProvider" .) "cilium" }}
+{{- $ngapOn := not (or $frontOn $amfN2) }}
+# The in-cluster Service of the AMF, always ClusterIP: SBI, NGAP (unless the N2 front or
+# amf.n2Address serves it) and the management port for the NMS. Its name is the AMF's
+# management address, so it stays oai-amf. The outside address (amf.serviceType, default
+# LoadBalancer) is the Service oai-amf-external below, without the management port.
 apiVersion: v1
 kind: Service
 metadata:
@@ -24,10 +30,57 @@ metadata:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
     app: oai-amf
     tier: core-network
-  {{- /* L2 (lane12 #1966): an empty lbipam.cilium.io/ips is refused by Cilium LB-IPAM, so with
+spec:
+  type: ClusterIP
+  ports:
+    - name: sbi
+      port: 80
+      targetPort: 80
+      protocol: TCP
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+    {{- if $ngapOn }}
+    - name: ngap
+      port: 38412
+      targetPort: 38412
+      protocol: SCTP
+    {{- end }}
+    {{- if .Values.amf.fcaps.enabled }}
+    - name: mns
+      port: {{ .Values.amf.fcaps.mnsPort }}
+      targetPort: {{ .Values.amf.fcaps.mnsPort }}
+      protocol: TCP
+    {{- end }}
+  selector:
+    app: oai-amf
+    {{- if $amfWarm }}
+    firecell.io/lease: holder
+    {{- end }}
+{{- if ne $amfSvcType "ClusterIP" }}
+{{- $n2Name := toString (dig "headlessN2" "serviceName" "oai-amf-n2" .Values.amf) }}
+{{- if and (dig "headlessN2" "enabled" false .Values.amf) (has $n2Name (list "oai-amf" "oai-amf-external")) }}
+{{- fail (printf "amf.headlessN2.serviceName %q: oai-amf and oai-amf-external are the AMF's own Services" $n2Name) }}
+{{- end }}
+---
+# The outside address of the AMF (amf.serviceType / network.amfServiceType, default
+# LoadBalancer): SBI and NGAP, no management port. Rendered after oai-amf, so on an
+# upgrade from a chart where oai-amf held the address, Helm patches oai-amf to ClusterIP
+# (releasing the address) before it creates this Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: oai-amf-external
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-amf
+    tier: core-network
+    firecell.io/purpose: external
+  {{- /* An empty lbipam.cilium.io/ips is refused by Cilium LB-IPAM, so with
          the Cilium provider and no network.amfExternalIP no annotation is rendered and the
          address comes from the pool. */}}
-  {{- $ciliumLb := eq (include "firecell-5gc.lbProvider" .) "cilium" }}
   {{- if and (eq $amfSvcType "LoadBalancer") (or (not $ciliumLb) .Values.network.amfExternalIP) }}
   annotations:
     {{- if $ciliumLb }}
@@ -47,7 +100,7 @@ spec:
   */}}
   type: {{ $amfSvcType }}
   {{- if eq $amfSvcType "LoadBalancer" }}
-  externalTrafficPolicy: {{ .Values.network.amfExternalTrafficPolicy | default (ternary "Cluster" "Local" (eq (include "firecell-5gc.lbProvider" .) "cilium")) }}
+  externalTrafficPolicy: {{ .Values.network.amfExternalTrafficPolicy | default (ternary "Cluster" "Local" $ciliumLb) }}
   {{- end }}
   ports:
     - name: sbi
@@ -58,23 +111,16 @@ spec:
       port: 8080
       targetPort: 8080
       protocol: TCP
-    {{- if not (or $frontOn $amfN2) }}
     - name: ngap
       port: 38412
       targetPort: 38412
       protocol: SCTP
-    {{- end }}
-    {{- if .Values.amf.fcaps.enabled }}
-    - name: mns
-      port: {{ .Values.amf.fcaps.mnsPort }}
-      targetPort: {{ .Values.amf.fcaps.mnsPort }}
-      protocol: TCP
-    {{- end }}
   selector:
     app: oai-amf
     {{- if $amfWarm }}
     firecell.io/lease: holder
     {{- end }}
+{{- end }}
 {{- if dig "headlessN2" "enabled" false .Values.amf }}
 ---
 apiVersion: v1

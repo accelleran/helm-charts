@@ -337,8 +337,9 @@ network:
     ingress:
       poolRange: "192.0.2.100/32"
       l2Interface: eth0
-  # oai-amf Service type. Keep LoadBalancer when the gNB is off-cluster and
-  # reaches N2 through a VIP. Set ClusterIP for a pod-networked RAN, where the
+  # Type of the AMF's outside Service oai-amf-external (SBI and NGAP; oai-amf itself is
+  # always ClusterIP and also carries the management port). Keep LoadBalancer when the
+  # gNB is off-cluster and reaches N2 through a VIP. Set ClusterIP for a pod-networked RAN, where the
   # gNB resolves the headless oai-amf-n2 Service and NGAP is pod-to-pod;
   # amfExternalIP is then unused and the address can be returned to the pool.
   amfServiceType: LoadBalancer
@@ -1625,7 +1626,8 @@ amf:
   imageTag: ""
   # Full image reference, winning over registry + image + tag composition.
   imageOverride: ""
-  # Kubernetes Service type for oai-amf (NGAP must be reachable off-cluster).
+  # Kubernetes Service type for oai-amf-external (NGAP must be reachable off-cluster);
+  # ClusterIP renders no oai-amf-external. oai-amf is always ClusterIP.
   # Empty falls back to network.amfServiceType ("LoadBalancer" by default).
   # Anything but LoadBalancer drops the MetalLB annotations below — a pool/VIP
   # annotation on a ClusterIP Service is dead config.
@@ -2280,9 +2282,10 @@ upf:
   oaiImageTag: ""
   # Full reference for the OAI UPF, winning over registry + oaiImage + oaiImageTag.
   oaiImageOverride: ""
-  # Kubernetes Service type for the GTP-U Service(s).
-  # Anything but LoadBalancer drops the MetalLB annotations below — a pool/VIP
-  # annotation on a ClusterIP Service is dead config.
+  # Kubernetes Service type of the N3 address (GTP-U and PFCP), Service oai-upf<suffix>-n3.
+  # ClusterIP: no -n3 Service. Anything but LoadBalancer drops the MetalLB annotations: a
+  # pool/VIP annotation on a ClusterIP Service is dead config. The Service oai-upf<suffix>
+  # (PFCP, GTP-U and the management port) is always ClusterIP.
   serviceType: LoadBalancer
   hostNetwork: true
   # LIM-87: what the checksum annotations of a hostNetwork UPF without UPF HA hash.
@@ -2778,7 +2781,8 @@ upf:
     clusterDomain: cluster.local
 
   # Multi-UPF instance list. When non-empty, replaces legacy single-UPF config.
-  # Each entry produces one independent Deployment + Service (type: upf.serviceType).
+  # Each entry produces one independent Deployment + ClusterIP Service, plus an N3 Service
+  # oai-upf<suffix>-n3 (type: upf.serviceType) unless that is ClusterIP.
   # Leave empty for single-UPF operation (backward compatible).
   instances: []
   # instances:

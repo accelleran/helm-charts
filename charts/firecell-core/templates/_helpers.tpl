@@ -2324,6 +2324,9 @@ amf.activeActive.headlessServiceName, instead of Deployment oai-amf.
 {{- if eq $svc "oai-amf" -}}
 {{- fail "amf.activeActive.headlessServiceName must not be oai-amf: that is the set-level AMF Service, which stays (AD-152)" -}}
 {{- end -}}
+{{- if eq $svc "oai-amf-external" -}}
+{{- fail "amf.activeActive.headlessServiceName must not be oai-amf-external: that is the AMF's outside Service" -}}
+{{- end -}}
 {{- if dig "warmStandby" "enabled" false .Values.amf -}}
 {{- fail "amf.activeActive.enabled with amf.warmStandby.enabled: per-seat active-active replaces the warm standby, use one of them (AD-152)" -}}
 {{- end -}}
