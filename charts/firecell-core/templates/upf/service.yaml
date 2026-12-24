@@ -11,6 +11,19 @@
     "n3IP"   .Values.network.upfExternalIP
 ) }}
 {{- end }}
+{{- if ne ($.Values.upf.serviceType | default "LoadBalancer") "ClusterIP" }}
+{{- /* Each instance renders oai-upf<suffix> and oai-upf<suffix>-n3: no name may repeat. */}}
+{{- $seen := dict }}
+{{- range $instances }}
+{{- $base := printf "oai-upf%s" ((.suffix | default "" | toString)) }}
+{{- range (list $base (printf "%s-n3" $base)) }}
+{{- if hasKey $seen . }}
+{{- fail (printf "upf.instances: Service %s would be rendered twice; with upf.serviceType other than ClusterIP each instance also gets oai-upf<suffix>-n3, so no suffix may be another suffix plus -n3" .) }}
+{{- end }}
+{{- $_ := set $seen . true }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- range $i, $inst := $instances }}
 {{- $appName := printf "oai-upf%s" (($inst.suffix | default "" | toString)) }}
 {{- $fcapsOn := include "firecell-5gc.upfFcapsOn" (dict "ctx" $ "inst" $inst) }}

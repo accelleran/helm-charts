@@ -162,3 +162,24 @@ tests:
         equal:
           path: metadata.annotations["metallb.universe.tf/address-pool"]
           value: firecell-up-pool-1
+  - it: "suffixes \"\" and \"-n3\" with a LoadBalancer: refused, oai-upf-n3 would repeat"
+    set:
+      upf.instances:
+        - suffix: ""
+          n3IP: 198.51.100.11
+        - suffix: "-n3"
+          n3IP: 198.51.100.12
+    asserts:
+      - failedTemplate:
+          errorPattern: "upf.instances: Service oai-upf-n3 would be rendered twice"
+  - it: "suffixes \"\" and \"-n3\" with ClusterIP: accepted, no -n3 Services"
+    set:
+      upf.serviceType: ClusterIP
+      upf.instances:
+        - suffix: ""
+          n3IP: 198.51.100.11
+        - suffix: "-n3"
+          n3IP: 198.51.100.12
+    asserts:
+      - hasDocuments:
+          count: 2
