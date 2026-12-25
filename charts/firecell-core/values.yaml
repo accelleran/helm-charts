@@ -1159,6 +1159,65 @@ udm:
   #   spread: required    # required: never two on one node (one per server) | preferred
 
 
+# --- NWDAF (Network Data Analytics Function, cn5g-nwdaf) ---
+# Off by default. It registers at the NRF, is managed by the NMS on port 9091, and reads counters of the
+# AMF, SMF and UPF on their port 9091 with the read-only role pm-reader, so turning it on restarts these
+# three (one environment variable). Minimum images: NFs that know the pm-reader role; the platform monitor needs
+# FCAPS_MNS_TLS_CLIENTS=firecell-nms=admin,firecell-nwdaf=pm-reader from whoever deploys it. With
+# global.sbi.tls.source secrets, make the Secret <secretPrefix>-nwdaf with the common name firecell-nwdaf.
+nwdaf:
+  enabled: false
+  image: cn5g-nwdaf
+  # Used as-is with imageRegistry. Empty: global.pkgVersion.
+  imageTag: ""
+  # Full image reference, winning over registry + image + tag composition.
+  imageOverride: ""
+  # The NF instance ID, a version 4 UUID. Empty: the chart makes one and keeps it (ConfigMap
+  # firecell-nwdaf-instance, kept on uninstall). Set it when a GitOps tool renders with helm template,
+  # which cannot look up the kept one.
+  instanceId: ""
+  priorityClassName: firecell-prio-normal
+  resources:
+    requests:
+      memory: 64Mi
+      cpu: 50m
+    limits:
+      memory: 512Mi
+      cpu: 1000m
+  config:
+    # Empty: coreConfig.logLevel.
+    logLevel: ""
+    interfaceName: eth0
+    # For its requests to the NRF.
+    httpRequestTimeoutMs: 3000
+    # -- Host name of nms-firecell-platform-monitor, the source of CPU and memory use. Unset:
+    # firecell-platform-monitor.<nms.namespace>.svc.cluster.local. "": there is none; the load of a function is then
+    # its work only. When it is set and does not answer, no function gets a load value and the NWDAF raises an alarm.
+    platformMonitor:
+    # -- For functions whose management port 9091 is not at the address in their NRF profile: a map from that address to
+    # the address of the port. Needed for example for a UPF that registers its N4 address on a second network, while 9091
+    # listens on the pod network. The NWDAF finds the functions at the NRF, so without an entry it would ask at the wrong
+    # address and raise an alarm. Example: {"192.0.2.10": "198.51.100.7"}.
+    managementAddresses: {}
+  fcaps:
+    datastore:
+      mountPath: /var/lib/firecell/cm
+      file: cm.json
+    intentConfigMap:
+      # Must equal <instance name of the NWDAF in the NMS>-cm-intent.
+      name: firecell-nwdaf-cm-intent
+  history:
+    # A volume for the five-minute history of the NWDAF. The history itself, its days and its largest size are settings
+    # in the NMS (historyEnabled, historyDays, historyMaxMegabytes), and it is off there by default. Off here too: the
+    # volume needs a StorageClass, and a ReadWriteOnce claim pins the NWDAF to the node of the volume (local-path).
+    persistence:
+      enabled: false
+      # -- 1Gi is enough for the default historyMaxMegabytes (400); take 2Gi for its largest value (1000).
+      size: 1Gi
+      # "" = the cluster's default StorageClass.
+      storageClassName: ""
+
+
 # --- AUSF (Authentication Server Function) ---
 ausf:
   enabled: true
@@ -3852,7 +3911,7 @@ networkPolicies:
   allowNmsNamespace: true
   # -- AD-199-upd2: callers of the AMF's MnS port 9091. With network policies on, the AMF (the per-seat AMF or the single-AMF Deployment) has its own policy (amf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other AMF port keeps the cp-isolation sources. An empty list closes 9091.
   amfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
-  # -- Callers of the MnS port of the other control-plane NFs (AUSF, UDM, UDR, PCF, NRF, EIR, NEF, UDSF; MnS port 9091, fixed in the NFs). With network policies on, each enabled NF has its own policy (<nf>-mns, the counterpart of smf-mns): the MnS port only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace; every other port keeps the cp-isolation sources. An empty list closes the MnS port. The UPF is outside these policies.
+  # -- Callers of the MnS port of the other control-plane NFs (AUSF, UDM, UDR, PCF, NRF, EIR, NEF, UDSF, NWDAF; MnS port 9091, fixed in the NFs). With network policies on, each enabled NF has its own policy (<nf>-mns, the counterpart of smf-mns): the MnS port only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace; every other port keeps the cp-isolation sources. An empty list closes the MnS port. The UPF is outside these policies.
   nfMnsClientApps: ["nms-api", "nms-worker", "nms-control-plane"]
   # -- Callers of the SMF MnS port 9091 (AD-138). With network policies on, the SMF has its own
   # policy (smf-mns): 9091 only from pods of nms.namespace with one of these app labels (the

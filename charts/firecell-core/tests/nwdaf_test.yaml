@@ -1,0 +1,299 @@
+# The NWDAF (nwdaf.enabled, off by default): its objects, and what it needs from the others.
+suite: nwdaf
+templates:
+  - templates/nwdaf/configmap.yaml
+  - templates/nwdaf/deployment.yaml
+  - templates/nwdaf/history-pvc.yaml
+  - templates/nwdaf/service.yaml
+tests:
+  - it: "off by default: nothing"
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: "on: Deployment, Service, configuration and instance ID"
+    set: {nwdaf.enabled: true}
+    asserts:
+      - equal: {path: metadata.name, value: firecell-nwdaf}
+        template: templates/nwdaf/deployment.yaml
+      - equal: {path: spec.strategy.type, value: Recreate}
+        template: templates/nwdaf/deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: sbi-tls, secret: {secretName: sbi-tls-nwdaf}}
+        template: templates/nwdaf/deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: cm-state, configMap: {name: firecell-nwdaf-cm-intent, optional: true}}
+        template: templates/nwdaf/deployment.yaml
+      - equal: {path: metadata.name, value: firecell-nwdaf}
+        template: templates/nwdaf/service.yaml
+      - equal: {path: "spec.ports[0].port", value: 8080}
+        template: templates/nwdaf/service.yaml
+      - equal: {path: "spec.ports[1].port", value: 9091}
+        template: templates/nwdaf/service.yaml
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "enable_tls: true"}
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 0
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "\\n +host: firecell-nwdaf\\.firecell-core\\.svc\\.cluster\\.local\\n"}
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 0
+      - matchRegex:
+          path: data.NWDAF_INSTANCE_ID
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 1
+
+  - it: "the sources of the analytics: the platform monitor in the NMS namespace, reports on 8443"
+    set: {nwdaf.enabled: true, nms.namespace: my-nms}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'platform_monitor: "firecell-platform-monitor.my-nms.svc.cluster.local"'}
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 0
+      - contains: {path: "spec.template.spec.containers[0].ports", content: {name: reports, containerPort: 8443, protocol: TCP}}
+        template: templates/nwdaf/deployment.yaml
+
+  - it: "no platform monitor, and a UPF whose management port is elsewhere"
+    set:
+      nwdaf.enabled: true
+      nwdaf.config.platformMonitor: ""
+      nwdaf.config.managementAddresses: {"192.0.2.10": "198.51.100.7"}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'platform_monitor: ""'}
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 0
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'management_addresses: {"192.0.2.10":"198.51.100.7"}'}
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 0
+
+  - it: "no volume for the history by default"
+    set: {nwdaf.enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/nwdaf/history-pvc.yaml
+      - notContains: {path: spec.template.spec.volumes, content: {name: history}, any: true}
+        template: templates/nwdaf/deployment.yaml
+      - notContains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: history}, any: true}
+        template: templates/nwdaf/deployment.yaml
+
+  - it: "a volume for the history, of the cluster's default StorageClass"
+    set: {nwdaf.enabled: true, nwdaf.history.persistence.enabled: true}
+    asserts:
+      - equal: {path: metadata.name, value: firecell-nwdaf-history}
+        template: templates/nwdaf/history-pvc.yaml
+      - equal: {path: spec, value: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}}
+        template: templates/nwdaf/history-pvc.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: history, persistentVolumeClaim: {claimName: firecell-nwdaf-history}}
+        template: templates/nwdaf/deployment.yaml
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: history, mountPath: /var/lib/firecell/nwdaf-history}
+        template: templates/nwdaf/deployment.yaml
+
+  - it: "never two pods that write the history"
+    set: {nwdaf.enabled: true, nwdaf.history.persistence.enabled: true, nwdaf.replicas: 2, nwdaf.replicaCount: 2}
+    template: templates/nwdaf/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.strategy, value: {type: Recreate}}
+
+  - it: "size and StorageClass of the history volume"
+    set:
+      nwdaf.enabled: true
+      nwdaf.history.persistence: {enabled: true, size: 2Gi, storageClassName: fast}
+    asserts:
+      - equal: {path: spec.resources.requests.storage, value: 2Gi}
+        template: templates/nwdaf/history-pvc.yaml
+      - equal: {path: spec.storageClassName, value: fast}
+        template: templates/nwdaf/history-pvc.yaml
+
+  - it: "no history volume without the NWDAF"
+    set: {nwdaf.history.persistence.enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: "an upgrade keeps the instance ID"
+    set: {nwdaf.enabled: true}
+    release: {upgrade: true}
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr: {version: "v1", resource: "configmaps"}
+          namespaced: true
+        "v1/Secret":
+          gvr: {version: "v1", resource: "secrets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: firecell-nwdaf-instance, namespace: firecell-core}
+          data: {NWDAF_INSTANCE_ID: 3f2c1a90-7b1e-4c55-9a3d-0c8f1e2d3b4a}
+    asserts:
+      - equal: {path: data.NWDAF_INSTANCE_ID, value: 3f2c1a90-7b1e-4c55-9a3d-0c8f1e2d3b4a}
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 1
+
+  - it: "nwdaf.instanceId wins"
+    set:
+      nwdaf.enabled: true
+      nwdaf.instanceId: 11111111-2222-4333-8444-555555555555
+    asserts:
+      - equal: {path: data.NWDAF_INSTANCE_ID, value: 11111111-2222-4333-8444-555555555555}
+        template: templates/nwdaf/configmap.yaml
+        documentIndex: 1
+
+  - it: "an instanceId that is no version 4 UUID is refused"
+    set: {nwdaf.enabled: true, nwdaf.instanceId: nwdaf-1}
+    asserts:
+      - failedTemplate: {errorPattern: "is not a version 4 UUID"}
+        template: templates/nwdaf/configmap.yaml
+
+  - it: "cleartext HTTP/1 is refused"
+    set:
+      nwdaf.enabled: true
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+      coreConfig.httpVersion: 1
+    asserts:
+      - failedTemplate: {errorPattern: "nwdaf.enabled needs HTTP/2"}
+        template: templates/nwdaf/configmap.yaml
+---
+suite: nwdaf, the functions it reads from
+templates:
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/pcf/deployment.yaml
+tests:
+  - it: "off: no list of clients, the functions keep their default"
+    asserts:
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name == "FCAPS_MNS_TLS_CLIENTS")]'}
+        template: templates/amf/deployment.yaml
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name == "FCAPS_MNS_TLS_CLIENTS")]'}
+        template: templates/smf/deployment.yaml
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name == "FCAPS_MNS_TLS_CLIENTS")]'}
+        template: templates/upf/deployment-oai.yaml
+  - it: "on: AMF, SMF and UPF let the NWDAF read, and still know the NMS; the PCF does not"
+    set: {nwdaf.enabled: true}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FCAPS_MNS_TLS_CLIENTS, value: "firecell-nms=admin,firecell-nwdaf=pm-reader"}
+        template: templates/amf/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FCAPS_MNS_TLS_CLIENTS, value: "firecell-nms=admin,firecell-nwdaf=pm-reader"}
+        template: templates/smf/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FCAPS_MNS_TLS_CLIENTS, value: "firecell-nms=admin,firecell-nwdaf=pm-reader"}
+        template: templates/upf/deployment-oai.yaml
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name == "FCAPS_MNS_TLS_CLIENTS")]'}
+        template: templates/pcf/deployment.yaml
+---
+suite: nwdaf, network policies
+templates:
+  - templates/network-policies/amf-mns.yaml
+  - templates/network-policies/smf-mns.yaml
+set:
+  networkPolicies.enabled: true
+tests:
+  - it: "off: the MnS port is for the NMS only"
+    asserts:
+      - notContains: {path: spec.ingress, content: &rule {from: [{podSelector: {matchLabels: {app: firecell-nwdaf}}}], ports: [{protocol: TCP, port: 9091}]}}
+  - it: "on: and for the NWDAF"
+    set: {nwdaf.enabled: true}
+    asserts:
+      - contains: {path: spec.ingress, content: *rule}
+  - it: "on, with the AMF seats"
+    template: templates/network-policies/amf-mns.yaml
+    set:
+      nwdaf.enabled: true
+      udsf.enabled: true
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats: [{pointer: "01"}, {pointer: "02"}]
+    asserts:
+      - contains: {path: spec.ingress, content: *rule}
+---
+suite: nwdaf, who reaches its own MnS port 9091
+templates:
+  - templates/network-policies/nf-mns.yaml
+set:
+  networkPolicies.enabled: true
+tests:
+  - it: "the NMS backends only"
+    set: {nwdaf.enabled: true}
+    documentSelector: {path: metadata.name, value: nwdaf-mns}
+    asserts:
+      - equal: {path: spec.podSelector.matchLabels.app, value: firecell-nwdaf}
+      - contains:
+          path: spec.ingress
+          content:
+            from:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: firecell-nms}}
+                podSelector:
+                  matchExpressions: [{key: app, operator: In, values: [nms-api, nms-worker, nms-control-plane]}]
+            ports: [{protocol: TCP, port: 9091}]
+---
+suite: nwdaf, who reaches its report port 8443
+templates:
+  - templates/network-policies/cp-isolation.yaml
+  - templates/network-policies/nf-mns.yaml
+  - templates/network-policies/upf-hostnet-remote-node.yaml
+set:
+  networkPolicies.enabled: true
+  nwdaf.enabled: true
+tests:
+  - it: "the functions of the core namespace, and the platform monitor in the NMS namespace"
+    template: templates/network-policies/nf-mns.yaml
+    documentSelector: {path: metadata.name, value: nwdaf-mns}
+    asserts:
+      - contains:
+          path: spec.ingress
+          content:
+            from:
+              - podSelector: {}
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: firecell-nms}}
+            ports:
+              - {protocol: TCP, port: 1, endPort: 9090}
+              - {protocol: TCP, port: 9092, endPort: 65535}
+              - {protocol: UDP}
+  - it: "cp-isolation, which opens every port, leaves the NWDAF out"
+    template: templates/network-policies/cp-isolation.yaml
+    asserts:
+      - contains: {path: "spec.podSelector.matchExpressions[0].values", content: firecell-nwdaf}
+  - it: "a host-network UPF on another node"
+    template: templates/network-policies/upf-hostnet-remote-node.yaml
+    set: &hostUpf
+      networkPolicies.ciliumPolicies: true
+      upf.hostNetwork: true
+      upf.instances: [{suffix: "-a"}]
+    documentSelector: {path: metadata.name, value: upf-hostnet-to-nwdaf}
+    asserts:
+      - equal: {path: spec.endpointSelector.matchLabels.app, value: firecell-nwdaf}
+      - equal: {path: "spec.ingress[0].toPorts[0].ports[0].port", value: "8443"}
+      - equal: {path: "spec.ingress[0].fromEntities", value: [remote-node]}
+  - it: "without the NWDAF: no such rule"
+    template: templates/network-policies/upf-hostnet-remote-node.yaml
+    set:
+      <<: *hostUpf
+      nwdaf.enabled: false
+    asserts:
+      - hasDocuments: {count: 2}
+---
+suite: nwdaf, certificate and NMS rights
+templates:
+  - templates/sbi-security/generated.yaml
+  - templates/nms/rbac.yaml
+tests:
+  - it: "on: its certificate and the NMS's right to restart it"
+    set: {nwdaf.enabled: true}
+    asserts:
+      - containsDocument: {apiVersion: v1, kind: Secret, name: sbi-tls-nwdaf, namespace: firecell-core}
+        template: templates/sbi-security/generated.yaml
+        documentSelector: {path: metadata.name, value: sbi-tls-nwdaf}

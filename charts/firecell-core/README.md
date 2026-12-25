@@ -19,6 +19,7 @@ The **Firecell Core** Helm chart deploys the 3GPP Release 16 5G Core Network sta
   - **EIR** (`oai-eir`): Equipment Identity Register verifying PEI/IMEI status (`eir.enabled`).
   - **NEF** (`oai-nef`): Network Exposure Function (`nef.enabled`).
   - **NSSF** (`oai-nssf`): Network Slice Selection Function (optional, `nssf.enabled`).
+  - **NWDAF** (`firecell-nwdaf`): Network Data Analytics Function (optional, `nwdaf.enabled`, section 3.14).
 - **User Plane (UP):**
   - **UPF** (`oai-upf`): User Plane Function handling GTP-U packet forwarding (UDP 2152) and DNN routing (supports multi-instance and UPF HA pairs/takeover).
   - **Ext-DN** (`ext-dn`): External Data Network simulation container providing uplink routing and Internet connectivity.
@@ -182,7 +183,7 @@ spec:
     kind: Issuer
 ```
 
-**MnS port of the other control-plane NFs.** With `networkPolicies.enabled`, each enabled AUSF, UDM, UDR, PCF, NRF, EIR, NEF and UDSF gets its own NetworkPolicy `<nf>-mns` (for example `udm-mns`), the same as `smf-mns`, and `cp-isolation` leaves it out. The MnS port 9091 (fixed in the NFs, which read no port from the chart; another `<nf>.fcaps.mnsPort` is refused) is open only to pods of `nms.namespace` whose `app` label is in `networkPolicies.nfMnsClientApps` (default `nms-api`, `nms-worker`, `nms-control-plane`). With `networkPolicies.allowNmsNamespace` false or an empty `nfMnsClientApps`, the MnS port is closed to all pods. Every other port keeps what `cp-isolation` admits, and the `smf-mns` limitations above apply (pod traffic only, no ICMP, `endPort`). The UPF is outside these policies.
+**MnS port of the other control-plane NFs.** With `networkPolicies.enabled`, each enabled AUSF, UDM, UDR, PCF, NRF, EIR, NEF, UDSF and NWDAF gets its own NetworkPolicy `<nf>-mns` (for example `udm-mns`), the same as `smf-mns`, and `cp-isolation` leaves it out. The MnS port 9091 (fixed in the NFs, which read no port from the chart; another `<nf>.fcaps.mnsPort` is refused) is open only to pods of `nms.namespace` whose `app` label is in `networkPolicies.nfMnsClientApps` (default `nms-api`, `nms-worker`, `nms-control-plane`). With `networkPolicies.allowNmsNamespace` false or an empty `nfMnsClientApps`, the MnS port is closed to all pods. Every other port keeps what `cp-isolation` admits, and the `smf-mns` limitations above apply (pod traffic only, no ICMP, `endPort`). The UPF is outside these policies.
 
 Every install and upgrade also writes ConfigMap `<release>-release-info` (label `firecell.io/release-info: "true"`) in the release namespace, for the NMS support bundles and drift checks, since the NMS reads no Helm release Secret. `release.json` holds the release, namespace, chart (`<name>-<version>`), appVersion, revision, render time (`renderedAt`, UTC), a SHA-256 digest of the values (`valuesDigest`) and the image of every container the chart renders (`images`, keyed `<workload>/<container>`, taken from the rendered pods themselves). `history.json` keeps up to 20 earlier `release.json` records, newest first, read back from the live ConfigMap with `lookup`; it starts empty after `helm template` or a client-side dry run. Neither holds any values content or anything from a Secret. `helm rollback` reapplies the stored manifest of the target revision, so the record and its history roll back with it.
 
@@ -290,6 +291,20 @@ With `udsf.redis.layout: statefulset` the chart runs the UDSF Redis as StatefulS
 - **Limits.** After a node loss the lost pods stay in the Service endpoints until Kubernetes marks the node NotReady (about 40-50 s with the k3s defaults): meanwhile part of the new connections fail, and a request on a reused keep-alive connection to a lost pod can wait up to `coreConfig.httpRequestTimeoutMs`. A registration also needs the UDR, which keeps one copy with this chart. Example values: `examples/values-sbi-ha.yaml`.
 ### 3.13 Subscriber database strategy (`database.mode`)
 `database.mode` is `single` (default, the StatefulSet `mysql`; empty = from `mysql.enabled`), `pxc` (a three-member Percona XtraDB Cluster through the Percona Operator, a platform prerequisite) or `external` (the site's database; it provides `mysql-secrets` and the schema). Every database client reaches the database as the Service `mysql:3306` in every mode, so a mode switch changes no NF configuration. In `pxc` the chart renders the `PerconaXtraDBCluster` (`database.pxc`: one member per node in `nodes`, the members' data claims pinned to their node, HAProxy on `haproxy.nodes` with a 1 s health check, Galera timers, kept on uninstall), the operator's users Secret with the root password of `mysql-secrets`, the endpoint Service on the HAProxy pods (`internalTrafficPolicy: Local`), and the post-install/post-upgrade schema Job `<release>-db-schema-r<revision>` (the hook `<release>-db-schema` only on the copy revision); the clients' wait-for-mysql waits for an SQL answer and then for the Job's completion row. `database.holdClients` keeps every database client at 0 replicas and `database.migration.fromSingle` copies the single database into the cluster on the switch revision (`<release>-db-migrate`). The switch procedure, the failure behaviour and the lab procedures are in `docs/database-pxc.md`; `examples/values-fc-ha-pxc.yaml` is the fc-ha end state.
+
+### 3.14 NWDAF (`nwdaf.enabled`)
+Off by default. With it on, the chart adds the Deployment and Service `firecell-nwdaf`, its certificate `sbi-tls-nwdaf` and its NF instance ID, and lets it work with the rest:
+
+- **It restarts the AMF, SMF and UPF once.** They get `FCAPS_MNS_TLS_CLIENTS=firecell-nms=admin,firecell-nwdaf=pm-reader`: the NWDAF may read their counters on port 9091 and nothing else. They need images that know the `pm-reader` role; an older one ignores the list and answers the NWDAF with 403.
+- **Network policies.** `amf-mns` and `smf-mns` admit the NWDAF on port 9091. The NWDAF has its own policy `nwdaf-mns`: its port 9091 is open to the NMS backends only.
+- **The platform monitor** (deployed outside this chart) needs the same variable from whoever deploys it. The NWDAF asks it for CPU and memory use at `firecell-platform-monitor` in `nms.namespace` (`nwdaf.config.platformMonitor`). Without a monitor set this to `""`: the load is then the work of a function only.
+- **Port 8443, HTTPS with mutual TLS.** The functions and the platform monitor post their measurement reports there, to the address of the pod. The NWDAF takes a report only with the certificate of the function it subscribed to. (It follows `global.sbi.tls.enabled`, like the other ports.) With `networkPolicies.enabled` it is open to the core namespace, to a host-network UPF on another node (Cilium), and to the monitor only with `networkPolicies.allowNmsNamespace` (the default).
+- **Its other settings** (which analytics, capacities, tracking areas) are parameters in the NMS, not values of this chart.
+- **The NF instance ID** is made once and kept in ConfigMap `firecell-nwdaf-instance`, also after an uninstall. A GitOps tool that renders with `helm template` cannot look it up and would make a new one at every sync: set `nwdaf.instanceId` there.
+- **One instance.** It keeps its samples in memory; after a restart it collects them again.
+- **History.** `nwdaf.history.persistence.enabled` gives the NWDAF a volume (PVC `firecell-nwdaf-history`) for its five-minute history. Two switches: the volume here, the history itself in the NMS (`historyEnabled`, off by default). Switched on in the NMS without the volume, the NWDAF keeps no history and raises the alarm `nwdaf-history`. `helm uninstall`, or switching the volume off, deletes the claim, and with most StorageClasses the history with it. Known limits: the chart runs one NWDAF pod, and only one may write the history. It cannot prevent a second one after a manual `kubectl scale`, or while a node that lost contact with the cluster still runs the old pod.
+- **HTTP/2 only:** it needs `global.sbi.tls.enabled` or `coreConfig.httpVersion: 2`.
+- **Certificates.** `global.sbi.tls.source` `helm` and `certManager` make its certificate. With `secrets`, make Secret `<secretPrefix>-nwdaf` from the same CA, with the common name `firecell-nwdaf` (the functions know it by that name) and the DNS names of its Service.
 
 ## 4. Configuration Parameters
 The following table lists the configurable parameters of the Firecell Core chart and their default values.
@@ -877,7 +892,7 @@ The following table lists the configurable parameters of the Firecell Core chart
 | networkPolicies.ciliumPolicies | bool | `false` | Render the Cilium policies (CiliumNetworkPolicy, cilium.io/v2) even when the render cannot see the cluster's API list (helm template, a GitOps render). Unset: they render only when the cluster serves cilium.io/v2/CiliumNetworkPolicy. |
 | networkPolicies.enabled | bool | `true` |  |
 | networkPolicies.n2frontMnsClientApps | list | `["nms-api","nms-worker","nms-control-plane"]` | AD-286 (N2-10): callers of the N2 front's MnS port 9091. With network policies and n2front on, the front has its own policy (n2-front-mns): 9091 only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace and n2front.mns.enabled; SCTP on any port only from the AMF seat pods (app oai-amf); nothing else. An empty list closes 9091. |
-| networkPolicies.nfMnsClientApps | list | `["nms-api","nms-worker","nms-control-plane"]` | Callers of the MnS port of the other control-plane NFs (AUSF, UDM, UDR, PCF, NRF, EIR, NEF, UDSF; MnS port 9091, fixed in the NFs). With network policies on, each enabled NF has its own policy (<nf>-mns, the counterpart of smf-mns): the MnS port only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace; every other port keeps the cp-isolation sources. An empty list closes the MnS port. The UPF is outside these policies. |
+| networkPolicies.nfMnsClientApps | list | `["nms-api","nms-worker","nms-control-plane"]` | Callers of the MnS port of the other control-plane NFs (AUSF, UDM, UDR, PCF, NRF, EIR, NEF, UDSF, NWDAF; MnS port 9091, fixed in the NFs). With network policies on, each enabled NF has its own policy (<nf>-mns, the counterpart of smf-mns): the MnS port only from pods of nms.namespace with one of these app labels, and only with allowNmsNamespace; every other port keeps the cp-isolation sources. An empty list closes the MnS port. The UPF is outside these policies. |
 | networkPolicies.smfMnsClientApps | list | `["nms-api","nms-worker","nms-control-plane"]` | Callers of the SMF MnS port 9091 (AD-138). With network policies on, the SMF has its own policy (smf-mns): 9091 only from pods of nms.namespace with one of these app labels (the firecell-nms backends that call NF MnS), and only with allowNmsNamespace; every other SMF port keeps the cp-isolation sources. An empty list closes 9091. A host-network SMF gets no policy (NOTES warns). |
 | nms.namespace | string | `"firecell-nms"` | Namespace of the firecell-nms release: the RBAC subject, and the namespace networkPolicies.allowNmsNamespace admits. |
 | nms.platformMonitorCert | object | `{"enabled":true,"secretName":"sbi-tls-platform-monitor"}` | Certificate for firecell-platform-monitor (mutual TLS on its MnS port 9091 and to the NMS's notification receiver): signed, kept and skipped as sbiClientCert, CN firecell-platform-monitor with the DNS names of its Service in the NMS namespace. The chart does not run the monitor: who deploys it mounts the Secret at /etc/firecell/sbi-tls; until then it has no effect. Once it is mounted, the monitor refuses cleartext on 9091, so first move its probes to the health port 9093 and upgrade the NMS. Minimum image: the first nms-firecell-platform-monitor with MnS TLS. source certManager or secrets: make it yourself (README, "Certificate of the platform monitor"). |
@@ -930,6 +945,27 @@ The following table lists the configurable parameters of the Firecell Core chart
 | nssf.resources.limits.memory | string | `"512Mi"` |  |
 | nssf.resources.requests.cpu | string | `"100m"` |  |
 | nssf.resources.requests.memory | string | `"128Mi"` |  |
+| nwdaf.config.httpRequestTimeoutMs | int | `3000` |  |
+| nwdaf.config.interfaceName | string | `"eth0"` |  |
+| nwdaf.config.logLevel | string | `""` |  |
+| nwdaf.config.managementAddresses | object | `{}` | For functions whose management port 9091 is not at the address in their NRF profile: a map from that address to the address of the port. Needed for example for a UPF that registers its N4 address on a second network, while 9091 listens on the pod network. The NWDAF finds the functions at the NRF, so without an entry it would ask at the wrong address and raise an alarm. Example: {"192.0.2.10": "198.51.100.7"}. |
+| nwdaf.config.platformMonitor | string | `nil` | Host name of nms-firecell-platform-monitor, the source of CPU and memory use. Unset: firecell-platform-monitor.<nms.namespace>.svc.cluster.local. "": there is none; the load of a function is then its work only. When it is set and does not answer, no function gets a load value and the NWDAF raises an alarm. |
+| nwdaf.enabled | bool | `false` |  |
+| nwdaf.fcaps.datastore.file | string | `"cm.json"` |  |
+| nwdaf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
+| nwdaf.fcaps.intentConfigMap.name | string | `"firecell-nwdaf-cm-intent"` |  |
+| nwdaf.history.persistence.enabled | bool | `false` |  |
+| nwdaf.history.persistence.size | string | `"1Gi"` | 1Gi is enough for the default historyMaxMegabytes (400); take 2Gi for its largest value (1000). |
+| nwdaf.history.persistence.storageClassName | string | `""` |  |
+| nwdaf.image | string | `"cn5g-nwdaf"` |  |
+| nwdaf.imageOverride | string | `""` |  |
+| nwdaf.imageTag | string | `""` |  |
+| nwdaf.instanceId | string | `""` |  |
+| nwdaf.priorityClassName | string | `"firecell-prio-normal"` |  |
+| nwdaf.resources.limits.cpu | string | `"1000m"` |  |
+| nwdaf.resources.limits.memory | string | `"512Mi"` |  |
+| nwdaf.resources.requests.cpu | string | `"50m"` |  |
+| nwdaf.resources.requests.memory | string | `"64Mi"` |  |
 | pcf.command[0] | string | `"/openair-pcf/bin/oai_pcf"` |  |
 | pcf.command[1] | string | `"-c"` |  |
 | pcf.command[2] | string | `"/openair-pcf/etc/config.yaml"` |  |
