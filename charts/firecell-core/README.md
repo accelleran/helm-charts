@@ -302,6 +302,7 @@ Off by default. With it on, the chart adds the Deployment and Service `firecell-
 - **Its other settings** (which analytics, capacities, tracking areas) are parameters in the NMS, not values of this chart.
 - **The NF instance ID** is made once and kept in ConfigMap `firecell-nwdaf-instance`, also after an uninstall. A GitOps tool that renders with `helm template` cannot look it up and would make a new one at every sync: set `nwdaf.instanceId` there.
 - **One instance.** It keeps its samples in memory; after a restart it collects them again.
+- **History.** `nwdaf.history.persistence.enabled` gives the NWDAF a volume (PVC `firecell-nwdaf-history`) for its five-minute history. Two switches: the volume here, the history itself in the NMS (`historyEnabled`, off by default). Switched on in the NMS without the volume, the NWDAF keeps no history and raises the alarm `nwdaf-history`. `helm uninstall`, or switching the volume off, deletes the claim, and with most StorageClasses the history with it.
 - **HTTP/2 only:** it needs `global.sbi.tls.enabled` or `coreConfig.httpVersion: 2`.
 - **Certificates.** `global.sbi.tls.source` `helm` and `certManager` make its certificate. With `secrets`, make Secret `<secretPrefix>-nwdaf` from the same CA, with the common name `firecell-nwdaf` (the functions know it by that name) and the DNS names of its Service.
 
@@ -953,6 +954,9 @@ The following table lists the configurable parameters of the Firecell Core chart
 | nwdaf.fcaps.datastore.file | string | `"cm.json"` |  |
 | nwdaf.fcaps.datastore.mountPath | string | `"/var/lib/firecell/cm"` |  |
 | nwdaf.fcaps.intentConfigMap.name | string | `"firecell-nwdaf-cm-intent"` |  |
+| nwdaf.history.persistence.enabled | bool | `false` |  |
+| nwdaf.history.persistence.size | string | `"1Gi"` | 1Gi is enough for the default historyMaxMegabytes (400); take 2Gi for its largest value (1000). |
+| nwdaf.history.persistence.storageClassName | string | `""` |  |
 | nwdaf.image | string | `"cn5g-nwdaf"` |  |
 | nwdaf.imageOverride | string | `""` |  |
 | nwdaf.imageTag | string | `""` |  |

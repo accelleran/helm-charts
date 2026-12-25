@@ -1206,6 +1206,16 @@ nwdaf:
     intentConfigMap:
       # Must equal <instance name of the NWDAF in the NMS>-cm-intent.
       name: firecell-nwdaf-cm-intent
+  history:
+    # A volume for the five-minute history of the NWDAF. The history itself, its days and its largest size are settings
+    # in the NMS (historyEnabled, historyDays, historyMaxMegabytes), and it is off there by default. Off here too: the
+    # volume needs a StorageClass, and a ReadWriteOnce claim pins the NWDAF to the node of the volume (local-path).
+    persistence:
+      enabled: false
+      # -- 1Gi is enough for the default historyMaxMegabytes (400); take 2Gi for its largest value (1000).
+      size: 1Gi
+      # "" = the cluster's default StorageClass.
+      storageClassName: ""
 
 
 # --- AUSF (Authentication Server Function) ---

@@ -3,6 +3,7 @@ suite: nwdaf
 templates:
   - templates/nwdaf/configmap.yaml
   - templates/nwdaf/deployment.yaml
+  - templates/nwdaf/history-pvc.yaml
   - templates/nwdaf/service.yaml
 tests:
   - it: "off by default: nothing"
@@ -60,6 +61,47 @@ tests:
       - matchRegex: {path: 'data["config.yaml"]', pattern: 'management_addresses: {"192.0.2.10":"198.51.100.7"}'}
         template: templates/nwdaf/configmap.yaml
         documentIndex: 0
+
+  - it: "no volume for the history by default"
+    set: {nwdaf.enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/nwdaf/history-pvc.yaml
+      - notContains: {path: spec.template.spec.volumes, content: {name: history}, any: true}
+        template: templates/nwdaf/deployment.yaml
+      - notContains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: history}, any: true}
+        template: templates/nwdaf/deployment.yaml
+
+  - it: "a volume for the history, of the cluster's default StorageClass"
+    set: {nwdaf.enabled: true, nwdaf.history.persistence.enabled: true}
+    asserts:
+      - equal: {path: metadata.name, value: firecell-nwdaf-history}
+        template: templates/nwdaf/history-pvc.yaml
+      - equal: {path: spec, value: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}}
+        template: templates/nwdaf/history-pvc.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: history, persistentVolumeClaim: {claimName: firecell-nwdaf-history}}
+        template: templates/nwdaf/deployment.yaml
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: history, mountPath: /var/lib/firecell/nwdaf-history}
+        template: templates/nwdaf/deployment.yaml
+
+  - it: "size and StorageClass of the history volume"
+    set:
+      nwdaf.enabled: true
+      nwdaf.history.persistence: {enabled: true, size: 2Gi, storageClassName: fast}
+    asserts:
+      - equal: {path: spec.resources.requests.storage, value: 2Gi}
+        template: templates/nwdaf/history-pvc.yaml
+      - equal: {path: spec.storageClassName, value: fast}
+        template: templates/nwdaf/history-pvc.yaml
+
+  - it: "no history volume without the NWDAF"
+    set: {nwdaf.history.persistence.enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
 
   - it: "an upgrade keeps the instance ID"
     set: {nwdaf.enabled: true}

@@ -70,6 +70,11 @@ spec:
             - name: cm-state
               mountPath: {{ $nwdaf.fcaps.datastore.mountPath }}
               readOnly: true
+            {{- if $nwdaf.history.persistence.enabled }}
+            # The path is fixed in the NWDAF.
+            - name: history
+              mountPath: /var/lib/firecell/nwdaf-history
+            {{- end }}
           resources:
             {{- toYaml $nwdaf.resources | nindent 12 }}
           # The image's own check: the ports the NWDAF announced are open. It opens no connection, so it
@@ -100,6 +105,11 @@ spec:
           configMap:
             name: {{ $nwdaf.fcaps.intentConfigMap.name }}
             optional: true
+        {{- if $nwdaf.history.persistence.enabled }}
+        - name: history
+          persistentVolumeClaim:
+            claimName: firecell-nwdaf-history
+        {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

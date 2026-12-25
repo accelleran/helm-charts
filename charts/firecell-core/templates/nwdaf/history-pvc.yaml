@@ -1,0 +1,26 @@
+{{- /*
+The five-minute history of the NWDAF (nwdaf.history.persistence). The history itself is switched on in the NMS
+(historyEnabled); without this volume that setting only raises the alarm nwdaf-history. ReadWriteOnce: with a
+node-local StorageClass (local-path) the claim pins the NWDAF to that node.
+*/ -}}
+{{- $persist := .Values.nwdaf.history.persistence }}
+{{- if and .Values.nwdaf.enabled $persist.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: firecell-nwdaf-history
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: firecell-nwdaf
+    tier: core-network
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ $persist.size }}
+  {{- with $persist.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+{{- end }}
