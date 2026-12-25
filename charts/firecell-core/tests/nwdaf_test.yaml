@@ -88,6 +88,13 @@ tests:
           content: {name: history, mountPath: /var/lib/firecell/nwdaf-history}
         template: templates/nwdaf/deployment.yaml
 
+  - it: "never two pods that write the history"
+    set: {nwdaf.enabled: true, nwdaf.history.persistence.enabled: true, nwdaf.replicas: 2, nwdaf.replicaCount: 2}
+    template: templates/nwdaf/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.strategy, value: {type: Recreate}}
+
   - it: "size and StorageClass of the history volume"
     set:
       nwdaf.enabled: true
