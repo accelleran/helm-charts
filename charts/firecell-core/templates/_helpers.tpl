@@ -2092,12 +2092,13 @@ may differ from the Service name: it must be in the certificate too.
 {{- $aa := .ctx.Values.amf.activeActive }}
 {{- $sts := $aa.statefulSetName | default "oai-amf-aa" }}
 {{- $hs := $aa.headlessServiceName | default "oai-amf-aa" }}
+{{- $dom := $aa.clusterDomain | default "cluster.local" }}
 {{- $n := len (splitList "," (include "firecell-5gc.amfAaSeats" .ctx | fromYaml).pointers) }}
 {{- range $i := until $n }}
 - {{ $sts }}-{{ $i }}.{{ $hs }}
 - {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}
 - {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}.svc
-- {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}.svc.cluster.local
+- {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}.svc.{{ $dom }}
 {{- end }}
 {{- end }}
 {{- end }}
