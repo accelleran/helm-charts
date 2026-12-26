@@ -1869,8 +1869,7 @@ n2front:
     weight: null
     # -- (int) N2F_TNLA_RETRY_MS, 1000-600000: the no-answer timer of an advertisement and the first retry of a peer the gNB failed to set up. Empty: not rendered, the n2f default 30000. Only with mode multi.
     retryMs: null
-    # -- N2F_TNLA_GNBS: only these gNBs are advertised the other endpoints (as the front names an NG-C instance, `<PLMN hex>-<gNB ID hex, 8 digits>[-<bits>]`, e.g. `99f999-00000001-22`, or `x-<hex>`: the key in the front log and the NG-C image record ID), at most 1024, case-insensitive. Every other gNB stays single-TNLA, for example one whose image does not send RAN CONFIGURATION UPDATE first on an added TNLA. Empty: not rendered, every gNB. Only with mode multi.
-    gnbs: []
+    # gnbs: ["99f999-00000001-22"]   # N2F_TNLA_GNBS, only with mode multi: only these gNBs are advertised the other endpoints (as the front names an NG-C instance, <PLMN hex>-<gNB ID hex, 8 digits>[-<bits>] or x-<hex>: the key in the front log and the NG-C image record ID), at most 1024, case-insensitive. Every other gNB stays single-TNLA (e.g. one whose image does not send RAN CONFIGURATION UPDATE first on an added TNLA). Unset or empty: not rendered, every gNB.
   # -- (int) AD-375: N2F_RCU_PROBE on n2f, the number 0 or 1 (a quoted value is refused). 1: a joining AMF seat gets the RAN CONFIGURATION UPDATE probe first, which needs an AMF with accelleran/cn5g-amf#274; 0: the NG SETUP REQUEST replay first, for an AMF without it. Empty: not rendered, the n2f default (1).
   rcuProbe: null
   # -- (int) AD-375: N2F_PROBE_VERIFY on n2f, the number 0 or 1 (a quoted value is refused). 1: a seat that joins by the RCU probe is admitted only once its AMF CONFIGURATION UPDATE names its GUAMI; set it once the AMF images send that update on every RCU bind (A-6b). It has no effect with rcuProbe 0, where no seat joins by the probe. Empty: not rendered, the n2f default (0).
