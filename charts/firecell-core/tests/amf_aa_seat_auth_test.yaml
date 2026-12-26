@@ -1,0 +1,300 @@
+# LIM-117: amf.activeActive.seatAuth renders AMF_AA_SEAT_AUTH, the key mount and
+# volume on every AMF seat and (without secretName) the generated Secret, only when
+# enabled is true; unset renders nothing, as before the key existed. The seat render
+# reads the cluster with lookup, so every case mocks it as amf_aa_switch_test.yaml
+# does (one unrelated Pod, Deployment and StatefulSet).
+suite: amf active-active seat auth
+templates:
+  - templates/amf/deployment.yaml
+  - templates/amf/seat-auth-secret.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/sbi-security/cert-manager.yaml
+  - templates/sbi-security/generated.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'unset: no env, no mount, no volume'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+    kubernetesProvider: &k8s
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "v1/Secret":
+          gvr: {version: "v1", resource: "secrets"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SEAT_AUTH
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: seat-auth
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].volumeMounts
+          content:
+            name: seat-auth
+          any: true
+  - it: 'unset: no Secret'
+    template: templates/amf/seat-auth-secret.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+    kubernetesProvider: *k8s
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: 'enabled: env, a directory mount (no subPath), a 0400 Secret volume'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.seatAuth.enabled: true
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SEAT_AUTH
+            value: "on"
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SEAT_AUTH_DIR
+            value: /etc/amf/seat-auth
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].volumeMounts
+          content:
+            name: seat-auth
+            mountPath: /etc/amf/seat-auth
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: seat-auth
+            secret:
+              secretName: oai-amf-aa-seat-auth
+              defaultMode: 256
+      - notExists:
+          path: spec.template.metadata.annotations.checksum/seat-auth
+  - it: 'enabled: a generated Secret with current and currentKid'
+    template: templates/amf/seat-auth-secret.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.seatAuth.enabled: true
+    kubernetesProvider: *k8s
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Secret
+      - equal:
+          path: metadata.name
+          value: oai-amf-aa-seat-auth
+      - exists:
+          path: data.current
+      - exists:
+          path: data.currentKid
+      - notExists:
+          path: data.previous
+  - it: 'enabled, the Secret exists: its data is kept (no silent rotation)'
+    template: templates/amf/seat-auth-secret.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.seatAuth.enabled: true
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "v1/Secret":
+          gvr: {version: "v1", resource: "secrets"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: oai-amf-aa-seat-auth
+            namespace: firecell-core
+          data:
+            current: a2V5LWJ5dGVzLWtleS1ieXRlcy1rZXktYnl0ZXMta2V5LWJ5dGVz
+            currentKid: a29sZA==
+            previous: b2xkLWtleS1ieXRlcy1vbGQta2V5LWJ5dGVzLW9sZC1rZXktYnl0ZXM=
+            previousKid: a29sZGVy
+    asserts:
+      - equal:
+          path: data.current
+          value: a2V5LWJ5dGVzLWtleS1ieXRlcy1rZXktYnl0ZXMta2V5LWJ5dGVz
+      - equal:
+          path: data.currentKid
+          value: a29sZA==
+      - equal:
+          path: data.previous
+          value: b2xkLWtleS1ieXRlcy1vbGQta2V5LWJ5dGVzLW9sZC1rZXktYnl0ZXM=
+      - equal:
+          path: data.previousKid
+          value: a29sZGVy
+  - it: 'secretName: the site Secret is mounted, none generated'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.seatAuth.enabled: true
+      amf.activeActive.seatAuth.secretName: site-seat-key
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: seat-auth
+            secret:
+              secretName: site-seat-key
+              defaultMode: 256
+  - it: 'secretName: no generated Secret'
+    template: templates/amf/seat-auth-secret.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.seatAuth.enabled: true
+      amf.activeActive.seatAuth.secretName: site-seat-key
+    kubernetesProvider: *k8s
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: 'enabled false: nothing'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.seatAuth.enabled: false
+    kubernetesProvider: *k8s
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SEAT_AUTH
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: seat-auth
+          any: true
+  - it: 'enabled another value: refused (the Secret template renders first)'
+    template: templates/amf/seat-auth-secret.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.seatAuth.enabled: "yes"
+    kubernetesProvider: *k8s
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatAuth.enabled must be true or false"
+  - it: 'A-A off: nothing (the key sits on the seat workload)'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatAuth.enabled: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SEAT_AUTH
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: seat-auth
+          any: true
+  - it: 'A-A off: no Secret'
+    template: templates/amf/seat-auth-secret.yaml
+    set:
+      amf.activeActive.seatAuth.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
