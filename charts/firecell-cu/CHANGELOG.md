@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.2](https://github.com/accelleran/helm-charts/compare/firecell-cu-0.2.1...firecell-cu-0.2.2) (2026-12-26)
+
+
+### Features
+
+* **firecell-cu:** Add the N2 SCTP association max retransmissions key ([160edb2](https://github.com/accelleran/helm-charts/commit/160edb2dbe706b3ad9d8824bbfcb6ab908bc6244))
+* **firecell-cu:** Handover from measurement reports on by default ([6f8f6e7](https://github.com/accelleran/helm-charts/commit/6f8f6e711d9d5f016110c52c3c2a846f30fbfd4a))
+* **firecell-cu:** Render the CU-UP supported PLMNs and slices for its E1 Setup ([a6e74f5](https://github.com/accelleran/helm-charts/commit/a6e74f541492c9a30ca4c49f5c36044f33ca7193))
+* **firecell-nms:** Own service account for the control plane, the only reader of the SNMP keys ([1eeec2e](https://github.com/accelleran/helm-charts/commit/1eeec2e1030749da91f0637a26c6d895c220cc8c))
+
+
+### Bug Fixes
+
+* **firecell-cu:** Enforce the DL UE-AMBR on the CU-UP by default ([4ce1cf7](https://github.com/accelleran/helm-charts/commit/4ce1cf77a84823e798fce0f8ce81b463f6ca563a))
+* **firecell-cu:** The periodic report never triggers a handover; upgrade note ([7e184d1](https://github.com/accelleran/helm-charts/commit/7e184d1992cb8c749c1bdfd91785a03f1a257837))
+* **firecell-du,firecell-cu:** Keep O1 reachable while the DU or CU-UP is not ready ([fe01a71](https://github.com/accelleran/helm-charts/commit/fe01a718b4d0e97d64c01400cce0b92cefcd5905))
+* **firecell-du,firecell-cu:** Probe the DU and the CU-UP for service, with a liveness probe ([e907920](https://github.com/accelleran/helm-charts/commit/e9079204ebc90bdb455ee2f053675626810a11d6))
+* **firecell-du,firecell-cu:** Refuse an O1 state directory that another component on the node uses ([4d8dabc](https://github.com/accelleran/helm-charts/commit/4d8dabc36cb787b70554f16d763ba45afd3008eb))
+
 ## [0.2.1](https://github.com/accelleran/helm-charts/compare/firecell-cu-0.2.0...firecell-cu-0.2.1) (2026-11-25)
 
 
