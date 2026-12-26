@@ -1654,7 +1654,12 @@ amf:
     # seat owns it, or re-identifies there with its SUCI, is handed over by the
     # owner seat (cooperative transfer, LLD-L3 §3.5 path 2) instead of waiting for
     # the 14 s park cap; off, false: as unset. Needs an AMF image with it
-    # (accelleran/cn5g-amf#391); an older image ignores it.
+    # (accelleran/cn5g-amf#391); an older image ignores it. With SBI TLS the AMF
+    # certificate then also carries every seat name. LIM-114: with
+    # global.sbi.tls.source certManager, set the key only after the AMF Certificate
+    # (sbi-tls-amf) is Ready with the seat names, or run `kubectl rollout restart
+    # statefulset/<statefulSetName>` once it is: the seats roll at once, and a seat
+    # that starts before the re-issue keeps the old certificate until it restarts.
     # liveOwnerTransfer: on
     # -- AD-337b: the site of the AMF and SMF seat leases (amf.<site>.seat-<n>, smf.<site>.seat-<n>), NF_SITE on the seats, 1-32 characters a-z, 0-9 and -. Empty: site0, the NFs' default. With the N2 front on, n2front.site must equal it. Changing it renames the seat leases, and nothing adopts the old lease's records yet: a renamed AMF seat restores none of them; a renamed SMF seat keeps its sessions in memory but cannot write their records until the old lease's expiry plus the adoption grace, after which only a write carrying the record's generation (If-Match) takes a record over (any other write gets 428), and an SMF that restores only its own records skips them. Drain the AMF and SMF seats first. Upgrade: a release with the front on and n2front.site other than site0 but no amf.activeActive.site now fails to render (that config never worked: the front looked for seat leases the AMF never took, n2f-seat-leases-missing); drain the seats, then set both keys to the same value.
     site: ""
