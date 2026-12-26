@@ -1705,7 +1705,10 @@ amf:
     # [A-Za-z0-9_-]); empty: the chart generates oai-amf-aa-seat-auth once and keeps
     # it across upgrades. Rotation in three steps: the new key into previous, wait
     # for every seat; swap it into current and the old one into previous, wait
-    # again; drop previous. Enabling rolls the seats; during that roll a seat
+    # again; drop previous. The AMF nodes' clocks must agree within 2 s (a request
+    # stamped more than 2 s ahead of the receiving seat's clock, or more than 30 s
+    # behind it, is refused, counted in AMF.AA.SeatAuthStale): keep them NTP-synced
+    # before enabling. Enabling rolls the seats; during that roll a seat
     # without the key refuses a seat with it (403, the asker parks). Needs an AMF
     # image with it (accelleran/cn5g-amf#397); an older image ignores it.
     # seatAuth:
