@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.3](https://github.com/accelleran/helm-charts/compare/firecell-du-0.2.2...firecell-du-0.2.3) (2026-12-26)
+
+
+### Features
+
+* **firecell-nms:** Own service account for the control plane, the only reader of the SNMP keys ([1eeec2e](https://github.com/accelleran/helm-charts/commit/1eeec2e1030749da91f0637a26c6d895c220cc8c))
+
+
+### Bug Fixes
+
+* **firecell-du,firecell-cu:** Keep O1 reachable while the DU or CU-UP is not ready ([fe01a71](https://github.com/accelleran/helm-charts/commit/fe01a718b4d0e97d64c01400cce0b92cefcd5905))
+* **firecell-du,firecell-cu:** Probe the DU and the CU-UP for service, with a liveness probe ([e907920](https://github.com/accelleran/helm-charts/commit/e9079204ebc90bdb455ee2f053675626810a11d6))
+* **firecell-du,firecell-cu:** Refuse an O1 state directory that another component on the node uses ([4d8dabc](https://github.com/accelleran/helm-charts/commit/4d8dabc36cb787b70554f16d763ba45afd3008eb))
+
 ## [0.2.2](https://github.com/accelleran/helm-charts/compare/firecell-du-0.2.1...firecell-du-0.2.2) (2026-11-30)
 
 
