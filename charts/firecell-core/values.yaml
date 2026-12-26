@@ -1708,6 +1708,16 @@ amf:
     # seatAuth:
     #   enabled: true
     #   secretName: ""
+    # LIM-115: AMF_AA_SBI_FORWARD on every seat, rendered only when this key is set
+    # (unset: nothing rendered, the AMF default off). on: an N1N2 Message Transfer
+    # for an IDLE UE owned by another live seat is forwarded to that seat over the
+    # authenticated seat route and the owner's answer relayed, instead of paging
+    # from a copy on the seat that got it. It takes effect only with sbiAdopt on
+    # and seatAuth.enabled true; otherwise the AMF logs a warning and reads it as
+    # off. A seat whose forwards keep failing is paused for 60 s (today's path
+    # meanwhile). off, false: as unset. Needs an AMF image with it
+    # (accelleran/cn5g-amf#398); an older image ignores it.
+    # sbiForward: on
     # LIM-97: AMF_AA_ID_BLOCKS on every seat, rendered only when this key is set
     # (unset: nothing rendered, the AMF default off). on: each seat takes its AMF UE
     # NGAP IDs from blocks it reserves in its UDSF seat record (idHwm.amf-ngap), so a
