@@ -11,9 +11,15 @@ metadata:
 spec:
   type: ClusterIP
   {{- with include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "nrf") }}
+  {{- if eq . "PreferSameNode" }}
+  # global.sbi.nodeLocalTraffic PreferSameNode (LIM-94): the NRF replica on the caller's node,
+  # another node's while it has none, every port (the NMS MnS port included).
+  trafficDistribution: PreferSameNode
+  {{- else }}
   # global.sbi.nodeLocalServices (AMF-NRF-DEADBACKEND-F1): only the NRF replica on the
   # caller's node, every port (the NMS MnS port included).
   internalTrafficPolicy: {{ . }}
+  {{- end }}
   {{- end }}
   ports:
     - name: sbi

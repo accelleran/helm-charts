@@ -135,6 +135,17 @@ global:
     # nrf (AMF-NRF-DEADBACKEND-F1) needs nrf.activeActive with 2 or more replicas; every NF
     # and the NMS (NRF MnS) then call the NRF replica on their own node.
     # nodeLocalServices: [ausf, udm, udsf, eir, nrf]
+    # LIM-94: how those Services keep a call on the caller's node. Local (default): only the
+    # copy on that node (internalTrafficPolicy Local), so while it is not Ready (a rolling
+    # update: ~4 s for the UDSF on fc-ha) calls from that node fail. PreferSameNode: the copy on
+    # that node, another node's while it has none (trafficDistribution PreferSameNode,
+    # Kubernetes 1.35 or later, refused below; with helm template pass --kube-version).
+    # PreferSameNode needs the service proxy to implement it: Cilium only with kube-proxy
+    # replacement AND loadBalancer.serviceTopology=true (default false; false on fc-ha). Without
+    # that it is inert and worse than Local: the Service behaves as Cluster, so after a node
+    # loss calls go to the lost node's pods for ~16 s. Check cilium#48348 (terminating
+    # backends dropped with service topology) on the cluster's Cilium version first.
+    # nodeLocalTraffic: PreferSameNode
     tls:
       enabled: true
       # Mutual TLS: a client must present a certificate the CA verifies. verifyPeer: the NFs verify
