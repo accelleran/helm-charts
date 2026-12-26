@@ -155,7 +155,14 @@ spec:
         {{- end }}
       {{- $amfPlacementNf := $.Values.amf }}
       {{- if $amfWarm }}
-      {{- $amfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.amf "app" "oai-amf") | fromYaml }}
+      {{- /* LIM-103: with amf.activeActive.allowDirectSwitch the warm-standby pods' required
+             anti-affinity skips the seat pods (seatAware), so the switch back from the seats
+             does not leave the new warm-standby pods Pending next to the seats in their grace
+             period. FIXME(LIM-103): the switch to the seats still meets the term of warm-standby
+             pods rendered without it; apply allowDirectSwitch (seats still off) first, which
+             rolls the warm pair once, or delete the never-run Pending seats once the old pods
+             are gone. */}}
+      {{- $amfPlacementNf = include "firecell-5gc.warmStandbyPlacementNf" (dict "root" $ "nf" $.Values.amf "app" "oai-amf" "seatAware" ($aa.allowDirectSwitch | default false)) | fromYaml }}
       {{- else if $aaOn }}
       {{- /* AD-152: spread the seats over the nodes when possible (a preferred term added to
              amf.affinity or global.affinity, so placement renders one affinity).
