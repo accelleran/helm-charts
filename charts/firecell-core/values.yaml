@@ -1650,6 +1650,14 @@ amf:
     adoptionGraceMs: null
     # -- AMF_AA_REGUTI on every seat (A-G4, amf_reguti_strategy.hpp): none (today: an adopted UE keeps the lost seat's GUTI), cuc (a CONFIGURATION UPDATE COMMAND with a new GUTI after adoption and a new GUTI in every mobility and periodic Accept) or nextRegistration (no CUC; the new GUTI at the next registration). Empty: not rendered, the AMF default none.
     reguti: ""
+    # LIM-104: AMF_AA_LIVE_TRANSFER and AMF_AA_SEAT_SERVICE (= headlessServiceName)
+    # on every seat, rendered only when this key is set (unset: nothing rendered,
+    # the AMF default off). on: an IDLE UE that wakes at a seat while another live
+    # seat owns it, or re-identifies there with its SUCI, is handed over by the
+    # owner seat (cooperative transfer, LLD-L3 §3.5 path 2) instead of waiting for
+    # the 14 s park cap; off, false: as unset. Needs an AMF image with it
+    # (accelleran/cn5g-amf#391); an older image ignores it.
+    # liveOwnerTransfer: on
     # -- AD-337b: the site of the AMF and SMF seat leases (amf.<site>.seat-<n>, smf.<site>.seat-<n>), NF_SITE on the seats, 1-32 characters a-z, 0-9 and -. Empty: site0, the NFs' default. With the N2 front on, n2front.site must equal it. Changing it renames the seat leases, and nothing adopts the old lease's records yet: a renamed AMF seat restores none of them; a renamed SMF seat keeps its sessions in memory but cannot write their records until the old lease's expiry plus the adoption grace, after which only a write carrying the record's generation (If-Match) takes a record over (any other write gets 428), and an SMF that restores only its own records skips them. Drain the AMF and SMF seats first. Upgrade: a release with the front on and n2front.site other than site0 but no amf.activeActive.site now fails to render (that config never worked: the front looked for seat leases the AMF never took, n2f-seat-leases-missing); drain the seats, then set both keys to the same value.
     site: ""
     # -- AD-152: AMF_AA_SEAT0_INSTANCE_ID for every seat, written only when set. FIXME(L3-A1): read by the AMF identity PR (not yet).
