@@ -235,3 +235,25 @@ tests:
     asserts:
       - exists:
           path: metadata.annotations["firecell.io/sbi-dns-names"]
+  - it: "on, TLS, another cluster domain: the seat FQDNs use amf.activeActive.clusterDomain"
+    template: templates/sbi-security/cert-manager.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.clusterDomain: site.example
+      amf.activeActive.liveOwnerTransfer: "on"
+      global.sbi.tls.enabled: true
+      global.sbi.tls.source: certManager
+    documentSelector:
+      path: metadata.name
+      value: sbi-tls-amf
+    asserts:
+      - contains:
+          path: spec.dnsNames
+          content: oai-amf-aa-1.oai-amf-aa.firecell-core.svc.site.example
+      - notContains:
+          path: spec.dnsNames
+          content: oai-amf-aa-1.oai-amf-aa.firecell-core.svc.cluster.local
