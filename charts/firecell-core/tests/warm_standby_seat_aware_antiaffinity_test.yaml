@@ -1,0 +1,104 @@
+# LIM-103 (AA-L0A-SEATS-PENDING-ANTIAFFINITY-F1): with <nf>.activeActive.allowDirectSwitch the
+# warm-standby pods' required pod anti-affinity also needs the label
+# statefulset.kubernetes.io/pod-name to be absent, so it does not match the seat pods (they
+# share the app label). Without allowDirectSwitch the term is as before.
+suite: warm standby seat-aware anti-affinity
+templates:
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.enabled: true
+tests:
+  - it: "AMF warm standby: the term is app only (as before)"
+    template: templates/amf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - labelSelector: {matchLabels: {app: oai-amf}}
+              topologyKey: kubernetes.io/hostname
+  - it: "AMF warm standby with allowDirectSwitch: the term skips StatefulSet (seat) pods"
+    template: templates/amf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.activeActive.allowDirectSwitch: true
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - labelSelector:
+                matchLabels: {app: oai-amf}
+                matchExpressions:
+                  - {key: statefulset.kubernetes.io/pod-name, operator: DoesNotExist}
+              topologyKey: kubernetes.io/hostname
+  - it: "AMF warm standby with allowDirectSwitch keeps an affinity of amf.affinity and adds the term last"
+    template: templates/amf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      amf.activeActive.allowDirectSwitch: true
+      amf.affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: {matchLabels: {app: other}}
+              topologyKey: kubernetes.io/hostname
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector
+          value: {matchLabels: {app: other}}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[1].labelSelector.matchExpressions[0].operator
+          value: DoesNotExist
+  - it: "SMF warm standby: the term is app only (as before)"
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      smf.warmStandby.enabled: true
+      smf.readyMarker.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - labelSelector: {matchLabels: {app: oai-smf}}
+              topologyKey: kubernetes.io/hostname
+  - it: "SMF warm standby with allowDirectSwitch: the term skips StatefulSet (seat) pods"
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      smf.warmStandby.enabled: true
+      smf.readyMarker.enabled: true
+      smf.activeActive.allowDirectSwitch: true
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - labelSelector:
+                matchLabels: {app: oai-smf}
+                matchExpressions:
+                  - {key: statefulset.kubernetes.io/pod-name, operator: DoesNotExist}
+              topologyKey: kubernetes.io/hostname
+  - it: "SMF seats with allowDirectSwitch: the seats keep their preferred spread term only"
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.replicas: 2
+      smf.activeActive.n4NoMasquerade: true
+      smf.activeActive.allowDirectSwitch: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm.labelSelector
+          value: {matchLabels: {app: oai-smf}}
