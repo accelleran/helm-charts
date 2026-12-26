@@ -312,6 +312,18 @@ spec:
             - name: AMF_AA_SEAT_SERVICE
               value: {{ $aa.headlessServiceName | default "oai-amf-aa" | quote }}
             {{- end }}
+            {{- if not (kindIs "invalid" $aa.sbiAdopt) }}
+            {{- $sa := $aa.sbiAdopt }}
+            {{- if kindIs "bool" $sa }}{{- $sa = ternary "on" "off" $sa }}{{- end }}
+            {{- $sa = toString $sa }}
+            {{- if not (has $sa (list "on" "off")) }}
+            {{- fail (printf "amf.activeActive.sbiAdopt must be on, off, true or false (got %q)" $sa) }}
+            {{- end }}
+            # LIM-96 (cn5g-amf amf_aa_ownership.hpp sbi_adopt_on): an N1N2 for a UE of a
+            # lost seat is answered 503 and the UE adopted by the seat that got it.
+            - name: AMF_AA_SBI_ADOPT
+              value: {{ $sa | quote }}
+            {{- end }}
             {{- if not (kindIs "invalid" $aa.idBlocks) }}
             {{- $ib := $aa.idBlocks }}
             {{- if kindIs "bool" $ib }}{{- $ib = ternary "on" "off" $ib }}{{- end }}
