@@ -1,0 +1,147 @@
+# LIM-97: amf.activeActive.idBlocks renders AMF_AA_ID_BLOCKS on every AMF seat,
+# only when the key is set; unset renders nothing, as before the key existed. The seat
+# render reads the cluster with lookup, so every case mocks it as
+# amf_aa_switch_test.yaml does (one unrelated Pod, Deployment and StatefulSet).
+suite: amf active-active id blocks env
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/sbi-security/cert-manager.yaml
+  - templates/sbi-security/generated.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "unset: no AMF_AA_ID_BLOCKS (the default render is unchanged)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+    kubernetesProvider: &k8s
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_ID_BLOCKS
+          any: true
+  - it: ""on": AMF_AA_ID_BLOCKS=on"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.idBlocks: "on"
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_ID_BLOCKS
+            value: "on"
+  - it: "true: AMF_AA_ID_BLOCKS=on"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.idBlocks: true
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_ID_BLOCKS
+            value: "on"
+  - it: "unquoted on (YAML 1.1 true): AMF_AA_ID_BLOCKS=on"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.idBlocks: on
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_ID_BLOCKS
+            value: "on"
+  - it: "false: AMF_AA_ID_BLOCKS=off"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.idBlocks: false
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_ID_BLOCKS
+            value: "off"
+  - it: "another value: refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.idBlocks: "yes"
+    kubernetesProvider: *k8s
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.idBlocks must be on, off, true or false"
+  - it: "A-A off: no AMF_AA_ID_BLOCKS (the key sits in the seat env)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.idBlocks: "on"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_ID_BLOCKS
+          any: true

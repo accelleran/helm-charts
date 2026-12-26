@@ -312,6 +312,18 @@ spec:
             - name: AMF_AA_SEAT_SERVICE
               value: {{ $aa.headlessServiceName | default "oai-amf-aa" | quote }}
             {{- end }}
+            {{- if not (kindIs "invalid" $aa.idBlocks) }}
+            {{- $ib := $aa.idBlocks }}
+            {{- if kindIs "bool" $ib }}{{- $ib = ternary "on" "off" $ib }}{{- end }}
+            {{- $ib = toString $ib }}
+            {{- if not (has $ib (list "on" "off")) }}
+            {{- fail (printf "amf.activeActive.idBlocks must be on, off, true or false (got %q)" $ib) }}
+            {{- end }}
+            # LIM-97 (cn5g-amf amf_aa_seat.hpp id_blocks_on): the seat's AMF UE NGAP IDs
+            # from idHwm blocks in its seat record, never given twice across restarts.
+            - name: AMF_AA_ID_BLOCKS
+              value: {{ $ib | quote }}
+            {{- end }}
             {{- with $aa.seat0InstanceId }}
             # FIXME(L3-A1): read by the AMF identity PR (not yet).
             - name: AMF_AA_SEAT0_INSTANCE_ID
