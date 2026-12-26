@@ -338,6 +338,13 @@ spec:
             # AMF_AA_SBI_ADOPT and AMF_AA_SEAT_AUTH are on too.
             - name: AMF_AA_SBI_FORWARD
               value: {{ $sf | quote }}
+            {{- if and (eq $sf "on") (kindIs "invalid" $aa.liveOwnerTransfer) }}
+            # the headless Service of the owner seat's address
+            # <STATEFULSET_NAME>-<n>.<AMF_AA_SEAT_SERVICE> (rendered with liveOwnerTransfer
+            # when that key is set).
+            - name: AMF_AA_SEAT_SERVICE
+              value: {{ $aa.headlessServiceName | default "oai-amf-aa" | quote }}
+            {{- end }}
             {{- end }}
             {{- if $seatAuthSecret }}
             # LIM-117 (cn5g-amf amf_aa_seat_auth.hpp): the seat routes need the
