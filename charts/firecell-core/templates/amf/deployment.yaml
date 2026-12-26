@@ -297,6 +297,21 @@ spec:
             - name: AMF_AA_REGUTI
               value: {{ . | toString | quote }}
             {{- end }}
+            {{- if not (kindIs "invalid" $aa.liveOwnerTransfer) }}
+            {{- $lt := $aa.liveOwnerTransfer }}
+            {{- if kindIs "bool" $lt }}{{- $lt = ternary "on" "off" $lt }}{{- end }}
+            {{- $lt = toString $lt }}
+            {{- if not (has $lt (list "on" "off")) }}
+            {{- fail (printf "amf.activeActive.liveOwnerTransfer must be on, off, true or false (got %q)" $lt) }}
+            {{- end }}
+            # LIM-104 (cn5g-amf amf_aa_transfer.hpp): the cooperative transfer of a UE from
+            # its live owner seat to the seat that received its NAS, and the headless Service
+            # of the seat addresses <STATEFULSET_NAME>-<n>.<AMF_AA_SEAT_SERVICE>.
+            - name: AMF_AA_LIVE_TRANSFER
+              value: {{ $lt | quote }}
+            - name: AMF_AA_SEAT_SERVICE
+              value: {{ $aa.headlessServiceName | default "oai-amf-aa" | quote }}
+            {{- end }}
             {{- with $aa.seat0InstanceId }}
             # FIXME(L3-A1): read by the AMF identity PR (not yet).
             - name: AMF_AA_SEAT0_INSTANCE_ID
