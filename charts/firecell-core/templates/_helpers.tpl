@@ -2088,7 +2088,11 @@ may differ from the Service name: it must be in the certificate too.
        search list) and its client checks that host against the peer certificate (curl
        CURLOPT_SSL_VERIFYHOST 2 with verifyPeer). Every seat's name, short and qualified, one
        per StatefulSet ordinal. FIXME(limitation): one certificate and key for all seats, as
-       the SMF seats above. With global.sbi.tls.source secret the site adds these names. */}}
+       the SMF seats above. With global.sbi.tls.source secret the site adds these names.
+       FIXME(LIM-114): with source certManager, turning the key on rolls the seats before
+       cert-manager re-issues the certificate; a seat that starts first serves the old one
+       (no seat names) until its next restart (values.yaml: set the key once the AMF
+       Certificate is Ready, or restart the seats then). */}}
 {{- $aa := .ctx.Values.amf.activeActive }}
 {{- $sts := $aa.statefulSetName | default "oai-amf-aa" }}
 {{- $hs := $aa.headlessServiceName | default "oai-amf-aa" }}
