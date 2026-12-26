@@ -2082,6 +2082,35 @@ may differ from the Service name: it must be in the certificate too.
 - {{ $aa.statefulSetName | default "oai-smf-aa" }}-{{ $i }}.{{ $d }}
 {{- end }}
 {{- end }}
+{{- if and (eq .nf "amf") (not .base) (include "firecell-5gc.amfAaLiveTransferOn" .ctx) }}
+{{- /* LIM-104: with amf.activeActive.liveOwnerTransfer on, a seat calls the owner seat at
+       <statefulSetName>-<n>.<headlessServiceName> (the short name, resolved through the pod's
+       search list) and its client checks that host against the peer certificate (curl
+       CURLOPT_SSL_VERIFYHOST 2 with verifyPeer). Every seat's name, short and qualified, one
+       per StatefulSet ordinal. FIXME(limitation): one certificate and key for all seats, as
+       the SMF seats above. With global.sbi.tls.source secret the site adds these names. */}}
+{{- $aa := .ctx.Values.amf.activeActive }}
+{{- $sts := $aa.statefulSetName | default "oai-amf-aa" }}
+{{- $hs := $aa.headlessServiceName | default "oai-amf-aa" }}
+{{- $n := len (splitList "," (include "firecell-5gc.amfAaSeats" .ctx | fromYaml).pointers) }}
+{{- range $i := until $n }}
+- {{ $sts }}-{{ $i }}.{{ $hs }}
+- {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}
+- {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}.svc
+- {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}.svc.cluster.local
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+"true" when the AMF seats run with amf.activeActive.liveOwnerTransfer on (on or true), the
+seats then call each other on the SBI (LIM-104). Empty otherwise.
+*/}}
+{{- define "firecell-5gc.amfAaLiveTransferOn" -}}
+{{- $aa := .Values.amf.activeActive | default dict -}}
+{{- if and .Values.amf.enabled $aa.enabled (has (toString $aa.liveOwnerTransfer) (list "on" "true")) -}}
+true
+{{- end -}}
 {{- end }}
 
 {{/* dict: ctx (root), nf */}}
