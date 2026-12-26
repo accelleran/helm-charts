@@ -8,6 +8,7 @@
 */}}
 {{- $aaOn := include "firecell-5gc.amfAaWorkload" . }}
 {{- $aa := .Values.amf.activeActive | default dict }}
+{{- $seatAuthSecret := include "firecell-5gc.amfSeatAuthSecret" . }}
 {{- $amfShutdown := include "firecell-5gc.amfShutdown" . | fromJson }}
 {{- $seatPods := false }}
 {{- if not $aaOn }}
@@ -325,6 +326,14 @@ spec:
             - name: AMF_AA_SBI_ADOPT
               value: {{ $sa | quote }}
             {{- end }}
+            {{- if $seatAuthSecret }}
+            # LIM-117 (cn5g-amf amf_aa_seat_auth.hpp): the seat routes need the
+            # Fc-Aa-Auth credential, keyed by the files mounted from the Secret.
+            - name: AMF_AA_SEAT_AUTH
+              value: "on"
+            - name: AMF_AA_SEAT_AUTH_DIR
+              value: /etc/amf/seat-auth
+            {{- end }}
             {{- if not (kindIs "invalid" $aa.idBlocks) }}
             {{- $ib := $aa.idBlocks }}
             {{- if kindIs "bool" $ib }}{{- $ib = ternary "on" "off" $ib }}{{- end }}
@@ -372,6 +381,13 @@ spec:
             - name: common-config
               mountPath: {{ .Values.amf.configMountPath }}
               subPath: basic_nrf_config_ebpf_qos.yaml
+            {{- if $seatAuthSecret }}
+            # LIM-117: the whole Secret as a directory, no subPath (a subPath mount
+            # never sees Secret updates, which would break a rotation).
+            - name: seat-auth
+              mountPath: /etc/amf/seat-auth
+              readOnly: true
+            {{- end }}
             {{- if $readyMarker }}
             - name: nf-ready
               mountPath: /run/nf-ready
@@ -425,6 +441,14 @@ spec:
         - name: common-config
           configMap:
             name: firecell-common-config
+        {{- if $seatAuthSecret }}
+        # LIM-117: owner-only (0400). The AMF container runs as root (no USER in the
+        # image, no runAsUser here); a non-root AMF would need 0440 and an fsGroup.
+        - name: seat-auth
+          secret:
+            secretName: {{ $seatAuthSecret }}
+            defaultMode: 256
+        {{- end }}
         - name: cm-state
           {{- if not .Values.amf.fcaps.enabled }}
           # fcaps off: the image may still serve MnS. Keep its CM datastore across a
