@@ -346,6 +346,20 @@ spec:
               value: {{ $aa.headlessServiceName | default "oai-amf-aa" | quote }}
             {{- end }}
             {{- end }}
+            {{- if not (kindIs "invalid" $aa.pendingDlCarry) }}
+            {{- $pc := $aa.pendingDlCarry }}
+            {{- if kindIs "bool" $pc }}{{- $pc = ternary "on" "off" $pc }}{{- end }}
+            {{- $pc = toString $pc }}
+            {{- if not (has $pc (list "on" "off")) }}
+            {{- fail (printf "amf.activeActive.pendingDlCarry must be on, off, true or false (got %q)" $pc) }}
+            {{- end }}
+            # LIM-112 (cn5g-amf amf_aa_pending_dl.hpp key_on): a live transfer carries the
+            # pending downlink's failure URI and buffered N1 SM; the new owner notifies the
+            # SMF when the UE does not activate the session. The AMF reads it as off unless
+            # AMF_AA_LIVE_TRANSFER is on too.
+            - name: AMF_AA_PENDING_DL_CARRY
+              value: {{ $pc | quote }}
+            {{- end }}
             {{- if $seatAuthSecret }}
             # LIM-117 (cn5g-amf amf_aa_seat_auth.hpp): the seat routes need the
             # Fc-Aa-Auth credential, keyed by the files mounted from the Secret.
