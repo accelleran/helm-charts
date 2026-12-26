@@ -1708,8 +1708,12 @@ amf:
     # from a copy on the seat that got it. It takes effect only with sbiAdopt on
     # and seatAuth.enabled true; otherwise the AMF logs a warning and reads it as
     # off. A seat whose forwards keep failing is paused for 60 s (today's path
-    # meanwhile). off, false: as unset. Needs an AMF image with it
-    # (accelleran/cn5g-amf#398); an older image ignores it.
+    # meanwhile). on also adds the seat names to the AMF certificate and renders
+    # AMF_AA_SEAT_SERVICE, as liveOwnerTransfer does (the seats call each other):
+    # with global.sbi.tls.source certManager, set it only after the AMF Certificate
+    # (sbi-tls-amf) is Ready with the seat names, or restart the seats once it is
+    # (as for liveOwnerTransfer above). off, false: as unset. Needs an AMF image
+    # with it (accelleran/cn5g-amf#398); an older image ignores it.
     # sbiForward: on
     # LIM-97: AMF_AA_ID_BLOCKS on every seat, rendered only when this key is set
     # (unset: nothing rendered, the AMF default off). on: each seat takes its AMF UE

@@ -2082,8 +2082,9 @@ may differ from the Service name: it must be in the certificate too.
 - {{ $aa.statefulSetName | default "oai-smf-aa" }}-{{ $i }}.{{ $d }}
 {{- end }}
 {{- end }}
-{{- if and (eq .nf "amf") (not .base) (include "firecell-5gc.amfAaLiveTransferOn" .ctx) }}
-{{- /* LIM-104: with amf.activeActive.liveOwnerTransfer on, a seat calls the owner seat at
+{{- if and (eq .nf "amf") (not .base) (include "firecell-5gc.amfAaSeatCallsOn" .ctx) }}
+{{- /* LIM-104: with amf.activeActive.liveOwnerTransfer on (LIM-115: or sbiForward on), a
+       seat calls the owner seat at
        <statefulSetName>-<n>.<headlessServiceName> (the short name, resolved through the pod's
        search list) and its client checks that host against the peer certificate (curl
        CURLOPT_SSL_VERIFYHOST 2 with verifyPeer). Every seat's name, short and qualified, one
@@ -2114,6 +2115,18 @@ seats then call each other on the SBI (LIM-104). Empty otherwise.
 {{- define "firecell-5gc.amfAaLiveTransferOn" -}}
 {{- $aa := .Values.amf.activeActive | default dict -}}
 {{- if and .Values.amf.enabled $aa.enabled (has (toString $aa.liveOwnerTransfer) (list "on" "true")) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+"true" when the AMF seats call each other on the SBI: amf.activeActive.liveOwnerTransfer on
+(LIM-104, the transfer route) or amf.activeActive.sbiForward on (LIM-115, the N1N2 forward).
+The seat certificate names follow it. Empty otherwise.
+*/}}
+{{- define "firecell-5gc.amfAaSeatCallsOn" -}}
+{{- $aa := .Values.amf.activeActive | default dict -}}
+{{- if or (include "firecell-5gc.amfAaLiveTransferOn" .) (and .Values.amf.enabled $aa.enabled (has (toString $aa.sbiForward) (list "on" "true"))) -}}
 true
 {{- end -}}
 {{- end }}
