@@ -1674,6 +1674,14 @@ amf:
     # statefulset/<statefulSetName>` once it is: the seats roll at once, and a seat
     # that starts before the re-issue keeps the old certificate until it restarts.
     # liveOwnerTransfer: on
+    # LIM-96: AMF_AA_SBI_ADOPT on every seat, rendered only when this key is set
+    # (unset: nothing rendered, the AMF default off). on: an N1N2 Message Transfer
+    # for an IDLE UE whose seat is lost is answered 503 and the UE adopted by the seat
+    # that got it (instead of paging from an unowned copy); the SMF re-asks after its
+    # paging.failure_holdoff_ms (30 s by default), so that UE's downlink waits at least
+    # that long. off, false: as unset. Needs an AMF image with it
+    # (accelleran/cn5g-amf#394); an older image ignores it.
+    # sbiAdopt: on
     # LIM-97: AMF_AA_ID_BLOCKS on every seat, rendered only when this key is set
     # (unset: nothing rendered, the AMF default off). on: each seat takes its AMF UE
     # NGAP IDs from blocks it reserves in its UDSF seat record (idHwm.amf-ngap), so a
