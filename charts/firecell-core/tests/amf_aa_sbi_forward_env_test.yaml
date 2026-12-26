@@ -1,0 +1,147 @@
+# LIM-115: amf.activeActive.sbiForward renders AMF_AA_SBI_FORWARD on every AMF seat,
+# only when the key is set; unset renders nothing, as before the key existed. The seat
+# render reads the cluster with lookup, so every case mocks it as
+# amf_aa_switch_test.yaml does (one unrelated Pod, Deployment and StatefulSet).
+suite: amf active-active sbi forward env
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/sbi-security/cert-manager.yaml
+  - templates/sbi-security/generated.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'unset: no AMF_AA_SBI_FORWARD (the default render is unchanged)'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+    kubernetesProvider: &k8s
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SBI_FORWARD
+          any: true
+  - it: 'quoted "on": AMF_AA_SBI_FORWARD=on'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.sbiForward: "on"
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SBI_FORWARD
+            value: "on"
+  - it: 'true: AMF_AA_SBI_FORWARD=on'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.sbiForward: true
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SBI_FORWARD
+            value: "on"
+  - it: 'unquoted on (YAML 1.1 true): AMF_AA_SBI_FORWARD=on'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.sbiForward: on
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SBI_FORWARD
+            value: "on"
+  - it: 'false: AMF_AA_SBI_FORWARD=off'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.sbiForward: false
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SBI_FORWARD
+            value: "off"
+  - it: 'another value: refused'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.sbiForward: "yes"
+    kubernetesProvider: *k8s
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.sbiForward must be on, off, true or false"
+  - it: 'A-A off: no AMF_AA_SBI_FORWARD (the key sits in the seat env)'
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.sbiForward: "on"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_SBI_FORWARD
+          any: true
