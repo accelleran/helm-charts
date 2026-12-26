@@ -3925,10 +3925,20 @@ preferred), calls from that node to it fail until it is Ready. The render cannot
 every node with a caller (AMF, AUSF, SMF, UDM, n2front, the post-flight Job, the NMS MnS; for
 the NRF every NF, the IMS rx-n5-iwf and the NMS MnS on oai-nrf) also runs a copy: a caller on a node without one (for example the witness node, if a pod tolerates
 its taint) gets no answer.
-Usage: include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") -> "Local" or "".
+LIM-94: global.sbi.nodeLocalTraffic PreferSameNode (default Local) gives the listed Services
+trafficDistribution PreferSameNode instead: the copy on the caller's node, and another node's
+while the caller's node has none (its rolling update, a crash), which closes the gap above.
+Kubernetes 1.35 or later (GA there; refused below). FIXME(LIM-94): inert, and then worse than
+Local (the ~16 s dead-node window above returns: the Service behaves as Cluster), unless the
+service proxy implements it: Cilium only with kube-proxy replacement and
+loadBalancer.serviceTopology=true (default false); cilium#48348 (terminating backends dropped
+with service topology, reported on 1.20.1) to be checked on the cluster's version.
+Usage: include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") -> "Local",
+"PreferSameNode" or "".
 */}}
 {{- define "firecell-5gc.sbiNodeLocal" -}}
 {{- $root := .root -}}
+{{- $traffic := include "firecell-5gc.sbiNodeLocalTraffic" $root -}}
 {{- $l := dig "sbi" "nodeLocalServices" list ($root.Values.global | default dict) -}}
 {{- if kindIs "invalid" $l -}}{{- $l = list -}}{{- end -}}
 {{- if not (kindIs "slice" $l) -}}
@@ -3959,8 +3969,27 @@ Usage: include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") -> "Local
 {{- fail (printf "global.sbi.nodeLocalServices %s needs %s.ha.mode activeActive (a serving copy per node), not %s: a node without one of its pods would get no answer" .nf .nf $mode) -}}
 {{- end -}}
 {{- end -}}
-Local
+{{- if eq $traffic "PreferSameNode" -}}
+{{- if not (semverCompare ">=1.35.0-0" $root.Capabilities.KubeVersion.Version) -}}
+{{- fail (printf "global.sbi.nodeLocalTraffic PreferSameNode needs Kubernetes 1.35 or later (trafficDistribution PreferSameNode is GA there), got %s; with helm template pass --kube-version" $root.Capabilities.KubeVersion.Version) -}}
 {{- end -}}
+{{- end -}}
+{{- $traffic -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+LIM-94: global.sbi.nodeLocalTraffic, how the Services of global.sbi.nodeLocalServices keep a call
+on the caller's node: Local (default, unset: internalTrafficPolicy Local) or PreferSameNode
+(trafficDistribution PreferSameNode). Checked on every render. -> "Local" or "PreferSameNode".
+*/}}
+{{- define "firecell-5gc.sbiNodeLocalTraffic" -}}
+{{- $v := dig "sbi" "nodeLocalTraffic" "Local" (.Values.global | default dict) -}}
+{{- if kindIs "invalid" $v -}}{{- $v = "Local" -}}{{- end -}}
+{{- if not (has (toString $v) (list "Local" "PreferSameNode")) -}}
+{{- fail (printf "global.sbi.nodeLocalTraffic must be Local or PreferSameNode (got %v)" $v) -}}
+{{- end -}}
+{{- toString $v -}}
 {{- end -}}
 
 {{- define "firecell-5gc.sbiClientRetryEnv" -}}

@@ -74,3 +74,53 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "global.sbi.nodeLocalServices udsf needs udsf.replicas 2 or more"
+  # LIM-94: global.sbi.nodeLocalTraffic PreferSameNode gives the listed Services
+  # trafficDistribution PreferSameNode instead of internalTrafficPolicy Local.
+  - it: "nodeLocalTraffic Local: as before (internalTrafficPolicy Local)"
+    set:
+      global.sbi.nodeLocalServices: [ausf, udm, udsf, eir]
+      global.sbi.nodeLocalTraffic: Local
+    asserts:
+      - equal:
+          path: spec.internalTrafficPolicy
+          value: Local
+      - notExists:
+          path: spec.trafficDistribution
+  - it: "nodeLocalTraffic PreferSameNode: trafficDistribution, no internalTrafficPolicy"
+    set:
+      global.sbi.nodeLocalServices: [ausf, udm, udsf, eir]
+      global.sbi.nodeLocalTraffic: PreferSameNode
+    asserts:
+      - equal:
+          path: spec.trafficDistribution
+          value: PreferSameNode
+      - notExists:
+          path: spec.internalTrafficPolicy
+  - it: "nodeLocalTraffic PreferSameNode, NF not listed: nothing on its Service"
+    template: templates/udsf/service.yaml
+    set:
+      global.sbi.nodeLocalServices: [ausf]
+      global.sbi.nodeLocalTraffic: PreferSameNode
+    asserts:
+      - notExists:
+          path: spec.trafficDistribution
+      - notExists:
+          path: spec.internalTrafficPolicy
+  - it: "nodeLocalTraffic PreferSameNode below Kubernetes 1.35: refused"
+    template: templates/udsf/service.yaml
+    capabilities:
+      majorVersion: "1"
+      minorVersion: "34"
+    set:
+      global.sbi.nodeLocalServices: [udsf]
+      global.sbi.nodeLocalTraffic: PreferSameNode
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs Kubernetes 1.35 or later"
+  - it: "nodeLocalTraffic another value: refused"
+    template: templates/udsf/service.yaml
+    set:
+      global.sbi.nodeLocalTraffic: preferSameNode
+    asserts:
+      - failedTemplate:
+          errorPattern: "must be Local or PreferSameNode"
