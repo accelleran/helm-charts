@@ -3078,8 +3078,13 @@ Usage (pod spec at indent 6):
 Warm standby (fast-recovery Q4, WS-6): the NF values with one more REQUIRED
 podAntiAffinity term on kubernetes.io/hostname for its own pods (app label),
 added to the NF's affinity (or, when it has none, global.affinity), so the
-two replicas never share a node. Input: dict root, nf, app. Output: YAML of
-the NF values, to pass to firecell-5gc.placement as nf.
+two replicas never share a node. Input: dict root, nf, app, and optional
+seatAware. Output: YAML of the NF values, to pass to firecell-5gc.placement as nf.
+seatAware (LIM-103, AA-L0A-SEATS-PENDING-ANTIAFFINITY-F1): the term also needs the
+label statefulset.kubernetes.io/pod-name to be absent, so it matches only the
+warm-standby pods and not the seat pods (a StatefulSet sets that label on each of its
+pods; the seats share the app label). At a direct switch the old pods of one kind then
+do not keep the new pods of the other kind Pending. Not set: the term is as before.
 */}}
 {{- define "firecell-5gc.warmStandbyPlacementNf" -}}
 {{- $nf := deepCopy (.nf | default dict) -}}
@@ -3091,7 +3096,11 @@ the NF values, to pass to firecell-5gc.placement as nf.
 {{- end -}}
 {{- $paa := get $aff "podAntiAffinity" | default dict -}}
 {{- $req := get $paa "requiredDuringSchedulingIgnoredDuringExecution" | default list -}}
-{{- $term := dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "app" .app)) -}}
+{{- $sel := dict "matchLabels" (dict "app" .app) -}}
+{{- if .seatAware -}}
+{{- $_ := set $sel "matchExpressions" (list (dict "key" "statefulset.kubernetes.io/pod-name" "operator" "DoesNotExist")) -}}
+{{- end -}}
+{{- $term := dict "topologyKey" "kubernetes.io/hostname" "labelSelector" $sel -}}
 {{- $_ := set $paa "requiredDuringSchedulingIgnoredDuringExecution" (append $req $term) -}}
 {{- $_ := set $aff "podAntiAffinity" $paa -}}
 {{- $_ := set $nf "affinity" $aff -}}
