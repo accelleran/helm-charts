@@ -2850,6 +2850,31 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- $_ := set $tout (index $k 0) $v -}}
 {{- end -}}
 {{- end -}}
+{{- /* N2F_TNLA_GNBS (B-0a): the gNBs the peers are advertised to, as the front names an NG-C
+       instance (n2f node_id_text: "<PLMN hex>-<gNB ID hex, 8 digits>[-<bits>]" or "x-<hex>").
+       Empty or unset: not rendered, every gNB. */ -}}
+{{- if not (kindIs "invalid" $tn.gnbs) -}}
+{{- if not (kindIs "slice" $tn.gnbs) -}}
+{{- fail (printf "n2front.tnla.gnbs %v: a list of gNBs as the front names them, e.g. [\"99f999-00000001-22\"] (N2F_TNLA_GNBS)" $tn.gnbs) -}}
+{{- end -}}
+{{- $gl := list -}}
+{{- range $i, $x := $tn.gnbs -}}
+{{- $g := lower (trim (toString $x)) -}}
+{{- if not (regexMatch "^[0-9a-fx-]{1,128}$" $g) -}}
+{{- fail (printf "n2front.tnla.gnbs[%d] %q: a gNB as the front names it, [0-9a-fx-]{1,128}, e.g. 99f999-00000001-22 (N2F_TNLA_GNBS)" $i (toString $x)) -}}
+{{- end -}}
+{{- if has $g $gl -}}
+{{- fail (printf "n2front.tnla.gnbs: %s given twice" $g) -}}
+{{- end -}}
+{{- $gl = append $gl $g -}}
+{{- end -}}
+{{- if gt (len $gl) 1024 -}}
+{{- fail (printf "n2front.tnla.gnbs: %d gNBs, at most 1024 (N2F_TNLA_GNBS)" (len $gl)) -}}
+{{- end -}}
+{{- if $gl -}}
+{{- $_ := set $tout "gnbs" (join "," $gl) -}}
+{{- end -}}
+{{- end -}}
 {{- else if ne $tmode "single" -}}
 {{- fail (printf "n2front.tnla.mode %q: single or multi (N2F_TNLA_MODE)" $tmode) -}}
 {{- end -}}
