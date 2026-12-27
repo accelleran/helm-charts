@@ -230,6 +230,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+            {{- if eq $chk.internalBind "podIp" }}
+            # LIM-126: the internal associations to the seats bound to the pod address only
+            # (after POD_IP: $(VAR) expands only a variable defined earlier in the list).
+            - name: N2F_INTERNAL_LOCAL_ADDRS
+              value: "$(POD_IP)"
+            {{- end }}
             - name: N2F_MNS
               value: {{ ternary "1" "0" $chk.mnsOn | quote }}
             {{- end }}

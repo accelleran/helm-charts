@@ -2868,6 +2868,20 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- $seatWatch = eq (toString $n.seatWatch) "true" -}}
 {{- end -}}
+{{- /* LIM-126: n2front.internalBind (podIp or off; absent: off, nothing rendered). podIp: the
+       n2f logic gets N2F_INTERNAL_LOCAL_ADDRS=$(POD_IP), so each internal association to a seat
+       is bound to the pod address and its INIT lists no Multus or gNB-facing address
+       (cn5g-n2-front n2f_config.hpp). Off: unbound, the INIT lists every pod address. */ -}}
+{{- $internalBind := "off" -}}
+{{- if not (kindIs "invalid" $n.internalBind) -}}
+{{- /* An unquoted off is the YAML boolean false: both mean off. */ -}}
+{{- if not (has (toString $n.internalBind) (list "podIp" "off" "false")) -}}
+{{- fail (printf "n2front.internalBind %v: podIp or off (N2F_INTERNAL_LOCAL_ADDRS on n2f, LIM-126)" $n.internalBind) -}}
+{{- end -}}
+{{- if eq (toString $n.internalBind) "podIp" -}}
+{{- $internalBind = "podIp" -}}
+{{- end -}}
+{{- end -}}
 {{- /* N2 multi-TNLA (cn5g-n2-front docs/MULTI-TNLA.md §4; src/config/n2f_config.cpp
        load_tnla()): n2front.tnla.mode single (default, nothing rendered, today's single
        TNLA) or multi. multi: N2F_TNLA_PEERS = every endpoint as {ordinal}={first extAddrs
@@ -2941,6 +2955,7 @@ compat: {{ toJson $cout }}
 site: {{ toJson $site }}
 mnsOn: {{ $mnsOn }}
 seatWatch: {{ $seatWatch }}
+internalBind: {{ $internalBind | quote }}
 tnla: {{ toJson $tout }}
 {{- end -}}
 
