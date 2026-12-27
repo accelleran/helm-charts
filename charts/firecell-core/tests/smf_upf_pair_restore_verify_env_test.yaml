@@ -1,0 +1,67 @@
+# smf.upfPair.restoreVerify: SMF_UPF_PAIR_RESTORE_VERIFY on the SMF
+# container (cn5g-smf#399). Unset, null or "off" renders nothing, as before;
+# "on" renders it once; another value (unquoted booleans included) fails.
+suite: smf upf pair restore verify env
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'default (unset): no SMF_UPF_PAIR_RESTORE_VERIFY (as before)'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_RESTORE_VERIFY, value: "on"}
+  - it: 'pair, unset: nothing rendered'
+    values:
+      - values/upf-ha-pair.yaml
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_RESTORE_VERIFY, value: "on"}
+  - it: 'null: off, nothing rendered'
+    set:
+      smf.upfPair.restoreVerify: null
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_RESTORE_VERIFY, value: "on"}
+  - it: 'explicit "off": nothing rendered'
+    set:
+      smf.upfPair.restoreVerify: "off"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_RESTORE_VERIFY, value: "on"}
+  - it: 'pair + "on": SMF_UPF_PAIR_RESTORE_VERIFY=on once'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      smf.upfPair.restoreVerify: "on"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_RESTORE_VERIFY, value: "on"}
+          count: 1
+  - it: 'unquoted boolean true fails the render'
+    set:
+      smf.upfPair.restoreVerify: true
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfPair.restoreVerify must be "off" or "on" \(quoted\), not "true"'
+  - it: 'another value fails the render'
+    set:
+      smf.upfPair.restoreVerify: release
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfPair.restoreVerify must be "off" or "on" \(quoted\), not "release"'
