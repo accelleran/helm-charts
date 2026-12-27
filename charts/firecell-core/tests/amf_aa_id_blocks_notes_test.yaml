@@ -1,5 +1,6 @@
-# LIM-97: NOTES.txt warns when the per-seat AMF runs with amf.activeActive.idBlocks not on
+# LIM-97: NOTES.txt warns when the per-seat AMF runs with amf.activeActive.idBlocks set off
 # (a restarted seat can give again an AMF UE NGAP ID a peer's adopted UE still holds).
+# Unset is on, so no warning.
 suite: amf active-active id blocks NOTES
 templates:
   - templates/NOTES.txt
@@ -13,13 +14,19 @@ set:
     - pointer: "01"
     - pointer: "02"
 tests:
-  - it: "idBlocks unset: warns"
+  - it: "idBlocks unset (on by default): no warning"
     asserts:
-      - matchRegexRaw:
-          pattern: 'WARNING \(LIM-97\): amf.activeActive.idBlocks is not on'
+      - notMatchRegexRaw:
+          pattern: 'WARNING \(LIM-97\)'
   - it: "idBlocks off: warns"
     set:
       amf.activeActive.idBlocks: "off"
+    asserts:
+      - matchRegexRaw:
+          pattern: 'WARNING \(LIM-97\): amf.activeActive.idBlocks is not on'
+  - it: "idBlocks false (YAML): warns"
+    set:
+      amf.activeActive.idBlocks: false
     asserts:
       - matchRegexRaw:
           pattern: 'WARNING \(LIM-97\)'
