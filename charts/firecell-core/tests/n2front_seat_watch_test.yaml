@@ -1,0 +1,104 @@
+# LIM-124 chart key n2front.seatWatch: true renders N2F_SEAT_UDSF_URI (the holder's UDSF) on
+# the n2f container only, with N2F_SEAT_UDSF_TLS_* under the SBI TLS conditions and
+# N2F_SEAT_UDSF_RPC_TIMEOUT_MS from udsfRpcTimeoutMs; n2f then mounts the SBI TLS files also
+# with the MnS off. Unset or false renders nothing. Base: examples/fc-ha-setup3.yaml (SBI TLS
+# with client certificates).
+suite: N2 front seat lease poll
+templates:
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "unset: no N2F_SEAT_UDSF_* in either container"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_URI}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_SEAT_UDSF_URI}
+          any: true
+
+  - it: "true: URI and the TLS files on n2f only; the holder keeps N2F_UDSF_URI"
+    set:
+      n2front.seatWatch: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_URI, value: "https://oai-udsf:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_TLS_CA, value: /etc/firecell/sbi-tls/ca.crt}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_TLS_CERT, value: /etc/firecell/sbi-tls/tls.crt}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_TLS_KEY, value: /etc/firecell/sbi-tls/tls.key}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_URI}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_RPC_TIMEOUT_MS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_SEAT_UDSF_URI}
+          any: true
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_UDSF_URI, value: "https://oai-udsf:8080"}
+
+  - it: "true with the MnS off: n2f still mounts the SBI TLS files"
+    set:
+      n2front.seatWatch: true
+      n2front.mns.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+
+  - it: "false with the MnS off: no SBI TLS mount on n2f (as before)"
+    set:
+      n2front.seatWatch: false
+      n2front.mns.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].volumeMounts
+          content: {name: sbi-tls}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_URI}
+          any: true
+
+  - it: "true without SBI TLS: http URI, no TLS variables, the RPC timeout from udsfRpcTimeoutMs"
+    set:
+      n2front.seatWatch: true
+      n2front.udsfRpcTimeoutMs: 800
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_URI, value: "http://oai-udsf:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_RPC_TIMEOUT_MS, value: "800"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_TLS_CA}
+          any: true
+
+  - it: "refuses a value that is not true or false"
+    set:
+      n2front.seatWatch: "yes"
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.seatWatch yes: true or false"
