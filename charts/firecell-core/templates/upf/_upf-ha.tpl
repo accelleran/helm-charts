@@ -1583,6 +1583,38 @@ read -r n _ < /proc/uptime && n=${n%.*} && { read -r s _ < /run/upf-ha/agent.sta
     seat_expiry_s: {{ $sen }}
     {{- end }}
     {{- end }}
+    {{- /* LIM-101/102 Stage 2 (accelleran/cn5g-upf#246): upf.ha.seat_expiry_claim, pair
+           members only, and only when set (unset or an empty string: no line, the UPF
+           default "ignored", and the hostnet ConfigMap and its checksum stay as before).
+           "ignored" or "required"; required leaves a dead SMF seat out of in sync only
+           while another live seat claims it in its FC-HA-Mirror-HB claim list, and has no
+           effect with seat_expiry_s 0 (the UPF warns at start). Rendered only when set
+           because an older UPF refuses the unknown key at start (AD-208).
+           upf.instances[].ha.upf.seatExpiryClaim wins over upf.ha.upf.seatExpiryClaim, so
+           each member can switch in its own roll step with its own image.
+           FIXME(LIM-122): set required only after the SMF seats send the claim list and
+           keep their claims across a restart (COND-26).
+           FIXME(LIM-86): a member held by ha.pin or ha.takeoverPin takes its config text
+           from the pin verbatim, so this key has no effect on it until the pin is
+           removed. */}}
+    {{- if eq $h.mode "pair" }}
+    {{- $sc := "" }}
+    {{- if and (hasKey $u "seatExpiryClaim") (not (kindIs "invalid" (get $u "seatExpiryClaim"))) }}
+    {{- $sc = get $u "seatExpiryClaim" }}
+    {{- end }}
+    {{- $scKey := "upf.ha.upf.seatExpiryClaim" }}
+    {{- $siuc := dig "ha" "upf" dict (.inst | default dict) }}
+    {{- if and (kindIs "map" $siuc) (hasKey $siuc "seatExpiryClaim") (not (kindIs "invalid" (get $siuc "seatExpiryClaim"))) }}
+    {{- $sc = get $siuc "seatExpiryClaim" }}
+    {{- $scKey = printf "upf.instances[] (%s).ha.upf.seatExpiryClaim" (toString .appName) }}
+    {{- end }}
+    {{- if ne (toString $sc) "" }}
+    {{- if not (has (toString $sc) (list "ignored" "required")) }}
+    {{- fail (printf "%s must be ignored or required, not %v" $scKey $sc) }}
+    {{- end }}
+    seat_expiry_claim: {{ toString $sc }}
+    {{- end }}
+    {{- end }}
 {{- else if eq .part "agent" }}
 {{- /* UPF HA agent (LLD §7.3), read by the upf-ha-agent sidecar from this file. */}}
 ha_agent:
