@@ -1,5 +1,5 @@
-# LIM-97: amf.activeActive.idBlocks renders AMF_AA_ID_BLOCKS on every AMF seat,
-# only when the key is set; unset renders nothing, as before the key existed. The seat
+# LIM-97: amf.activeActive.idBlocks renders AMF_AA_ID_BLOCKS on every AMF seat:
+# on unless the key is off (unset renders on). The seat
 # render reads the cluster with lookup, so every case mocks it as
 # amf_aa_switch_test.yaml does (one unrelated Pod, Deployment and StatefulSet).
 suite: amf active-active id blocks env
@@ -13,7 +13,7 @@ capabilities:
   majorVersion: "1"
   minorVersion: "35"
 tests:
-  - it: "unset: no AMF_AA_ID_BLOCKS (the default render is unchanged)"
+  - it: "unset: AMF_AA_ID_BLOCKS=on (the default)"
     template: templates/amf/deployment.yaml
     set:
       amf.activeActive.enabled: true
@@ -53,11 +53,11 @@ tests:
     asserts:
       - isKind:
           of: StatefulSet
-      - notContains:
+      - contains:
           path: spec.template.spec.containers[?(@.name == "amf")].env
           content:
             name: AMF_AA_ID_BLOCKS
-          any: true
+            value: "on"
   - it: 'quoted "on": AMF_AA_ID_BLOCKS=on'
     template: templates/amf/deployment.yaml
     set:

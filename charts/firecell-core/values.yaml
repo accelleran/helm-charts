@@ -1659,7 +1659,7 @@ amf:
     leaseTtlSeconds: null
     # -- (int) AMF_UDSF_ADOPTION_GRACE_MS on every seat: the UDSF's UDSF_ADOPTION_GRACE_MS (2000-60000), which the AMF cannot read from the UDSF and uses for its park hold cap (TTL + G + 1 s). Empty: this chart's UDSF value on a Sentinel or statefulset Redis layout (udsf.redis.sentinel.adoptionGraceMs), else not rendered (the AMF default 2000, the cn5g-udsf default). Required when the seats use the UDSF (udsf.enabled or coreConfig.amf.enableUdsf yes) and udsf.host names another UDSF (not this chart's UDSF Service): that UDSF's UDSF_ADOPTION_GRACE_MS; the render fails without it.
     adoptionGraceMs: null
-    # -- AMF_AA_REGUTI on every seat (A-G4, amf_reguti_strategy.hpp): none (today: an adopted UE keeps the lost seat's GUTI), cuc (a CONFIGURATION UPDATE COMMAND with a new GUTI after adoption and a new GUTI in every mobility and periodic Accept) or nextRegistration (no CUC; the new GUTI at the next registration). Empty: not rendered, the AMF default none.
+    # -- AMF_AA_REGUTI on every seat (A-G4, amf_reguti_strategy.hpp): none (the Accept repeats the stored 5G-TMSI under this seat's AMF Set and Pointer; for an adopted UE that is a GUTI in no amf-tmsi index entry, LIM-129), cuc (a CONFIGURATION UPDATE COMMAND with a new GUTI after adoption and a new GUTI in every mobility and periodic Accept) or nextRegistration (no CUC; the new GUTI at the next registration). Empty: not rendered, the AMF default none.
     reguti: ""
     # LIM-104: AMF_AA_LIVE_TRANSFER and AMF_AA_SEAT_SERVICE (= headlessServiceName)
     # on every seat, rendered only when this key is set (unset: nothing rendered,
@@ -1737,15 +1737,16 @@ amf:
     # unset. Needs an AMF image with it (accelleran/cn5g-amf#400); an older
     # image ignores it.
     # connectedTransfer: on
-    # LIM-97: AMF_AA_ID_BLOCKS on every seat, rendered only when this key is set
-    # (unset: nothing rendered, the AMF default off). on: each seat takes its AMF UE
-    # NGAP IDs from blocks it reserves in its UDSF seat record (idHwm.amf-ngap), so a
-    # returning seat never gives a new UE the ID of a UE a peer adopted from it; no
-    # new UE on a seat until its first block is confirmed after a start. off, false:
-    # as unset (the in-memory counter). Needs an AMF image with it
-    # (accelleran/cn5g-amf#393); an older image ignores it. Turning it off again
-    # reopens LIM-97 for IDs given while it is off.
-    # idBlocks: on
+    # LIM-97: AMF_AA_ID_BLOCKS on every seat, rendered on unless this key is off
+    # (unset: on). on: each seat takes its AMF UE NGAP IDs from blocks of 2^20 it
+    # reserves in its UDSF seat record (idHwm.amf-ngap), so a returning seat never
+    # gives a new UE the ID of a UE a peer adopted from it; no new UE on a seat until
+    # its first block is confirmed after a start. A seat record with no idHwm yet
+    # starts at block 8192 (local 2^33), the upper half of the 34-bit local ID space,
+    # above every ID the in-memory counter gave. off, false: the in-memory counter,
+    # and NOTES warns. Needs an AMF image with it (accelleran/cn5g-amf#393); an older
+    # image ignores it. Turning it off reopens LIM-97 for IDs given while it is off.
+    # idBlocks: off
     # LIM-125: AMF_AA_PARK_RECHECK_MARGIN_MS on every seat, rendered only when this key
     # is set: the margin after the UDSF adoption grace before a parked request re-reads,
     # 50..1000 ms, default 1000 (unset: nothing rendered). Another value fails the render.
