@@ -1,0 +1,171 @@
+# LIM-125: amf.activeActive.parkRecheckMarginMs renders AMF_AA_PARK_RECHECK_MARGIN_MS
+# on every AMF seat, only when the key is set; unset renders nothing, as before the key
+# existed. A value that is not a whole number 50-1000 fails the render. The seat render
+# reads the cluster with lookup, so every case mocks it as amf_aa_id_blocks_env_test.yaml
+# does (one unrelated Pod, Deployment and StatefulSet).
+suite: amf active-active park recheck margin env
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/sbi-security/cert-manager.yaml
+  - templates/sbi-security/generated.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "unset: no AMF_AA_PARK_RECHECK_MARGIN_MS (the default render is unchanged)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+    kubernetesProvider: &k8s
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_PARK_RECHECK_MARGIN_MS
+          any: true
+  - it: "150: AMF_AA_PARK_RECHECK_MARGIN_MS=150"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.parkRecheckMarginMs: 150
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_PARK_RECHECK_MARGIN_MS
+            value: "150"
+  - it: "bounds: 50 renders 50"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.parkRecheckMarginMs: 50
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_PARK_RECHECK_MARGIN_MS
+            value: "50"
+  - it: "bounds: 1000 renders 1000"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.parkRecheckMarginMs: 1000
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_PARK_RECHECK_MARGIN_MS
+            value: "1000"
+  - it: "49: refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.parkRecheckMarginMs: 49
+    kubernetesProvider: *k8s
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.parkRecheckMarginMs .*: a whole number of milliseconds 50-1000"
+  - it: "1001: refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.parkRecheckMarginMs: 1001
+    kubernetesProvider: *k8s
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.parkRecheckMarginMs .*: a whole number of milliseconds 50-1000"
+  - it: "not a whole number: refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.parkRecheckMarginMs: 1.5
+    kubernetesProvider: *k8s
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.parkRecheckMarginMs .*: a whole number of milliseconds 50-1000"
+  - it: "a string: refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      amf.activeActive.parkRecheckMarginMs: "150ms"
+    kubernetesProvider: *k8s
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.parkRecheckMarginMs .*: a whole number of milliseconds 50-1000"
+  - it: "A-A off: no AMF_AA_PARK_RECHECK_MARGIN_MS (the key sits in the seat env)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.parkRecheckMarginMs: 150
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_AA_PARK_RECHECK_MARGIN_MS
+          any: true
