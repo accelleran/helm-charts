@@ -162,6 +162,14 @@ stays over all seats; Deployment oai-amf is not rendered.
 WARNING: amf.activeActive.preview with the UDSF on. The seats are not lab-tested (the new
 GUTI after an adoption, A-G4, is amf.activeActive.reguti): not for production.
 {{- end }}
+{{- $ib := $aa.idBlocks }}
+{{- if kindIs "bool" $ib }}{{- $ib = ternary "on" "off" $ib }}{{- end }}
+{{- if ne (toString ($ib | default "")) "on" }}
+WARNING (LIM-97): amf.activeActive.idBlocks is not on. After a seat restarts, it can give a new
+UE an AMF UE NGAP ID still held by a UE another seat adopted from it; the gNB then answers
+cause 15 (inconsistent remote UE NGAP ID) and that UE loses its Service Request for more than
+10 s. Set amf.activeActive.idBlocks: on (AMF_AA_ID_BLOCKS) for every seat.
+{{- end }}
 Not there yet:
   - [P] (L3-A1) AMF_AA_SEAT0_INSTANCE_ID / _NAME are not read by the AMF yet; no per-seat SBI host.
   - [P] readiness stays /health: no ready marker per seat (accelleran/helm-charts#1969).
