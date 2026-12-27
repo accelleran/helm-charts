@@ -192,6 +192,28 @@ spec:
               value: {{ $chk.tnla.gnbs | quote }}
             {{- end }}
             {{- end }}
+            {{- if $chk.seatWatch }}
+            # LIM-124 (n2front.seatWatch): the logic polls the AMF seat leases (GET
+            # oai/leases?kind=amf every 500 ms) on the holder's UDSF; a seat whose lease is not
+            # held is not live, and its UEs go to the adopter seat instead of being held for it.
+            # N2F_SEAT_UDSF_* turn on that poll only (not the NG-C image store, not the TNLA view).
+            - name: N2F_SEAT_UDSF_URI
+              value: {{ printf "%s://%s:%v" (ternary "https" "http" $.Values.global.sbi.tls.enabled) ($.Values.udsf.host | default $.Values.udsf.serviceName | default "oai-udsf") ($.Values.udsf.sbiPort | default 8080) | quote }}
+            {{- if $.Values.global.sbi.tls.enabled }}
+            - name: N2F_SEAT_UDSF_TLS_CA
+              value: /etc/firecell/sbi-tls/ca.crt
+            {{- if $.Values.global.sbi.tls.requireClientCert }}
+            - name: N2F_SEAT_UDSF_TLS_CERT
+              value: /etc/firecell/sbi-tls/tls.crt
+            - name: N2F_SEAT_UDSF_TLS_KEY
+              value: /etc/firecell/sbi-tls/tls.key
+            {{- end }}
+            {{- end }}
+            {{- with $n.udsfRpcTimeoutMs }}
+            - name: N2F_SEAT_UDSF_RPC_TIMEOUT_MS
+              value: {{ include "firecell-5gc.wholeNumber" . | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- if and (eq $c.name "sctp-holder") (not (kindIs "invalid" $n.holderStatsMs)) }}
             # N2-10a (accelleran/cn5g-n2-front#34): the period of holder-stats.json in /run/n2f.
@@ -328,7 +350,9 @@ spec:
           volumeMounts:
             - name: run-n2f
               mountPath: /run/n2f
-            {{- if and (eq $c.name "sctp-holder") $.Values.global.sbi.tls.enabled }}
+            {{- /* sctp-holder: client certificate for the UDSF. n2f: its seat lease poll
+                   reads the same files (n2front.seatWatch, LIM-124). */}}
+            {{- if and $.Values.global.sbi.tls.enabled (or (eq $c.name "sctp-holder") (and (eq $c.name "n2f") $chk.seatWatch)) }}
             - name: sbi-tls
               mountPath: /etc/firecell/sbi-tls
               readOnly: true
