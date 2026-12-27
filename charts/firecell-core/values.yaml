@@ -2783,6 +2783,16 @@ upf:
       # for that member, so each member can switch in its own roll step with its own
       # image. Example (2 SMF seats with the pair):
       #   seatExpiryS: 30
+      # upf.ha.seat_expiry_claim of each pair member (LIM-101/102 Stage 2,
+      # accelleran/cn5g-upf#246): "ignored" (the UPF default) or "required". With
+      # required, a dead SMF seat is left out of in sync (seatExpiryS above) only while
+      # another live SMF seat claims it as taken over in its mirror heartbeat. Not set:
+      # no key rendered. Needs a UPF image with #246 (an older one refuses the unknown
+      # key at start) and seatExpiryS above 0. Set required only with SMF images that
+      # send the claim list (smf.upfPair.seatClaim) and after they keep their claims
+      # across a restart (COND-26, LIM-122); turn it back to ignored before an SMF
+      # rollback. upf.instances[].ha.upf.seatExpiryClaim wins for that member. Example:
+      #   seatExpiryClaim: required
       # support_features.smf_unreachable_hold_s of every HA item that sets no
       # smfUnreachableHoldS of its own (empty: upf.smfUnreachableHoldS, as for items
       # without HA). Keep it above the time the SMF holder needs to move to the other
