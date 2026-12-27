@@ -3030,8 +3030,8 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- fail (printf "smf.activeActive.setId %q: 1-16 lower-case letters or digits, the <Set ID> of SMF_SET_ID set<Set ID>.smfset.5gc.mnc<MNC>.mcc<MCC> (AD-214)" $set) -}}
 {{- end -}}
 {{- with .Values.coreConfig.smf.locationApiRoot -}}
-{{- if ne (toString .) (include "firecell-5gc.smfAaSetUri" $) -}}
-{{- fail (printf "coreConfig.smf.locationApiRoot %q with smf.activeActive.enabled: the seats put the set-level URI %q in the Location header (any seat serves the next request, GS-11); leave locationApiRoot empty (AD-214)" . (include "firecell-5gc.smfAaSetUri" $)) -}}
+{{- if not (has (toString .) (list (include "firecell-5gc.smfServiceApiRoot" $) (include "firecell-5gc.smfAaSetUri" $))) -}}
+{{- fail (printf "coreConfig.smf.locationApiRoot %q with smf.activeActive.enabled: the seats put a set-level apiRoot of Service oai-smf in the Location header (any seat serves the next request, GS-11): %q (the default when empty) or %q (AD-214)" . (include "firecell-5gc.smfServiceApiRoot" $) (include "firecell-5gc.smfAaSetUri" $)) -}}
 {{- end -}}
 {{- end -}}
 {{- if and (not $aa.allowDirectSwitch) (lookup "apps/v1" "Deployment" .Values.global.namespace "oai-smf") -}}
@@ -3056,7 +3056,8 @@ true
 
 {{/*
 AD-214: the set-level SBI URI of the SMF seats, <scheme>://oai-smf.<namespace>.svc.<clusterDomain>:8080
-(SMF_AA_SBI_SET_URI and smf.location_api_root; LLD-SMF-SEATS-DELTA L3-D14, §3.5, GS-11): Service
+(SMF_AA_SBI_SET_URI; LLD-SMF-SEATS-DELTA L3-D14, §3.5, GS-11; smf.location_api_root uses the short
+name smfServiceApiRoot by default, D50-SMF-SEAT-COMMON-CONFIG-ROLLS-F1, and may be set to this): Service
 oai-smf, which lists Ready seats only; https with SBI TLS. The FQDN resolves from hostNetwork
 peers too, and it is in the SMF certificate. Context: root.
 */}}
