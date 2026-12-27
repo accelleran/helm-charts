@@ -2913,6 +2913,17 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- $mnsOn = eq (toString $mns.enabled) "true" -}}
 {{- end -}}
+{{- /* LIM-124: n2front.seatWatch (true or false; absent: off, nothing rendered). On: the n2f
+       logic gets N2F_SEAT_UDSF_URI (the holder's UDSF) and polls the AMF seat leases
+       (cn5g-n2-front seat_watch.hpp), so the UEs of a seat whose lease is not held go to the
+       adopter seat. Off: the logic has no lease view and every seat counts as live. */ -}}
+{{- $seatWatch := false -}}
+{{- if not (kindIs "invalid" $n.seatWatch) -}}
+{{- if not (has (toString $n.seatWatch) (list "true" "false")) -}}
+{{- fail (printf "n2front.seatWatch %v: true or false (N2F_SEAT_UDSF_URI on n2f, LIM-124)" $n.seatWatch) -}}
+{{- end -}}
+{{- $seatWatch = eq (toString $n.seatWatch) "true" -}}
+{{- end -}}
 {{- /* N2 multi-TNLA (cn5g-n2-front docs/MULTI-TNLA.md §4; src/config/n2f_config.cpp
        load_tnla()): n2front.tnla.mode single (default, nothing rendered, today's single
        TNLA) or multi. multi: N2F_TNLA_PEERS = every endpoint as {ordinal}={first extAddrs
@@ -2985,6 +2996,7 @@ extAddrs: {{ toJson $out }}
 compat: {{ toJson $cout }}
 site: {{ toJson $site }}
 mnsOn: {{ $mnsOn }}
+seatWatch: {{ $seatWatch }}
 tnla: {{ toJson $tout }}
 {{- end -}}
 
