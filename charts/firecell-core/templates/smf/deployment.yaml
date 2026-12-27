@@ -409,6 +409,25 @@ spec:
             - name: SMF_UPF_PAIR_RESTORE_VERIFY
               value: "on"
             {{- end }}
+            {{- /* smf.upfPair.seatClaim (cn5g-smf#402, LIM-101/102): unset or null is off;
+                   every other value but "off" or "sync_done" (false, true, 0, "" included;
+                   quote it: unquoted off is a YAML boolean) fails the render. Roll order
+                   (COND-27): on in every SMF seat before the UPF's
+                   upf.ha.seat_expiry_claim is set to required; the UPF knob back to ignored
+                   before this goes off or an SMF seat is rolled back. */}}
+            {{- $upfPairSeatClaim := "off" }}
+            {{- if and (hasKey $upfPairValues "seatClaim") (not (kindIs "invalid" (index $upfPairValues "seatClaim"))) }}
+            {{- $upfPairSeatClaim = index $upfPairValues "seatClaim" | toString }}
+            {{- end }}
+            {{- if not (has $upfPairSeatClaim (list "off" "sync_done")) }}
+            {{- fail (printf "smf.upfPair.seatClaim must be \"off\" or \"sync_done\" (quoted), not %q" $upfPairSeatClaim) }}
+            {{- end }}
+            {{- if eq $upfPairSeatClaim "sync_done" }}
+            # UPF pair: the seats this seat took over are claimed in the mirror
+            # heartbeats once SYNC_DONE covers them (smf.upfPair.seatClaim).
+            - name: SMF_UPF_PAIR_SEAT_CLAIM
+              value: "sync_done"
+            {{- end }}
             {{- /* smf.errorIndicationReport: unset or null is ignore; every other value
                    but ignore or restore (false, 0, "" included) fails the render. */}}
             {{- $erir := "ignore" }}
