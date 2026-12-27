@@ -392,6 +392,23 @@ spec:
             - name: SMF_UPF_PAIR_PROMOTED_TAKEOVER
               value: "on"
             {{- end }}
+            {{- /* smf.upfPair.restoreVerify (cn5g-smf#399, LIM-119): unset or null is
+                   off; every other value but "off" or "on" (false, true, 0, "" included;
+                   quote it: unquoted on/off are YAML booleans) fails the render. Turn it on
+                   only after every SMF seat runs an image with the restore verify. */}}
+            {{- $upfPairRestoreVerify := "off" }}
+            {{- if and (hasKey $upfPairValues "restoreVerify") (not (kindIs "invalid" (index $upfPairValues "restoreVerify"))) }}
+            {{- $upfPairRestoreVerify = index $upfPairValues "restoreVerify" | toString }}
+            {{- end }}
+            {{- if not (has $upfPairRestoreVerify (list "off" "on")) }}
+            {{- fail (printf "smf.upfPair.restoreVerify must be \"off\" or \"on\" (quoted), not %q" $upfPairRestoreVerify) }}
+            {{- end }}
+            {{- if eq $upfPairRestoreVerify "on" }}
+            # UPF pair: a restored, unverified mirror copy is re-installed at a
+            # promotion instead of trusted (smf.upfPair.restoreVerify).
+            - name: SMF_UPF_PAIR_RESTORE_VERIFY
+              value: "on"
+            {{- end }}
             {{- /* smf.errorIndicationReport: unset or null is ignore; every other value
                    but ignore or restore (false, 0, "" included) fails the render. */}}
             {{- $erir := "ignore" }}
