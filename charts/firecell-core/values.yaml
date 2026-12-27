@@ -1759,6 +1759,10 @@ amf:
     # (accelleran/cn5g-amf#393); an older image ignores it. Turning it off again
     # reopens LIM-97 for IDs given while it is off.
     # idBlocks: on
+    # LIM-125: AMF_AA_PARK_RECHECK_MARGIN_MS on every seat, rendered only when this key
+    # is set: the margin after the UDSF adoption grace before a parked request re-reads,
+    # 50..1000 ms, default 1000 (unset: nothing rendered). Another value fails the render.
+    # parkRecheckMarginMs: 150
     # -- AD-337b: the site of the AMF and SMF seat leases (amf.<site>.seat-<n>, smf.<site>.seat-<n>), NF_SITE on the seats, 1-32 characters a-z, 0-9 and -. Empty: site0, the NFs' default. With the N2 front on, n2front.site must equal it. Changing it renames the seat leases, and nothing adopts the old lease's records yet: a renamed AMF seat restores none of them; a renamed SMF seat keeps its sessions in memory but cannot write their records until the old lease's expiry plus the adoption grace, after which only a write carrying the record's generation (If-Match) takes a record over (any other write gets 428), and an SMF that restores only its own records skips them. Drain the AMF and SMF seats first. Upgrade: a release with the front on and n2front.site other than site0 but no amf.activeActive.site now fails to render (that config never worked: the front looked for seat leases the AMF never took, n2f-seat-leases-missing); drain the seats, then set both keys to the same value.
     site: ""
     # -- AD-152: AMF_AA_SEAT0_INSTANCE_ID for every seat, written only when set. FIXME(L3-A1): read by the AMF identity PR (not yet).
@@ -2298,6 +2302,10 @@ smf:
     upfHoldS: null
     # -- (int) accelleran/cn5g-smf#311: SMF_AA_SEAT_LEASE_TTL_S, the seat lease TTL in seconds (3-15); a lost seat becomes adoptable after TTL + the UDSF's adoption grace. Empty: not rendered (the SMF default 15 s).
     leaseTtlSeconds: null
+    # LIM-125: SMF_AA_PARK_RECHECK_MARGIN_MS on every seat, rendered only when this key
+    # is set: the margin after the UDSF adoption grace before a parked request re-reads,
+    # 50..1000 ms, default 1000 (unset: nothing rendered). Another value fails the render.
+    # parkRecheckMarginMs: 150
     # -- (int) accelleran/cn5g-smf#311: SMF_UDSF_ADOPTION_GRACE_MS on every seat, the UDSF's UDSF_ADOPTION_GRACE_MS (2000-60000), which the SMF cannot read from the UDSF and uses for its park hold cap (TTL + G + 1 s). Empty: this chart's UDSF value on a Sentinel or statefulset Redis layout (udsf.redis.sentinel.adoptionGraceMs), else not rendered (the SMF default 2000, the cn5g-udsf default). Required when udsf.host names another UDSF (not this chart's UDSF Service): that UDSF's UDSF_ADOPTION_GRACE_MS; the render fails without it. Same rule as amf.activeActive.adoptionGraceMs.
     adoptionGraceMs: null
     # -- AD-214: SMF_AA_DRAIN_TIMEOUT_S, the bound of a seat's drain (S-D6), 1-3600 s. The preStop hook waits at most this + 5 s.
