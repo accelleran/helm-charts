@@ -2216,6 +2216,19 @@ smf:
     #   seat runs an image with the restore verify. Quote the value.
     # Another value fails the render. SMF images without it ignore it.
     # restoreVerify: "off"
+    # Seat claims (SMF_UPF_PAIR_SEAT_CLAIM, accelleran/cn5g-smf#402, LIM-101/102): an SMF
+    # seat that took over a dead seat's sessions claims that seat in its mirror
+    # heartbeats once SYNC_DONE covers the adopted sessions, so that a UPF pair member
+    # with upf.ha.seat_expiry_claim=required leaves the dead seat out of its in-sync
+    # answer only while a live seat claims it. Effective only with SMF seats (A-A) and
+    # syncDone: sessions.
+    # - "off" (default, also when unset): nothing rendered, today's SMF.
+    # - "sync_done": renders SMF_UPF_PAIR_SEAT_CLAIM=sync_done. Quote the value.
+    # Roll order: on in every SMF seat before the UPF knob is set to required; the UPF
+    # knob back to ignored before this goes off or an SMF seat is rolled back. Do not
+    # set the UPF knob to required before claims survive an SMF restart (LIM-122).
+    # Another value fails the render. SMF images without it ignore it.
+    # seatClaim: "off"
   # GTP-U Error Indication reports from the UPF (accelleran/cn5g-smf#300,
   # SMF_ERROR_INDICATION_REPORT, STALE-RETURN-F1): what the SMF does with a PFCP Session
   # Report of type ERIR (a gNB answered DL data with a GTP-U Error Indication, e.g. after a
