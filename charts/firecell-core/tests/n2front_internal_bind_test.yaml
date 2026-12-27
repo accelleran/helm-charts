@@ -1,0 +1,72 @@
+# LIM-126 chart key n2front.internalBind: podIp renders N2F_INTERNAL_LOCAL_ADDRS=$(POD_IP) on
+# the n2f container only (after POD_IP, which it expands), so the internal associations to
+# the seats are bound to the pod address. Unset, off or false renders nothing. Base:
+# examples/fc-ha-setup3.yaml.
+suite: N2 front internal association bind
+templates:
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "unset: no N2F_INTERNAL_LOCAL_ADDRS in either container"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_INTERNAL_LOCAL_ADDRS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_INTERNAL_LOCAL_ADDRS}
+          any: true
+
+  - it: "podIp: $(POD_IP) on n2f only, next to the POD_IP it expands"
+    set:
+      n2front.internalBind: podIp
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_INTERNAL_LOCAL_ADDRS, value: "$(POD_IP)"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_INTERNAL_LOCAL_ADDRS}
+          any: true
+
+  - it: "podIp with the MnS off: still rendered (POD_IP is set either way)"
+    set:
+      n2front.internalBind: podIp
+      n2front.mns.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_INTERNAL_LOCAL_ADDRS, value: "$(POD_IP)"}
+
+  - it: "off (quoted): nothing rendered"
+    set:
+      n2front.internalBind: "off"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_INTERNAL_LOCAL_ADDRS}
+          any: true
+
+  - it: "false (an unquoted off in YAML): nothing rendered"
+    set:
+      n2front.internalBind: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_INTERNAL_LOCAL_ADDRS}
+          any: true
+
+  - it: "refuses any other value"
+    set:
+      n2front.internalBind: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.internalBind true: podIp or off"
