@@ -1,0 +1,81 @@
+# smf.upfPair.seatClaim: SMF_UPF_PAIR_SEAT_CLAIM on the SMF container
+# (cn5g-smf#402). Unset, null or "off" renders nothing, as before;
+# "sync_done" renders it once; another value (unquoted booleans and "on"
+# included) fails.
+suite: smf upf pair seat claim env
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: 'default (unset): no SMF_UPF_PAIR_SEAT_CLAIM (as before)'
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SEAT_CLAIM, value: "sync_done"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SEAT_CLAIM, value: "off"}
+  - it: 'pair, unset: nothing rendered'
+    values:
+      - values/upf-ha-pair.yaml
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SEAT_CLAIM, value: "sync_done"}
+  - it: 'null: off, nothing rendered'
+    set:
+      smf.upfPair.seatClaim: null
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SEAT_CLAIM, value: "sync_done"}
+  - it: 'explicit "off": nothing rendered'
+    set:
+      smf.upfPair.seatClaim: "off"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SEAT_CLAIM, value: "sync_done"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SEAT_CLAIM, value: "off"}
+  - it: 'pair + "sync_done": SMF_UPF_PAIR_SEAT_CLAIM=sync_done once'
+    values:
+      - values/upf-ha-pair.yaml
+    set:
+      smf.upfPair.seatClaim: "sync_done"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UPF_PAIR_SEAT_CLAIM, value: "sync_done"}
+          count: 1
+  - it: 'unquoted boolean false fails the render'
+    set:
+      smf.upfPair.seatClaim: false
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfPair.seatClaim must be "off" or "sync_done" \(quoted\), not "false"'
+  - it: '"on" fails the render (the value is sync_done)'
+    set:
+      smf.upfPair.seatClaim: "on"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfPair.seatClaim must be "off" or "sync_done" \(quoted\), not "on"'
+  - it: 'another value fails the render'
+    set:
+      smf.upfPair.seatClaim: required
+    template: templates/smf/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'smf.upfPair.seatClaim must be "off" or "sync_done" \(quoted\), not "required"'
