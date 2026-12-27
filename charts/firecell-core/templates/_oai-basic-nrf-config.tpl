@@ -386,9 +386,14 @@ smf:
   location_api_root: {{ . | quote }}
   {{- else }}
   {{- if include "firecell-5gc.smfAaWorkload" $ctx }}
-  {{- /* AD-214 (GS-11): the seats put the set-level URI (Service oai-smf, Ready seats only)
-         in the Location header, so the AMF's next request may reach any seat. */}}
-  location_api_root: {{ include "firecell-5gc.smfAaSetUri" $ctx | quote }}
+  {{- /* AD-214 (GS-11, L3-D14): the seats put the set-level apiRoot (Service oai-smf, Ready
+         seats only) in the Location header, so the AMF's next request may reach any seat. The
+         short Service name, as for Deployment oai-smf below: the AMF (pod network) resolves it
+         through its search list, every SMF certificate carries it, and this shared ConfigMap
+         stays unchanged when the seats are switched on, so the NFs that mount it do not roll
+         (D50-SMF-SEAT-COMMON-CONFIG-ROLLS-F1). coreConfig.smf.locationApiRoot may name the set
+         URI FQDN instead (smfAaSetUri). */}}
+  location_api_root: {{ include "firecell-5gc.smfServiceApiRoot" $ctx | quote }}
   {{- else if include "firecell-5gc.smfUdsfOn" $ctx }}
   {{- /* Deployment oai-smf (one pod, or the smf.warmStandby pair whose Service selects the
          lease holder only) with the UDSF: the SM contexts outlive the pod, and the AMF keeps
