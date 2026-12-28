@@ -1,8 +1,12 @@
-# No rule in this file grants anything on Secrets, and none may: the
-# backend, and so every support bundle, must never be able to read
-# credentials (security audit requirement). Release history comes from
-# Flux HelmRelease status and the charts' release-info ConfigMaps, never
-# from Helm's release Secrets.
+# Secrets: the NMS may write, read and delete only the values Secrets of the
+# releases it manages (<release>-nms-values). The platform grants those
+# outside this chart, by name, in each release's namespace. In this file only
+# the Role nms-control-plane-snmp-keys touches Secrets: nms-control-plane may
+# create Secrets in this namespace, which it needs once for the SNMP keys, and
+# may read only nms-snmp-keys. No other rule here may grant anything on Secrets.
+# No API answer, log or support bundle contains the content of a Kubernetes
+# Secret. Release history comes from Flux HelmRelease status and the charts'
+# release-info ConfigMaps, never from Helm's release Secrets.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
