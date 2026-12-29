@@ -3173,8 +3173,8 @@ default render is unchanged.
 With "noGlobal" true the global values are not used (the UDSF Redis).
 Node survival (AD-547): the ha.placement and ha.nodeLoss strategies are then
 applied (firecell-5gc.haPlacementApply), except with "noGlobal" or
-"haExclude" true (the UDSF Redis, MySQL). "nodeLossClass" (fenced, stateless
-or nodeBound; default stateless) is the workload's class unless
+"haExclude" true (the UDSF Redis, MySQL). "nodeLossClass" (fenced, seat,
+stateless or nodeBound; default stateless) is the workload's class unless
 <nf>.ha.nodeLossClass (or <parent>.ha.nodeLossClass) names another. With the
 defaults (ha.placement.mode single-site, every ha.nodeLoss.tolerationSeconds
 null) nothing changes.
@@ -3331,11 +3331,11 @@ number of seconds or "never"). Context: root. Fails the render on a bad value.
 {{- $strict := get $pl "strict" | default false -}}
 {{- if not (kindIs "bool" $strict) -}}{{- fail (printf "ha.placement.strict must be true or false (got %v)" $strict) -}}{{- end -}}
 {{- $ts := get $nl "tolerationSeconds" | default dict -}}
-{{- if not (kindIs "map" $ts) -}}{{- fail "ha.nodeLoss.tolerationSeconds must be a map: fenced, stateless, nodeBound" -}}{{- end -}}
-{{- $tsOut := dict "fenced" nil "stateless" nil "nodeBound" nil -}}
+{{- if not (kindIs "map" $ts) -}}{{- fail "ha.nodeLoss.tolerationSeconds must be a map: fenced, seat, stateless, nodeBound" -}}{{- end -}}
+{{- $tsOut := dict "fenced" nil "seat" nil "stateless" nil "nodeBound" nil -}}
 {{- range $k, $v := $ts -}}
 {{- if not (hasKey $tsOut $k) -}}
-{{- fail (printf "ha.nodeLoss.tolerationSeconds.%s: unknown class (fenced, stateless, nodeBound)" $k) -}}
+{{- fail (printf "ha.nodeLoss.tolerationSeconds.%s: unknown class (fenced, seat, stateless, nodeBound)" $k) -}}
 {{- end -}}
 {{- if kindIs "invalid" $v -}}
 {{- else if and (kindIs "string" $v) (eq $v "never") -}}
@@ -3363,8 +3363,8 @@ Context: the firecell-5gc.placement dict.
 {{- end -}}
 {{- end -}}
 {{- $class = $class | default .nodeLossClass | default "stateless" -}}
-{{- if not (has $class (list "fenced" "stateless" "nodeBound")) -}}
-{{- fail (printf "ha.nodeLossClass is %q: use fenced, stateless or nodeBound" $class) -}}
+{{- if not (has $class (list "fenced" "seat" "stateless" "nodeBound")) -}}
+{{- fail (printf "ha.nodeLossClass is %q: use fenced, seat, stateless or nodeBound" $class) -}}
 {{- end -}}
 {{- $class -}}
 {{- end -}}
