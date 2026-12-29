@@ -144,7 +144,7 @@ The backend logs in to the NETCONF (O1) server of every DU, CU-CP and CU-UP with
 - Secret `nms-o1-netconf-key` holds the private key (ECDSA P-256). It stays in the NMS namespace and is mounted read-only into the API, worker and control plane. Upgrades keep it, and so does an uninstall.
 - ConfigMap `nms-o1-netconf-public-key` holds the public key, as an `authorized_keys` line. Every RAN element needs this line; it is not a secret.
 
-Give the public key to the RAN elements, in every namespace that has some, and name the Secret in the firecell-du and firecell-cu value `o1.netconf.existingSecret`:
+Give the public key to the RAN elements, in every namespace that has some:
 
 ```sh
 pub="$(kubectl -n firecell-nms get configmap nms-o1-netconf-public-key -o jsonpath='{.data.authorized_keys}')"
@@ -153,7 +153,15 @@ for ns in <ran-namespace> [<ran-namespace-2> ...]; do
 done
 ```
 
-The public key can also go straight into the firecell-du / firecell-cu value `o1.netconf.authorizedKeys`; those charts then make the Secret.
+Then name the Secret in the chart values of every element:
+
+| Element | Chart | Value |
+|---|---|---|
+| DU | firecell-du | `o1.netconf.existingSecret` |
+| CU-CP | firecell-cu | `cuCp.o1.netconf.existingSecret` |
+| CU-UP | firecell-cu | `cuUp.o1.netconf.existingSecret` |
+
+firecell-cu has no `o1` at the top level: a value there does nothing and gives no error. The public key can also go straight into `authorizedKeys` at the same three places; those charts then make the Secret.
 
 - **Backend version.** Key login needs a backend newer than 6.0.1.
 - **User name.** The key logs in as `netconf`, the elements' default user. For another user, put `username` in the RAN Secrets and set `O1_NETCONF_USER` in `backend.extraEnv`.
@@ -161,7 +169,7 @@ The public key can also go straight into the firecell-du / firecell-cu value `o1
 - **Your own key.** Set `key.source: existingSecret` and `key.existingSecret` to a Secret in the NMS namespace whose key `private-key` holds an ECDSA or ed25519 private key without a passphrase. The chart then makes no ConfigMap: `ssh-keygen -y -f <file>` prints the public key. Use this with tools that apply `helm template` output (they cannot read the cluster, so each render would make a new key). A Secret with an unusable key is reported as an ERROR in the backend log ("O1 NETCONF key file ...").
 - **Changing the key.** An element reads its Secret when it starts. Put the new public key in the RAN Secrets as a second line, restart the elements, change the NMS key, then remove the old line. The NMS reads the key at every login and needs no restart. To replace the chart's key, move to `key.source: existingSecret`.
 - **Encrypt Secrets at rest.** The private key logs in to every element: enable etcd encryption at rest for Secrets, and limit who may read Secrets in the NMS namespace.
-- **Password login** is for elements that cannot take a key. Set `key.source: none` and name a Secret with keys `username` and `password` in `existingSecret` with the values of the RAN Secrets. While the NMS has a key it does not try a password, so the chart refuses to render with a password next to a key (`existingSecret`, or `O1_NETCONF_PASSWORD` in `backend.extraEnv`). The password is read at start only: after a change, run `kubectl -n <nms-namespace> rollout restart deployment/nms-api deployment/nms-worker statefulset/nms-control-plane`. Moving a site from a password to the key is a short planned O1 interruption (the RAN keeps running): change the RAN Secrets and the NMS values in the same window, and restart the elements.
+- **Password login** is for elements that cannot take a key. Set `key.source: none` and name a Secret with keys `username` and `password` in `existingSecret` with the values of the RAN Secrets. While the NMS has a key it does not try a password, so the chart refuses to render with a password next to a key (`existingSecret`, or `O1_NETCONF_PASSWORD` in `backend.extraEnv`). The password is read at start only: after a change, run `kubectl -n <nms-namespace> rollout restart deployment/nms-api deployment/nms-worker statefulset/nms-control-plane`. Moving a site from a password to the key is a short planned interruption: change the RAN Secrets and the NMS values in the same window, and restart the elements (their cells are down while they restart).
 - **Named Secrets must exist.** A missing Secret, or a missing key in it, keeps the API, worker and control plane from starting (`ContainerCreating` for the key, `CreateContainerConfigError` for the password). With `optional: true` they start, and elements without the key are reached as before the key.
 - **Host keys.** The backend pins each element's SSH host key after the first successful login, by default in its database (`hostKeyStore: db`). A changed key is refused before any login is sent and raises `nms-o1-host-key-changed`; accept it in the CM console (element page, O1 access) after comparing the fingerprint with the element's log line "SSH host key in use".
 
@@ -201,12 +209,12 @@ File names, sizes and checks: nms-frontend `docs/LOGO_CUSTOMIZATION.md`.
 
 - **From 0.2.2 or older: upgrade the core, CU, DU and Domain Proxy charts first, this chart last.** The control plane now runs as `nms-control-plane`, and only those charts' new versions give that account its rights in their namespaces. With this chart upgraded first, the control plane gets Forbidden there: the NMS no longer knows whether the elements' pods are ready and does not write the Domain Proxy's allowlist, until each of those releases is upgraded too. The other order is safe: the new versions still bind `nms`, and a binding may name an account that does not exist yet. If you set `nms.rbac: false` there, add `nms-control-plane` to your own bindings instead. Keep the core's SBI TLS and OAuth2 as they are during this upgrade, and turn them on after the NMS is upgraded: 0.2.2 does not mount the client certificate and cannot reach a core that requires it.
 - **O1 login during that upgrade.** The new DU and CU versions make their own SSH host key and need a login Secret, and the key for it comes from this chart. So, from 0.2.2 or older:
-  1. Upgrade the DU and CU charts with `o1.netconf.requireSecret: false` and no Secret. They keep the login they had. Backend 6.0.1 refuses their new host keys and shows them as unreachable until step 2: no configuration or monitoring over O1 in between.
+  1. Upgrade the DU and CU charts with `requireSecret: false` and no Secret, for the DU, the CU-CP and the CU-UP (`requireSecret` is next to `existingSecret`, see the table in section 2.2). They keep the login they had. Backend 6.0.1 refuses their new host keys and shows them as unreachable until step 2: no configuration or monitoring over O1 in between.
   2. Upgrade this chart. It makes the key, reaches the elements as before the key and pins their new host keys.
-  3. Give every element the public key (section 2.2), set `requireSecret: true`, and restart the elements.
-  4. When every element logs in with the key, set `backend.o1.netconf.defaultFallback: false`.
+  3. Create the Secrets and set `existingSecret` and `requireSecret: true` for every element (section 2.2).
+  4. Check in the CM console (element page, O1 access) that every element logs in with the key: the warning about the lab login is gone. Only then set `backend.o1.netconf.defaultFallback: false`: an element without the key is not reachable after that.
 
-  An element that moves from the old version straight to the new one with the Secret after step 2 restarts only once, but the backend then refuses its new host key: it raises `nms-o1-host-key-changed` until you accept the key (section 2.2, Host keys).
+  Steps 1 and 3 restart the elements, so their cells are down for a short time. An element that moves from the old version straight to the new one with the Secret after step 2 restarts only once, but its host key changes under the new backend: accept it if `nms-o1-host-key-changed` is raised (section 2.2, Host keys).
 - **O1 login password in `backend.extraEnv`.** The chart now makes a key for the O1 NETCONF login and refuses to render with `O1_NETCONF_PASSWORD` next to it. Set `backend.o1.netconf.key.source: none` to keep the password, or move the elements to the key (section 2.2).
 - **Migrations run once, before new pods serve.** On an upgrade that changes the backend image, the old control plane stops first. That takes up to `backend.terminationGracePeriodSeconds` (660s by default), while it finishes in-flight work. The new control plane then migrates. New API and worker pods wait for the migrated schema; until then the old pods keep serving.
 - **Timeouts.** New API and worker pods can wait for the grace period plus the migration, so their rollout deadline (`backend.progressDeadlineSeconds`, 1200s) must exceed the grace period; the chart refuses to render otherwise. Give `helm upgrade --timeout`, or the HelmRelease `spec.timeout`, at least 20m with the defaults, and more if you raise either value.
