@@ -5,6 +5,8 @@
 suite: udsf redis repl-diskless-sync-delay
 templates:
 - templates/udsf/redis-sts-configmaps.yaml
+# the W-4 validation runs here first (udsfRedisValidate), so refusals are asserted on it
+- templates/udsf/redis-sts-services.yaml
 - templates/udsf/redis-sts-hooks.yaml
 - templates/udsf/deployment.yaml
 capabilities:
@@ -48,7 +50,7 @@ tests:
       value: udsf-redis-w4-state
 
 - it: 'U-LIM153-3 refuses a negative value'
-  template: templates/udsf/redis-sts-configmaps.yaml
+  template: templates/udsf/redis-sts-services.yaml
   set:
     udsf.redis.layout: statefulset
     udsf.redis.replDisklessSyncDelay: -1
@@ -57,7 +59,7 @@ tests:
       errorPattern: "udsf.redis.replDisklessSyncDelay is -1"
 
 - it: 'U-LIM153-4 refuses a value that is not a whole number'
-  template: templates/udsf/redis-sts-configmaps.yaml
+  template: templates/udsf/redis-sts-services.yaml
   set:
     udsf.redis.layout: statefulset
     udsf.redis.replDisklessSyncDelay: soon
@@ -71,6 +73,7 @@ tests:
     udsf.redis.layout: statefulset
     udsf.redis.instances: 3
     udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
     udsf.redis.replDisklessSyncDelay: 0
   kubernetesProvider: &k8s
     scheme:
@@ -139,6 +142,7 @@ tests:
     udsf.redis.layout: statefulset
     udsf.redis.instances: 3
     udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
     udsf.redis.replDisklessSyncDelay: 0
   kubernetesProvider:
     scheme:
@@ -189,7 +193,7 @@ tests:
     documentIndex: 0
 
 - it: 'U-LIM153-7 one W-4 change per release: replDisklessSyncDelay with durability is refused'
-  template: templates/udsf/deployment.yaml
+  template: templates/udsf/redis-sts-services.yaml
   set:
     udsf.redis.layout: statefulset
     udsf.redis.instances: 3
