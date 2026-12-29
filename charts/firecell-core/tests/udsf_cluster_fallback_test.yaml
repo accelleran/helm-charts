@@ -5,6 +5,8 @@ suite: udsf cluster fallback service
 templates:
   - templates/udsf/service.yaml
   - templates/n2front/statefulset.yaml
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
 capabilities:
   majorVersion: "1"
   minorVersion: "35"
@@ -122,3 +124,28 @@ tests:
     asserts:
       - hasDocuments:
           count: 2
+  - it: "U-LIM146-9 udsf node-local: the AMF gets UDSF_LEASE_FALLBACK_URI"
+    set:
+      global.sbi.nodeLocalServices: [udsf]
+    template: templates/amf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_LEASE_FALLBACK_URI, value: "http://oai-udsf-cluster:8080"}
+  - it: "U-LIM146-10 udsf node-local: the SMF gets UDSF_LEASE_FALLBACK_URI"
+    set:
+      global.sbi.nodeLocalServices: [udsf]
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_LEASE_FALLBACK_URI, value: "http://oai-udsf-cluster:8080"}
+  - it: "U-LIM146-11 udsf not node-local: no UDSF_LEASE_FALLBACK_URI on the AMF or SMF"
+    templates:
+      - templates/amf/deployment.yaml
+      - templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: UDSF_LEASE_FALLBACK_URI}
