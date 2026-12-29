@@ -31,6 +31,11 @@
 # adding the Valkey default 5 s. Measure it against the lease budgets (n2f
 # role lease about 1.15 s worst phase, AMF seat 3.65 s, SMF 4 s).
 #
+# FIXME(LIM-154): with -d 0 (default) the pooled UDSF connections on the
+# old primary get READONLY after the unpause until its second failed sidecar
+# check (up to about 2 x checkInterval; retried by the clients, nothing
+# acknowledged is lost); -d about 2 x checkInterval removes it at the cost
+# of a longer write pause.
 # Not covered: an unplanned primary loss. Replication is asynchronous;
 # min-replicas-max-lag 2 bounds what a promoted replica can miss (LIM-154,
 # limitation).
