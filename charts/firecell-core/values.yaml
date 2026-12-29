@@ -584,6 +584,8 @@ database:
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
   enabled: true
+  # -- LIM-146: with udsf in global.sbi.nodeLocalServices, also render Service `serviceName`-cluster (internalTrafficPolicy Cluster) and point the N2 front's lease fallback at it (N2F_UDSF_FALLBACK_URI, needs a front image with cn5g-n2-front#64), so a UDSF roll on the front's node does not end its leases. The front asks it only when the node-local UDSF does not answer. With SBI TLS the name is added to the UDSF certificate (one re-issue, same CA). false: neither.
+  clusterFallback: true
   # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it. ha.placement.mode spread needs 2 or more (AD-557): with one replica, the loss of its node leaves no UDSF endpoint.
   replicas: 1
   pdb:

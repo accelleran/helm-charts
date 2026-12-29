@@ -34,4 +34,30 @@ spec:
       targetPort: {{ .Values.udsf.fcaps.mnsPort }}
       protocol: TCP
     {{- end }}
+{{- with include "firecell-5gc.udsfFallbackService" . }}
+---
+# LIM-146: the same UDSF through a Cluster-policy Service, the fallback of a lease client whose
+# node-local copy (Service above) does not answer. No client asks it while the local UDSF answers.
+# FIXME(LIM-146): with SBI TLS, a running UDSF serves the certificate it started with; the
+# fallback name is in it only after the UDSF pods restart with the re-issued certificate.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ . }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" $ | nindent 4 }}
+    app: {{ $.Values.udsf.serviceName }}
+    tier: udsf
+spec:
+  type: ClusterIP
+  internalTrafficPolicy: Cluster
+  selector:
+    app: {{ $.Values.udsf.serviceName }}
+  ports:
+    - name: http
+      port: {{ $.Values.udsf.sbiPort }}
+      targetPort: http
+      protocol: TCP
+{{- end }}
 {{- end }}

@@ -219,6 +219,12 @@ spec:
                   fieldPath: metadata.uid
             - name: N2F_UDSF_URI
               value: {{ printf "%s://%s:%v" (ternary "https" "http" $.Values.global.sbi.tls.enabled) ($.Values.udsf.host | default $.Values.udsf.serviceName | default "oai-udsf") ($.Values.udsf.sbiPort | default 8080) | quote }}
+            {{- with include "firecell-5gc.udsfFallbackService" $ }}
+            # LIM-146: asked only when the node-local UDSF gives no usable answer (a UDSF roll
+            # on this node), so the leases outlive it (cn5g-n2-front N2F_UDSF_FALLBACK_URI).
+            - name: N2F_UDSF_FALLBACK_URI
+              value: {{ printf "%s://%s:%v" (ternary "https" "http" $.Values.global.sbi.tls.enabled) . ($.Values.udsf.sbiPort | default 8080) | quote }}
+            {{- end }}
             {{- if $.Values.global.sbi.tls.enabled }}
             - name: N2F_UDSF_TLS_CA
               value: /etc/firecell/sbi-tls/ca.crt
