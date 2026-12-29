@@ -46,6 +46,9 @@ ha:
     tolerationSeconds:
       # Lease-fenced pairs: the other copy already serves; evict only for re-protection.
       fenced: 30
+      # AMF/SMF seat StatefulSets: an evicted seat pod is not replaced while its node is
+      # lost, so eviction only restarts the seat after the heal (LIM-152).
+      seat: never
       # Single copies: restart elsewhere fast (cold reschedule).
       stateless: 10
       # Tied to one node: evicting gains nothing.
