@@ -2011,6 +2011,28 @@ new random one at every start without it). The NRF checks the version 4 form (va
 {{- end -}}
 {{- end }}
 
+{{/*
+LIM-146: the Cluster-policy UDSF Service <udsf.serviceName>-cluster, the fallback of a UDSF lease
+client whose node-local copy does not answer (cn5g-n2-front N2F_UDSF_FALLBACK_URI). With udsf
+in global.sbi.nodeLocalServices, oai-udsf reaches only the UDSF on the caller's node, and while
+that pod is replaced (3.6-4.1 s on fc-ha, LIM-94) nothing answers there: the front's leases
+(TTL 3 s - margin 850 ms after the last renew send) would end. The client asks the node-local
+Service first and this one only after no usable answer, so no endpoint of a lost node is called
+while the local UDSF answers. Rendered only with udsf.enabled, udsf node-local,
+udsf.clusterFallback true (default) and the clients dialling this chart's UDSF (udsf.host unset
+or naming oai-udsf). Usage: include "firecell-5gc.udsfFallbackService" . -> the name or "".
+*/}}
+{{- define "firecell-5gc.udsfFallbackService" -}}
+{{- $us := .Values.udsf | default dict -}}
+{{- if and $us.enabled (ne (toString (dig "clusterFallback" true $us)) "false") (eq (include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "udsf")) "Local") -}}
+{{- $svc := $us.serviceName | default "oai-udsf" -}}
+{{- $uhost := toString ($us.host | default $svc) -}}
+{{- if regexMatch (printf "^%s(\\.%s(\\.svc(\\..+)?)?)?$" (regexQuoteMeta (lower $svc)) (regexQuoteMeta (lower .Values.global.namespace))) (lower $uhost) -}}
+{{- printf "%s-cluster" $svc -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
 {{/* dict: ctx (root), nf. The Service an NF's SBI certificate is issued for (its commonName). */}}
 {{- define "firecell-5gc.sbiCertService" -}}
 {{- if eq .nf "udsf" -}}
@@ -2036,6 +2058,13 @@ may differ from the Service name: it must be in the certificate too.
 {{- $names := list $svc -}}
 {{- if and (eq .nf "udsf") .ctx.Values.udsf.host (ne .ctx.Values.udsf.host $svc) -}}
 {{- $names = append $names .ctx.Values.udsf.host -}}
+{{- end -}}
+{{- /* LIM-146: the fallback Service name, so a client that verifies the peer accepts the
+       UDSF there too. Not a base name: adding it re-issues the UDSF certificate once (same CA). */}}
+{{- if and (eq .nf "udsf") (not .base) -}}
+{{- with include "firecell-5gc.udsfFallbackService" .ctx -}}
+{{- $names = append $names . -}}
+{{- end -}}
 {{- end -}}
 {{- range $n := $names }}
 - {{ $n }}
