@@ -2033,6 +2033,15 @@ or naming oai-udsf). Usage: include "firecell-5gc.udsfFallbackService" . -> the 
 {{- end -}}
 {{- end }}
 
+{{/* LIM-146: the fallback base URI scheme://<udsf.serviceName>-cluster:<udsf.sbiPort> (the
+scheme of the SBI), or "". The N2 front reads it as N2F_UDSF_FALLBACK_URI, the AMF and SMF lease
+client (cn5g-common-src#233) as UDSF_LEASE_FALLBACK_URI; each keeps its primary's API path. */}}
+{{- define "firecell-5gc.udsfFallbackUri" -}}
+{{- with include "firecell-5gc.udsfFallbackService" . -}}
+{{- printf "%s://%s:%v" (ternary "https" "http" $.Values.global.sbi.tls.enabled) . ($.Values.udsf.sbiPort | default 8080) -}}
+{{- end -}}
+{{- end }}
+
 {{/* dict: ctx (root), nf. The Service an NF's SBI certificate is issued for (its commonName). */}}
 {{- define "firecell-5gc.sbiCertService" -}}
 {{- if eq .nf "udsf" -}}

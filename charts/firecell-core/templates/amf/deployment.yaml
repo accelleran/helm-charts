@@ -182,6 +182,13 @@ spec:
             - name: TZ
               value: {{ .Values.global.timezone }}
             {{- with include "firecell-5gc.sbiClientRetryEnv" . }}{{ . | nindent 12 }}{{ end }}
+            {{- with include "firecell-5gc.udsfFallbackUri" . }}
+            # LIM-146: the UDSF lease client's fallback (cn5g-common-src#233), asked only when the
+            # node-local UDSF gives no usable answer, so a UDSF roll on this node does not end the
+            # seat or writer lease. An image without that client ignores it.
+            - name: UDSF_LEASE_FALLBACK_URI
+              value: {{ . | quote }}
+            {{- end }}
             # Pod UID for the AMF's UDSF writer-lease owner (accelleran/cn5g-amf#238, as
             # accelleran/cn5g-smf#178 for the SMF): a process restarted in the same pod
             # keeps its lease instead of waiting for the lease TTL. Older images ignore it.
