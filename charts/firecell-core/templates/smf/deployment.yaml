@@ -291,6 +291,13 @@ spec:
             - name: TZ
               value: {{ .Values.global.timezone }}
             {{- with include "firecell-5gc.sbiClientRetryEnv" . }}{{ . | nindent 12 }}{{ end }}
+            {{- with include "firecell-5gc.udsfFallbackUri" . }}
+            # LIM-146: the UDSF lease client's fallback (cn5g-common-src#233), asked only when the
+            # node-local UDSF gives no usable answer, so a UDSF roll on this node does not end the
+            # seat or writer lease. An image without that client ignores it.
+            - name: UDSF_LEASE_FALLBACK_URI
+              value: {{ . | quote }}
+            {{- end }}
             {{- with include "firecell-5gc.smfUpfReassocEnv" . }}{{ . | nindent 12 }}{{ end }}
             # accelleran/cn5g-smf#198: the SMF refuses to start unless its shutdown
             # budget + 5 s fits in the pod's grace period; both come from the chart.
