@@ -35,10 +35,14 @@
 # min-replicas-max-lag 2 bounds what a promoted replica can miss (LIM-154,
 # limitation).
 #
-# Usage: udsf-redis-switch.sh [-n NAMESPACE] [-p PAUSE_MS] [-w WAIT_MS] [-y]
+# Usage: udsf-redis-switch.sh [-n NAMESPACE] [-p PAUSE_MS] [-w WAIT_MS] [-d HOLD_MS] [-y]
 #   -n  namespace (default firecell-core)
 #   -p  CLIENT PAUSE length in ms (default 2000); it also bounds step 5
 #   -w  how long step 3 waits for the replicas, in ms (default 1000)
+#   -d  after step 5, keep the pause this many ms more (default 0), so the
+#       UDSF sidecars' HAProxy marks the old primary DOWN before the unpause
+#       and no write fails READONLY on it. Needs about 2 x the sidecar
+#       checkInterval: 200 at 100ms (each ms adds to the write pause)
 #   -y  do it (without -y: steps 1 and the replica offsets only, no change)
 # Needs kubectl access to the namespace (exec into udsf-redis-<n>).
 set -euo pipefail
@@ -46,17 +50,19 @@ set -euo pipefail
 ns=firecell-core
 pause_ms=2000
 wait_ms=1000
+hold_ms=0
 doit=0
-while getopts "n:p:w:yh" o; do
+while getopts "n:p:w:d:yh" o; do
   case "$o" in
     n) ns="$OPTARG" ;;
     p) pause_ms="$OPTARG" ;;
     w) wait_ms="$OPTARG" ;;
+    d) hold_ms="$OPTARG" ;;
     y) doit=1 ;;
     *) sed -n '2,35p' "$0"; exit 2 ;;
   esac
 done
-case "$pause_ms$wait_ms" in *[!0-9]*) echo "-p and -w take whole milliseconds" >&2; exit 2 ;; esac
+case "$pause_ms$wait_ms$hold_ms" in *[!0-9]*) echo "-p, -w and -d take whole milliseconds" >&2; exit 2 ;; esac
 
 log() { echo "$(date -u +%H:%M:%S.%3N) $*"; }
 die() { log "FAIL: $*"; exit 1; }
@@ -110,7 +116,7 @@ fi
 # host suffix (copy i is <prefix><i><suffix>).
 INNER='
 set -u
-P=$1; N=$2; PAUSE=$3; WAIT=$4; PRE=$5; SUF=$6
+P=$1; N=$2; PAUSE=$3; WAIT=$4; PRE=$5; SUF=$6; HOLD=$7
 ms() { awk "{printf \"%.0f\", \$1 * 1000}" /proc/uptime; }
 t0=$(ms)
 log() { echo "+$(( $(ms) - t0 )) ms $*"; }
@@ -165,9 +171,19 @@ while [ "$(r "$P" ROLE | head -n 1)" = master ]; do
   [ $(( $(ms) - t0 )) -lt "$PAUSE" ] || { log "WARN: udsf-redis-$P still role master at the end of the pause"; break; }
 done
 log "udsf-redis-$P role: $(r "$P" ROLE | head -n 1)"
+# -d: keep the writes paused a little longer, so the UDSF sidecars mark the
+# old primary DOWN (on-marked-down shutdown-sessions) before any write runs:
+# the paused writes on it are dropped unrun and re-sent to the new primary,
+# instead of failing READONLY. Bounded by the pause.
+if [ "$HOLD" -gt 0 ]; then
+  end=$(( $(ms) - t0 + HOLD ))
+  [ "$end" -lt "$PAUSE" ] || end=$((PAUSE - 20))
+  while [ $(( $(ms) - t0 )) -lt "$end" ]; do :; done
+  log "held until +$end ms"
+fi
 r "$P" CLIENT UNPAUSE >/dev/null
 paused=0
 log "udsf-redis-$P unpaused"
 '
-log "timed part in udsf-redis-$o (sentinel): pause $pause_ms ms, replica wait $wait_ms ms"
-kubectl -n "$ns" exec "udsf-redis-$o" -c sentinel -- sh -c "$INNER" sh "$p" "$n" "$pause_ms" "$wait_ms" udsf-redis- ".$ns.svc"
+log "timed part in udsf-redis-$o (sentinel): pause $pause_ms ms, replica wait $wait_ms ms, hold $hold_ms ms"
+kubectl -n "$ns" exec "udsf-redis-$o" -c sentinel -- sh -c "$INNER" sh "$p" "$n" "$pause_ms" "$wait_ms" udsf-redis- ".$ns.svc" "$hold_ms"
