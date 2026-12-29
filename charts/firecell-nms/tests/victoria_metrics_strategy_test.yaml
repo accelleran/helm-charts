@@ -1,0 +1,9 @@
+suite: VictoriaMetrics update strategy
+templates:
+  - templates/victoria-metrics/deployment.yaml
+tests:
+  - it: stops the old pod first, without Recreate (server-side apply from 0.2.2 refuses it)
+    asserts:
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}

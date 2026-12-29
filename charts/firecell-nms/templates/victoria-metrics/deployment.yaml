@@ -9,14 +9,17 @@ metadata:
 spec:
   replicas: 1
   # One pod on a ReadWriteOnce volume, and VictoriaMetrics locks its data
-  # directory: a rolling update starts the new pod beside the old one, the new
-  # pod cannot take the lock and crash-loops, and the old one is never stopped.
-  # Recreate stops the old pod first (a short gap in writes and queries).
-  # rollingUpdate: null removes the defaulted field on an upgrade of an existing
-  # release; the API server refuses Recreate while it is still set.
+  # directory: maxSurge 0 stops the old pod before a new one is made (a short gap
+  # in writes and queries). With a surge pod the new pod cannot take the lock and
+  # the old one is never stopped.
+  # Not Recreate: a release from chart 0.2.2 has the defaulted rollingUpdate
+  # fields, which server-side apply cannot remove, and the API server refuses
+  # Recreate while they are set.
   strategy:
-    type: Recreate
-    rollingUpdate: null
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: nms-victoria-metrics
