@@ -584,6 +584,11 @@ database:
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
   enabled: true
+  readinessProbe:
+    # -- LIM-146 residual 2: the UDSF readiness probe is GET /readyz (a lease-shaped compare-and-set round trip to Redis) instead of a TCP connect, so a wedged UDSF or Redis client pool leaves the Services. Needs a UDSF image with /readyz (cn5g-udsf, LIM-146 residual 2): an older image answers 404 and every UDSF pod becomes NotReady, so set the image first, then this. Startup and liveness stay TCP. Stays TCP with global.sbi.tls.enabled and requireClientCert, this chart's default (the kubelet has no client certificate): it applies with SBI TLS off (fc-ha) or TLS without client certificates (HTTPS probe).
+    leasePath: false
+    # -- Readiness probe timeout (seconds) with leasePath, above the UDSF's 1 s probe deadline (the TCP probe keeps the kubelet default).
+    timeoutSeconds: 2
   # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it. ha.placement.mode spread needs 2 or more (AD-557): with one replica, the loss of its node leaves no UDSF endpoint.
   replicas: 1
   pdb:

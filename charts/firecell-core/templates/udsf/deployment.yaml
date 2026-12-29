@@ -167,12 +167,34 @@ spec:
             periodSeconds: 1
             failureThreshold: {{ include "firecell-5gc.nfStartupBudget" (dict "root" $ "nf" "udsf") }}
             timeoutSeconds: 1
+          {{- /* LIM-146 residual 2 (udsf.readinessProbe.leasePath): GET /readyz runs a
+          lease-shaped compare-and-set on the UDSF's own Redis client, so a wedged
+          process or Redis pool leaves oai-udsf and oai-udsf-cluster (a TCP probe
+          passes while the kernel completes handshakes). Readiness only: startup and
+          liveness stay tcpSocket (a Redis outage must not restart every pod).
+          periodSeconds x failureThreshold (2 s x 6 = 12 s) stays above a Sentinel
+          failover or a Redis restart, which fail both pods at once (as the
+          redis-proxy sidecar's 2 s x 5). Off: the render is byte for byte as before
+          (no pod template change, no UDSF roll).
+          FIXME(LIM-146): with global.sbi.tls.requireClientCert the kubelet has no
+          client certificate, so the probe stays tcpSocket there. */}}
+          {{- $leaseProbe := and .Values.udsf.readinessProbe.leasePath (not (and .Values.global.sbi.tls.enabled .Values.global.sbi.tls.requireClientCert)) }}
           readinessProbe:
+            {{- if $leaseProbe }}
+            httpGet:
+              path: /readyz
+              port: http
+              scheme: {{ ternary "HTTPS" "HTTP" .Values.global.sbi.tls.enabled }}
+            {{- else }}
             tcpSocket:
               port: http
+            {{- end }}
             initialDelaySeconds: 0
             periodSeconds: 2
             failureThreshold: 6
+            {{- if $leaseProbe }}
+            timeoutSeconds: {{ .Values.udsf.readinessProbe.timeoutSeconds }}
+            {{- end }}
           livenessProbe:
             tcpSocket:
               port: http
