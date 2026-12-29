@@ -287,15 +287,21 @@ ha:
     # a whole number of seconds, or never (no seconds: never evicted). Appended to
     # global.tolerations (a key already there is left alone) unless the workload sets
     # tolerations itself (<nf>.tolerations, even []). Classes: fenced = lease-fenced
-    # two-copy workloads (AMF, SMF and NSSF warm standby, AMF/SMF seats, NRF with 2 or
-    # more active-active replicas); stateless = single copies without a fence (AUSF,
-    # UDM, UDR, PCF, NEF, EIR, UDSF front, single NRF/NSSF/AMF/SMF, ext-dn, ACS agent);
-    # nodeBound = tied to one node (the hostNetwork IMS pods). A workload's own class:
-    # <nf>.ha.nodeLossClass (fenced, stateless or nodeBound; for the IMS pods also
-    # ims.ha.nodeLossClass). Suggested with R7 node timings: fenced 30, stateless 10,
-    # nodeBound never (examples/values-ha-spread.yaml).
+    # two-copy workloads (AMF, SMF and NSSF warm standby, NRF with 2 or more
+    # active-active replicas); seat = the AMF and SMF seat StatefulSets
+    # (amf/smf.activeActive): a StatefulSet pod on a lost node is not replaced until
+    # the node answers again or the pod is force-deleted, so an eviction moves nothing
+    # and only restarts the seat when the node comes back, a second seat loss after
+    # the heal (LIM-152); the UDSF seat lease is the failover; stateless = single
+    # copies without a fence (AUSF, UDM, UDR, PCF, NEF, EIR, UDSF front, single
+    # NRF/NSSF/AMF/SMF, ext-dn, ACS agent); nodeBound = tied to one node (the
+    # hostNetwork IMS pods). A workload's own class: <nf>.ha.nodeLossClass (fenced,
+    # seat, stateless or nodeBound; for the IMS pods also ims.ha.nodeLossClass).
+    # Suggested with R7 node timings: fenced 30, seat never, stateless 10, nodeBound
+    # never (examples/values-ha-spread.yaml).
     tolerationSeconds:
       fenced: null
+      # seat: null
       stateless: null
       nodeBound: null
 
