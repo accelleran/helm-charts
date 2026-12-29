@@ -605,6 +605,11 @@ udsf:
   clusterFallback: true
   # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it. ha.placement.mode spread needs 2 or more (AD-557): with one replica, the loss of its node leaves no UDSF endpoint.
   replicas: 1
+  # -- minReadySeconds of the UDSF Deployment (seconds, 0 or more). Unset: not rendered (Kubernetes 0). With 2 replicas
+  # and maxUnavailable 1, a replacement counts as available as soon as it is Ready, so the roll can take the other copy
+  # down before the new one serves; on fc-ha both copies were unready for about 0.67 s (N-1,
+  # UDSF-DEPLOYMENT-ROLL-OVERLAP). A few seconds keeps one copy serving throughout.
+  # minReadySeconds: 5
   pdb:
     # -- LLD-REDIS-HA §9.5: minAvailable of the UDSF PodDisruptionBudget, rendered only with udsf.replicas 2 or more.
     minAvailable: 1
