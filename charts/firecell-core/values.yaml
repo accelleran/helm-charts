@@ -717,10 +717,25 @@ udsf:
     # rules 2/2a (fast restart from the own AOF), the automatic cold start
     # (rules 3, 5-7; use coldStart.force) and the §8.5 planned moves are not
     # in stage 0, so every restart of the primary, a roll included, is a
-    # failover (write gap about 1.5-6.6 s).
+    # failover (write gap about 1.5-6.6 s). A planned switch of the primary:
+    # scripts/udsf-redis-switch.sh (CLIENT PAUSE WRITE, replicas at the
+    # primary's offset, then SENTINEL FAILOVER), not a bare SENTINEL FAILOVER,
+    # which can drop acknowledged writes (LIM-154).
     failover: false
     # always (D-a, LLD-11) or everysec (RH-6). everysec needs failover true.
     appendfsync: always
+    # LIM-153: Valkey repl-diskless-sync-delay in seconds on every copy. Unset:
+    # not rendered, the Valkey default (5 s) stays. With Sentinel failover a
+    # new primary waits this long before it starts the full sync of its first
+    # replica, and with durability b (min-replicas-to-write 1, the UDSF
+    # sidecar's good-replica check) no UDSF can write until that replica is
+    # online: 5.1 s on fc-ha (D-71 RF-1). 0 starts the sync at once (the
+    # 12 MB set took 35 ms). Layout statefulset only: written to the seed
+    # redis.conf and udsf-redis-w4-state, set on every live copy by the
+    # udsf-redis-converge hook (CONFIG SET + CONFIG REWRITE, no roll), and
+    # its own W-4 change (one per release). Unsetting it again leaves the
+    # copies as they are; set 5 to go back.
+    # replDisklessSyncDelay: 0
     # Revision of the agent scripts (the immutable ConfigMap
     # udsf-redis-agent-r<templateRevision>); a change is a planned Redis
     # roll and counts as the one change of its release.
