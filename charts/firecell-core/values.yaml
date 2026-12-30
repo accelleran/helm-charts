@@ -2405,6 +2405,29 @@ smf:
     terminationGracePeriodSeconds: ""
     # -- AD-214: the site asserts that SMF → UPF N4 traffic from the pod network is not masqueraded (the UPF N4 subnet is excluded from SNAT; galaxy change, AD-204). Needed for more than one seat without Multus: each seat's CP F-SEID must be the source address of its own PFCP association (AD-190-upd), or the UPF deletes the sessions moved to it at the drain.
     n4NoMasquerade: false
+    # D-81 (S-N4-2): a fixed N4 address per seat on a Multus macvlan net1 (bridge, IPAM none),
+    # instead of the pod network + n4NoMasquerade. Seat k owns addrs[k] (/32), adds it only while
+    # it holds its seat lease and binds PFCP to it (PFCP source = Node ID = CP F-SEID), so the UPF
+    # sees the seat's own address and no Cilium masquerade change is needed. Before every add the
+    # seat probes the address (probeCount ARP probes, DAD style); a conflict (any answer) is
+    # refused and alarmed and the address is never taken: the seat stays not Ready. The
+    # subnet may hold addresses of other devices (gNB / CU-CP, an off-host DHCP pool), so the
+    # probe is the last check. The seat drops the address dropBeforeTtlMs before its lease TTL
+    # ends; sidecar n4-addr-guard removes it at that deadline if the SMF cannot (hung process).
+    # upfPeers: every UPF N4 address the seats associate with (routed via net1 as /32). fc-ha
+    # values (D-81, LAB-C pre-gate evidence/d81): parent enp2s0f1np1, seats .114/.115.
+    # n4Seat:
+    #   addrs: ["192.168.26.114/32", "192.168.26.115/32"]   # one per seat, len = replicas
+    #   upfPeers: ["192.168.26.111/32", "192.168.26.113/32"]
+    #   masterInterface: enp2s0f1np1   # parent NIC of the UPF members' N4 host macvlans
+    #   nadName: smf-n4-seat
+    #   garpCount: 2                   # gARPs after the add, 1-10 (spacing: the SMF)
+    #   probeCount: 2                  # ARP probes before the add, 1-10; any answer = refuse
+    #   dropBeforeTtlMs: 2000          # above guard.intervalMs, below the seat lease TTL
+    #   guard:
+    #     intervalMs: 250              # 50-1000
+    #     image: ""                    # empty: global.busyboxImage
+    #     resources: {}                # empty: requests 4Mi / 5m, limit 16Mi
     # -- AD-214: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-smf or its pods, or the seat StatefulSet or its pods) still exists. The make-before-break migration to seat 0 (§3.8) is not built yet; until then use a maintenance window (`smf.enabled: false` first, which stops the SMF service and does not meet R-1) or this switch. `helm rollback` skips the check. With it on and the warm standby on, the warm-standby pods' required anti-affinity skips the seat pods (label statefulset.kubernetes.io/pod-name, LIM-103), so neither kind keeps the other's new pods Pending at the switch; this rolls the warm pair once. For the switch to the seats, apply it with `enabled` still off first, so the old warm-standby pods already carry that term.
     allowDirectSwitch: false
   fcaps:
