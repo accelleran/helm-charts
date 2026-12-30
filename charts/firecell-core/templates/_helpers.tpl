@@ -2982,10 +2982,13 @@ SMF adds it (after a duplicate probe, then gARPs) only while it holds its seat l
 /32 route on net1 to each n4Seat.upfPeers entry, and binds PFCP to it: the address is the
 seat's PFCP source, Node ID and CP F-SEID. N4 on net1 bypasses Cilium, so no masquerade
 change is needed (replaces AD-223 (a), the galaxy setting). The SMF writes its address
-deadline (CLOCK_BOOTTIME ms: last renew + TTL - dropBeforeTtlMs, before the add, 0 at start)
+deadline (CLOCK_BOOTTIME ms: last renew SENT + TTL - dropBeforeTtlMs, before the add, 0 at start)
 to SMF_AA_N4_HB_FILE; the n4-addr-guard sidecar removes the address once that deadline has
 passed, also when the SMF process hangs, so an isolated seat has no address left when its
-lease could be taken over (D-81 gate 1).
+lease could be taken over (D-81 gate 1). The send time keeps the deadline conservative (the
+UDSF's expiry is at least send + TTL). The adopting seat never takes this address: it keeps its
+own and moves the sessions' CP F-SEID to it, so the bound protects a replacement pod of this seat
+on another node (the duplicate probe covers that too).
 "true" when on, "" when n4Seat.addrs is unset or empty. Fails on a bad value. Context: root.
 Contract with cn5g-smf (S-N4-1): SMF_AA_N4_ADDRS, SMF_AA_N4_IFACE, SMF_AA_N4_UPF_PEERS,
 SMF_AA_N4_GARP_COUNT, SMF_AA_N4_PROBE_COUNT, SMF_AA_N4_DROP_BEFORE_TTL_MS, SMF_AA_N4_HB_FILE.
@@ -3090,8 +3093,8 @@ n4Seat.guard.intervalMs it compares the boot-time clock with the deadline the SM
 SMF_AA_N4_HB_FILE (one line, CLOCK_BOOTTIME ms, temp file + rename, 0 at start, written before
 the add); once it has passed (re-read once) it removes this seat's address from net1. It
 never adds it. The seat is the number after the last "-" of the hostname, as the SMF takes
-it; a hostname without one, or a seat without an entry, makes the guard exit 1 (the pod turns
-NotReady, the fault shows).
+it; a hostname without one, or a seat without an entry, makes the guard exit 1: a crash loop,
+and the pod is NotReady because a container is not running (the guard has no probe of its own).
 */}}
 {{- define "firecell-5gc.smfN4Guard" -}}
 {{- $s := .Values.smf.activeActive.n4Seat -}}
