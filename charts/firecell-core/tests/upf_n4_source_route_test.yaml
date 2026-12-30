@@ -1,0 +1,60 @@
+# LIM-183: upf.datapathInit.n4SourceRoute. A UPF reply from its N4 address leaves by the
+# N4 macvlan child (table 3000 + <N6 table>, rule from <N4>/32), so an SMF seat address
+# on the same host gets PFCP answers. Default false renders as before (AD-547).
+suite: upf N4 source route (LIM-183)
+templates:
+  - templates/upf/deployment-oai.yaml
+  - templates/upf/configmap-oai-hostnet.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "default: no N4 source route in datapath-init"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-optout.yaml
+    documentIndex: 0
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: N4_TABLE
+
+  - it: "on: the central UPF routes its N4 child and literal pfcpHost"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-optout.yaml
+    set:
+      upf.datapathInit.n4SourceRoute: true
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: metadata.name
+          value: oai-upf-central
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'N4_DEV="upfc-n4"\s+N4_TABLE="3166"\s+RULE_PRIO_N4="300"\s+N4_LITERAL="192\.168\.26\.111"'
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'ip rule add from "\$\{_ip\}/32" lookup "\$\{N4_TABLE\}" priority "\$\{RULE_PRIO_N4\}"'
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'ip route replace "\$\(_net_of "\$\{_c\}"\)" dev "\$\{N4_DEV\}" table "\$\{N4_TABLE\}"'
+
+  - it: "on: pair members each get their own rule priority"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-pair.yaml
+    set:
+      smf.upfPair.syncDone: sessions
+      upf.datapathInit.n4SourceRoute: true
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: oai-upf-central-1
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'N4_DEV="upfc-n4"\s+N4_TABLE="3166"\s+RULE_PRIO_N4="301"\s+N4_LITERAL="192\.0\.2\.12"'
+

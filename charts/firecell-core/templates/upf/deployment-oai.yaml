@@ -423,6 +423,13 @@ spec:
         {{- end }}
         {{- $ruleBase := add 100 (mul $idx 2) }}
         {{- $injectCiliumRoute := coalesce $inst.injectCiliumPodRoute $.Values.upf.injectCiliumPodRoute true }}
+        {{- /* LIM-183: N4 source route (upf.datapathInit.n4SourceRoute; default off, AD-547).
+               The N4 device as _oai-upf-hostnet-config.tpl names it; the literal pfcpHost is
+               routed too, so that an address added later (lease) is covered. */}}
+        {{- $n4SrcRoute := $di.n4SourceRoute | default false }}
+        {{- $n4dev := coalesce $inst.hostPfcpMacvlan $inst.n4Interface $.Values.upf.hostPfcpMacvlan $.Values.upf.n4Interface "eno1" }}
+        {{- $n4lit := $inst.pfcpHost | default "" | toString | trim }}
+        {{- if not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$" $n4lit) }}{{- $n4lit = "" }}{{- end }}
         - name: datapath-init
           image: {{ $.Values.global.busyboxImage | default (printf "%s/busybox:stable" $.Values.global.imageRegistry) }}
           imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
@@ -525,6 +532,50 @@ spec:
               ip rule del from "${N3_IP}/32" lookup "${TABLE}" priority "${RULE_PRIO_N3}" 2>/dev/null || true
               ip rule del from "${N6_IP}/32" lookup "${TABLE}" priority "${RULE_PRIO_N6}" 2>/dev/null || true
               ip rule add from "${N6_IP}/32" lookup "${TABLE}" priority "${RULE_PRIO_N6}"
+              {{- if $n4SrcRoute }}
+
+              # LIM-183 (upf.datapathInit.n4SourceRoute): replies from the N4 address must leave
+              # by the N4 macvlan child, not the parent. The host's main table has only the
+              # parent's connected route (the children carry their addresses with
+              # noprefixroute), and in macvlan bridge mode the parent cannot reach a child on
+              # the same host: an SMF seat address (n4Seat) on this node never got a PFCP
+              # answer. Table N4_TABLE holds only the child's connected prefix, so N4-sourced
+              # traffic to that subnet goes by the child (child to child on this host, child to
+              # the wire otherwise) and every other destination falls through to the next
+              # rules (main), as before. Not the N6 table: its default route goes via N6.
+              N4_DEV="{{ $n4dev }}"
+              N4_TABLE="{{ add 3000 $tableId }}"
+              RULE_PRIO_N4="{{ add 300 $idx }}"
+              N4_LITERAL="{{ $n4lit }}"
+              _net_of() {
+                # a.b.c.d/len -> network/len (busybox sh, no ipcalc needed)
+                echo "$1" | awk -F'[./]' '{l=$5; n=""; for (i=1; i<=4; i++) {b=l-8*(i-1); if (b>8) b=8; if (b<0) b=0; s=1; for (k=b; k<8; k++) s*=2; o=int($i/s)*s; n=n (i>1?".":"") o}; print n "/" l}'
+              }
+              # A macvlan child: DEVTYPE in sysfs (busybox ip may not print -d details)
+              _n4_macvlan=""
+              if grep -qs '^DEVTYPE=macvlan$' "/sys/class/net/${N4_DEV}/uevent" || \
+                 ip -d link show "${N4_DEV}" 2>/dev/null | grep -q "macvlan mode"; then
+                _n4_macvlan=1
+              fi
+              if [ -n "${_n4_macvlan}" ]; then
+                ip route flush table "${N4_TABLE}" 2>/dev/null || true
+                _n4_ips="${N4_LITERAL}"
+                for _c in $(ip -4 -o addr show dev "${N4_DEV}" | awk '{print $4}'); do
+                  _ip="${_c%/*}"
+                  _n4_ips="${_n4_ips} ${_ip}"
+                  [ "${_c##*/}" = "32" ] && continue
+                  ip route replace "$(_net_of "${_c}")" dev "${N4_DEV}" table "${N4_TABLE}"
+                done
+                for _ip in $(echo ${_n4_ips} | tr ' ' '\n' | sort -u); do
+                  ip rule del from "${_ip}/32" lookup "${N4_TABLE}" priority "${RULE_PRIO_N4}" 2>/dev/null || true
+                  ip rule add from "${_ip}/32" lookup "${N4_TABLE}" priority "${RULE_PRIO_N4}"
+                done
+                echo "[datapath-init] ${UPF_APP}: N4 source route: table ${N4_TABLE} on ${N4_DEV} for ${_n4_ips}"
+                ip route show table "${N4_TABLE}" || true
+              else
+                echo "[datapath-init] ${UPF_APP}: N4 source route skipped: ${N4_DEV} is not a macvlan"
+              fi
+              {{- end }}
 
               # N6 gateway ARP: required for XDP FIB lookup (NO_NEIGH rc=7 without it).
               # Retry until L2 is up (RUTX50/cable may lag host boot) — do not start UPF with empty neigh.
