@@ -163,8 +163,15 @@ global:
     #   enabled: true
     #   targets: [amf, smf, pcf, udm, udr, ausf, nssf, nef, udsf]   # default: all nine
     #   clients: [smf]          # of amf, ausf, udm, smf, pcf, udr, nef, nssf; default none
-    #   connectTimeoutMs: 300   # 50-30000
+    #   connectTimeoutMs: 300   # 50-30000. 300 detects a dead pod (no SYN answer)
+    #                           # fast; a single lost SYN to a live pod (the kernel
+    #                           # retransmits only after 1 s) then also counts as a
+    #                           # connect failure: the request goes to the next pod and
+    #                           # the live pod is skipped for endpointDownMs. Set 1100 or
+    #                           # more to ride out one lost SYN, at the cost of slower
+    #                           # dead-pod detection
     #   endpointDownMs: 10000   # 1000-600000; unset: the client's default (10000)
+    #   clusterDomain: cluster.local  # the FQDN entries <svc>.<ns>.svc.<clusterDomain>
     tls:
       enabled: true
       # Mutual TLS: a client must present a certificate the CA verifies. verifyPeer: the NFs verify
