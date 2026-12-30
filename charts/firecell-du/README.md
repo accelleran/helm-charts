@@ -97,6 +97,11 @@ kubectl -n <namespace> create secret generic o1-netconf --from-literal=authorize
 - **Chart rollback with the newer image** (`helm rollback` to 0.2.2). That chart mounts no Secret, so NETCONF stays off until this chart is back. An element that had `keepRsaHostKey` then uses its own ECDSA key: accept the new host key in the NMS.
 - **Image rollback to 0.2.0 or older.** Set `o1.enabled: false` first, and switch O1 on again with the newer image: the older image does not apply the Secret, the access control or the listen address.
 
+### 2.4 Upgrading
+- **Pre-flight on a DU that is not pinned to a node.** With `preflight.enabled` (the default), an install or upgrade now fails when the DU has no `kubernetes.io/hostname` in its `nodeSelector` (or in `global.nodeSelector` when the DU sets none) and more than one schedulable node matches that selector, because the pre-flight Job may then check another node than the DU's. Pin the DU to its node, or set `preflight.enabled: false`. A DU that upgraded fine before can hit this. The check lists the cluster's Nodes, so the account that runs `helm` needs permission to list Nodes; a hostname pin needs no such permission.
+- **`cpus.ealLcores` counts as CPUs of the DU** with `ofh.mode: dpdk`: they are in `DU_CPUS`, in the `firecell.io/cpus` annotation and in the clash check of section 2.1. Two DUs pinned to one node that share `ealLcores` (for example both `"0,1"` on housekeeping CPUs) can no longer both be upgraded: the first upgrade passes, the second fails with `CPU 0 (cpus.ealLcores) is already used by DU <other>`. Before upgrading, keep each DU's `ealLcores` within its own `pool`, as `values.yaml` says, or give each DU different ones.
+- **M-plane password checksum is salted.** A DU with `mplane.sshPassword` restarts once on the first upgrade, when the chart adds the salt to its M-plane Secret. With `helm template` and no cluster, every render makes a new salt and restarts the DU: use `mplane.existingSecret` there.
+
 ## 3. Node prerequisites
 - `ofh.mode: dpdk`: VFs created and bound to `vfio-pci` before kubelet starts; one VF per DU (`ofh.vfPciAddr`).
 - `ofh.mode: dpdk`: 2 MiB hugepages, at least `hugepages2Mi` per DU on the node (`vm.nr_hugepages`); restart kubelet after changing them.
