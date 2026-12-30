@@ -58,3 +58,47 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
           pattern: 'N4_DEV="upfc-n4"\s+N4_TABLE="3166"\s+RULE_PRIO_N4="301"\s+N4_LITERAL="192\.0\.2\.12"'
 
+
+  - it: "per instance: member 0 alone takes it (one member per release; the pair rollout guard refuses both)"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-n4-source-route-pair-member0.yaml
+    set:
+      smf.upfPair.syncDone: sessions
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'N4_DEV="upfc-n4"\s+N4_TABLE="3166"\s+RULE_PRIO_N4="300"'
+        documentIndex: 0
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: N4_TABLE
+        documentIndex: 1
+
+  - it: "the global key applies to an instance without its own"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-n4-source-route-pair-member0.yaml
+    set:
+      smf.upfPair.syncDone: sessions
+      upf.datapathInit.n4SourceRoute: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'RULE_PRIO_N4="301"'
+        documentIndex: 1
+
+  - it: "takeover: the vips.n4 prefix is routed before the agent adds the address"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-takeover.yaml
+    set:
+      upf.datapathInit.n4SourceRoute: true
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'N4_LITERAL="192\.168\.26\.111"\s+N4_VIP_CIDR="192\.168\.26\.111/24"'
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'ip route replace "\$\(_net_of "\$\{N4_VIP_CIDR\}"\)" dev "\$\{N4_DEV\}" table "\$\{N4_TABLE\}"'
