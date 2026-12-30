@@ -90,3 +90,36 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "^Secret nms-o1-netconf-key does not hold the ECDSA P-256 key this chart makes"
+
+  - it: refuses a live Secret without the key
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: nms-o1-netconf-key, namespace: firecell-nms}
+          data: {other: eA==}
+    asserts:
+      - failedTemplate:
+          errorPattern: "^Secret nms-o1-netconf-key has no private-key"
+
+  - it: refuses to replace a deleted key whose public half is still there
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+        "v1/ConfigMap":
+          gvr: {version: v1, resource: configmaps}
+          namespaced: true
+      objects:
+        - kind: ConfigMap
+          apiVersion: v1
+          metadata: {name: nms-o1-netconf-public-key, namespace: firecell-nms}
+          data: {authorized_keys: "ecdsa-sha2-nistp256 AAAA firecell-nms"}
+    asserts:
+      - failedTemplate:
+          errorPattern: "^Secret nms-o1-netconf-key is missing, but its public half is still in ConfigMap nms-o1-netconf-public-key"

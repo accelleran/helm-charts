@@ -10,8 +10,14 @@ public half.
 */}}
 {{- $key := "" }}
 {{- $live := lookup "v1" "Secret" .Release.Namespace "nms-o1-netconf-key" }}
-{{- if and $live $live.data (hasKey $live.data "private-key") }}
+{{- if $live }}
+{{- if not (index ($live.data | default dict) "private-key") }}
+{{- fail "Secret nms-o1-netconf-key has no private-key: restore the key, or delete the Secret and ConfigMap nms-o1-netconf-public-key to make a new one (see the README, O1 NETCONF Login)" }}
+{{- end }}
 {{- $key = index $live.data "private-key" | b64dec }}
+{{- else if lookup "v1" "ConfigMap" .Release.Namespace "nms-o1-netconf-public-key" }}
+{{- /* The key was made before and its Secret was deleted: a new one would not be the key the elements have. */}}
+{{- fail "Secret nms-o1-netconf-key is missing, but its public half is still in ConfigMap nms-o1-netconf-public-key: restore the Secret, or delete the ConfigMap to make a new key, which every RAN element then needs (see the README, O1 NETCONF Login)" }}
 {{- else }}
 {{- $key = genPrivateKey "ecdsa" }}
 {{- end }}
