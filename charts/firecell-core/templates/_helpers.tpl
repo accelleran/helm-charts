@@ -2121,6 +2121,15 @@ may differ from the Service name: it must be in the certificate too.
 - {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}.svc.{{ $dom }}
 {{- end }}
 {{- end }}
+{{- if and (eq .nf "pcf") (not .base) (include "firecell-5gc.pcfAa" .ctx) }}
+{{- /* LIM-184: every PCF seat's own name, the host of its internalApiRoot that a peer seat
+       checks against the certificate on the seat-to-seat forward. Same FIXME(limitation)
+       as the SMF: one certificate and key for all seats. */}}
+{{- $d := include "firecell-5gc.pcfAaDomain" .ctx }}
+{{- range $i := until (int (include "firecell-5gc.nfHaReplicas" (dict "root" .ctx "nf" "pcf"))) }}
+- oai-pcf-aa-{{ $i }}.{{ $d }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/*
@@ -3466,6 +3475,23 @@ AD-214: the per-seat FQDN domain, <headlessServiceName>.<namespace>.svc.<cluster
 (SMF_AA_NODE_ID_DOMAIN; seat n >= 1 uses <hostname>.<domain> as its PFCP Node ID, seat 0 keeps
 today's). Context: root.
 */}}
+{{/*
+PCF seats (pcf.ha.mode activeActive, cn5g-pcf#106): "true" when rendered. The seat
+StatefulSet and its headless Service are both oai-pcf-aa; seat n is the pod oai-pcf-aa-<n>
+(common-src parse_seat: STATEFULSET_NAME and the hostname ordinal).
+*/}}
+{{- define "firecell-5gc.pcfAa" -}}
+{{- if and .Values.pcf.enabled (eq (include "firecell-5gc.nfHaMode" (dict "root" . "nf" "pcf")) "activeActive") -}}true{{- end -}}
+{{- end -}}
+
+{{/* The domain of the PCF seats' own names, <pod>.<this>: the headless Service in its .svc
+     form, which resolves through the pod's search list in any cluster domain. The seat's
+     internalApiRoot (PCF_AA_INTERNAL_API_ROOT) and the SBI certificate (LIM-184) both use
+     it, so the two cannot drift. */}}
+{{- define "firecell-5gc.pcfAaDomain" -}}
+{{- printf "oai-pcf-aa.%s.svc" .Values.global.namespace -}}
+{{- end -}}
+
 {{- define "firecell-5gc.smfAaDomain" -}}
 {{- $aa := .Values.smf.activeActive | default dict -}}
 {{- printf "%s.%s.svc.%s" ($aa.headlessServiceName | default "oai-smf-aa") .Values.global.namespace ($aa.clusterDomain | default "cluster.local") -}}

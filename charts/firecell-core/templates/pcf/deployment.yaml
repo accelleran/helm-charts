@@ -4,13 +4,62 @@
        the Service host (nfs.pcf.host) in the Location it gives the SMF (cn5g-pcf
        PCF_API_ROOT_HOST, default from PCF_UDSF_ENDPOINT), so an SMF's stored Location
        follows the holder. */}}
+{{- /* pcf.ha.mode activeActive (cn5g-pcf#106, PCF_ACTIVE_ACTIVE): StatefulSet oai-pcf-aa,
+       one PCF seat per pod. A seat holds the UDSF seat lease pcf.<site>.seat-<n> (n from
+       the hostname oai-pcf-aa-<n> and STATEFULSET_NAME, common-src parse_seat; NF_SEAT is
+       not set) and owns its SM associations and app sessions; any seat adopts a dead seat's
+       records. Every Ready seat is in Service oai-pcf (no holder label); the headless
+       Service oai-pcf-aa (publishNotReadyAddresses) gives each seat its own name for the
+       seat-to-seat forward (PCF_AA_INTERNAL_API_ROOT; LIM-184: the same names in the SBI
+       certificate). Probes as warm standby: /alive (the seat store refreshes
+       NF_STANDBY_FILE while it waits for its seat), /ready on NF_READY_FILE (written after
+       the seat lease, the restore and the SBI start). None of the nfWs* pieces render (no
+       shared PCF_INSTANCE_NAME: seat 0 keeps the configured NF instance ID, seats 1 and up
+       a UUID; no holder label or lease RBAC). */}}
 {{- $nfHa := dict "root" $ "nf" "pcf" "app" "oai-pcf" "prefix" "PCF" "podUidInTemplate" true }}
 {{- $pcfWarm := include "firecell-5gc.nfWsOn" $nfHa }}
+{{- $pcfAa := include "firecell-5gc.pcfAa" . }}
 {{- include "firecell-5gc.nfWsCheck" $nfHa }}
+{{- $pcfHa := .Values.pcf.ha | default dict }}
+{{- if $pcfAa }}
+{{- if not .Values.udsf.enabled }}
+{{- fail "pcf.ha.mode activeActive needs udsf.enabled: the seat leases and the seats' records are in the UDSF" }}
+{{- end }}
+{{- if not (eq (toString (get $pcfHa "allowDirectSwitch")) "true") }}
+{{- fail "pcf.ha.mode activeActive needs pcf.ha.allowDirectSwitch true: the switch to the seats (from warmStandby or none) is a full stop of the PCF. The writer lease pcf-control-plane and the seat leases exclude each other in the UDSF, so the seats wait, not Ready, until the old PCF has gone; the SMFs get no PCF answer meanwhile. Set it to confirm that outage" }}
+{{- end }}
+{{- range $k := list "steering" "minReadySeconds" "recoveryReadRetryMs" }}
+{{- if hasKey $pcfHa $k }}
+{{- fail (printf "pcf.ha.%s is a warm-standby key; pcf.ha.mode activeActive (seats) does not read it: remove it" $k) }}
+{{- end }}
+{{- end }}
+{{- if hasKey $pcfHa "leaseTtlSeconds" }}
+{{- $t := include "firecell-5gc.wholeNumber" (get $pcfHa "leaseTtlSeconds") }}
+{{- if or (not $t) (lt (int64 $t) 3) (gt (int64 $t) 15) }}
+{{- fail (printf "pcf.ha.leaseTtlSeconds %v: a whole number 3-15 (PCF_UDSF_LEASE_TTL_SECONDS, the seat lease)" (get $pcfHa "leaseTtlSeconds")) }}
+{{- end }}
+{{- end }}
+{{- if ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000 }}
+{{- fail "pcf.ha.mode activeActive needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered seat lease attempt blocks for up to this timeout, and the standby file that keeps a waiting seat alive (/alive) goes stale after 30 s" }}
+{{- end }}
+{{- if and .Values.pcf.fcaps.enabled (eq .Values.pcf.fcaps.intentMode "pvc") }}
+{{- fail "pcf.ha.mode activeActive with pcf.fcaps.intentMode pvc: one ReadWriteOnce claim cannot serve seats on two nodes; use intentMode configmap" }}
+{{- end }}
+{{- else if not (eq (toString (get $pcfHa "allowDirectSwitch")) "true") }}
+{{- if lookup "apps/v1" "StatefulSet" .Values.global.namespace "oai-pcf-aa" }}
+{{- fail "pcf.ha.mode is not activeActive while the PCF seat StatefulSet oai-pcf-aa still exists: the move from the seats back to one PCF Deployment is a full stop too (the seat leases and pcf-control-plane exclude each other); set pcf.ha.allowDirectSwitch true to confirm it" }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
+{{- if $pcfAa }}
+kind: StatefulSet
+metadata:
+  name: oai-pcf-aa
+{{- else }}
 kind: Deployment
 metadata:
   name: oai-pcf
+{{- end }}
   namespace: {{ .Values.global.namespace }}
   labels:
     {{- include "firecell-5gc.labels" . | nindent 4 }}
@@ -18,17 +67,27 @@ metadata:
     tier: core-network
 spec:
   replicas: {{ include "firecell-5gc.dbClientReplicas" (dict "root" . "n" (include "firecell-5gc.nfHaReplicas" $nfHa)) }}
+  {{- if $pcfAa }}
+  serviceName: oai-pcf-aa
+  # The seats are peers: no start order. One seat at a time on a rollout (no seat drain
+  # yet: a clean stop releases its seat lease, another seat adopts its records).
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  {{- end }}
   {{- with (include "firecell-5gc.nfWsMinReady" $nfHa) }}
   {{- . | nindent 2 }}
   {{- end }}
   selector:
     matchLabels:
       app: oai-pcf
+  {{- if not $pcfAa }}
   strategy:
     type: RollingUpdate
     {{- with (include "firecell-5gc.nfWsRollingUpdate" $nfHa) }}
     {{- . | nindent 4 }}
     {{- end }}
+  {{- end }}
   template:
     metadata:
       labels:
@@ -52,7 +111,10 @@ spec:
         {{- with (include "firecell-5gc.nfWsInit" $nfHa) }}
         {{- . | nindent 8 }}
         {{- end }}
-      {{- if $pcfWarm }}
+        {{- if $pcfAa }}
+        {{- include "firecell-5gc.waitForUdsf" . | nindent 8 }}
+        {{- end }}
+      {{- if or $pcfWarm $pcfAa }}
       {{- /* the two copies never share a node (required anti-affinity) */}}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" (include "firecell-5gc.nfHaPlacementNf" $nfHa | fromYaml) "nodeLossClass" (include "firecell-5gc.nfHaNodeLossClass" $nfHa) "indent" 6) }}
       {{- else }}
@@ -85,6 +147,42 @@ spec:
             {{- with (include "firecell-5gc.nfWsEnv" $nfHa) }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- if $pcfAa }}
+            # PCF seats (pcf.ha.mode activeActive, cn5g-pcf#106)
+            - name: PCF_ACTIVE_ACTIVE
+              value: "true"
+            # Seat n from the hostname oai-pcf-aa-<n> (common-src parse_seat); NF_SEAT unset
+            - name: STATEFULSET_NAME
+              value: oai-pcf-aa
+            # The site of the seat leases pcf.<site>.seat-<n> (firecell-5gc.nfSite, as the SMF)
+            - name: NF_SITE
+              value: {{ include "firecell-5gc.nfSite" . | quote }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: PCF_UDSF_ENDPOINT
+              value: {{ printf "%s://%s:%v" (ternary "https" "http" .Values.global.sbi.tls.enabled) .Values.udsf.host .Values.udsf.sbiPort | quote }}
+            {{- with get $pcfHa "leaseTtlSeconds" }}
+            - name: PCF_UDSF_LEASE_TTL_SECONDS
+              value: {{ . | quote }}
+            {{- end }}
+            # The Location the SMF stores names Service oai-pcf (nfs.pcf.host), never a pod
+            - name: PCF_API_ROOT_HOST
+              value: service
+            # This seat's own name for the seat-to-seat forward (LIM-184; port: nfs.pcf.sbi.port
+            # 8080 of the shared config). $(POD_NAME) is defined above.
+            - name: PCF_AA_INTERNAL_API_ROOT
+              value: {{ printf "%s://$(POD_NAME).%s:8080" (ternary "https" "http" .Values.global.sbi.tls.enabled) (include "firecell-5gc.pcfAaDomain" .) | quote }}
+            # Ready marker: written after the seat lease, the restore and the SBI start
+            - name: NF_READY_FILE
+              value: /run/nf-ready/ready
+            # Refreshed by the seat store on every seat acquire round while it waits (/alive)
+            - name: NF_STANDBY_FILE
+              value: /run/nf-ready/standby
+            - name: NF_STANDBY_ANSWERED_FILE
+              value: /run/nf-ready/standby-answered
+            {{- end }}
           ports:
             {{- toYaml .Values.pcf.ports | nindent 12 }}
             {{- if .Values.pcf.fcaps.enabled }}
@@ -113,11 +211,19 @@ spec:
             {{- with (include "firecell-5gc.nfWsMounts" $nfHa) }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- if $pcfAa }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
           resources:
             {{- toYaml .Values.pcf.resources | nindent 12 }}
           {{- if $pcfWarm }}
           {{- include "firecell-5gc.nfWsProbes" $nfHa | nindent 10 }}
         {{- include "firecell-5gc.nfWsSidecar" (merge (dict "healthPath" "/npcf-smpolicycontrol/v1/health") $nfHa) | nindent 8 }}
+          {{- else if $pcfAa }}
+          {{- include "firecell-5gc.nfWsProbes" $nfHa | nindent 10 }}
+        {{- /* No standby-answered file for the sidecar: it would make a waiting seat Ready */}}
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "pcf" "healthPath" "/npcf-smpolicycontrol/v1/health" "readyFile" "/run/nf-ready/ready" "standbyFile" "/run/nf-ready/standby") | nindent 8 }}
           {{- else }}
           {{- include "firecell-5gc.nfStartupProbe" (dict) | nindent 10 }}
           readinessProbe:
@@ -162,6 +268,9 @@ spec:
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
         {{- with (include "firecell-5gc.nfWsVolumes" $nfHa) }}
         {{- . | nindent 8 }}
+        {{- end }}
+        {{- if $pcfAa }}
+        {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
         {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
