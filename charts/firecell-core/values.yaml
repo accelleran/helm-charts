@@ -1803,6 +1803,16 @@ amf:
     allowDirectSwitch: false
     # -- AD-130: the cluster DNS domain of the default seat addresses.
     clusterDomain: cluster.local
+    # LIM-156: on renders SMF_AMF_SERVICE_API_ROOT (http://oai-amf:8080) and
+    # SMF_AMF_SEAT_API_ROOTS (http://<statefulSetName>-<n>.<headlessServiceName>:8080, one per
+    # seat) on oai-smf. After a seat's node is lost, the oai-amf Service keeps its endpoint
+    # ready until the node is NotReady (about 40 s), so about half of the SMF's connects
+    # (N1N2MessageTransfer, SM context status) went to the lost seat; the SMF now resends a
+    # request that never reached the AMF to a seat it can reach (cn5g-smf#425; an older SMF
+    # image ignores both). Needs `enabled`, 2 or more seats and smf.enabled; refused with
+    # smf.hostNetwork and with global.sbi.tls.enabled (the AMF certificate does not hold the
+    # seat names here). Unset, off, false: nothing rendered.
+    # smfSeatRouting: on
   # N2D-1, lease-gated N2 address on the AMF pod
   # (CONTRACT-N2-ADDRESS-LEASE-GATED.md, items CH-1 to CH-11).
   # The gNB reaches the AMF at one address that lives on the AMF pod, on a

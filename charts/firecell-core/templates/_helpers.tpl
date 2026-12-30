@@ -4064,3 +4064,51 @@ on the caller's node: Local (default, unset: internalTrafficPolicy Local) or Pre
 {{- end -}}
 {{- end -}}
 
+
+
+{{/*
+LIM-156: the SMF's AMF seat routes (cn5g-smf#425), with amf.activeActive.smfSeatRouting on.
+Returns YAML {service, seats}, or "" when the key is unset, off or false.
+- service: the apiRoot the AMF uses in its callbacks and the SMF in N1N2MessageTransfer
+  (nfs.amf.host oai-amf, SBI port 8080 in the shared config), "<scheme>://oai-amf:8080".
+- seats: "<scheme>://<statefulSetName>-<n>.<headlessServiceName>:8080", one per AMF seat
+  (the StatefulSet's replicas: the seat pointers list), comma-separated.
+The SMF resends an AMF request that never reached its target to a seat that is not held,
+so a lost seat's still-ready Service endpoint costs one connect, not the request.
+Refusals: AMF active-active off or one seat (nothing to route to); smf.hostNetwork (the
+SMF config then names the AMF by its cluster FQDN and the host's resolver lacks the pod
+search list); global.sbi.tls.enabled (FIXME(LIM-156): the AMF certificate does not hold
+the seat names on this chart line, so the SMF could not verify a seat).
+*/}}
+{{- define "firecell-5gc.smfAmfSeatRoutes" -}}
+{{- $aa := .Values.amf.activeActive | default dict -}}
+{{- $sw := $aa.smfSeatRouting -}}
+{{- if not (kindIs "invalid" $sw) -}}
+{{- if not (has (toString $sw) (list "on" "true" "off" "false")) -}}
+{{- fail (printf "amf.activeActive.smfSeatRouting %v: on or off (LIM-156)" $sw) -}}
+{{- end -}}
+{{- if has (toString $sw) (list "on" "true") -}}
+{{- if not (and .Values.amf.enabled .Values.smf.enabled (include "firecell-5gc.amfAaWorkload" .)) -}}
+{{- fail "amf.activeActive.smfSeatRouting on needs amf.enabled, smf.enabled and amf.activeActive.enabled: the SMF routes to the AMF seat pods (LIM-156)" -}}
+{{- end -}}
+{{- $n := len (splitList "," (include "firecell-5gc.amfAaSeats" . | fromYaml).pointers) -}}
+{{- if lt $n 2 -}}
+{{- fail (printf "amf.activeActive.smfSeatRouting on needs 2 or more AMF seats (amf.activeActive.seats has %d) (LIM-156)" $n) -}}
+{{- end -}}
+{{- if .Values.smf.hostNetwork -}}
+{{- fail "amf.activeActive.smfSeatRouting on is refused with smf.hostNetwork: the SMF config then names the AMF by its cluster FQDN, and the host resolver does not resolve the short seat names (LIM-156)" -}}
+{{- end -}}
+{{- if .Values.global.sbi.tls.enabled -}}
+{{- fail "amf.activeActive.smfSeatRouting on is refused with global.sbi.tls.enabled: the AMF certificate does not hold the seat names, so the SMF could not verify a seat (FIXME(LIM-156))" -}}
+{{- end -}}
+{{- $sts := $aa.statefulSetName | default "oai-amf-aa" -}}
+{{- $hs := $aa.headlessServiceName | default "oai-amf-aa" -}}
+{{- $seats := list -}}
+{{- range $i := until $n -}}
+{{- $seats = append $seats (printf "http://%s-%d.%s:8080" $sts $i $hs) -}}
+{{- end }}
+service: "http://oai-amf:8080"
+seats: {{ join "," $seats | quote }}
+{{- end -}}
+{{- end -}}
+{{- end -}}
