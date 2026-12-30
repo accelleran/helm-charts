@@ -55,7 +55,9 @@ tests:
         documentIndex: 0
       - equal: {path: metadata.name, value: oai-pcf-sbi-eps}
         documentIndex: 1
-      - equal: {path: metadata.labels["firecell.io/purpose"], value: sbi-endpoints}
+      - equal:
+          path: metadata.labels["firecell.io/purpose"]
+          value: sbi-endpoints
         documentIndex: 1
       - equal: {path: spec.clusterIP, value: None}
         documentIndex: 1
@@ -196,21 +198,19 @@ tests:
     set:
       global.sbi.endpointFailover.enabled: true
       smf.hostNetwork: true
-    template: templates/smf/service.yaml
+    template: templates/pcf/service.yaml
     asserts:
       - failedTemplate:
           errorPattern: "global.sbi.endpointFailover.targets smf: smf.hostNetwork"
   - it: "U-LIM236-C13 refused: a target also in global.sbi.nodeLocalServices"
     set:
       global.sbi.endpointFailover.enabled: true
-      global.sbi.endpointFailover.targets: [udsf]
-      global.sbi.nodeLocalServices: [udsf]
-      udsf.replicas: 2
-      udsf.cmInRedis: true
-    template: templates/udsf/service.yaml
+      global.sbi.endpointFailover.targets: [udm]
+      global.sbi.nodeLocalServices: [udm]
+    template: templates/pcf/service.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "global.sbi.endpointFailover.targets udsf is also in global.sbi.nodeLocalServices"
+          errorPattern: "global.sbi.endpointFailover.targets udm is also in global.sbi.nodeLocalServices"
   - it: "U-LIM236-C14 refused: an unknown client"
     set:
       global.sbi.endpointFailover.enabled: true
