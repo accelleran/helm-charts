@@ -3074,6 +3074,19 @@ one shared helper is a follow-up.
 {{- if or (not $drop) (le (atoi $drop) (atoi $iv)) (ge (atoi $drop) (int $ttlMs)) -}}
 {{- fail (printf "smf.activeActive.n4Seat.dropBeforeTtlMs %v: a whole number of ms above guard.intervalMs (%s) and below the seat lease TTL (%d ms), so the address is gone before the lease can be taken over (D-81 gate 1)" ($s.dropBeforeTtlMs | default 2000) $iv (int $ttlMs)) -}}
 {{- end -}}
+{{- /* S-N4-1 start check, mirrored so a refused start fails the render instead: the SMF
+       refuses to start when TTL - max(350 + rpc, drop) < TTL / 3 + rpc + 250, with
+       rpc = min(HTTP request timeout, max(500, TTL / 6)) (all ms, integer division):
+       a deadline any tighter would drop the address between two healthy renews (the
+       renew runs every TTL / 3 and one renew RPC can take rpc). Only drop can break
+       it: with TTL 3-15 s, TTL - 350 - rpc always leaves room (TTL / 3 - 600 >= 400 ms). */ -}}
+{{- $rpcSet := int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000) -}}
+{{- $rpc := min $rpcSet (max 500 (div (int64 $ttlMs) 6)) -}}
+{{- $renewNeed := add (div (int64 $ttlMs) 3) $rpc 250 -}}
+{{- $hold := sub (int64 $ttlMs) (max (add 350 $rpc) (int64 (atoi $drop))) -}}
+{{- if lt $hold $renewNeed -}}
+{{- fail (printf "smf.activeActive.n4Seat.dropBeforeTtlMs %s with the seat lease TTL %d ms: the SMF refuses to start (TTL - max(350 + rpc, drop) = %d ms is below TTL / 3 + rpc + 250 = %d ms, rpc = %d ms); use at most %d ms, or a longer smf.activeActive.leaseTtlSeconds" $drop (int $ttlMs) $hold $renewNeed $rpc (sub (int64 $ttlMs) $renewNeed)) -}}
+{{- end -}}
 {{- if eq (toString (.Values.smf.n4Interface | default "eth0")) "net1" -}}
 {{- fail "smf.activeActive.n4Seat with smf.n4Interface net1: the SMF reads the address of nfs.smf.n4.interface_name at start, before its seat lease, and net1 has none then; keep smf.n4Interface on the pod interface (eth0), the SMF moves its N4 to the seat address after the lease (D-81)" -}}
 {{- end -}}
