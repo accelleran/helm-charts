@@ -136,6 +136,10 @@ spec:
             - name: NEF_HOSTNAME
               value: oai-nef
             {{- end }}
+            # Ready marker (nef_ready_marker.hpp): written after the record store, the SBI
+            # servers and the northbound server start; read by the healthz sidecar /ready
+            - name: NF_READY_FILE
+              value: /run/nf-ready/ready
             {{- end }}
             # Peers, resolved by the entrypoint when the NEF starts (AMF: Namf_EventExposure).
             {{- range $peer := list "amf" "smf" "udm" }}
@@ -219,11 +223,44 @@ spec:
             {{- with (include "firecell-5gc.nfWsMounts" $nfHa) }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- if $nefAa }}
+            - name: nf-ready
+              mountPath: /run/nf-ready
+            {{- end }}
           resources:
             {{- toYaml $nef.resources | nindent 12 }}
           {{- if $nefWarm }}
           {{- include "firecell-5gc.nfWsProbes" $nfHa | nindent 10 }}
         {{- include "firecell-5gc.nfWsSidecar" (merge (dict "healthPath" "") $nfHa) | nindent 8 }}
+          {{- else if $nefAa }}
+          # Ready means serving: the image script only checks that oai_nef runs, which a
+          # replica does before its SBI servers listen, so a rollout would take the next old
+          # replica down while Service oai-nef has a Ready endpoint that refuses
+          # connections. Readiness is the healthz sidecar /ready: the ready marker and an SBI
+          # port in LISTEN that accepts a TCP connect. Startup and liveness stay the process
+          # check (no standby file: a replica never waits for a lease).
+          startupProbe:
+            exec:
+              command: ["/openair-nef/bin/healthcheck.sh"]
+            periodSeconds: 1
+            failureThreshold: 60
+            timeoutSeconds: 1
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 9090
+            initialDelaySeconds: 0
+            periodSeconds: 1
+            failureThreshold: 2
+            timeoutSeconds: 1
+          livenessProbe:
+            exec:
+              command: ["/openair-nef/bin/healthcheck.sh"]
+            initialDelaySeconds: 0
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 5
+        {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "nef" "healthPath" "" "readyFile" "/run/nf-ready/ready") | nindent 8 }}
           {{- else }}
           # The image HEALTHCHECK script.
           # fast-recovery R2: startup probe every 1 s (exec only until it passes),
@@ -272,6 +309,9 @@ spec:
         {{- with (include "firecell-5gc.nfWsVolumes" $nfHa) }}
         {{- . | nindent 8 }}
         {{- end }}
+        {{- else if $nefAa }}
+        {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
         {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:

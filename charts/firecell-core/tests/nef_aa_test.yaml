@@ -128,3 +128,36 @@ tests:
           path: spec.template.spec.containers[?(@.name == "nef")].env
           content: {name: NEF_AA_SHARED_STORE}
           any: true
+
+  - it: "U-NEFAA-11 readiness means serving: sidecar /ready on the ready marker; startup and liveness the process check"
+    template: templates/nef/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nef")].readinessProbe.httpGet
+          value: {path: /ready, port: 9090}
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nef")].readinessProbe.periodSeconds
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nef")].livenessProbe.exec.command
+          value: ["/openair-nef/bin/healthcheck.sh"]
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "nef")].startupProbe.exec.command
+          value: ["/openair-nef/bin/healthcheck.sh"]
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "nef")].env
+          content: {name: NF_READY_FILE, value: /run/nf-ready/ready}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "nef")].volumeMounts
+          content: {name: nf-ready, mountPath: /run/nf-ready}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: READY_FILE, value: /run/nf-ready/ready}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: STANDBY_FILE}
+          any: true
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: healthz-scripts}
+          any: true
