@@ -1,0 +1,18 @@
+# pcf Deployment: never an old and a new PCF side by side in the Service, unless warm standby.
+suite: pcf update strategy
+templates:
+- templates/pcf/deployment.yaml
+- templates/configmap.yaml
+- templates/healthz-configmap.yaml
+tests:
+- it: 'default: the old pod goes first'
+  asserts:
+  - equal:
+      path: spec.strategy
+      value:
+        type: RollingUpdate
+        rollingUpdate:
+          maxSurge: 0
+          maxUnavailable: 1
+    template: templates/pcf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}

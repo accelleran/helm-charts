@@ -25,9 +25,20 @@ spec:
     matchLabels:
       app: oai-pcf
   strategy:
+    {{- if $pcfWarm }}
     type: RollingUpdate
     {{- with (include "firecell-5gc.nfWsRollingUpdate" $nfHa) }}
     {{- . | nindent 4 }}
+    {{- end }}
+    {{- else }}
+    # The old PCF leaves the Service before the new one starts: without the shared store
+    # each one has only its own SM policy associations. Not Recreate: a server-side apply
+    # (Helm 4, Flux) cannot change an existing Deployment to it, the API server keeps the
+    # defaulted rollingUpdate and then refuses the object.
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
     {{- end }}
   template:
     metadata:
