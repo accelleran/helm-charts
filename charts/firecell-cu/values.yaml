@@ -67,6 +67,29 @@ cuCp:
     netconfVerbosity: warning
     # -- Host directory kept across restarts (O1 overlay and NETCONF host key). Give each CU-CP on a node its own. Empty uses /var/lib/firecell/ocudu/cu-cp.
     statePath: ""
+    # -- Existing PersistentVolumeClaim for the O1 state (O1 overlay, NETCONF host key) instead of the statePath host directory, so that the state moves with the pod to another node. The claim must exist before the install, and the CU-CP and the CU-UP need different ones. Empty: the host directory; then pin the CU-CP to one node (nodeSelector kubernetes.io/hostname). Moving from statePath to a claim: README, O1 NETCONF Login.
+    stateClaim: ""
+    # NETCONF login and access control (README, O1 NETCONF Login). With nothing set, an image that
+    # reads these values keeps NETCONF off: name a Secret, or set requireSecret: false in a lab.
+    netconf:
+      # -- Existing Secret (a quoted string), mounted at /etc/ocudu/o1-netconf, with key authorized_keys (the public key of the NMS, recommended) or password, and optionally username. One Secret per RAN namespace, named by every element, is enough. The CU-CP reads it at start only: restart it after changing the Secret. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      existingSecret: ""
+      # -- User (letters, digits, . _ -, at most 64 characters, not root) of a chart-made Secret cu-cp-o1-netconf. Empty: netconf. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      username: ""
+      # -- Password of a chart-made Secret cu-cp-o1-netconf, for an NMS that has no key: one line of clear text, or a $6$ or $5$ crypt hash. Prefer authorizedKeys or existingSecret: this value also stays in the Helm release record, and the pod annotation holds its unsalted SHA-256, so use a long random value. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      password: ""
+      # -- Public keys of a chart-made Secret cu-cp-o1-netconf: ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa (2048 bits or more) lines without options, one string with one key per line, or a list. The CU-CP then takes no password, so the NMS must have the matching private key (firecell-nms backend.o1.netconf.key). Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      authorizedKeys: ""
+      # -- (bool) O1_REQUIRE_SECRET. The chart sets true whenever it mounts a Secret, so a deleted Secret keeps NETCONF off; false is then refused. Without a Secret: unset or true keeps NETCONF off, false opens the image's lab login, for labs only. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      requireSecret: null
+      # -- Access control group of the Secret's user (O1_NETCONF_GROUP): admin, operator or read-only. Empty: the image default, operator. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      group: ""
+      # -- (bool) NETCONF access control (O1_NACM_ENABLED). Unset: the image default, true. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      nacm: null
+      # -- (bool) Keep the RSA SSH host key of an older image (O1_HOSTKEY_KEEP_RSA) instead of the element's own ECDSA key, for a transition in which the NMS cannot take the new host key yet. Not for new elements. Unset: the image default, false. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      keepRsaHostKey: null
+      # -- Address NETCONF listens on (NETCONF_LISTEN_ADDRESS, an IPv4 or IPv6 literal). Empty: the pod IP; the NMS reaches it through the Service. 0.0.0.0 opens all addresses. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      listenAddress: ""
     ueContext:
       # -- Publish per-UE identity (/ocudu-performance ue-context) for the NMS UE dashboard. Needs cuCp.o1.enabled. Turns on CU-CP RRC metrics (metrics.layers.enable_rrc), without which the list stays empty.
       enabled: true
@@ -145,6 +168,29 @@ cuUp:
     netconfVerbosity: warning
     # -- Host directory kept across restarts (O1 overlay and NETCONF host key). Give each CU-UP on a node its own. Empty uses /var/lib/firecell/ocudu/cu-up.
     statePath: ""
+    # -- Existing PersistentVolumeClaim for the O1 state (O1 overlay, NETCONF host key) instead of the statePath host directory, so that the state moves with the pod to another node. The claim must exist before the install, and the CU-CP and the CU-UP need different ones. Empty: the host directory; then pin the CU-UP to one node (nodeSelector kubernetes.io/hostname). Moving from statePath to a claim: README, O1 NETCONF Login.
+    stateClaim: ""
+    # NETCONF login and access control (README, O1 NETCONF Login). With nothing set, an image that
+    # reads these values keeps NETCONF off: name a Secret, or set requireSecret: false in a lab.
+    netconf:
+      # -- Existing Secret (a quoted string), mounted at /etc/ocudu/o1-netconf, with key authorized_keys (the public key of the NMS, recommended) or password, and optionally username. One Secret per RAN namespace, named by every element, is enough. The CU-UP reads it at start only: restart it after changing the Secret. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      existingSecret: ""
+      # -- User (letters, digits, . _ -, at most 64 characters, not root) of a chart-made Secret cu-up-o1-netconf. Empty: netconf. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      username: ""
+      # -- Password of a chart-made Secret cu-up-o1-netconf, for an NMS that has no key: one line of clear text, or a $6$ or $5$ crypt hash. Prefer authorizedKeys or existingSecret: this value also stays in the Helm release record, and the pod annotation holds its unsalted SHA-256, so use a long random value. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      password: ""
+      # -- Public keys of a chart-made Secret cu-up-o1-netconf: ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa (2048 bits or more) lines without options, one string with one key per line, or a list. The CU-UP then takes no password, so the NMS must have the matching private key (firecell-nms backend.o1.netconf.key). Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      authorizedKeys: ""
+      # -- (bool) O1_REQUIRE_SECRET. The chart sets true whenever it mounts a Secret, so a deleted Secret keeps NETCONF off; false is then refused. Without a Secret: unset or true keeps NETCONF off, false opens the image's lab login, for labs only. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      requireSecret: null
+      # -- Access control group of the Secret's user (O1_NETCONF_GROUP): admin, operator or read-only. Empty: the image default, operator. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      group: ""
+      # -- (bool) NETCONF access control (O1_NACM_ENABLED). Unset: the image default, true. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      nacm: null
+      # -- (bool) Keep the RSA SSH host key of an older image (O1_HOSTKEY_KEEP_RSA) instead of the element's own ECDSA key, for a transition in which the NMS cannot take the new host key yet. Not for new elements. Unset: the image default, false. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      keepRsaHostKey: null
+      # -- Address NETCONF listens on (NETCONF_LISTEN_ADDRESS, an IPv4 or IPv6 literal). Empty: the pod IP, so NETCONF is not open on the Multus interfaces (N3, F1-U); the NMS reaches it through the Service. 0.0.0.0 opens all addresses. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+      listenAddress: ""
   # -- RPS CPU mask, quoted hex as in /sys/class/net/*/queues/rx-*/rps_cpus (e.g. "3c003c" = CPUs 2-5,18-21), set on the N3 veth at start. Needs n3.cniType bridge (CU-UP next to a generic-XDP UPF); RPS has no effect on macvlan (F1-U, macvlan N3), whose receive runs in the parent NIC's softirq: pin that NIC's IRQs on the host. Use the host's NIC IRQ cores. Empty leaves RPS off.
   rpsCpus: ""
   # N3 (GTP-U toward the UPF) on a secondary interface.
