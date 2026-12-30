@@ -306,6 +306,15 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- with include "firecell-5gc.smfUpfReassocEnv" . }}{{ . | nindent 12 }}{{ end }}
+            {{- with include "firecell-5gc.smfAmfSeatRoutes" . | fromYaml }}
+            # LIM-156 (cn5g-smf#425): an AMF request that never reached its target (the oai-amf
+            # Service still sends to a lost seat until its node is NotReady) is resent to a seat.
+            # An SMF image without it ignores both.
+            - name: SMF_AMF_SERVICE_API_ROOT
+              value: {{ .service | quote }}
+            - name: SMF_AMF_SEAT_API_ROOTS
+              value: {{ .seats | quote }}
+            {{- end }}
             # accelleran/cn5g-smf#198: the SMF refuses to start unless its shutdown
             # budget + 5 s fits in the pod's grace period; both come from the chart.
             - name: SMF_TERMINATION_GRACE_SECONDS
