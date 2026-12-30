@@ -2980,9 +2980,15 @@ D-81 (S-N4-2): smf.activeActive.n4Seat, a fixed N4 address per SMF seat on a Mul
 net1 (bridge, IPAM none). Seat k (hostname <statefulSetName>-<k>) owns n4Seat.addrs[k]. The
 SMF adds it (after a duplicate probe, then gARPs) only while it holds its seat lease, adds a
 /32 route on net1 to each n4Seat.upfPeers entry, and binds PFCP to it: the address is the
-seat's PFCP source, Node ID and CP F-SEID. N4 on net1 bypasses Cilium, so no masquerade
-change is needed (replaces AD-223 (a), the galaxy setting). The SMF writes its address
-deadline (CLOCK_BOOTTIME ms: last renew SENT + TTL - dropBeforeTtlMs, before the add, 0 at start)
+seat's PFCP source and CP F-SEID. The PFCP Node ID stays the seat FQDN (seat mode refuses an
+IP Node ID); for an FQDN Node ID the UPF takes the peer address from the Association Setup
+source, which is this address, so peer address = CP F-SEID holds. N4 on net1 bypasses Cilium,
+so no masquerade change is needed (replaces AD-223 (a), the galaxy setting). The SMF keeps
+nfs.smf.n4.interface_name (smf.n4Interface) on eth0: it reads that address at start, before
+the lease, and switches to the seat address after the lease. The SMF writes its address
+deadline (CLOCK_BOOTTIME ms: the earlier of its serve deadline and last renew SENT + TTL -
+dropBeforeTtlMs; before the add, 0 at start; one decimal line, temp file + rename, a missing
+or unparsable file counts as expired)
 to SMF_AA_N4_HB_FILE; the n4-addr-guard sidecar removes the address once that deadline has
 passed, also when the SMF process hangs, so an isolated seat has no address left when its
 lease could be taken over (D-81 gate 1). The send time keeps the deadline conservative (the
@@ -3067,6 +3073,9 @@ one shared helper is a follow-up.
 {{- $drop := include "firecell-5gc.wholeNumber" ($s.dropBeforeTtlMs | default 2000) -}}
 {{- if or (not $drop) (le (atoi $drop) (atoi $iv)) (ge (atoi $drop) (int $ttlMs)) -}}
 {{- fail (printf "smf.activeActive.n4Seat.dropBeforeTtlMs %v: a whole number of ms above guard.intervalMs (%s) and below the seat lease TTL (%d ms), so the address is gone before the lease can be taken over (D-81 gate 1)" ($s.dropBeforeTtlMs | default 2000) $iv (int $ttlMs)) -}}
+{{- end -}}
+{{- if eq (toString (.Values.smf.n4Interface | default "eth0")) "net1" -}}
+{{- fail "smf.activeActive.n4Seat with smf.n4Interface net1: the SMF reads the address of nfs.smf.n4.interface_name at start, before its seat lease, and net1 has none then; keep smf.n4Interface on the pod interface (eth0), the SMF moves its N4 to the seat address after the lease (D-81)" -}}
 {{- end -}}
 {{- if and .Values.smf.multus.enabled .Values.smf.n4IP -}}
 {{- fail "smf.activeActive.n4Seat with the Multus static N4 address (smf.multus.enabled + smf.n4IP): use one of them; n4Seat gives every seat its own address (D-81)" -}}

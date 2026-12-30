@@ -583,8 +583,9 @@ spec:
             {{- $n4s := .Values.smf.activeActive.n4Seat }}
             # D-81 (S-N4-2, contract with cn5g-smf S-N4-1): seat k takes SMF_AA_N4_ADDRS entry k on
             # SMF_AA_N4_IFACE only while it holds its seat lease (probe, add, gARP, /32 routes to
-            # SMF_AA_N4_UPF_PEERS, then the PFCP bind; Node ID and CP F-SEID = that address). Before
-            # the add it writes its address deadline (CLOCK_BOOTTIME ms = last renew sent + TTL -
+            # SMF_AA_N4_UPF_PEERS, then the PFCP bind; PFCP source and CP F-SEID = that address, the
+            # Node ID stays the seat FQDN). Before the add it writes its address deadline
+            # (CLOCK_BOOTTIME ms = the earlier of its serve deadline and last renew sent + TTL -
             # SMF_AA_N4_DROP_BEFORE_TTL_MS) to SMF_AA_N4_HB_FILE, and deletes the address itself
             # when it passes; n4-addr-guard removes it if the SMF cannot.
             - name: SMF_AA_N4_ADDRS
