@@ -77,11 +77,160 @@ Usage: include "firecell-nms.backend.secretEnv" (list . (dict "DATABASE_URL" "da
 {{- end }}
 
 {{/*
+The Secret with the NMS's private O1 NETCONF key (key private-key), or nothing when the
+NMS has no key (backend.o1.netconf.key.source none). Also checks backend.o1.
+*/}}
+{{- define "firecell-nms.backend.o1KeySecretName" -}}
+{{- $o1 := .Values.backend.o1 | default dict -}}
+{{- range $k := keys $o1 | sortAlpha }}
+{{- if ne $k "netconf" }}
+{{- fail (printf "backend.o1.%s: unknown key (known: netconf)" $k) }}
+{{- end }}
+{{- end }}
+{{- $n := $o1.netconf | default dict -}}
+{{- $known := list "defaultFallback" "existingSecret" "hostKeyStore" "key" "optional" }}
+{{- range $k := keys $n | sortAlpha }}
+{{- if not (has $k $known) }}
+{{- fail (printf "backend.o1.netconf.%s: unknown key (known: %s)" $k (join ", " $known)) }}
+{{- end }}
+{{- end }}
+{{- $key := $n.key | default dict -}}
+{{- if not (kindIs "map" $key) }}
+{{- fail (printf "backend.o1.netconf.key must be a map with source and existingSecret (got %v)" $key) }}
+{{- end }}
+{{- range $k := keys $key | sortAlpha }}
+{{- if not (has $k (list "existingSecret" "source")) }}
+{{- fail (printf "backend.o1.netconf.key.%s: unknown key (known: existingSecret, source)" $k) }}
+{{- end }}
+{{- end }}
+{{- $source := $key.source | default "helm" -}}
+{{- if not (has $source (list "helm" "existingSecret" "none")) }}
+{{- fail (printf "backend.o1.netconf.key.source must be helm, existingSecret or none (got %v)" $source) }}
+{{- end }}
+{{- if and $key.existingSecret (not (kindIs "string" $key.existingSecret)) }}
+{{- fail (printf "backend.o1.netconf.key.existingSecret must be a string; quote it (got %v)" $key.existingSecret) }}
+{{- end }}
+{{- if and $key.existingSecret (ne $source "existingSecret") }}
+{{- fail (printf "backend.o1.netconf.key.existingSecret is set, but key.source is %s: set key.source to existingSecret" $source) }}
+{{- end }}
+{{- if eq $source "helm" -}}
+nms-o1-netconf-key
+{{- else if eq $source "existingSecret" -}}
+{{- required "backend.o1.netconf.key.existingSecret is required when key.source is existingSecret" $key.existingSecret -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+O1 NETCONF login of the NMS on the RAN elements: the key file, or a password Secret
+(backend.o1.netconf.existingSecret, keys username and password) when the NMS has no key.
+The backend does not try a password while it has a usable key, so a password next to a key
+is refused here: the elements that expect it would refuse the NMS.
+*/}}
+{{- define "firecell-nms.backend.o1NetconfEnv" -}}
+{{- $keySecret := include "firecell-nms.backend.o1KeySecretName" . -}}
+{{- $n := (.Values.backend.o1 | default dict).netconf | default dict -}}
+{{- $optional := include "firecell-nms.backend.o1Optional" . | eq "true" }}
+{{- if and $keySecret $n.existingSecret }}
+{{- fail "backend.o1.netconf.existingSecret names a password, but the NMS logs in with its key and does not try a password: set backend.o1.netconf.key.source to none to keep the password, or remove existingSecret (see the README, O1 NETCONF Login)" }}
+{{- end }}
+{{- $owned := list }}
+{{- if $n.existingSecret }}{{ $owned = concat $owned (list "O1_NETCONF_USER" "O1_NETCONF_PASSWORD") }}{{ end }}
+{{- if $keySecret }}{{ $owned = append $owned "O1_NETCONF_KEY_FILE" }}{{ end }}
+{{- if not (kindIs "invalid" $n.defaultFallback) }}{{ $owned = append $owned "O1_NETCONF_DEFAULT_FALLBACK" }}{{ end }}
+{{- if $n.hostKeyStore }}{{ $owned = append $owned "O1_NETCONF_HOSTKEY_STORE" }}{{ end }}
+{{- range $e := $.Values.backend.extraEnv }}
+{{- if kindIs "map" $e }}
+{{- if has $e.name $owned }}
+{{- fail (printf "backend.extraEnv sets %s, which backend.o1.netconf also sets: remove it from extraEnv" $e.name) }}
+{{- end }}
+{{- if and $keySecret (eq $e.name "O1_NETCONF_PASSWORD") }}
+{{- fail "backend.extraEnv sets O1_NETCONF_PASSWORD, but the NMS logs in with its key and does not try a password: set backend.o1.netconf.key.source to none to keep the password, or remove O1_NETCONF_PASSWORD (see the README, O1 NETCONF Login)" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with $n.existingSecret }}
+{{- if not (kindIs "string" .) }}
+{{- fail (printf "backend.o1.netconf.existingSecret must be a string; quote it (got %v)" .) }}
+{{- end }}
+- name: O1_NETCONF_USER
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: username
+      optional: {{ $optional }}
+- name: O1_NETCONF_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: password
+      optional: {{ $optional }}
+{{- end }}
+{{- if $keySecret }}
+- name: O1_NETCONF_KEY_FILE
+  value: /etc/firecell-nms/o1-netconf-key/private-key
+{{- end }}
+{{- if not (kindIs "invalid" $n.defaultFallback) }}
+{{- if not (kindIs "bool" $n.defaultFallback) }}
+{{- fail (printf "backend.o1.netconf.defaultFallback must be true or false (got %v)" $n.defaultFallback) }}
+{{- end }}
+- name: O1_NETCONF_DEFAULT_FALLBACK
+  value: {{ $n.defaultFallback | quote }}
+{{- end }}
+{{- if not (kindIs "invalid" $n.hostKeyStore) }}{{ if not (kindIs "string" $n.hostKeyStore) }}
+{{- fail (printf "backend.o1.netconf.hostKeyStore must be a string, db or tmp; quote it (got %v)" $n.hostKeyStore) }}
+{{- end }}{{ end }}
+{{- with $n.hostKeyStore }}
+{{- if not (has . (list "db" "tmp")) }}
+{{- fail (printf "backend.o1.netconf.hostKeyStore must be db or tmp (got %v)" .) }}
+{{- end }}
+- name: O1_NETCONF_HOSTKEY_STORE
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+"true" when backend.o1.netconf.optional is true (refused unless a boolean), else "false".
+*/}}
+{{- define "firecell-nms.backend.o1Optional" -}}
+{{- $n := ((.Values.backend.o1 | default dict).netconf | default dict) -}}
+{{- if kindIs "invalid" $n.optional -}}false
+{{- else if not (kindIs "bool" $n.optional) -}}
+{{- fail (printf "backend.o1.netconf.optional must be true or false (got %v)" $n.optional) -}}
+{{- else -}}{{ $n.optional }}
+{{- end -}}
+{{- end }}
+
+{{/*
+The mount of the NMS's private O1 NETCONF key. A named Secret (key.source existingSecret) that
+is missing, or has no private-key, keeps the pods in ContainerCreating unless
+backend.o1.netconf.optional is true. The file is root-owned with the pod's fsGroup, so 0440 lets
+the backend user read it and nobody else.
+*/}}
+{{- define "firecell-nms.backend.o1KeyMount" -}}
+{{- if include "firecell-nms.backend.o1KeySecretName" . }}
+- {name: o1-netconf-key, mountPath: /etc/firecell-nms/o1-netconf-key, readOnly: true}
+{{- end }}
+{{- end }}
+
+{{- define "firecell-nms.backend.o1KeyVolume" -}}
+{{- with include "firecell-nms.backend.o1KeySecretName" . }}
+- name: o1-netconf-key
+  secret:
+    secretName: {{ . | quote }}
+    optional: {{ include "firecell-nms.backend.o1Optional" $ }}
+    items:
+      - {key: private-key, path: private-key}
+    defaultMode: 0440
+{{- end }}
+{{- end }}
+
+{{/*
 Environment of every long-running backend process. The rest comes from the
 nms-config ConfigMap.
 */}}
 {{- define "firecell-nms.backend.env" -}}
 {{- include "firecell-nms.backend.secretEnv" (list . (dict "DATABASE_URL" "database-url" "API_TOKENS_JSON" "api-tokens-json")) }}
+{{- include "firecell-nms.backend.o1NetconfEnv" . }}
 {{- with .Values.backend.extraEnv }}
 {{ toYaml . }}
 {{- end }}
