@@ -9,7 +9,9 @@ Request, Session Report Request for DL data / usage) do not.
 Allowed here, on top of cp-isolation (Cilium ORs the allow rules):
   - remote-node -> app=oai-smf UDP 8805 (PFCP);
   - remote-node -> app=oai-nrf TCP <nrf.sbiPort> only when an instance registers
-    with the NRF (registerNf unset or yes): wait-for-nrf and the NRF client.
+    with the NRF (registerNf unset or yes): wait-for-nrf and the NRF client;
+  - remote-node -> app=firecell-nwdaf TCP 8443 with nwdaf.enabled: the UPF's measurement
+    reports (mutual TLS: the NWDAF accepts them only with the UPF's certificate).
 The remote-node entity is every other node's host namespace (and its pods' host-network
 processes), not one UPF: the PFCP rule opens UDP 8805 on the SMF pods to all of them, and
 the NRF rule the NRF SBI port (n1, lane12 #1966).
@@ -63,6 +65,27 @@ spec:
       toPorts:
         - ports:
             - port: {{ .Values.nrf.sbiPort | default 8080 | quote }}
+              protocol: TCP
+{{- end }}
+{{- if .Values.nwdaf.enabled }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: upf-hostnet-to-nwdaf
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app: firecell-nwdaf
+  ingress:
+    - fromEntities:
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "8443"
               protocol: TCP
 {{- end }}
 {{- end }}

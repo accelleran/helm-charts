@@ -109,4 +109,14 @@ spec:
         - protocol: TCP
           port: {{ $mns }}
     {{- end }}
+    {{- if .Values.nwdaf.enabled }}
+    # The NWDAF reads the counters here (role pm-reader).
+    - from:
+        - podSelector:
+            matchLabels:
+              app: firecell-nwdaf
+      ports:
+        - protocol: TCP
+          port: {{ $mns }}
+    {{- end }}
 {{- end }}

@@ -1,0 +1,24 @@
+{{- if .Values.nwdaf.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: firecell-nwdaf
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: firecell-nwdaf
+    tier: core-network
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+    - name: mns
+      port: 9091
+      targetPort: mns
+      protocol: TCP
+  selector:
+    app: firecell-nwdaf
+{{- end }}
