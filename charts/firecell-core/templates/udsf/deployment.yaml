@@ -136,6 +136,13 @@ spec:
             # (rc-03 config/config.go :143, refused at start with WAIT 0).
             - name: UDSF_NFWIDE_DURABLE
               value: {{ ternary "true" "false" (eq ($redis.nfWideDurable | toString) "true") | quote }}
+            {{- if .Values.udsf.redis.sentinel.tokenEpoch }}
+            # LIM-158: lease tokens issued after a Redis promotion start above every
+            # token the old primary issued (cn5g-udsf storage/token_epoch.go). Set
+            # on every UDSF replica; an image without it ignores the variable.
+            - name: UDSF_TOKEN_EPOCH
+              value: "on"
+            {{- end }}
             {{- end }}
             - name: PORT
               value: {{ .Values.udsf.sbiPort | quote }}
