@@ -197,6 +197,7 @@ spec:
             - name: N2F_TNLA_GNBS
               value: {{ $chk.tnla.gnbs | quote }}
             {{- end }}
+            {{- include "firecell-5gc.n2frontNgcStoreEnv" $ | nindent 12 }}
             {{- end }}
             {{- if $chk.seatWatch }}
             # LIM-124 (n2front.seatWatch): the logic polls the AMF seat leases (GET
@@ -377,8 +378,9 @@ spec:
             - name: run-n2f
               mountPath: /run/n2f
             {{- /* sctp-holder: client certificate for the UDSF. n2f: its seat lease poll
-                   reads the same files (n2front.seatWatch, LIM-124). */}}
-            {{- if and $.Values.global.sbi.tls.enabled (or (eq $c.name "sctp-holder") (and (eq $c.name "n2f") $chk.seatWatch)) }}
+                   reads the same files (n2front.seatWatch, LIM-124), and in multi-TNLA mode
+                   its NG-C image store (N2F_NGC_UDSF_TLS_*). */}}
+            {{- if and $.Values.global.sbi.tls.enabled (or (eq $c.name "sctp-holder") (and (eq $c.name "n2f") (or $chk.seatWatch (eq $chk.tnla.mode "multi")))) }}
             - name: sbi-tls
               mountPath: /etc/firecell/sbi-tls
               readOnly: true

@@ -4471,3 +4471,39 @@ seats: {{ join "," $seats | quote }}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- /*
+  TNLA G1 (accelleran/cn5g-n2-front#68): in multi-TNLA mode the logic (n2f) keeps the
+  gNBs' NG-C images in the holder's UDSF (N2F_NGC_UDSF_*), so an endpoint that gets an
+  added TNLA for an instance another endpoint set up binds it from that image
+  (MULTI-TNLA §5.3 B1). N2F_NGC_UDSF_* start the image store only: the logic's seat
+  lease poll and the endpoint lease poll stay as they are (it gets no N2F_UDSF_URI).
+  An image write follows each NG Setup and RCU ACK (up to N2F_NGC_WRITE_BUDGET_MS,
+  default 1000 ms), and a restarted logic holds until it has read the images
+  (N2F_IMAGE_HOLD_MAX_MS). A front image without #68 ignores these variables (no
+  image store, no B1, as before). Context: root.
+*/ -}}
+{{- define "firecell-5gc.n2frontNgcStoreEnv" -}}
+# N2 multi-TNLA (TNLA G1): the logic's NG-C image store on the holder's UDSF, nothing else.
+- name: N2F_NGC_UDSF_URI
+  value: {{ printf "%s://%s:%v" (ternary "https" "http" .Values.global.sbi.tls.enabled) (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080) | quote }}
+{{- if .Values.global.sbi.tls.enabled }}
+- name: N2F_NGC_UDSF_TLS_CA
+  value: /etc/firecell/sbi-tls/ca.crt
+{{- if .Values.global.sbi.tls.requireClientCert }}
+- name: N2F_NGC_UDSF_TLS_CERT
+  value: /etc/firecell/sbi-tls/tls.crt
+- name: N2F_NGC_UDSF_TLS_KEY
+  value: /etc/firecell/sbi-tls/tls.key
+{{- end }}
+{{- end }}
+{{- with include "firecell-5gc.udsfFallbackUri" . }}
+# LIM-146: as the holder's N2F_UDSF_FALLBACK_URI, for the image store.
+- name: N2F_NGC_UDSF_FALLBACK_URI
+  value: {{ . | quote }}
+{{- end }}
+{{- with (.Values.n2front | default dict).udsfRpcTimeoutMs }}
+- name: N2F_NGC_UDSF_RPC_TIMEOUT_MS
+  value: {{ include "firecell-5gc.wholeNumber" . | quote }}
+{{- end }}
+{{- end -}}
