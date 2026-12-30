@@ -12,6 +12,26 @@ Components:
 Attach DUs with one firecell-du release each, in this namespace:
   helm install <du-name> firecell-du -n {{ include "firecell-cu.namespace" . }} -f common.yaml -f <du-name>.yaml
 {{- end }}
+{{- range $el := list (dict "name" "cu-cp" "key" "cuCp" "c" .Values.cuCp) (dict "name" "cu-up" "key" "cuUp" "c" .Values.cuUp) }}
+{{- $o1 := $el.c.o1 | default dict }}
+{{- $n := $o1.netconf | default dict }}
+{{- $sel := $el.c.nodeSelector | default $.Values.global.nodeSelector | default dict }}
+{{- if and $el.c.enabled $o1.enabled }}
+{{- if not (or $o1.stateClaim (get $sel "kubernetes.io/hostname")) }}
+
+WARNING: {{ $el.name }} keeps its NETCONF host key and O1 overlay in a directory of its node, but is
+not pinned to a node: on another node it starts without them. Set {{ $el.key }}.nodeSelector
+(kubernetes.io/hostname) or {{ $el.key }}.o1.stateClaim.
+{{- end }}
+{{- if and (not (include "firecell-cu.o1NetconfSecret" (dict "netconf" $n "name" $el.name "path" (printf "%s.o1.netconf" $el.key)))) (kindIs "invalid" $n.requireSecret) }}
+
+NOTE: NETCONF of {{ $el.name }} stays off, and the NMS shows it as unreachable, until
+{{ $el.key }}.o1.netconf.existingSecret names a Secret with the public key of the NMS (in a lab:
+{{ $el.key }}.o1.netconf.requireSecret: false). See the README, O1 NETCONF Login. When you
+upgrade from 0.2.1 or older, follow the order in section 4 of the firecell-nms README.
+{{- end }}
+{{- end }}
+{{- end }}
 
 Check:
   kubectl -n {{ include "firecell-cu.namespace" . }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}

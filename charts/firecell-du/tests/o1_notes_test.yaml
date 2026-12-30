@@ -1,0 +1,30 @@
+# The install notes on the NETCONF login.
+suite: DU install notes, O1 NETCONF login
+release:
+  name: t
+  namespace: oran
+templates:
+  - templates/NOTES.txt
+values:
+  - ../ci/ci-values.yaml
+set:
+  o1.enabled: true
+tests:
+  - it: say that NETCONF stays off without a Secret
+    asserts:
+      - matchRegexRaw: {pattern: "NOTE: NETCONF of du-2 stays off"}
+  - it: say nothing with a Secret
+    set:
+      o1.netconf.existingSecret: o1-netconf
+    asserts:
+      - notMatchRegexRaw: {pattern: "stays off"}
+  - it: say nothing with requireSecret false
+    set:
+      o1.netconf.requireSecret: false
+    asserts:
+      - notMatchRegexRaw: {pattern: "stays off"}
+  - it: say nothing with O1 off
+    set:
+      o1.enabled: false
+    asserts:
+      - notMatchRegexRaw: {pattern: "stays off"}
