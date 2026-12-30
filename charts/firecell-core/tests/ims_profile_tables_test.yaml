@@ -47,3 +47,27 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: "Creating ImsSubscriptionData and ImsPublicIdentity \\(IMS profiles\\) if missing\"\\n *mysql -h firecell-db-haproxy "
+
+  - it: "post-flight Job: creates them in mysql.database, and fails when the script is missing"
+    template: templates/hooks/post-flight-verify.yaml
+    documentIndex: 3
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "\\[ -s /docker-entrypoint-initdb.d/02f-ims-profile.sql \\] \\|\\| \\{ [^\\n]*exit 1; \\}\\n *sed -e '/\\^USE oai_db;\\$/d' /docker-entrypoint-initdb.d/02f-ims-profile.sql \\| mysql -h mysql -uroot -p\"\\$\\{MYSQL_ROOT_PASSWORD\\}\" \"\\$\\{MYSQL_DB\\}\""
+
+  - it: "NOTES: names the file when no Job of the chart reaches the database"
+    template: templates/NOTES.txt
+    set:
+      mysql.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "Run sql/oai_db-ims-profile.sql"
+
+  - it: "NOTES: nothing on a default upgrade"
+    template: templates/NOTES.txt
+    release:
+      upgrade: true
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "oai_db-ims-profile.sql"
