@@ -124,10 +124,9 @@ tests:
   - it: "table: n4SourceRouteTable sets the N4 table (busybox ip takes IDs up to 255)"
     template: templates/upf/deployment-oai.yaml
     values:
-      - values/upf-n4-source-route-pair-member0.yaml
+      - values/upf-n4-source-route-table-200.yaml
     set:
       smf.upfPair.syncDone: sessions
-      upf.instances[0].datapathInit.n4SourceRouteTable: 200
     documentIndex: 0
     asserts:
       - matchRegex:
@@ -137,10 +136,9 @@ tests:
   - it: "table: above 252 is refused"
     template: templates/upf/deployment-oai.yaml
     values:
-      - values/upf-n4-source-route-pair-member0.yaml
+      - values/upf-n4-source-route-table-3166.yaml
     set:
       smf.upfPair.syncDone: sessions
-      upf.instances[0].datapathInit.n4SourceRouteTable: 3166
     asserts:
       - failedTemplate:
           errorPattern: "n4SourceRouteTable 3166: 1-252"
@@ -148,10 +146,9 @@ tests:
   - it: "table: its own N6 table is refused"
     template: templates/upf/deployment-oai.yaml
     values:
-      - values/upf-n4-source-route-pair-member0.yaml
+      - values/upf-n4-source-route-table-166.yaml
     set:
       smf.upfPair.syncDone: sessions
-      upf.instances[0].datapathInit.n4SourceRouteTable: 166
     asserts:
       - failedTemplate:
           errorPattern: "N4 source route table 166 is its own N6 table"
