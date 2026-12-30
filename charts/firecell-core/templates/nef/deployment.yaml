@@ -14,9 +14,38 @@
        the Service host in its callback and subscription URIs (cn5g-nef). Warm standby
        probes read the healthz sidecar; its check is a TCP connect to the NEF's port 8080
        or 80 (healthPath ""), never an HTTP request (TLS to sbiPort crashes the NEF). */}}
+{{- /* D-80 N-3: nef.ha.mode activeActive. Two or more Ready replicas, no writer lease: the
+       T8 Monitoring Event and Nnef_EventExposure subscriptions live in shared UDSF records
+       (NEF_AA_SHARED_STORE=udsf, NEF_AA_UDSF_ENDPOINT; accelleran/cn5g-nef#64), and every
+       replica runs the AMF-restart restore and the sweep with per-record CAS claims (the
+       follow-up PR to #64, N-2). The nfWs* helpers render nothing outside warm standby:
+       no NEF_UDSF_ENDPOINT (the NEF refuses it with NEF_AA_SHARED_STORE), no shared
+       instance ID, holder label or lease RBAC, so every process registers its own NF
+       instance ID. The records need a UDSF in mode cas-on before the NEF starts (it waits
+       for it and is not Ready meanwhile), so udsf.casOnConfirmed, as for the NRF with
+       enforced CAS. The Service stays Cluster: any replica serves. */}}
 {{- $nfHa := dict "root" $ "nf" "nef" "app" "oai-nef" "prefix" "NEF" }}
 {{- $nefWarm := include "firecell-5gc.nfWsOn" $nfHa }}
+{{- $nefAa := eq (include "firecell-5gc.nfHaMode" $nfHa) "activeActive" }}
 {{- include "firecell-5gc.nfWsCheck" $nfHa }}
+{{- if $nefAa }}
+{{- $ha := ($nef.ha | default dict) }}
+{{- range $k := list "steering" "leaseTtlSeconds" "readinessFailureThreshold" "minReadySeconds" "recoveryReadRetryMs" }}
+{{- if hasKey $ha $k }}
+{{- fail (printf "nef.ha.%s is a warm-standby key; nef.ha.mode activeActive has no writer lease and no standby: remove it" $k) }}
+{{- end }}
+{{- end }}
+{{- if not .Values.udsf.enabled }}
+{{- fail "nef.ha.mode activeActive needs udsf.enabled: the replicas keep the subscriptions in shared UDSF records (NEF_AA_SHARED_STORE=udsf)" }}
+{{- end }}
+{{- $ack := dig "casOnConfirmed" false (.Values.udsf | default dict) }}
+{{- if not (and (kindIs "bool" $ack) $ack) }}
+{{- fail "nef.ha.mode activeActive needs udsf.casOnConfirmed true: the NEF records use conditional writes, which need the UDSF already in mode cas-on (`udsf mode cas-on`, README §3.7); otherwise every replica waits and is never Ready. udsf.casOnJob does not help in the same release (a post-install hook)" }}
+{{- end }}
+{{- if and .Values.nef.fcaps.enabled (eq .Values.nef.fcaps.intentMode "pvc") }}
+{{- fail "nef.ha.mode activeActive with nef.fcaps.intentMode pvc: one ReadWriteOnce claim cannot serve two replicas on two nodes; use intentMode configmap" }}
+{{- end }}
+{{- end }}
 {{- if $nefWarm }}
 {{- $listens := list (toString $cfg.sbiPort) (toString $cfg.sbiHttp2Port) }}
 {{- if not (or (has "8080" $listens) (has "80" $listens)) }}
@@ -45,6 +74,9 @@ spec:
     {{- with (include "firecell-5gc.nfWsRollingUpdate" $nfHa) }}
     {{- . | nindent 4 }}
     {{- end }}
+    {{- with (include "firecell-5gc.nfHaRollingUpdate" $nfHa) }}
+    {{- . | nindent 4 }}
+    {{- end }}
   template:
     metadata:
       labels:
@@ -67,8 +99,9 @@ spec:
         {{- . | nindent 8 }}
         {{- end }}
       {{- end }}
-      {{- if $nefWarm }}
-      {{- /* the two copies never share a node (required anti-affinity) */}}
+      {{- if or $nefWarm $nefAa }}
+      {{- /* the copies spread over the core servers (nef.ha.spread with activeActive;
+             warm standby: required anti-affinity) */}}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" (include "firecell-5gc.nfHaPlacementNf" $nfHa | fromYaml) "nodeLossClass" (include "firecell-5gc.nfHaNodeLossClass" $nfHa) "indent" 6) }}
       {{- else }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.nef "indent" 6) }}
@@ -89,6 +122,20 @@ spec:
               value: {{ $cfg.sbiHttp2Port | quote }}
             {{- with (include "firecell-5gc.nfWsEnv" $nfHa) }}
             {{- . | nindent 12 }}
+            {{- end }}
+            {{- if $nefAa }}
+            # nef.ha.mode activeActive (D-80 N-1): the subscriptions in shared UDSF records
+            - name: NEF_AA_SHARED_STORE
+              value: "udsf"
+            - name: NEF_AA_UDSF_ENDPOINT
+              value: {{ printf "%s://%s:%v" (ternary "https" "http" .Values.global.sbi.tls.enabled) .Values.udsf.host .Values.udsf.sbiPort | quote }}
+            {{- if not $sbi.tls.enabled }}
+            # The Service name in the notification URIs the NEF gives the AMF and the NRF,
+            # so that any replica receives them (with TLS the block below sets it): the pod
+            # address would leave them on one pod, and lose them when it goes
+            - name: NEF_HOSTNAME
+              value: oai-nef
+            {{- end }}
             {{- end }}
             # Peers, resolved by the entrypoint when the NEF starts (AMF: Namf_EventExposure).
             {{- range $peer := list "amf" "smf" "udm" }}
