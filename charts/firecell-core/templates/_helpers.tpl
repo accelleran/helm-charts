@@ -3017,6 +3017,242 @@ same policy for it is a follow-up decision.
 {{- end -}}
 
 {{/*
+D-81 (S-N4-2): smf.activeActive.n4Seat, a fixed N4 address per SMF seat on a Multus macvlan
+net1 (bridge, IPAM none). Seat k (hostname <statefulSetName>-<k>) owns n4Seat.addrs[k]. The
+SMF adds it (after a duplicate probe, then gARPs) only while it holds its seat lease, adds a
+/32 route on net1 to each n4Seat.upfPeers entry, and binds PFCP to it: the address is the
+seat's PFCP source, Node ID and CP F-SEID. N4 on net1 bypasses Cilium, so no masquerade
+change is needed (replaces AD-223 (a), the galaxy setting). The SMF writes its address
+deadline (CLOCK_BOOTTIME ms: last renew + TTL - dropBeforeTtlMs, before the add, 0 at start)
+to SMF_AA_N4_HB_FILE; the n4-addr-guard sidecar removes the address once that deadline has
+passed, also when the SMF process hangs, so an isolated seat has no address left when its
+lease could be taken over (D-81 gate 1).
+"true" when on, "" when n4Seat.addrs is unset or empty. Fails on a bad value. Context: root.
+Contract with cn5g-smf (S-N4-1): SMF_AA_N4_ADDRS, SMF_AA_N4_IFACE, SMF_AA_N4_UPF_PEERS,
+SMF_AA_N4_GARP_COUNT, SMF_AA_N4_PROBE_COUNT, SMF_AA_N4_DROP_BEFORE_TTL_MS, SMF_AA_N4_HB_FILE.
+Addresses are /32 on purpose: a connected /24 on net1 would also cover the node IPs in the
+N4 subnet, and a macvlan child cannot reach its parent host, so kubelet probe replies to the
+node IP would be lost.
+FIXME(SMF-N4-SEAT-ADDR): net1 bypasses Cilium NetworkPolicy, as the AMF N2D-1 net1; the
+address of a seat isolated with its node stays until its deadline (harmless: the StatefulSet
+keeps that seat's pod, nobody else uses the address); a force-delete is covered by the
+duplicate probe of the replacement.
+FIXME(SMF-N4-SEAT-ADDR): the guard script repeats n2-addr-guard (firecell-5gc.amfN2Guard);
+one shared helper is a follow-up.
+*/}}
+{{- define "firecell-5gc.smfN4Seat" -}}
+{{- $aa := .Values.smf.activeActive | default dict -}}
+{{- $s := $aa.n4Seat | default dict -}}
+{{- $addrs := $s.addrs | default list -}}
+{{- if and .Values.smf.enabled (not (empty $addrs)) -}}
+{{- if not $aa.enabled -}}
+{{- fail "smf.activeActive.n4Seat.addrs needs smf.activeActive.enabled: the per-seat N4 address is held under the SMF seat lease (D-81)" -}}
+{{- end -}}
+{{- if not (kindIs "slice" $addrs) -}}
+{{- fail (printf "smf.activeActive.n4Seat.addrs must be a list of IPv4 /32 addresses, one per seat (D-81), got %v" $addrs) -}}
+{{- end -}}
+{{- $ip32 := "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}/32$" -}}
+{{- $seen := dict -}}
+{{- range $addrs -}}
+{{- if not (regexMatch $ip32 (toString .)) -}}
+{{- fail (printf "smf.activeActive.n4Seat.addrs: %q is not an IPv4 address with /32 (a.b.c.d/32, octets without leading zeros); the seat gets no connected route on net1 (D-81)" (toString .)) -}}
+{{- end -}}
+{{- if hasKey $seen (toString .) -}}
+{{- fail (printf "smf.activeActive.n4Seat.addrs: %q is listed twice; every seat needs its own N4 address (D-81)" (toString .)) -}}
+{{- end -}}
+{{- $_ := set $seen (toString .) true -}}
+{{- end -}}
+{{- $n := include "firecell-5gc.wholeNumber" $aa.replicas -}}
+{{- if ne (len $addrs) (atoi (toString $n)) -}}
+{{- fail (printf "smf.activeActive.n4Seat.addrs has %d entries for smf.activeActive.replicas %v: one N4 address per seat, seat k takes entry k (D-81)" (len $addrs) $aa.replicas) -}}
+{{- end -}}
+{{- $peers := $s.upfPeers | default list -}}
+{{- if or (not (kindIs "slice" $peers)) (empty $peers) -}}
+{{- fail "smf.activeActive.n4Seat.upfPeers: a non-empty list of the UPF N4 addresses as a.b.c.d/32; the SMF routes only these via net1 (D-81)" -}}
+{{- end -}}
+{{- range $peers -}}
+{{- if not (regexMatch $ip32 (toString .)) -}}
+{{- fail (printf "smf.activeActive.n4Seat.upfPeers: %q is not an IPv4 address with /32 (a.b.c.d/32) (D-81)" (toString .)) -}}
+{{- end -}}
+{{- if hasKey $seen (toString .) -}}
+{{- fail (printf "smf.activeActive.n4Seat: %q is both a seat address and a UPF peer (D-81)" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- if not $s.masterInterface -}}
+{{- fail "smf.activeActive.n4Seat.masterInterface: the parent NIC of net1, the NIC of the UPF members' N4 host macvlans (the same name on every node that can run a seat) (D-81)" -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_.@-]{1,15}$" ($s.masterInterface | toString)) -}}
+{{- fail (printf "smf.activeActive.n4Seat.masterInterface %q is not a Linux interface name (1-15 characters: letters, digits, . _ @ -)" ($s.masterInterface | toString)) -}}
+{{- end -}}
+{{- $nad := toString ($s.nadName | default "smf-n4-seat") -}}
+{{- if or (gt (len $nad) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $nad)) -}}
+{{- fail (printf "smf.activeActive.n4Seat.nadName %q must be a DNS-1123 label (lower-case letters, digits and -, at most 63)" $nad) -}}
+{{- end -}}
+{{- range $k := list "garpCount" "probeCount" -}}
+{{- $v := include "firecell-5gc.wholeNumber" (index $s $k | default 2) -}}
+{{- if or (not $v) (lt (atoi $v) 1) (gt (atoi $v) 10) -}}
+{{- fail (printf "smf.activeActive.n4Seat.%s must be a whole number from 1 to 10 (D-81)" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- $iv := include "firecell-5gc.wholeNumber" (dig "guard" "intervalMs" 250 $s) -}}
+{{- if or (not $iv) (lt (atoi $iv) 50) (gt (atoi $iv) 1000) -}}
+{{- fail "smf.activeActive.n4Seat.guard.intervalMs must be a whole number from 50 to 1000: the guard removes the address at most this long after the deadline the SMF writes" -}}
+{{- end -}}
+{{- $ttlMs := 15000 -}}
+{{- if not (kindIs "invalid" $aa.leaseTtlSeconds) -}}
+{{- $ttlMs = mul (atoi (toString (include "firecell-5gc.wholeNumber" $aa.leaseTtlSeconds))) 1000 -}}
+{{- end -}}
+{{- $drop := include "firecell-5gc.wholeNumber" ($s.dropBeforeTtlMs | default 2000) -}}
+{{- if or (not $drop) (le (atoi $drop) (atoi $iv)) (ge (atoi $drop) (int $ttlMs)) -}}
+{{- fail (printf "smf.activeActive.n4Seat.dropBeforeTtlMs %v: a whole number of ms above guard.intervalMs (%s) and below the seat lease TTL (%d ms), so the address is gone before the lease can be taken over (D-81 gate 1)" ($s.dropBeforeTtlMs | default 2000) $iv (int $ttlMs)) -}}
+{{- end -}}
+{{- if and .Values.smf.multus.enabled .Values.smf.n4IP -}}
+{{- fail "smf.activeActive.n4Seat with the Multus static N4 address (smf.multus.enabled + smf.n4IP): use one of them; n4Seat gives every seat its own address (D-81)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+D-81 (S-N4-2): in-memory emptyDir for the SMF seat's N4 address deadline file
+(SMF_AA_N4_HB_FILE=/run/n4-hb/deadline), written by the SMF and read by n4-addr-guard.
+*/}}
+{{- define "firecell-5gc.smfN4HbVolume" -}}
+- name: n4-hb
+  emptyDir:
+    medium: Memory
+    sizeLimit: 1Mi
+{{- end -}}
+
+{{/*
+D-81 (S-N4-2): guard sidecar n4-addr-guard of an SMF seat with smf.activeActive.n4Seat. The
+same loop as n2-addr-guard (firecell-5gc.amfN2Guard, whose notes apply): every
+n4Seat.guard.intervalMs it compares the boot-time clock with the deadline the SMF writes to
+SMF_AA_N4_HB_FILE (one line, CLOCK_BOOTTIME ms, temp file + rename, 0 at start, written before
+the add); once it has passed (re-read once) it removes this seat's address from net1. It
+never adds it. The seat is the number after the last "-" of the hostname, as the SMF takes
+it; a hostname without one, or a seat without an entry, makes the guard exit 1 (the pod turns
+NotReady, the fault shows).
+*/}}
+{{- define "firecell-5gc.smfN4Guard" -}}
+{{- $s := .Values.smf.activeActive.n4Seat -}}
+{{- $g := $s.guard | default dict -}}
+{{- $iv := atoi (include "firecell-5gc.wholeNumber" ($g.intervalMs | default 250)) -}}
+- name: n4-addr-guard
+  image: {{ $g.image | default .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}
+  imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+  env:
+    - name: SMF_AA_N4_ADDRS
+      value: {{ join "," $s.addrs | quote }}
+    - name: SMF_AA_N4_IFACE
+      value: net1
+    - name: SMF_AA_N4_HB_FILE
+      value: /run/n4-hb/deadline
+    - name: N4_GUARD_SLEEP
+      value: {{ printf "%d.%03d" (div $iv 1000) (mod $iv 1000) | quote }}
+  # NET_ADMIN only: the guard only deletes an address (no probe, no gARP).
+  securityContext:
+    capabilities:
+      drop: [ALL]
+      add: [NET_ADMIN]
+  command:
+    - /bin/sh
+    - -c
+    - |
+      # n4-addr-guard (D-81, S-N4-2): removes this seat's N4 address from net1 once the
+      # SMF's address deadline has passed. It never adds it.
+      # No set -e: a failed grep or ip must not end the loop.
+      set -u
+      _seat="${HOSTNAME##*-}"
+      case "${_seat}" in ''|*[!0-9]*)
+        echo "n4-addr-guard: no seat number in hostname ${HOSTNAME}; exit 1"; exit 1 ;;
+      esac
+      _cidr=""; _i=0
+      _old_ifs=$IFS; IFS=,
+      for _a in ${SMF_AA_N4_ADDRS}; do
+        [ "${_i}" = "${_seat}" ] && _cidr="${_a}"
+        _i=$((_i + 1))
+      done
+      IFS=$_old_ifs
+      if [ -z "${_cidr}" ]; then
+        echo "n4-addr-guard: seat ${_seat} has no entry in SMF_AA_N4_ADDRS; exit 1"; exit 1
+      fi
+      ADDR="${_cidr%%/*}"
+      # SIGTERM does not stop the guard while the address is still on net1: a hung SMF
+      # keeps it until the deadline, and the guard must remove it then. A healthy SMF
+      # removes it on its own SIGTERM, so the guard exits on its next tick.
+      _term=0
+      trap '_term=1; echo "n4-addr-guard: SIGTERM, exit once ${_cidr} is off ${SMF_AA_N4_IFACE}"' TERM
+      trap 'exit 0' INT
+      has_addr() {
+        _line=$(ip -4 addr show dev "${SMF_AA_N4_IFACE}" 2>/dev/null | grep -F "inet ${ADDR}/")
+        [ -n "${_line}" ] || return 1
+        _cur=${_line#*inet }
+        _cur=${_cur%% *}
+        return 0
+      }
+      _int=0; _now=0; _dl=0
+      to_int() {
+        _int=$1
+        case "${_int}" in ''|*[!0-9]*) _int=0 ;; esac
+        [ "${#_int}" -le 18 ] || _int=0
+        while [ "${#_int}" -gt 1 ] && [ "${_int#0}" != "${_int}" ]; do _int=${_int#0}; done
+      }
+      now_ms() {
+        _up=""; _rest=""
+        read -r _up _rest < /proc/uptime
+        _f=0
+        case "${_up}" in *.*) _f=${_up#*.} ;; esac
+        _f="${_f}000"; _f=${_f%"${_f#???}"}
+        to_int "${_up%%.*}"; _sec=${_int}
+        to_int "${_f}"
+        _now=$(( _sec * 1000 + _int ))
+      }
+      read_deadline() {
+        _raw=""
+        [ -r "${SMF_AA_N4_HB_FILE}" ] && read -r _raw < "${SMF_AA_N4_HB_FILE}" 2>/dev/null
+        to_int "${_raw}"
+        _dl=${_int}
+        # More than 60 s ahead is not a lease deadline (TTL at most 15 s): fail closed.
+        if [ "$(( _dl > _now + 60000 ))" = 1 ]; then
+          echo "n4-addr-guard: deadline_ms=${_dl} is more than 60000 ms after now_ms=${_now}: treated as expired"
+          _dl=0
+        fi
+      }
+      if ! read -r _chk _rest < /proc/uptime || ! ip -4 addr show dev "${SMF_AA_N4_IFACE}" >/dev/null 2>&1; then
+        echo "n4-addr-guard: self-check failed (/proc/uptime or ip -4 addr show dev ${SMF_AA_N4_IFACE}); exit 1"
+        exit 1
+      fi
+      echo "n4-addr-guard: start: seat ${_seat}, ${_cidr} on ${SMF_AA_N4_IFACE}, deadline file ${SMF_AA_N4_HB_FILE}, every ${N4_GUARD_SLEEP} s"
+      while :; do
+        if [ "${_term}" = 1 ] && ! has_addr; then
+          echo "n4-addr-guard: ${_cidr} is off ${SMF_AA_N4_IFACE}, exit"
+          exit 0
+        fi
+        now_ms
+        read_deadline
+        if [ "$(( _now > _dl ))" = 1 ] && has_addr; then
+          read_deadline
+          if [ "$(( _now > _dl ))" = 1 ]; then
+            if ip addr del "${_cur}" dev "${SMF_AA_N4_IFACE}"; then
+              echo "n4-addr-guard: removed ${_cur} from ${SMF_AA_N4_IFACE}: now_ms=${_now} > deadline_ms=${_dl}"
+            else
+              echo "n4-addr-guard: removing ${_cur} from ${SMF_AA_N4_IFACE} failed (now_ms=${_now}, deadline_ms=${_dl}); next try in ${N4_GUARD_SLEEP} s"
+            fi
+          fi
+        fi
+        sleep "${N4_GUARD_SLEEP}" &
+        wait $!
+      done
+  volumeMounts:
+    - name: n4-hb
+      mountPath: /run/n4-hb
+      readOnly: true
+  resources:
+    {{- toYaml ($g.resources | default (dict "requests" (dict "memory" "4Mi" "cpu" "5m") "limits" (dict "memory" "16Mi"))) | nindent 4 }}
+{{- end -}}
+
+{{/*
 AD-214 (LLD-SMF-SEATS-DELTA §4 lane5 row; S-D1, S-D6, S-D13; inputs from lane1): "true" when the
 SMF runs as StatefulSet smf.activeActive.statefulSetName, one pod per seat, instead of Deployment
 oai-smf. Fails on a setting the seats cannot run with. Service oai-smf stays the Ready-only
@@ -3078,12 +3314,14 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- if and $multusN4 (gt (int64 $n) 1) -}}
 {{- fail (printf "smf.activeActive.replicas %v with the Multus static N4 address smf.n4IP: one StatefulSet template gives every seat the same address. Seat 0 keeps smf.n4IP (its Node ID and RTS carry over); seats 1 and up need their own N4 address, which is not decided yet (LLD-SMF-SEATS-DELTA GS-22, S-D13, FIXME(owner: lane6, lane4)). Use replicas 1, or the pod network without Multus (AD-214)" $aa.replicas) -}}
 {{- end -}}
-{{- if and (not $multusN4) (gt (int64 $n) 1) (not $aa.n4NoMasquerade) -}}
+{{- $n4Seat := include "firecell-5gc.smfN4Seat" $ -}}
+{{- if and (not $multusN4) (gt (int64 $n) 1) (not $aa.n4NoMasquerade) (not $n4Seat) -}}
 {{- fail (printf "smf.activeActive.replicas %v on the pod network needs smf.activeActive.n4NoMasquerade true: each seat's PFCP source address must be its own pod IP, the address in its CP F-SEID (AD-190-upd). With the cluster's default masquerading, N4 traffic to a UPF on another node leaves with the node IP, and the UPF then deletes the sessions moved to that seat at the drain (CT-S11). Set it only after the UPF N4 subnet is excluded from masquerading (galaxy, AD-204; AD-214 S8)" $aa.replicas) -}}
 {{- end -}}
 {{- /* AD-287 guard lifted: cn5g-smf lifted seat_may_start_before_p2 and gates seat >= 1 on
        ownerMarker at every seat-mode entry. The N4 rules above (Multus static N4 refused > 1,
-       pod network > 1 needs n4NoMasquerade) and the 1-32 range stay in force. */ -}}
+       pod network > 1 needs n4NoMasquerade unless smf.activeActive.n4Seat gives each seat its
+       own macvlan N4 address, D-81) and the 1-32 range stay in force. */ -}}
 {{- if and (hasKey $aa "upfHoldS") (ne $aa.upfHoldS nil) (ne (toString $aa.upfHoldS) "") -}}
 {{- $uh := include "firecell-5gc.wholeNumber" $aa.upfHoldS -}}
 {{- if or (not $uh) (lt (int64 $uh) 0) (gt (int64 $uh) 86400) -}}
