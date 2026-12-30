@@ -1,0 +1,130 @@
+# D-80 N-3: nef.ha.mode activeActive. Two or more Ready NEF replicas, no writer lease: the
+# subscriptions live in shared UDSF records (NEF_AA_SHARED_STORE=udsf,
+# NEF_AA_UDSF_ENDPOINT; accelleran/cn5g-nef#64 and its follow-up), every process its own
+# NF instance ID. Needs udsf.enabled and udsf.casOnConfirmed (UDSF already cas-on).
+suite: nef activeActive (D-80 N-3)
+templates:
+  - templates/nef/deployment.yaml
+  - templates/ha/nf-ha-pdb.yaml
+  - templates/udsf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  nef.ha.mode: activeActive
+  udsf.casOnConfirmed: true
+tests:
+  - it: "U-NEFAA-1 two replicas, one pod at a time, spread, shared store env, no lease env"
+    template: templates/nef/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.strategy.rollingUpdate
+          value: {maxSurge: 0, maxUnavailable: 1}
+      - isNotNull:
+          path: spec.template.spec.affinity.podAntiAffinity
+      - isNull:
+          path: spec.template.spec.serviceAccountName
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "nef")].env
+          content: {name: NEF_AA_SHARED_STORE, value: udsf}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "nef")].env
+          content: {name: NEF_AA_UDSF_ENDPOINT, value: "https://oai-udsf:8080"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "nef")].env
+          content: {name: NEF_UDSF_ENDPOINT}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "nef")].env
+          content: {name: NEF_INSTANCE_ID}
+          any: true
+
+  - it: "U-NEFAA-2 ha.replicas 3"
+    template: templates/nef/deployment.yaml
+    set:
+      nef.ha.replicas: 3
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+
+  - it: "U-NEFAA-3 without TLS the notification host is still the Service"
+    template: templates/nef/deployment.yaml
+    set:
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "nef")].env
+          content: {name: NEF_HOSTNAME, value: oai-nef}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "nef")].env
+          content: {name: NEF_AA_UDSF_ENDPOINT, value: "http://oai-udsf:8080"}
+
+  - it: "U-NEFAA-4 PodDisruptionBudget maxUnavailable 1"
+    template: templates/ha/nf-ha-pdb.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-nef
+    asserts:
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+
+  - it: "U-NEFAA-5 the UDSF takes part in cas-on"
+    template: templates/udsf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_CAS_ALLOWED, value: "true"}
+
+  - it: "U-NEFAA-6 refused without udsf.casOnConfirmed"
+    template: templates/nef/deployment.yaml
+    set:
+      udsf.casOnConfirmed: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs udsf.casOnConfirmed true"
+
+  - it: "U-NEFAA-7 refused without udsf.enabled"
+    template: templates/nef/deployment.yaml
+    set:
+      udsf.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "nef.ha.mode activeActive needs udsf.enabled"
+
+  - it: "U-NEFAA-8 a warm-standby key is refused"
+    template: templates/nef/deployment.yaml
+    set:
+      nef.ha.leaseTtlSeconds: 10
+    asserts:
+      - failedTemplate:
+          errorPattern: "nef.ha.leaseTtlSeconds is a warm-standby key"
+
+  - it: "U-NEFAA-9 fcaps intentMode pvc is refused"
+    template: templates/nef/deployment.yaml
+    set:
+      nef.fcaps.enabled: true
+      nef.fcaps.intentMode: pvc
+    asserts:
+      - failedTemplate:
+          errorPattern: "one ReadWriteOnce claim"
+
+  - it: "U-NEFAA-10 mode none renders no shared store env"
+    template: templates/nef/deployment.yaml
+    set:
+      nef.ha.mode: none
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "nef")].env
+          content: {name: NEF_AA_SHARED_STORE}
+          any: true

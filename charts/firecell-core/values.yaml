@@ -1367,12 +1367,21 @@ nef:
   # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
   # and the Services select it (lease ServiceAccount, Role and admission policy,
   # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # activeActive (D-80 N-3): two or more Ready replicas, no lease; the T8 and
+  # Nnef_EventExposure subscriptions in shared UDSF records (NEF_AA_SHARED_STORE=udsf),
+  # every replica serves and the AMF-restart restore and the sweep are claimed per record.
+  # Needs udsf.enabled, udsf.casOnConfirmed true (the UDSF already in mode cas-on) and an
+  # NEF image with accelleran/cn5g-nef#64 and its follow-up (restore and sweep). Switching
+  # an existing NEF to activeActive carries no subscription across: the AFs re-subscribe.
+  # nef.ha.replicas (2-8), nef.ha.spread; the warm-standby keys are refused with it;
+  # nef.fcaps.intentMode pvc is refused (one ReadWriteOnce claim).
   # ha:
-  #   mode: none                   # none | warmStandby
-  #   steering: holderLabel        # holderLabel | readiness
-  #   leaseTtlSeconds: 15          # 3..15
-  #   readinessFailureThreshold: 2
-  #   minReadySeconds: 40
+  #   mode: none                   # none | warmStandby | activeActive
+  #   steering: holderLabel        # holderLabel | readiness (warmStandby)
+  #   leaseTtlSeconds: 15          # 3..15 (warmStandby)
+  #   readinessFailureThreshold: 2 # (warmStandby)
+  #   minReadySeconds: 40          # (warmStandby)
+  #   replicas: 2                  # 2..8 (activeActive)
   image: cn5g-nef
   # Used as-is with imageRegistry. Empty: global.pkgVersion.
   imageTag: ""
