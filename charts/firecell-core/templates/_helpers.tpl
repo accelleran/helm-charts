@@ -3092,8 +3092,8 @@ same loop as n2-addr-guard (firecell-5gc.amfN2Guard, whose notes apply): every
 n4Seat.guard.intervalMs it compares the boot-time clock with the deadline the SMF writes to
 SMF_AA_N4_HB_FILE (one line, CLOCK_BOOTTIME ms, temp file + rename, 0 at start, written before
 the add); once it has passed (re-read once) it removes this seat's address from net1. It
-never adds it. The seat is the number after the last "-" of the hostname, as the SMF takes
-it; a hostname without one, or a seat without an entry, makes the guard exit 1: a crash loop,
+never adds it. The seat is the number after the last "-" of the pod name (POD_NAME, downward
+API), the SMF's hostname in a StatefulSet; a name without one, or a seat without an entry, makes the guard exit 1: a crash loop,
 and the pod is NotReady because a container is not running (the guard has no probe of its own).
 */}}
 {{- define "firecell-5gc.smfN4Guard" -}}
@@ -3104,6 +3104,13 @@ and the pod is NotReady because a container is not running (the guard has no pro
   image: {{ $g.image | default .Values.global.busyboxImage | default (printf "%s/busybox:stable" .Values.global.imageRegistry) }}
   imagePullPolicy: {{ .Values.global.imagePullPolicy }}
   env:
+    # The seat number comes from the pod name <statefulSetName>-<k> (the downward API, not
+    # $HOSTNAME, which the runtime need not set in this container); the SMF reads the same k
+    # from its hostname, which equals the pod name in a StatefulSet.
+    - name: POD_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.name
     - name: SMF_AA_N4_ADDRS
       value: {{ join "," $s.addrs | quote }}
     - name: SMF_AA_N4_IFACE
@@ -3125,9 +3132,9 @@ and the pod is NotReady because a container is not running (the guard has no pro
       # SMF's address deadline has passed. It never adds it.
       # No set -e: a failed grep or ip must not end the loop.
       set -u
-      _seat="${HOSTNAME##*-}"
+      _seat="${POD_NAME##*-}"
       case "${_seat}" in ''|*[!0-9]*)
-        echo "n4-addr-guard: no seat number in hostname ${HOSTNAME}; exit 1"; exit 1 ;;
+        echo "n4-addr-guard: no seat number in pod name ${POD_NAME}; exit 1"; exit 1 ;;
       esac
       _cidr=""; _i=0
       _old_ifs=$IFS; IFS=,
