@@ -98,3 +98,28 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "n4Seat with smf.n4Interface net1"
+
+  - it: "refuses dropBeforeTtlMs the SMF start check refuses (TTL 3 s: at most 1250 ms)"
+    set:
+      smf.activeActive.leaseTtlSeconds: 3
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "dropBeforeTtlMs 2000 with the seat lease TTL 3000 ms: the SMF refuses to start .* use at most 1250 ms"
+
+  - it: "refuses dropBeforeTtlMs one above the limit (TTL 3 s, 1251 ms)"
+    set:
+      smf.activeActive.leaseTtlSeconds: 3
+      smf.activeActive.n4Seat.dropBeforeTtlMs: 1251
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "dropBeforeTtlMs 1251 with the seat lease TTL 3000 ms"
+
+  - it: "accepts dropBeforeTtlMs at the limit (TTL 3 s, 1250 ms)"
+    set:
+      smf.activeActive.leaseTtlSeconds: 3
+      smf.activeActive.n4Seat.dropBeforeTtlMs: 1250
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - notFailedTemplate: {}
