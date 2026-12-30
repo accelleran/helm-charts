@@ -1,6 +1,6 @@
 # firecell-du
 
-![Version: 0.2.0](https://img.shields.io/badge/Version-0.2.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 0.1.0](https://img.shields.io/badge/AppVersion-0.1.0-informational?style=flat-square)
+![Version: 0.2.2](https://img.shields.io/badge/Version-0.2.2-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 0.1.0](https://img.shields.io/badge/AppVersion-0.1.0-informational?style=flat-square)
 
 Firecell RAN on Ocudu - one O-RAN 7.2 O-DU per release, with DPDK fronthaul, O-RU M-plane and O1 NETCONF
 
@@ -109,7 +109,7 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 | f1u.network.enabled | bool | `false` | Put F1-U (GTP-U toward the CU-UP) on a macvlan of a host NIC instead of the pod network. Use when the CU-UP runs on another node and the pod network between the nodes is slower than the user plane. |
 | f1u.network.master | string | `""` | Host interface the F1-U macvlan sits on (link toward the CU-UP node), or the Linux bridge (cniType bridge, e.g. br-f1u). |
 | f1u.network.rpsCpus | string | `""` | RPS CPU mask, quoted hex (e.g. "c00000" = CPUs 22,23), set on the f1u0 veth rx queues at start. Moves the receive softirq for DL GTP-U off the sending CU-UP worker. Needs cniType bridge. Empty leaves RPS off. |
-| global.image | string | `"docker.io/accelleran/ran:0.1.0"` | Ocudu runtime image built with -DENABLE_MPLANE=ON and the O1 entrypoint (/usr/local/bin/entrypoint-o1.sh). |
+| global.image | string | `"docker.io/accelleran/ran:0.2.0"` | Ocudu runtime image built with -DENABLE_MPLANE=ON and the O1 entrypoint (/usr/local/bin/entrypoint-o1.sh). |
 | global.imagePullPolicy | string | `"IfNotPresent"` | Pull policy for the Ocudu image. Use Never for images imported into containerd. |
 | global.imagePullSecrets | list | `[]` | Image pull secrets for every pod. |
 | global.namespace | string | `""` | Namespace for every object. Empty uses the release namespace. |
@@ -143,6 +143,15 @@ Every install and upgrade also writes ConfigMap `<release>-release-info` (label 
 | nms.rbac | bool | `true` | Let the NMS read pods here, and restart, stop and start this DU's Deployment. |
 | nodeSelector | object | `{}` | nodeSelector override (defaults to global.nodeSelector). |
 | o1.enabled | bool | `false` | Run netopeer2/sysrepo (O1 NETCONF server for the NMS) in the DU container. |
+| o1.netconf.authorizedKeys | string | `""` | Public keys of a chart-made Secret <name>-o1-netconf: ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa (2048 bits or more) lines without options, one string with one key per line, or a list. The DU then takes no password, so the NMS must have the matching private key (firecell-nms backend.o1.netconf.key). Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it. |
+| o1.netconf.existingSecret | string | `""` | Existing Secret (a quoted string), mounted at /etc/ocudu/o1-netconf, with key authorized_keys (the public key of the NMS, recommended) or password, and optionally username. One Secret per RAN namespace, named by every element, is enough. The DU reads it at start only: restart it after changing the Secret. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it. |
+| o1.netconf.group | string | `""` | Access control group of the Secret's user (O1_NETCONF_GROUP): admin, operator or read-only. Empty: the image default, operator. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it. |
+| o1.netconf.keepRsaHostKey | bool | `nil` | Keep the RSA SSH host key of an older image (O1_HOSTKEY_KEEP_RSA) instead of the element's own ECDSA key, for a transition in which the NMS cannot take the new host key yet. Not for new elements. Unset: the image default, false. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it. |
+| o1.netconf.listenAddress | string | `""` | Address NETCONF listens on (NETCONF_LISTEN_ADDRESS, an IPv4 or IPv6 literal). Empty: the pod IP, so NETCONF is not open on the Multus interfaces (M-plane, fronthaul, F1-U); the NMS reaches it through the Service. With ru.vendor aw2s (host network) the pod IP is the node's address. 0.0.0.0 opens all addresses. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it. |
+| o1.netconf.nacm | bool | `nil` | NETCONF access control (O1_NACM_ENABLED). Unset: the image default, true. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it. |
+| o1.netconf.password | string | `""` | Password of a chart-made Secret <name>-o1-netconf, for an NMS that has no key: one line of clear text, or a $6$ or $5$ crypt hash. Prefer authorizedKeys or existingSecret: this value also stays in the Helm release record, and the pod annotation holds its unsalted SHA-256, so use a long random value. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it. |
+| o1.netconf.requireSecret | bool | `nil` | O1_REQUIRE_SECRET. The chart sets true whenever it mounts a Secret, so a deleted Secret keeps NETCONF off; false is then refused. Without a Secret: unset or true keeps NETCONF off, false opens the image's lab login, for labs only. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it. |
+| o1.netconf.username | string | `""` | User (letters, digits, . _ -, at most 64 characters, not root) of a chart-made Secret <name>-o1-netconf. Empty: netconf. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it. |
 | o1.netconfVerbosity | string | `"warning"` | netopeer2 log level: error, warning, info (a few [INF] lines per NMS request) or debug; 0-3 also accepted. Images built before the entrypoint read NETCONF_VERBOSITY always log at info. |
 | o1.port | int | `830` |  |
 | o1.restartOnColdCommit | bool | `false` |  |
