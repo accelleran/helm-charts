@@ -192,45 +192,5 @@ tests:
       - contains:
           path: spec.template.spec.containers[?(@.name == "pcf")].env
           content: {name: SBI_CLIENT_ENDPOINT_DOWN_MS, value: "20000"}
-
-  # --- refusals ---
-  - it: "U-LIM236-C12 refused: smf target with smf.hostNetwork"
-    set:
-      global.sbi.endpointFailover.enabled: true
-      smf.hostNetwork: true
-    template: templates/pcf/service.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: "global.sbi.endpointFailover.targets smf: smf.hostNetwork"
-  - it: "U-LIM236-C13 refused: a target also in global.sbi.nodeLocalServices"
-    set:
-      global.sbi.endpointFailover.enabled: true
-      global.sbi.endpointFailover.targets: [udm]
-      global.sbi.nodeLocalServices: [udm]
-    template: templates/pcf/service.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: "global.sbi.endpointFailover.targets udm is also in global.sbi.nodeLocalServices"
-  - it: "U-LIM236-C14 refused: an unknown client"
-    set:
-      global.sbi.endpointFailover.enabled: true
-      global.sbi.endpointFailover.clients: [nrf]
-    template: templates/pcf/service.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'global.sbi.endpointFailover.clients: "nrf" is not one of'
-  - it: "U-LIM236-C15 refused: connectTimeoutMs below 50"
-    set:
-      global.sbi.endpointFailover.enabled: true
-      global.sbi.endpointFailover.connectTimeoutMs: 10
-    template: templates/pcf/service.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: "connectTimeoutMs 10: a whole number 50-30000"
-  - it: "U-LIM236-C16 refused: enabled not a boolean"
-    set:
-      global.sbi.endpointFailover.enabled: "yes"
-    template: templates/pcf/service.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: "global.sbi.endpointFailover.enabled must be true or false"
+  # Refusals: tests/sbi_endpoint_failover_refusals_test.yaml (one template, so the
+  # render error is attributed to it).
