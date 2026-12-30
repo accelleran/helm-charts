@@ -1,0 +1,92 @@
+# D-81 (S-N4-2): the n4Seat refusals live in firecell-5gc.smfN4Seat, called from
+# firecell-5gc.smfAaWorkload. As in smf_aa_refusals_test.yaml, the suite lists only
+# smf/pdb-seats.yaml, which includes that helper first, so every refusal is attributed to it.
+suite: smf seats n4Seat refusals (D-81)
+templates:
+  - templates/smf/pdb-seats.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.enabled: true
+  smf.activeActive.enabled: true
+  smf.activeActive.preview: true
+  smf.activeActive.allowDirectSwitch: true
+  smf.activeActive.replicas: 2
+  smf.activeActive.n4Seat.addrs: ["192.168.26.114/32", "192.168.26.115/32"]
+  smf.activeActive.n4Seat.upfPeers: ["192.168.26.111/32", "192.168.26.113/32"]
+  smf.activeActive.n4Seat.masterInterface: enp2s0f1np1
+tests:
+  - it: "refuses an address count other than replicas"
+    set:
+      smf.activeActive.replicas: 3
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "n4Seat.addrs has 2 entries for smf.activeActive.replicas 3"
+
+  - it: "refuses an address that is not /32"
+    set:
+      smf.activeActive.n4Seat.addrs: ["192.168.26.114/24", "192.168.26.115/32"]
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "is not an IPv4 address with /32"
+
+  - it: "refuses a duplicate seat address"
+    set:
+      smf.activeActive.n4Seat.addrs: ["192.168.26.114/32", "192.168.26.114/32"]
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "is listed twice"
+
+  - it: "refuses an empty upfPeers"
+    set:
+      smf.activeActive.n4Seat.upfPeers: []
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "n4Seat.upfPeers: a non-empty list"
+
+  - it: "refuses a seat address that is also a UPF peer"
+    set:
+      smf.activeActive.n4Seat.upfPeers: ["192.168.26.114/32"]
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "is both a seat address and a UPF peer"
+
+  - it: "refuses a missing masterInterface"
+    set:
+      smf.activeActive.n4Seat.masterInterface: ""
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "n4Seat.masterInterface: the parent NIC of net1"
+
+  - it: "refuses dropBeforeTtlMs not above the guard interval"
+    set:
+      smf.activeActive.n4Seat.dropBeforeTtlMs: 250
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "dropBeforeTtlMs 250: a whole number of ms above guard.intervalMs \\(250\\)"
+
+  - it: "refuses dropBeforeTtlMs not below the seat lease TTL"
+    set:
+      smf.activeActive.leaseTtlSeconds: 3
+      smf.activeActive.n4Seat.dropBeforeTtlMs: 3000
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "below the seat lease TTL \\(3000 ms\\)"
+
+  - it: "refuses n4Seat with the Multus static N4 address"
+    set:
+      smf.multus.enabled: true
+      smf.n4IP: 192.168.26.50
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "Multus static N4 address"
