@@ -36,11 +36,16 @@
 # check (up to about 2 x checkInterval; retried by the clients, nothing
 # acknowledged is lost); -d about 2 x checkInterval removes it at the cost
 # of a longer write pause.
+# FIXME(LIM-154): if Sentinel has not promoted a copy within -p after
+# SENTINEL FAILOVER was sent, the script exits with FAIL and the pause ends,
+# but the failover may still finish: writes taken by the old primary in
+# between can be lost (in local runs the promotion took 140-250 ms against
+# the 2000 ms default).
 # Not covered: an unplanned primary loss. Replication is asynchronous;
 # min-replicas-max-lag 2 bounds what a promoted replica can miss (LIM-154,
 # limitation).
 #
-# Usage: udsf-redis-switch.sh [-n NAMESPACE] [-p PAUSE_MS] [-w WAIT_MS] [-d HOLD_MS] [-y]
+# Usage: udsf-redis-switch.sh [-n NAMESPACE] [-p PAUSE_MS] [-w WAIT_MS] [-d HOLD_MS] [-t N] [-y]
 #   -n  namespace (default firecell-core)
 #   -p  CLIENT PAUSE length in ms (default 2000); it also bounds step 5
 #   -w  how long step 3 waits for the replicas, in ms (default 1000)
@@ -48,6 +53,14 @@
 #       UDSF sidecars' HAProxy marks the old primary DOWN before the unpause
 #       and no write fails READONLY on it. Needs about 2 x the sidecar
 #       checkInterval: 200 at 100ms (each ms adds to the write pause)
+#   -t  the copy to promote (udsf-redis-<N>; default: Sentinel's choice). For
+#       the switch only, the other replicas get replica-priority 1000 and N
+#       gets 1 (Sentinel promotes the lowest non-zero priority; on equal
+#       priority and offset it is chance). The script waits until the
+#       Sentinel that runs the failover reports them, and puts every copy's
+#       own value back on exit, also after a failure or an interrupt.
+#       Raised, not 0: a copy left at 1000 by a killed shell still serves
+#       as a failover target. A copy at 0 is left at 0.
 #   -y  do it (without -y: steps 1 and the replica offsets only, no change)
 # Needs kubectl access to the namespace (exec into udsf-redis-<n>).
 set -euo pipefail
@@ -56,18 +69,21 @@ ns=firecell-core
 pause_ms=2000
 wait_ms=1000
 hold_ms=0
+target=""
 doit=0
-while getopts "n:p:w:d:yh" o; do
+while getopts "n:p:w:d:t:yh" o; do
   case "$o" in
     n) ns="$OPTARG" ;;
     p) pause_ms="$OPTARG" ;;
     w) wait_ms="$OPTARG" ;;
     d) hold_ms="$OPTARG" ;;
+    t) target="$OPTARG" ;;
     y) doit=1 ;;
     *) sed -n '2,35p' "$0"; exit 2 ;;
   esac
 done
 case "$pause_ms$wait_ms$hold_ms" in *[!0-9]*) echo "-p, -w and -d take whole milliseconds" >&2; exit 2 ;; esac
+case "$target" in *[!0-9]*) echo "-t takes a copy ordinal (udsf-redis-<n>)" >&2; exit 2 ;; esac
 
 log() { echo "$(date -u +%H:%M:%S.%3N) $*"; }
 die() { log "FAIL: $*"; exit 1; }
@@ -109,9 +125,68 @@ offsets() {
 read -r m on at <<<"$(offsets "$p")"
 log "udsf-redis-$p: master_repl_offset $m, $on online replica(s), $at at that offset (replica ACKs, up to 1 s old)"
 [ "$on" -ge 1 ] || die "the primary has no online replica"
+# replica priorities as the Sentinel on udsf-redis-$o sees them: "<announce ip> <priority>" lines
+sprio() {
+  sc "$o" SENTINEL REPLICAS udsf | tr -d '\r' | awk '
+    prev == "ip" { ip = $0 }
+    prev == "slave-priority" || prev == "replica-priority" { print ip, $0 }
+    { prev = $0 }'
+}
+if [ -n "$target" ]; then
+  [ "$target" -lt "$n" ] || die "-t $target: there are $n copies (0-$((n - 1)))"
+  [ "$target" != "$p" ] || die "-t $target: udsf-redis-$target is already the primary"
+  tl="$(rc "$target" INFO replication | tr -d '\r' | sed -n 's/^master_link_status://p')"
+  [ "$tl" = up ] || die "-t $target: udsf-redis-$target has master_link_status ${tl:-unknown}"
+  declare -A orig want aip
+  for i in $(seq 0 $((n - 1))); do
+    [ "$i" = "$p" ] && continue
+    orig[$i]="$(rc "$i" CONFIG GET replica-priority | tr -d '\r' | sed -n 2p)"
+    aip[$i]="$(rc "$i" CONFIG GET replica-announce-ip | tr -d '\r' | sed -n 2p)"
+    case "${orig[$i]}" in ''|*[!0-9]*) die "udsf-redis-$i: replica-priority unreadable (${orig[$i]})" ;; esac
+    if [ "$i" = "$target" ]; then
+      [ "${orig[$i]}" != 0 ] || die "-t $target: udsf-redis-$target has replica-priority 0 (never promoted)"
+      want[$i]=1
+    elif [ "${orig[$i]}" = 0 ]; then want[$i]=0; else want[$i]=1000; fi
+    log "udsf-redis-$i: replica-priority ${orig[$i]} (announce ${aip[$i]:-none}), for the switch ${want[$i]}"
+  done
+  log "Sentinel on udsf-redis-$o sees: $(sprio | tr '\n' ';')"
+fi
 if [ "$doit" != 1 ]; then
   log "dry run (no -y): nothing changed"
   exit 0
+fi
+
+restore_prio() {
+  local i out rc=0
+  for i in "${!orig[@]}"; do
+    out="$(rc "$i" CONFIG SET replica-priority "${orig[$i]}" 2>&1 | tr -d '\r')"
+    if [ "$out" = OK ]; then log "udsf-redis-$i: replica-priority ${orig[$i]} again"
+    else log "FAIL: udsf-redis-$i: replica-priority not restored to ${orig[$i]} ($out); set it by hand"; rc=1; fi
+  done
+  return $rc
+}
+if [ -n "$target" ]; then
+  trap 'restore_prio' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  for i in "${!want[@]}"; do
+    out="$(rc "$i" CONFIG SET replica-priority "${want[$i]}" | tr -d '\r')"
+    [ "$out" = OK ] || die "udsf-redis-$i: CONFIG SET replica-priority ${want[$i]}: $out"
+  done
+  # Sentinel reads a replica's priority from its INFO (every 10 s outside a
+  # failover); the failover must not use an older value.
+  t1=$(( $(date +%s) + 15 ))
+  while :; do
+    seen="$(sprio)"; ok=1
+    for i in "${!want[@]}"; do
+      [ -n "${aip[$i]}" ] || die "udsf-redis-$i: no replica-announce-ip, cannot match the Sentinel's view"
+      echo "$seen" | grep -qx "${aip[$i]} ${want[$i]}" || ok=0
+    done
+    [ "$ok" = 1 ] && break
+    [ "$(date +%s)" -lt "$t1" ] || die "the Sentinel on udsf-redis-$o does not report the new priorities after 15 s: $(echo "$seen" | tr '\n' ';')"
+    sleep 0.5
+  done
+  log "Sentinel on udsf-redis-$o sees: $(echo "$seen" | tr '\n' ';')"
 fi
 
 # 2-6, timed, run as ONE exec in the Sentinel container of a non-primary copy
@@ -191,4 +266,11 @@ paused=0
 log "udsf-redis-$P unpaused"
 '
 log "timed part in udsf-redis-$o (sentinel): pause $pause_ms ms, replica wait $wait_ms ms, hold $hold_ms ms"
+set +e
 kubectl -n "$ns" exec "udsf-redis-$o" -c sentinel -- sh -c "$INNER" sh "$p" "$n" "$pause_ms" "$wait_ms" udsf-redis- ".$ns.svc" "$hold_ms"
+xrc=$?
+set -e
+if [ -n "$target" ] && [ "$xrc" = 0 ]; then
+  [ "$(rc "$target" ROLE | head -n 1 | tr -d '\r')" = master ] && log "udsf-redis-$target is the primary (-t)" || log "WARN: udsf-redis-$target is not the primary after the switch"
+fi
+exit $xrc
