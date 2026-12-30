@@ -159,6 +159,13 @@ automountServiceAccountToken: true
 # Writer-lease warm standby (<nf>.ha.mode): the UDSF URI root
 - name: {{ .prefix }}_UDSF_ENDPOINT
   value: {{ printf "%s://%s:%v" (ternary "https" "http" $root.Values.global.sbi.tls.enabled) $root.Values.udsf.host $root.Values.udsf.sbiPort | quote }}
+{{- with include "firecell-5gc.udsfFallbackUri" $root }}
+# LIM-160 (LIM-146): the UDSF lease client's fallback (cn5g-common-src#233), asked only when
+# the node-local UDSF gives no usable answer, so a UDSF roll on this node does not end the
+# writer lease. An image without that client ignores it.
+- name: UDSF_LEASE_FALLBACK_URI
+  value: {{ . | quote }}
+{{- end }}
 {{- with get $ha "leaseTtlSeconds" }}
 - name: {{ $.prefix }}_UDSF_LEASE_TTL_SECONDS
   value: {{ . | quote }}
