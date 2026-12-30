@@ -127,8 +127,11 @@ spec:
             # nef.ha.mode activeActive (D-80 N-1): the subscriptions in shared UDSF records
             - name: NEF_AA_SHARED_STORE
               value: "udsf"
+            # The UDSF API root, as the NRF shared store (firecell-5gc.nrfUdsfEndpoint): the
+            # common-src UDSF client appends /capabilities and /<realm>/<storage>/records/...
+            # to it (without the root the UDSF answers 404 and the NEF never gets Ready)
             - name: NEF_AA_UDSF_ENDPOINT
-              value: {{ printf "%s://%s:%v" (ternary "https" "http" .Values.global.sbi.tls.enabled) .Values.udsf.host .Values.udsf.sbiPort | quote }}
+              value: {{ include "firecell-5gc.nrfUdsfEndpoint" . | quote }}
             {{- if not $sbi.tls.enabled }}
             # The Service name in the notification URIs the NEF gives the AMF and the NRF,
             # so that any replica receives them (with TLS the block below sets it): the pod
