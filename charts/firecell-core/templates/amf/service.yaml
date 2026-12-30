@@ -17,6 +17,9 @@
 {{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
 {{- $ciliumLb := eq (include "firecell-5gc.lbProvider" .) "cilium" }}
 {{- $ngapOn := not (or $frontOn $amfN2) }}
+{{- /* LIM-236: the SBI selector of oai-amf, shared with the headless oai-amf-sbi-eps Service. */}}
+{{- $sbiSel := "app: oai-amf" }}
+{{- if $amfWarm }}{{- $sbiSel = printf "%s\nfirecell.io/lease: holder" $sbiSel }}{{- end }}
 # The in-cluster Service of the AMF, always ClusterIP: SBI, NGAP (unless the N2 front or
 # amf.n2Address serves it) and the management port for the NMS. Its name is the AMF's
 # management address, so it stays oai-amf. The outside address (amf.serviceType, default
@@ -54,10 +57,8 @@ spec:
       protocol: TCP
     {{- end }}
   selector:
-    app: oai-amf
-    {{- if $amfWarm }}
-    firecell.io/lease: holder
-    {{- end }}
+    {{- $sbiSel | nindent 4 }}
+{{- include "firecell-5gc.sbiEpsService" (dict "root" . "nf" "amf" "selector" $sbiSel) }}
 {{- $n2Name := toString (dig "headlessN2" "serviceName" "oai-amf-n2" .Values.amf) }}
 {{- if and (include "firecell-5gc.amfHeadlessN2On" .) (or (eq $n2Name "oai-amf") (and (eq $n2Name "oai-amf-external") (ne $amfSvcType "ClusterIP"))) }}
 {{- fail (printf "amf.headlessN2.serviceName %q: oai-amf and oai-amf-external are the AMF's own Services" $n2Name) }}

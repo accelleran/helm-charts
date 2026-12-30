@@ -1,4 +1,6 @@
 {{- if .Values.nssf.enabled }}
+{{- /* LIM-236: the SBI selector, shared with the headless oai-nssf-sbi-eps Service. */}}
+{{- $sbiSel := "app: oai-nssf" }}
 {{- $cfg := .Values.nssf.config }}
 {{- $sbi := .Values.global.sbi }}
 apiVersion: v1
@@ -25,5 +27,6 @@ spec:
       targetPort: {{ $cfg.http2Port }}
       protocol: TCP
   selector:
-    app: oai-nssf
+    {{- $sbiSel | nindent 4 }}
+{{- include "firecell-5gc.sbiEpsService" (dict "root" . "nf" "nssf" "selector" $sbiSel) }}
 {{- end }}

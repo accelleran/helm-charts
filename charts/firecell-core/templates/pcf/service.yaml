@@ -1,4 +1,7 @@
 {{- if .Values.pcf.enabled }}
+{{- /* LIM-236: the SBI selector, shared with the headless oai-pcf-sbi-eps Service. */}}
+{{- $sbiSel := "app: oai-pcf" }}
+{{- with (include "firecell-5gc.nfWsSelector" (dict "root" . "nf" "pcf")) }}{{- $sbiSel = printf "%s\n%s" $sbiSel . }}{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -30,10 +33,8 @@ spec:
       targetPort: 8080
       protocol: TCP
   selector:
-    app: oai-pcf
-    {{- with (include "firecell-5gc.nfWsSelector" (dict "root" $ "nf" "pcf")) }}
-    {{- . | nindent 4 }}
-    {{- end }}
+    {{- $sbiSel | nindent 4 }}
+{{- include "firecell-5gc.sbiEpsService" (dict "root" . "nf" "pcf" "selector" $sbiSel) }}
 {{- end }}
 {{- if include "firecell-5gc.pcfAa" . }}
 ---
