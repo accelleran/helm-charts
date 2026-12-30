@@ -105,3 +105,12 @@ tests:
     asserts:
       - notMatchRegexRaw: {pattern: "NOTE: NETCONF"}
       - notMatchRegexRaw: {pattern: "WARNING:"}
+
+  - it: the notes name an element with requireSecret true and no Secret
+    template: templates/NOTES.txt
+    set:
+      cuCp.o1.netconf.requireSecret: true
+      cuUp.o1.netconf.requireSecret: false
+    asserts:
+      - matchRegexRaw: {pattern: "NOTE: NETCONF of cu-cp stays off"}
+      - notMatchRegexRaw: {pattern: "NOTE: NETCONF of cu-up stays off"}

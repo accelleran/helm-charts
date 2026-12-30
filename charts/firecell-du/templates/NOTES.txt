@@ -7,7 +7,7 @@ firecell-du {{ .Chart.Version }} installed as "{{ .Release.Name }}" in namespace
 O1 NETCONF endpoint for NMS element registration:
   netconf://{{ $i.name }}.{{ include "firecell-du.namespace" . }}.svc.cluster.local:{{ $i.o1.port }}
 {{- $n := $i.o1.netconf | default dict }}
-{{- if and (not (include "firecell-du.o1NetconfSecret" (dict "netconf" $n "name" $i.name "path" "o1.netconf"))) (kindIs "invalid" $n.requireSecret) }}
+{{- if and (not (include "firecell-du.o1NetconfSecret" (dict "netconf" $n "name" $i.name "path" "o1.netconf"))) (ne (toString $n.requireSecret) "false") }}
 
 NOTE: NETCONF of {{ $i.name }} stays off, and the NMS shows it as unreachable, until
 o1.netconf.existingSecret names a Secret with the public key of the NMS (in a lab:

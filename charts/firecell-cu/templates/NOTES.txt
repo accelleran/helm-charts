@@ -23,7 +23,7 @@ WARNING: {{ $el.name }} keeps its NETCONF host key and O1 overlay in a directory
 not pinned to a node: on another node it starts without them. Set {{ $el.key }}.nodeSelector
 (kubernetes.io/hostname) or {{ $el.key }}.o1.stateClaim.
 {{- end }}
-{{- if and (not (include "firecell-cu.o1NetconfSecret" (dict "netconf" $n "name" $el.name "path" (printf "%s.o1.netconf" $el.key)))) (kindIs "invalid" $n.requireSecret) }}
+{{- if and (not (include "firecell-cu.o1NetconfSecret" (dict "netconf" $n "name" $el.name "path" (printf "%s.o1.netconf" $el.key)))) (ne (toString $n.requireSecret) "false") }}
 
 NOTE: NETCONF of {{ $el.name }} stays off, and the NMS shows it as unreachable, until
 {{ $el.key }}.o1.netconf.existingSecret names a Secret with the public key of the NMS (in a lab:

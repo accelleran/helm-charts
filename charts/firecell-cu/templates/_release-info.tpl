@@ -31,11 +31,21 @@ Usage: include "firecell-cu.releaseInfo.images" (dict "root" $ "templates" (list
 {{/*
 This render as a release record: release, namespace, chart, appVersion,
 revision, renderedAt (UTC), valuesDigest and images. The values only enter
-as a digest, so no setting, password or Secret content ever lands here.
-Usage: include "firecell-cu.releaseInfo.record" (dict "root" $ "namespace" $ns "templates" (list ...))
+as a digest, so no setting, password or Secret content ever lands here. The
+passwords, given as value paths, are left out of the digest.
+Usage: include "firecell-cu.releaseInfo.record" (dict "root" $ "namespace" $ns "templates" (list ...) "passwords" (list "a.b" ...))
 */}}
 {{- define "firecell-cu.releaseInfo.record" -}}
 {{- $root := .root -}}
+{{- $values := deepCopy $root.Values -}}
+{{- range $path := .passwords -}}
+{{- $at := $values -}}
+{{- $keys := splitList "." $path -}}
+{{- range initial $keys -}}
+{{- $at = ternary (get $at .) dict (hasKey $at .) | default dict -}}
+{{- end -}}
+{{- $_ := unset $at (last $keys) -}}
+{{- end -}}
 {{- toJson (dict
   "release" $root.Release.Name
   "namespace" .namespace
@@ -43,7 +53,7 @@ Usage: include "firecell-cu.releaseInfo.record" (dict "root" $ "namespace" $ns "
   "appVersion" $root.Chart.AppVersion
   "revision" $root.Release.Revision
   "renderedAt" (dateInZone "2006-01-02T15:04:05Z07:00" (now) "UTC")
-  "valuesDigest" (printf "sha256:%s" (toJson $root.Values | sha256sum))
+  "valuesDigest" (printf "sha256:%s" (toJson $values | sha256sum))
   "images" (include "firecell-cu.releaseInfo.images" (dict "root" $root "templates" .templates) | fromJson)
 ) -}}
 {{- end -}}
