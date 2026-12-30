@@ -1976,6 +1976,15 @@ n2front:
     ifaces: []
     # -- N2F_UDSF_ADOPTION_GRACE_MS. Empty: the UDSF's UDSF_ADOPTION_GRACE_MS as this chart sets it (udsf.redis.sentinel.adoptionGraceMs on a Sentinel site), else 2000. AD-283: with this chart's UDSF an explicit value must equal that G (above it two fronts hold the compatibility address at once, below it none does for a while). Only when udsf.host names another UDSF (not this chart's UDSF Service) may it differ, and it is then required: set it equal to that UDSF's UDSF_ADOPTION_GRACE_MS. On SIGTERM the holder needs ceil((G - 850 + 2 x UDSF RPC) / 1000) + 1 s of the pods' 30 s grace period; the render checks it.
     adoptionGraceMs: ""
+    # N2F_COMPAT_TAKEOVER_ABORT (LIM-164, accelleran/cn5g-n2-front#67): the
+    # holder serving the compatibility address records its associations in
+    # the UDSF, and after an unplanned move the next holder sends each one an
+    # SCTP ABORT right after its announcements, so an idle gNB sets up again
+    # at once instead of at its next HEARTBEAT (~30 s). Uses the NET_RAW the
+    # holder already has with compat on. Needs compat.addrs and an n2-front
+    # image with the switch. true or false only (unset: false); any other
+    # value fails the render.
+    # takeoverAbort: true
   image:
     # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required, no default: for example ghcr.io/accelleran/cn5g-n2-front (CI tags pr-<N>-<sha>, edge-<sha>).
     repository: ""
