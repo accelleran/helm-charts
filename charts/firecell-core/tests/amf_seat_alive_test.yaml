@@ -1,0 +1,74 @@
+# LIM-177: an A-A AMF seat waits, not Ready and with no NGAP bound, while its seat
+# lease is held elsewhere or its SBI path check fails (accelleran/cn5g-amf#444).
+# Its startup and liveness probes read /alive: /health, or the standby file the
+# seat touches in every wait loop, at most 30 s old. Readiness is unchanged.
+# Base: examples/fc-ha-setup3.yaml (seats, no ready marker).
+suite: AMF seats alive while waiting (LIM-177)
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "seats: startup and liveness on /alive, readiness /health, standby file set"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].startupProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].livenessProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].readinessProbe.httpGet.path
+          value: /health
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: NF_STANDBY_FILE, value: /run/nf-ready/standby}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: STANDBY_FILE, value: /run/nf-ready/standby}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: NF_STANDBY_ANSWERED_FILE}
+          any: true
+
+  - it: "seats without the ready marker: the nf-ready volume is still mounted"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].volumeMounts
+          content: {name: nf-ready, mountPath: /run/nf-ready}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: nf-ready}
+          any: true
+
+  - it: "seats with the ready marker: readiness /ready, startup still /alive"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.readyMarker.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].readinessProbe.httpGet.path
+          value: /ready
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].startupProbe.httpGet.path
+          value: /alive
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: NF_READY_FILE, value: /run/nf-ready/ready}
+
+  - it: "refuses seats with httpRequestTimeoutMs 30000 or more"
+    template: templates/amf/deployment.yaml
+    set:
+      coreConfig.httpRequestTimeoutMs: 30000
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.enabled needs coreConfig.httpRequestTimeoutMs below 30000"

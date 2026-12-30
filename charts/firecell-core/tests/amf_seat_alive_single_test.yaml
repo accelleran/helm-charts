@@ -1,0 +1,30 @@
+# LIM-177: the single AMF (no seats, no warm standby, no N2D-1) keeps /health
+# for startup and liveness and gets no standby file or nf-ready volume.
+suite: AMF single keeps /health (LIM-177)
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "single AMF: /health probes, no standby file, no nf-ready"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].startupProbe.httpGet.path
+          value: /health
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "amf")].livenessProbe.httpGet.path
+          value: /health
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: NF_STANDBY_FILE}
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: nf-ready}
+          any: true
