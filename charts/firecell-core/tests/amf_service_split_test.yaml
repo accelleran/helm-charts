@@ -12,8 +12,9 @@ tests:
     set:
       network.amfExternalIP: 198.51.100.20
     asserts:
+      # oai-amf, oai-amf-external and the default headless oai-amf-n2.
       - hasDocuments:
-          count: 2
+          count: 3
       - documentIndex: 0
         equal:
           path: metadata.name
@@ -80,16 +81,23 @@ tests:
               port: 38412
               targetPort: 38412
               protocol: SCTP
-  - it: "network.amfServiceType ClusterIP: only oai-amf"
+  - it: "network.amfServiceType ClusterIP: no oai-amf-external"
     set:
       network.amfServiceType: ClusterIP
     asserts:
+      # oai-amf and the default headless oai-amf-n2.
       - hasDocuments:
-          count: 1
-      - equal:
+          count: 2
+      - documentIndex: 0
+        equal:
           path: metadata.name
           value: oai-amf
-      - contains:
+      - documentIndex: 1
+        equal:
+          path: metadata.name
+          value: oai-amf-n2
+      - documentIndex: 0
+        contains:
           path: spec.ports
           any: true
           content:

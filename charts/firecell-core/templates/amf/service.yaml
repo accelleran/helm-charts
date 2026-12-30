@@ -59,7 +59,7 @@ spec:
     firecell.io/lease: holder
     {{- end }}
 {{- $n2Name := toString (dig "headlessN2" "serviceName" "oai-amf-n2" .Values.amf) }}
-{{- if and (dig "headlessN2" "enabled" false .Values.amf) (or (eq $n2Name "oai-amf") (and (eq $n2Name "oai-amf-external") (ne $amfSvcType "ClusterIP"))) }}
+{{- if and (include "firecell-5gc.amfHeadlessN2On" .) (or (eq $n2Name "oai-amf") (and (eq $n2Name "oai-amf-external") (ne $amfSvcType "ClusterIP"))) }}
 {{- fail (printf "amf.headlessN2.serviceName %q: oai-amf and oai-amf-external are the AMF's own Services" $n2Name) }}
 {{- end }}
 {{- if ne $amfSvcType "ClusterIP" }}
@@ -121,7 +121,7 @@ spec:
     firecell.io/lease: holder
     {{- end }}
 {{- end }}
-{{- if dig "headlessN2" "enabled" false .Values.amf }}
+{{- if include "firecell-5gc.amfHeadlessN2On" . }}
 ---
 apiVersion: v1
 kind: Service
@@ -142,8 +142,11 @@ spec:
   # stays in the N2 DNS answer.
   {{- end }}
   {{- /* Unset: true without warm standby (as before), false with it (W3H: a
-         labelled pod that is not Ready must leave the N2 DNS answer). */}}
-  publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}{{ not $amfWarm }}{{ end }}
+         labelled pod that is not Ready must leave the N2 DNS answer), and false
+         with the active-active seats (D-12: without the front, a gNB that
+         resolves this name must not get a seat that is starting or draining). */}}
+  {{- $amfAaN2 := include "firecell-5gc.amfAaWorkload" . }}
+  publishNotReadyAddresses: {{ if hasKey (.Values.amf.headlessN2 | default dict) "publishNotReadyAddresses" }}{{ .Values.amf.headlessN2.publishNotReadyAddresses }}{{ else }}{{ not (or $amfWarm $amfAaN2) }}{{ end }}
   selector:
     app: oai-amf
     {{- if $amfWarm }}
