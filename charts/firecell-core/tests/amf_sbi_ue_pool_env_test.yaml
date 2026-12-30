@@ -1,0 +1,60 @@
+# amf.sbiUePool (LIM-163): AMF_SBI_UE_POOL on the AMF container. Unset or off renders
+# no env item, as before the key existed.
+suite: amf sbi ue pool env
+templates:
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-LIM163-C1 default (unset): no AMF_SBI_UE_POOL"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SBI_UE_POOL
+          any: true
+
+  - it: "U-LIM163-C2 off: no AMF_SBI_UE_POOL"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.sbiUePool.mode: "off"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SBI_UE_POOL
+          any: true
+
+  - it: "U-LIM163-C3 on renders AMF_SBI_UE_POOL=on"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.sbiUePool.mode: "on"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SBI_UE_POOL
+            value: "on"
+
+  - it: "U-LIM163-C4 an unquoted YAML boolean true is on"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.sbiUePool.mode: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_SBI_UE_POOL
+            value: "on"
+
+  - it: "U-LIM163-C5 an unknown mode fails the render"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.sbiUePool.mode: maybe
+    asserts:
+      - failedTemplate:
+          errorMessage: 'amf.sbiUePool.mode must be one of [off on] (got "maybe")'
