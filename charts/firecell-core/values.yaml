@@ -2423,11 +2423,13 @@ smf:
     # makes the guard exit 1 (crash loop): the pod is NotReady because a container is not
     # running (the guard has no probe of its own). This mode adds NET_ADMIN and NET_RAW to
     # the smf container (address, routes, probe, gARP).
-    # upfPeers: every UPF N4 address the seats associate with (routed via net1 as /32). fc-ha
+    # upfPeers: every UPF N4 address the seats associate with (routed via net1 as /32),
+    # including edge UPFs (N9/ULCL): the render refuses an SMF upfs[].host given as an IPv4
+    # address that is not listed (COND-28). fc-ha
     # values (D-81, LAB-C pre-gate evidence/d81): parent enp2s0f1np1, seats .114/.115.
     # n4Seat:
     #   addrs: ["192.168.26.114/32", "192.168.26.115/32"]   # one per seat, len = replicas
-    #   upfPeers: ["192.168.26.111/32", "192.168.26.113/32"]
+    #   upfPeers: ["192.168.26.111/32", "192.168.26.113/32", "192.168.26.112/32"]
     #   masterInterface: enp2s0f1np1   # parent NIC of the UPF members' N4 host macvlans
     #   nadName: smf-n4-seat
     #   garpCount: 2                   # gARPs after the add, 1-10 (spacing: the SMF)
