@@ -3087,6 +3087,34 @@ one shared helper is a follow-up.
 {{- fail (printf "smf.activeActive.n4Seat: %q is both a seat address and a UPF peer (D-81)" (toString .)) -}}
 {{- end -}}
 {{- end -}}
+{{- /* COND-28: PFCP is bound to the seat address, and only upfPeers are routed via
+     net1. A UPF the SMF config names by an IPv4 address (upfs[].host) that is not a peer
+     gets N4 via eth0 with the seat address as source: dropped or masqueraded, and the SMF
+     only warns at start. The host is computed as in _oai-basic-nrf-config.tpl upfs[];
+     an FQDN host cannot be checked here. */ -}}
+{{- $peerIps := dict -}}
+{{- range $peers -}}{{- $_ := set $peerIps (trimSuffix "/32" (toString .)) true -}}{{- end -}}
+{{- $ipv4 := "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$" -}}
+{{- $root := . -}}
+{{- $hosts := list -}}
+{{- if .Values.upf.instances -}}
+{{- range .Values.upf.instances -}}
+{{- if dig "inSmfPool" true . -}}
+{{- if and $root.Values.upf.enabled (include "firecell-5gc.upfHaOn" (dict "ctx" $root "inst" .)) -}}
+{{- $hosts = append $hosts (get (get . "ha" | default dict) "pfcpNodeId" | default "" | toString | trim) -}}
+{{- else -}}
+{{- $hosts = append $hosts (.pfcpHost | default .hostPfcpIP | default "" | toString) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- $hosts = append $hosts (include "firecell-5gc.upfPfcpHost" .Values) -}}
+{{- end -}}
+{{- range $hosts -}}
+{{- if and (regexMatch $ipv4 .) (not (hasKey $peerIps .)) -}}
+{{- fail (printf "smf.activeActive.n4Seat.upfPeers: the SMF config names the UPF %s (upfs[].host) but upfPeers has no %s/32: PFCP from the seat address would leave via eth0 and be dropped (COND-28, D-81)" . .) -}}
+{{- end -}}
+{{- end -}}
 {{- if not $s.masterInterface -}}
 {{- fail "smf.activeActive.n4Seat.masterInterface: the parent NIC of net1, the NIC of the UPF members' N4 host macvlans (the same name on every node that can run a seat) (D-81)" -}}
 {{- end -}}
