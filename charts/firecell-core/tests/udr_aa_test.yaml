@@ -1,0 +1,108 @@
+# D-80 U-3: udr.ha.mode activeActive. Two or more Ready UDR replicas, no writer lease:
+# no UDSF endpoint, no shared instance name, no holder label or lease ServiceAccount, so
+# every process starts lease-free with its own random NF instance ID. The writers meet in
+# the database (accelleran/cn5g-udr#98).
+suite: udr activeActive (D-80 U-3)
+templates:
+  - templates/udr/deployment.yaml
+  - templates/udr/service.yaml
+  - templates/ha/nf-ha-pdb.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udr.ha.mode: activeActive
+tests:
+  - it: "U-UDRAA-1 two replicas, one pod at a time, spread, no lease env, no ServiceAccount"
+    template: templates/udr/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.strategy.rollingUpdate
+          value: {maxSurge: 0, maxUnavailable: 1}
+      - isNotNull:
+          path: spec.template.spec.affinity.podAntiAffinity
+      - isNull:
+          path: spec.template.spec.serviceAccountName
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          content: {name: UDR_UDSF_ENDPOINT}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          content: {name: UDR_INSTANCE_NAME}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "udr")].env
+          content: {name: NF_STANDBY_FILE}
+          any: true
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "udr")].startupProbe.httpGet.path
+          value: /health
+
+  - it: "U-UDRAA-2 ha.replicas 3"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.replicas: 3
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+
+  - it: "U-UDRAA-3 the Service selects every UDR pod (no holder label)"
+    template: templates/udr/service.yaml
+    asserts:
+      - equal:
+          path: spec.selector
+          value: {app: oai-udr}
+      - isNull:
+          path: spec.internalTrafficPolicy
+
+  - it: "U-UDRAA-4 global.sbi.nodeLocalServices udr: internalTrafficPolicy Local"
+    template: templates/udr/service.yaml
+    set:
+      global.sbi.nodeLocalServices: [udr]
+    asserts:
+      - equal:
+          path: spec.internalTrafficPolicy
+          value: Local
+
+  - it: "U-UDRAA-5 PodDisruptionBudget maxUnavailable 1"
+    template: templates/ha/nf-ha-pdb.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-udr
+    asserts:
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+
+  - it: "U-UDRAA-6 refuses a warm-standby key with activeActive"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.leaseTtlSeconds: 5
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.ha.leaseTtlSeconds is a warm-standby key; udr.ha.mode activeActive has no writer lease"
+
+  - it: "U-UDRAA-7 refuses steering with activeActive"
+    template: templates/udr/deployment.yaml
+    set:
+      udr.ha.steering: readiness
+    asserts:
+      - failedTemplate:
+          errorPattern: "udr.ha.steering is a warm-standby key"
+
+  - it: "U-UDRAA-8 refuses node-local udr in warmStandby"
+    template: templates/udr/service.yaml
+    set:
+      udr.ha.mode: warmStandby
+      udsf.enabled: true
+      global.sbi.nodeLocalServices: [udr]
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.nodeLocalServices udr needs udr.ha.mode activeActive"
