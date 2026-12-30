@@ -33,13 +33,24 @@
        startup and liveness probes read /alive (/health passes OR the standby file
        the AMF touches while it waits for the lease is at most 30 s old); only
        readiness (the ready marker) depends on the lease. Without that a UDSF outage
-       or a long restore would kill the waiting AMF and end in CrashLoopBackOff. */}}
-{{- $amfAlive := or $amfWarm (eq $amfN2 "true") }}
+       or a long restore would kill the waiting AMF and end in CrashLoopBackOff.
+       LIM-177: the A-A seats too. A seat binds NGAP only after its seat lease, and
+       it waits (not Ready) while the seat lease is held elsewhere or its SBI path
+       check fails (accelleran/cn5g-amf#444: post-heal wait, 120 s cap, 600 s
+       backstop). Every seat wait loop touches the standby file (at most 5 s apart;
+       each SBI check request is bounded at 3 s), and the start clears it, so a
+       serving seat's /alive is /health again. With /health the 60 s startup probe
+       killed a waiting seat and CrashLoopBackOff decided when it came back (NB-240b:
+       heal + 87 s). */}}
+{{- $amfAlive := or $amfWarm (eq $amfN2 "true") (not (empty $aaOn)) }}
 {{- if and $amfN2 (not ((.Values.amf.readyMarker | default dict).enabled)) }}
 {{- fail "amf.n2Address.enabled (N2D-1) needs amf.readyMarker.enabled: the AMF binds NGAP only while it holds the lease, so readiness must come from the ready marker, and startup/liveness from /alive (the standby file in the same in-memory volume)" }}
 {{- end }}
 {{- if and $amfN2 (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
 {{- fail "amf.n2Address.enabled (N2D-1) needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered UDSF lease attempt blocks for up to this timeout, and the standby file that keeps a waiting AMF alive goes stale after 30 s" }}
+{{- end }}
+{{- if and $aaOn (ge (int64 (.Values.coreConfig.httpRequestTimeoutMs | default 3000)) 30000) }}
+{{- fail "amf.activeActive.enabled needs coreConfig.httpRequestTimeoutMs below 30000: one unanswered seat lease attempt blocks for up to this timeout, and the standby file that keeps a waiting seat alive (/alive, LIM-177) goes stale after 30 s" }}
 {{- end }}
 {{- if and $amfWarm (not $amfUdsf) }}
 {{- fail "amf.warmStandby.enabled needs the UDSF (udsf.enabled or coreConfig.amf.enableUdsf yes): the writer lease decides which replica serves" }}
@@ -223,7 +234,8 @@ spec:
             {{- if $amfAlive }}
             # WS-6 liveness: touched while waiting for the writer lease
             # (accelleran/cn5g-amf#241); the sidecar's /alive reads it.
-            {{- /* Also in N2D-1 mode (I-1), where NGAP is bound only with the lease. */}}
+            {{- /* Also in N2D-1 mode (I-1), where NGAP is bound only with the lease, and for
+                   the seats (LIM-177: seat lease and SBI path check waits). */}}
             - name: NF_STANDBY_FILE
               value: /run/nf-ready/standby
             {{- end }}
@@ -467,7 +479,9 @@ spec:
               mountPath: /etc/amf/seat-auth
               readOnly: true
             {{- end }}
-            {{- if $readyMarker }}
+            {{- /* LIM-177: also without the ready marker when /alive is used (the seats):
+                   the standby file is in the same in-memory volume. */}}
+            {{- if or $readyMarker $amfAlive }}
             - name: nf-ready
               mountPath: /run/nf-ready
             {{- end }}
@@ -483,7 +497,7 @@ spec:
           resources:
             {{- toYaml .Values.amf.resources | nindent 12 }}
           {{- /* AD-152: the seats use the same probes as the Deployment (#1969: startup /health, or
-                 /alive with warm standby, which the seats refuse; readiness /ready with
+                 /alive with warm standby, N2D-1 or the seats (LIM-177); readiness /ready with
                  amf.readyMarker). FIXME(owner: lane1): whether the AMF ready marker is the
                  per-seat ready marker. */}}
           {{- include "firecell-5gc.nfStartupProbe" (dict "path" (ternary "/alive" "/health" $amfAlive)) | nindent 10 }}
@@ -545,7 +559,7 @@ spec:
             claimName: oai-amf-cm-state
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
-        {{- if $readyMarker }}
+        {{- if or $readyMarker $amfAlive }}
         {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
         {{- end }}
         {{- if $amfWarm }}
