@@ -5,6 +5,10 @@
        labels firecell.io/lease=holder serves (SBI, N4, MnS), so both Services
        select it. smf/deployment.yaml refuses warm standby with hostNetwork. */}}
 {{- $smfWarm := (.Values.smf.warmStandby | default dict).enabled | default false }}
+{{- /* LIM-236: the SBI selector of oai-smf, shared with the headless oai-smf-sbi-eps Service
+       (refused with hostNetwork, where oai-smf has manual Endpoints). */}}
+{{- $sbiSel := "app: oai-smf" }}
+{{- if $smfWarm }}{{- $sbiSel = printf "%s\nfirecell.io/lease: holder" $sbiSel }}{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -41,11 +45,9 @@ spec:
     {{- end }}
   {{- if not $smfHostNet }}
   selector:
-    app: oai-smf
-    {{- if $smfWarm }}
-    firecell.io/lease: holder
-    {{- end }}
+    {{- $sbiSel | nindent 4 }}
   {{- end }}
+{{- include "firecell-5gc.sbiEpsService" (dict "root" . "nf" "smf" "selector" $sbiSel) }}
 {{- if $smfHostNet }}
 ---
 # hostNetwork SMF binds SBI on cni0 ({{ $smfSbiIP }}), not node primary IP — fix Endpoints manually.

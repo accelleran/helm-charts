@@ -1,0 +1,236 @@
+# LIM-236: global.sbi.endpointFailover, the SBI client's dead-endpoint failover
+# (cn5g-common-src SBI_CLIENT_RETRY=endpoints). Off (default): nothing rendered, the
+# SBI client env as before (global.sbi.clientRetry). On: one headless <service>-sbi-eps
+# per enabled target (clusterIP None, publishNotReadyAddresses false, the selector of
+# the ClusterIP SBI Service, the container ports), and on the listed clients only
+# SBI_CLIENT_RETRY=endpoints, SBI_CLIENT_ENDPOINTS and SBI_CLIENT_CONNECT_TIMEOUT_MS.
+suite: sbi endpoint failover (LIM-236)
+templates:
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/pcf/deployment.yaml
+  - templates/pcf/service.yaml
+  - templates/udr/service.yaml
+  - templates/udsf/service.yaml
+  - templates/nssf/service.yaml
+  - templates/nef/service.yaml
+  - templates/smf/service.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  # --- off ---
+  - it: "U-LIM236-C1 off: no headless SBI Service, oai-pcf as before"
+    template: templates/pcf/service.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.name, value: oai-pcf}
+      - equal: {path: spec.selector, value: {app: oai-pcf}}
+  - it: "U-LIM236-C2 off: no endpoints env on the SMF, clientRetry once kept"
+    set:
+      global.sbi.clientRetry: once
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SBI_CLIENT_RETRY, value: once}
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SBI_CLIENT_CONNECT_TIMEOUT_MS, value: "300"}
+
+  # --- headless Services ---
+  - it: "U-LIM236-C3 on: oai-pcf unchanged plus headless oai-pcf-sbi-eps (Ready pods, container ports)"
+    set:
+      global.sbi.endpointFailover.enabled: true
+    template: templates/pcf/service.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: metadata.name, value: oai-pcf}
+        documentIndex: 0
+      - equal: {path: spec.selector, value: {app: oai-pcf}}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: oai-pcf-sbi-eps}
+        documentIndex: 1
+      - equal: {path: metadata.labels["firecell.io/purpose"], value: sbi-endpoints}
+        documentIndex: 1
+      - equal: {path: spec.clusterIP, value: None}
+        documentIndex: 1
+      - equal: {path: spec.publishNotReadyAddresses, value: false}
+        documentIndex: 1
+      - equal: {path: spec.selector, value: {app: oai-pcf}}
+        documentIndex: 1
+      - equal:
+          path: spec.ports
+          value:
+            - {name: sbi-80, port: 80, targetPort: 80, protocol: TCP}
+            - {name: sbi-8080, port: 8080, targetPort: 8080, protocol: TCP}
+        documentIndex: 1
+  - it: "U-LIM236-C4 on: UDR warm standby, the headless selector keeps the holder label, container port 8080 only"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      udr.ha.mode: warmStandby
+    template: templates/udr/service.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.selector, value: {app: oai-udr, firecell.io/lease: holder}}
+        documentIndex: 0
+      - equal: {path: spec.selector, value: {app: oai-udr, firecell.io/lease: holder}}
+        documentIndex: 1
+      - equal:
+          path: spec.ports
+          value:
+            - {name: sbi-8080, port: 8080, targetPort: 8080, protocol: TCP}
+        documentIndex: 1
+  - it: "U-LIM236-C5 on: the UDSF headless Service follows udsf.serviceName and udsf.sbiPort"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      udsf.serviceName: oai-udsf-cluster
+    template: templates/udsf/service.yaml
+    documentSelector: {path: metadata.name, value: oai-udsf-cluster-sbi-eps}
+    asserts:
+      - equal: {path: spec.selector, value: {app: oai-udsf-cluster}}
+      - equal:
+          path: spec.ports
+          value:
+            - {name: sbi-8080, port: 8080, targetPort: 8080, protocol: TCP}
+  - it: "U-LIM236-C6 on: NSSF ports from nssf.config"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      nssf.enabled: true
+      nssf.config.http1Port: 81
+    template: templates/nssf/service.yaml
+    documentSelector: {path: metadata.name, value: oai-nssf-sbi-eps}
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - {name: sbi-81, port: 81, targetPort: 81, protocol: TCP}
+            - {name: sbi-8080, port: 8080, targetPort: 8080, protocol: TCP}
+  - it: "U-LIM236-C7 on: a disabled NF gets no Service"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      nef.enabled: false
+    template: templates/nef/service.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: "U-LIM236-C8 on: targets limits the headless Services (pcf not listed)"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.targets: [udsf]
+    template: templates/pcf/service.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+
+  # --- client env ---
+  - it: "U-LIM236-C9 on, clients [smf]: the SMF gets the endpoints strategy"
+    set:
+      global.sbi.clientRetry: once
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.clients: [smf]
+      udsf.serviceName: oai-udsf-cluster
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SBI_CLIENT_RETRY, value: endpoints}
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SBI_CLIENT_RETRY, value: once}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SBI_CLIENT_CONNECT_TIMEOUT_MS, value: "300"}
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "smf")].env[?(@.name == "SBI_CLIENT_ENDPOINTS")].value
+          pattern: '(^|,)oai-udr:80=oai-udr-sbi-eps:8080(,|$)'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "smf")].env[?(@.name == "SBI_CLIENT_ENDPOINTS")].value
+          pattern: '(^|,)oai-udsf-cluster:8080=oai-udsf-cluster-sbi-eps:8080(,|$)'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "smf")].env[?(@.name == "SBI_CLIENT_ENDPOINTS")].value
+          pattern: '(^|,)oai-pcf\.firecell-core\.svc\.cluster\.local:8080=oai-pcf-sbi-eps:8080(,|$)'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "smf")].env[?(@.name == "SBI_CLIENT_ENDPOINTS")].value
+          pattern: 'oai-nrf|oai-nssf'
+  - it: "U-LIM236-C10 on, clients [smf]: the AMF (not listed) keeps clientRetry once"
+    set:
+      global.sbi.clientRetry: once
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.clients: [smf]
+    template: templates/amf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: SBI_CLIENT_RETRY, value: once}
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: SBI_CLIENT_RETRY, value: endpoints}
+  - it: "U-LIM236-C11 on, clients [pcf]: the PCF gets the strategy and endpointDownMs"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.clients: [pcf]
+      global.sbi.endpointFailover.connectTimeoutMs: 500
+      global.sbi.endpointFailover.endpointDownMs: 20000
+    template: templates/pcf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: SBI_CLIENT_RETRY, value: endpoints}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: SBI_CLIENT_CONNECT_TIMEOUT_MS, value: "500"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: SBI_CLIENT_ENDPOINT_DOWN_MS, value: "20000"}
+
+  # --- refusals ---
+  - it: "U-LIM236-C12 refused: smf target with smf.hostNetwork"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      smf.hostNetwork: true
+    template: templates/smf/service.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.endpointFailover.targets smf: smf.hostNetwork"
+  - it: "U-LIM236-C13 refused: a target also in global.sbi.nodeLocalServices"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.targets: [udsf]
+      global.sbi.nodeLocalServices: [udsf]
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+    template: templates/udsf/service.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.endpointFailover.targets udsf is also in global.sbi.nodeLocalServices"
+  - it: "U-LIM236-C14 refused: an unknown client"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.clients: [nrf]
+    template: templates/pcf/service.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'global.sbi.endpointFailover.clients: "nrf" is not one of'
+  - it: "U-LIM236-C15 refused: connectTimeoutMs below 50"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.connectTimeoutMs: 10
+    template: templates/pcf/service.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "connectTimeoutMs 10: a whole number 50-30000"
+  - it: "U-LIM236-C16 refused: enabled not a boolean"
+    set:
+      global.sbi.endpointFailover.enabled: "yes"
+    template: templates/pcf/service.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.endpointFailover.enabled must be true or false"

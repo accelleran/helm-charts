@@ -4013,3 +4013,193 @@ Local
 {{- end -}}
 {{- end -}}
 
+
+{{- /*
+  LIM-236: global.sbi.endpointFailover, the SBI client's dead-endpoint failover
+  (cn5g-common-src fix/sbi-endpoint-failover; env contract from the SMF side):
+  - enabled (default false): nothing rendered while off;
+  - targets: the SBI targets that get a headless Service <service>-sbi-eps
+    (clusterIP None, publishNotReadyAddresses false, the same selector as the
+    ClusterIP SBI Service, the container ports): amf, smf, pcf, udm, udr, ausf,
+    nssf, nef, udsf (default all; the NRF comes later);
+  - clients: the NFs whose image carries the endpoints strategy. Only they get
+    SBI_CLIENT_RETRY=endpoints, SBI_CLIENT_ENDPOINTS and
+    SBI_CLIENT_CONNECT_TIMEOUT_MS: an image without it reads "endpoints" as
+    invalid, i.e. off, which would drop global.sbi.clientRetry once. Every other
+    NF keeps global.sbi.clientRetry as before. One of amf, ausf, udm, smf, pcf,
+    udr, nef, nssf;
+  - connectTimeoutMs (default 300, 50-30000): SBI_CLIENT_CONNECT_TIMEOUT_MS;
+  - endpointDownMs (optional, 1000-600000): SBI_CLIENT_ENDPOINT_DOWN_MS (the
+    client skips a failed pod IP this long; unset: its default 10000).
+  SBI_CLIENT_ENDPOINTS: comma-separated <authority>=<headless>:<container port>,
+  for the short Service name and its FQDN (<name>.<ns>.svc.cluster.local), each
+  SBI Service port (the authority as the NFs' URIs give it), the target the
+  container port (a headless name resolves to pod IPs: no Service port remap;
+  oai-udr 80 -> 8080).
+*/ -}}
+{{- define "firecell-5gc.sbiEpsAllTargets" -}}amf smf pcf udm udr ausf nssf nef udsf{{- end -}}
+{{- define "firecell-5gc.sbiEpsAllClients" -}}amf ausf udm smf pcf udr nef nssf{{- end -}}
+
+{{- /* The settings, checked: JSON {enabled, targets[], clients[], connectTimeoutMs, endpointDownMs}. Context: root. */ -}}
+{{- define "firecell-5gc.sbiEpsSettings" -}}
+{{- $c := dig "sbi" "endpointFailover" dict (.Values.global | default dict) | default dict -}}
+{{- $on := $c.enabled | default false -}}
+{{- if not (kindIs "bool" $on) -}}
+{{- fail (printf "global.sbi.endpointFailover.enabled must be true or false, got %v" $on) -}}
+{{- end -}}
+{{- $allT := splitList " " (include "firecell-5gc.sbiEpsAllTargets" .) -}}
+{{- $allC := splitList " " (include "firecell-5gc.sbiEpsAllClients" .) -}}
+{{- $t := $allT -}}
+{{- if hasKey $c "targets" -}}{{- $t = $c.targets | default list -}}{{- end -}}
+{{- $cl := $c.clients | default list -}}
+{{- range list (list "targets" $t $allT) (list "clients" $cl $allC) -}}
+{{- $name := index . 0 -}}{{- $l := index . 1 -}}{{- $ok := index . 2 -}}
+{{- if not (kindIs "slice" $l) -}}
+{{- fail (printf "global.sbi.endpointFailover.%s must be a list of NF names, got %v" $name $l) -}}
+{{- end -}}
+{{- range $l -}}
+{{- if not (has (toString .) $ok) -}}
+{{- fail (printf "global.sbi.endpointFailover.%s: %q is not one of %s" $name (toString .) (join ", " $ok)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $ct := $c.connectTimeoutMs | default 300 -}}
+{{- $ctn := include "firecell-5gc.wholeNumber" $ct -}}
+{{- if or (not $ctn) (lt (int64 $ctn) 50) (gt (int64 $ctn) 30000) -}}
+{{- fail (printf "global.sbi.endpointFailover.connectTimeoutMs %v: a whole number 50-30000 (SBI_CLIENT_CONNECT_TIMEOUT_MS)" $ct) -}}
+{{- end -}}
+{{- $dn := "" -}}
+{{- if and (hasKey $c "endpointDownMs") (ne (toString $c.endpointDownMs) "") -}}
+{{- $dn = include "firecell-5gc.wholeNumber" $c.endpointDownMs -}}
+{{- if or (not $dn) (lt (int64 $dn) 1000) (gt (int64 $dn) 600000) -}}
+{{- fail (printf "global.sbi.endpointFailover.endpointDownMs %v: a whole number 1000-600000 (SBI_CLIENT_ENDPOINT_DOWN_MS)" $c.endpointDownMs) -}}
+{{- end -}}
+{{- end -}}
+{{- if $on -}}
+{{- /* smf.hostNetwork: oai-smf has no selector (manual Endpoints on cni0), so a
+       headless Service with its selector would not list the same address. */ -}}
+{{- if and (has "smf" $t) (.Values.smf.hostNetwork | default false) -}}
+{{- fail "global.sbi.endpointFailover.targets smf: smf.hostNetwork gives oai-smf manual Endpoints (no selector), which a headless Service cannot copy; leave smf out of targets" -}}
+{{- end -}}
+{{- /* global.sbi.nodeLocalServices keeps a caller on its own node's copy; the
+       headless list names every Ready pod, so the two would route differently. */ -}}
+{{- $nl := dig "sbi" "nodeLocalServices" list (.Values.global | default dict) | default list -}}
+{{- range $t -}}
+{{- if has (toString .) $nl -}}
+{{- fail (printf "global.sbi.endpointFailover.targets %s is also in global.sbi.nodeLocalServices: the headless list ignores internalTrafficPolicy Local, so the client would reach the copies on other nodes; use one or the other" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- dict "enabled" $on "targets" $t "clients" $cl "connectTimeoutMs" (int64 $ctn) "endpointDownMs" $dn | toJson -}}
+{{- end -}}
+
+{{- /* Whether the target nf gets its headless Service: "true" or "". Context: dict root nf. */ -}}
+{{- define "firecell-5gc.sbiEpsTarget" -}}
+{{- $s := include "firecell-5gc.sbiEpsSettings" .root | fromJson -}}
+{{- if and $s.enabled (has .nf $s.targets) -}}true{{- end -}}
+{{- end -}}
+
+{{- /* The ClusterIP SBI Service of a target, its SBI Service ports and their
+       container ports: JSON {name, enabled, ports: [[servicePort, containerPort]]}. Context: dict root nf. */ -}}
+{{- define "firecell-5gc.sbiEpsTargetInfo" -}}
+{{- $v := .root.Values -}}
+{{- $nf := .nf -}}
+{{- $name := printf "oai-%s" $nf -}}
+{{- $en := (index $v $nf | default dict).enabled | default false -}}
+{{- $ports := list (list 80 80) (list 8080 8080) -}}
+{{- if eq $nf "udr" -}}
+{{- $ports = list (list 80 8080) (list 8080 8080) -}}
+{{- else if eq $nf "nssf" -}}
+{{- $p1 := int64 $v.nssf.config.http1Port -}}{{- $p2 := int64 $v.nssf.config.http2Port -}}
+{{- $ports = list (list $p1 $p1) (list $p2 $p2) -}}
+{{- else if eq $nf "nef" -}}
+{{- $p1 := int64 $v.nef.config.sbiPort -}}{{- $p2 := int64 $v.nef.config.sbiHttp2Port -}}
+{{- $ports = list (list $p1 $p1) (list $p2 $p2) -}}
+{{- else if eq $nf "udsf" -}}
+{{- $name = $v.udsf.serviceName -}}
+{{- $p := int64 $v.udsf.sbiPort -}}
+{{- $ports = list (list 80 $p) (list $p $p) -}}
+{{- end -}}
+{{- dict "name" $name "enabled" $en "ports" $ports | toJson -}}
+{{- end -}}
+
+{{- /* SBI_CLIENT_ENDPOINTS over the enabled targets. Context: root. */ -}}
+{{- define "firecell-5gc.sbiEpsEndpoints" -}}
+{{- $root := . -}}
+{{- $s := include "firecell-5gc.sbiEpsSettings" . | fromJson -}}
+{{- $out := list -}}
+{{- range $s.targets -}}
+{{- $i := include "firecell-5gc.sbiEpsTargetInfo" (dict "root" $root "nf" (toString .)) | fromJson -}}
+{{- if $i.enabled -}}
+{{- $eps := printf "%s-sbi-eps" $i.name -}}
+{{- range list $i.name (printf "%s.%s.svc.cluster.local" $i.name $root.Values.global.namespace) -}}
+{{- $host := . -}}
+{{- range $i.ports -}}
+{{- $out = append $out (printf "%s:%d=%s:%d" $host (int64 (index . 0)) $eps (int64 (index . 1))) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $out | uniq | join "," -}}
+{{- end -}}
+
+{{- /* The SBI client env of an NF: with the failover on and nf in clients, the
+       endpoints strategy; otherwise global.sbi.clientRetry as before on the NFs
+       that had it (amf, ausf, udm, smf), nothing on the others. Context: dict root nf. */ -}}
+{{- define "firecell-5gc.sbiClientEnv" -}}
+{{- $s := include "firecell-5gc.sbiEpsSettings" .root | fromJson -}}
+{{- if and $s.enabled (has .nf $s.clients) -}}
+# SBI client dead-endpoint failover (global.sbi.endpointFailover, LIM-236)
+- name: SBI_CLIENT_RETRY
+  value: "endpoints"
+- name: SBI_CLIENT_ENDPOINTS
+  value: {{ include "firecell-5gc.sbiEpsEndpoints" .root | quote }}
+- name: SBI_CLIENT_CONNECT_TIMEOUT_MS
+  value: {{ $s.connectTimeoutMs | toString | quote }}
+{{- if $s.endpointDownMs }}
+- name: SBI_CLIENT_ENDPOINT_DOWN_MS
+  value: {{ $s.endpointDownMs | toString | quote }}
+{{- end }}
+{{- else if has .nf (list "amf" "ausf" "udm" "smf") -}}
+{{- include "firecell-5gc.sbiClientRetryEnv" .root -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The headless Service <name>-sbi-eps of a target (LIM-236). selector: the
+       ClusterIP SBI Service's selector, rendered by its own template (the same
+       keys). Context: dict root nf selector. */ -}}
+{{- define "firecell-5gc.sbiEpsService" -}}
+{{- if include "firecell-5gc.sbiEpsTarget" (dict "root" .root "nf" .nf) -}}
+{{- $i := include "firecell-5gc.sbiEpsTargetInfo" (dict "root" .root "nf" .nf) | fromJson }}
+---
+# LIM-236: the SBI client's endpoint list for {{ $i.name }} (SBI_CLIENT_ENDPOINTS): the
+# Ready pods only, the same selector as {{ $i.name }}, the container port(s)
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $i.name }}-sbi-eps
+  namespace: {{ .root.Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" .root | nindent 4 }}
+    app: {{ $i.name }}
+    tier: core-network
+    firecell.io/purpose: sbi-endpoints
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  ports:
+    {{- $seen := list }}
+    {{- range $i.ports }}
+    {{- $cp := int64 (index . 1) }}
+    {{- if not (has $cp $seen) }}
+    {{- $seen = append $seen $cp }}
+    - name: sbi-{{ $cp }}
+      port: {{ $cp }}
+      targetPort: {{ $cp }}
+      protocol: TCP
+    {{- end }}
+    {{- end }}
+  selector:
+    {{- .selector | nindent 4 }}
+{{- end -}}
+{{- end -}}
