@@ -35,8 +35,8 @@
        or a long restore would kill the waiting AMF and end in CrashLoopBackOff.
        LIM-177: the A-A seats too. A seat binds NGAP only after its seat lease, and
        it waits (not Ready) while the seat lease is held elsewhere or its SBI path
-       check fails (accelleran/cn5g-amf#444: post-heal wait, 120 s cap, 600 s
-       backstop). Every seat wait loop touches the standby file (at most 5 s apart;
+       check fails (accelleran/cn5g-amf#444: post-heal wait, capped by
+       AMF_SEAT_SBI_CHECK_MAX_WAIT_S, default 300 s, LIM-189). Every seat wait loop touches the standby file (at most 5 s apart;
        each SBI check request is bounded at 3 s), and the start clears it, so a
        serving seat's /alive is /health again. With /health the 60 s startup probe
        killed a waiting seat and CrashLoopBackOff decided when it came back (NB-240b:
