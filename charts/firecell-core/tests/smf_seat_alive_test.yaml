@@ -1,0 +1,54 @@
+# LIM-177: an SMF seat waits, not Ready, for its seat lease (an isolated seat whose UDSF
+# does not answer, a lease still held). Its startup and liveness probes read /alive, and
+# both standby files are set: with NF_STANDBY_ANSWERED_FILE the SMF touches
+# NF_STANDBY_FILE on every acquire round (two signals). Readiness stays the seats' own
+# exec ready file. Base: examples/fc-ha-setup3.yaml (SMF seats).
+suite: SMF seats alive while waiting (LIM-177)
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "SMF seats: startup and liveness /alive, both standby files, nf-ready mounted"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "smf")].startupProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "smf")].livenessProbe.httpGet.path
+          value: /alive
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: NF_STANDBY_FILE, value: /run/nf-ready/standby}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: NF_STANDBY_ANSWERED_FILE, value: /run/nf-ready/standby-answered}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: NF_READY_FILE, value: /tmp/nf-ready}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].volumeMounts
+          content: {name: nf-ready, mountPath: /run/nf-ready}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: STANDBY_FILE, value: /run/nf-ready/standby}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: NF_LEASE_LABEL}
+          any: true
+
+  - it: "refuses SMF seats with httpRequestTimeoutMs 30000 or more"
+    template: templates/smf/deployment.yaml
+    set:
+      coreConfig.httpRequestTimeoutMs: 30000
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs coreConfig.httpRequestTimeoutMs below 30000"
