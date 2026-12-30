@@ -1,0 +1,328 @@
+# The NETCONF login of the CU-UP (cuUp.o1.netconf): the Secret, what the pod gets, and the
+# refusals. The public keys are made up.
+suite: CU-UP O1 NETCONF login
+release:
+  name: t
+  namespace: oran
+templates:
+  - templates/cu-up/deployment.yaml
+  - templates/o1-netconf-secret.yaml
+values:
+  - ../ci/ci-values.yaml
+set:
+  cuUp.o1.enabled: true
+  cuCp.o1.enabled: false
+tests:
+  - it: mounts no Secret by default and listens on the pod IP
+    template: templates/cu-up/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_REQUIRE_SECRET}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_GROUP}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NACM_ENABLED}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_HOSTKEY_KEEP_RSA}
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NETCONF_LISTEN_ADDRESS, value: $(POD_IP)}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+
+  - it: mounts an existing Secret
+    template: templates/cu-up/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      cuUp.o1.netconf.existingSecret: o1-netconf
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: o1-netconf, mountPath: /etc/ocudu/o1-netconf, readOnly: true}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf, secret: {secretName: o1-netconf, optional: true, defaultMode: 0400}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_REQUIRE_SECRET, value: "true"}
+      - notExists: {path: 'spec.template.metadata.annotations["checksum/o1-netconf-secret"]'}
+
+  - it: makes no Secret next to an existing one
+    template: templates/o1-netconf-secret.yaml
+    set:
+      cuUp.o1.netconf.existingSecret: o1-netconf
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: makes a Secret from a list of keys
+    template: templates/o1-netconf-secret.yaml
+    set:
+      cuUp.o1.netconf.authorizedKeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms", "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABB nms-2"]
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.name, value: cu-up-o1-netconf}
+      - equal:
+          path: stringData
+          value:
+            authorized_keys: |-
+              ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms
+              ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABB nms-2
+
+  - it: takes the keys as one string with a comment line
+    template: templates/o1-netconf-secret.yaml
+    set:
+      cuUp.o1.netconf.authorizedKeys: "# the NMS\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms\n"
+    asserts:
+      - equal: {path: stringData, value: {authorized_keys: "# the NMS\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms\n"}}
+
+  - it: makes a Secret from a password and drops the newline of --set-file
+    template: templates/o1-netconf-secret.yaml
+    set:
+      cuUp.o1.netconf.password: "long-random-value\n"
+      cuUp.o1.netconf.username: nms
+    asserts:
+      - equal: {path: stringData, value: {username: nms, password: long-random-value}}
+
+  - it: takes a password that is a crypt hash
+    template: templates/o1-netconf-secret.yaml
+    set:
+      cuUp.o1.netconf.password: '$6$salt$hash'
+    asserts:
+      - equal: {path: stringData, value: {password: $6$salt$hash}}
+
+  - it: puts keys and a password into one Secret
+    template: templates/o1-netconf-secret.yaml
+    set:
+      cuUp.o1.netconf.password: pw
+      cuUp.o1.netconf.authorizedKeys: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms"
+    asserts:
+      - equal: {path: stringData, value: {password: pw, authorized_keys: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms"}}
+
+  - it: mounts the Secret that the chart makes, and rolls the pod with it
+    template: templates/cu-up/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      cuUp.o1.netconf.password: pw
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: o1-netconf, mountPath: /etc/ocudu/o1-netconf, readOnly: true}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf, secret: {secretName: cu-up-o1-netconf, optional: true, defaultMode: 0400}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_REQUIRE_SECRET, value: "true"}
+      - matchRegex: {path: 'spec.template.metadata.annotations["checksum/o1-netconf-secret"]', pattern: "^[0-9a-f]{64}$"}
+
+  - it: requireSecret true with a Secret
+    template: templates/cu-up/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      cuUp.o1.netconf.existingSecret: o1-netconf
+      cuUp.o1.netconf.requireSecret: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: o1-netconf, mountPath: /etc/ocudu/o1-netconf, readOnly: true}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf, secret: {secretName: o1-netconf, optional: true, defaultMode: 0400}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_REQUIRE_SECRET, value: "true"}
+
+  - it: requireSecret true without a Secret
+    template: templates/cu-up/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      cuUp.o1.netconf.requireSecret: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf}
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_REQUIRE_SECRET, value: "true"}
+
+  - it: requireSecret false without a Secret
+    template: templates/cu-up/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      cuUp.o1.netconf.requireSecret: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf}
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_REQUIRE_SECRET, value: "false"}
+
+  - it: passes the group, the switches and the listen address
+    template: templates/cu-up/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      cuUp.o1.netconf.group: read-only
+      cuUp.o1.netconf.nacm: false
+      cuUp.o1.netconf.keepRsaHostKey: true
+      cuUp.o1.netconf.listenAddress: "fd00::1"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NETCONF_GROUP, value: read-only}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_NACM_ENABLED, value: "false"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: O1_HOSTKEY_KEEP_RSA, value: "true"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NETCONF_LISTEN_ADDRESS, value: "fd00::1"}
+
+  - it: refuses requireSecret false next to a Secret
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.existingSecret: o1-netconf
+      cuUp.o1.netconf.requireSecret: false
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.requireSecret is false, but a Secret is set: set requireSecret to true (helm upgrade --reuse-values keeps an earlier false)'
+
+  - it: refuses an existing Secret next to a chart-made one
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.existingSecret: o1-netconf
+      cuUp.o1.netconf.password: pw
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf: set existingSecret, or username/password/authorizedKeys for a chart-made Secret, not both'
+
+  - it: refuses a user name alone
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.username: nms
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf: a chart-made Secret needs authorizedKeys or password'
+
+  - it: refuses an unknown key
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.existingsecret: o1-netconf
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.existingsecret: unknown key (known: authorizedKeys, existingSecret, group, keepRsaHostKey, listenAddress, nacm, password, requireSecret, username)'
+
+  - it: refuses a Secret name that is not a string
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.existingSecret: 1234
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.existingSecret must be a string; quote it (got 1234)'
+
+  - it: refuses a switch that is not a boolean
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.requireSecret: "no"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.requireSecret must be true or false (got no)'
+
+  - it: refuses keys that are a map
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.authorizedKeys: {a: b}
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.authorizedKeys must be a string (one key per line) or a list of strings'
+
+  - it: refuses keys without a key line
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.authorizedKeys: "# none\n"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.authorizedKeys has no key line, and there is no password'
+
+  - it: refuses the user name root
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.username: root
+      cuUp.o1.netconf.password: pw
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.username "root": letters, digits, . _ - only, at most 64 characters, not root'
+
+  - it: refuses a password of two lines
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.password: "a\nb"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.password must be one line that is not blank'
+
+  - it: refuses a blank password
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.password: " \n"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.password must be one line that is not blank'
+
+  - it: refuses an unknown group
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.group: root
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.group "root": use admin, operator or read-only'
+
+  - it: refuses a listen address that is a host name
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.listenAddress: localhost
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.listenAddress "localhost" is not an IPv4 or IPv6 address'
+
+  - it: refuses a listen address out of range
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.listenAddress: "10.0.0.256"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cuUp.o1.netconf.listenAddress "10.0.0.256" is not an IPv4 or IPv6 address'
+
+  - it: refuses options in a key line
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.authorizedKeys: "from=\"10.0.0.1\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms"
+    asserts:
+      - failedTemplate:
+          errorPattern: "^cuUp[.]o1[.]netconf[.]authorizedKeys: .* is not"
+
+  - it: refuses a security key, which the element does not take
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.netconf.authorizedKeys: "sk-ssh-ed25519@openssh.com AAAAGnNr nms"
+    asserts:
+      - failedTemplate:
+          errorPattern: "^cuUp[.]o1[.]netconf[.]authorizedKeys: .* is not"
