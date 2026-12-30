@@ -92,6 +92,12 @@ tests:
       - contains:
           path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].env
           content: {name: N4_GUARD_SLEEP, value: "0.250"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].env
+          content: {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].command[2]
+          pattern: '_seat="\$\{POD_NAME##\*-\}"'
       - matchRegex:
           path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].command[2]
           pattern: 'ip addr del "\$\{_cur\}" dev "\$\{SMF_AA_N4_IFACE\}"'
