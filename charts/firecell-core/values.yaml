@@ -2407,14 +2407,16 @@ smf:
     n4NoMasquerade: false
     # D-81 (S-N4-2): a fixed N4 address per seat on a Multus macvlan net1 (bridge, IPAM none),
     # instead of the pod network + n4NoMasquerade. Seat k owns addrs[k] (/32), adds it only while
-    # it holds its seat lease and binds PFCP to it (PFCP source = Node ID = CP F-SEID), so the UPF
-    # sees the seat's own address and no Cilium masquerade change is needed. Before every add the
+    # it holds its seat lease and binds PFCP to it (PFCP source = CP F-SEID; the Node ID stays the
+    # seat FQDN and the UPF takes the peer address from the Setup source), so the UPF sees the
+    # seat's own address and no Cilium masquerade change is needed. Keep smf.n4Interface on eth0
+    # (refused: net1). Before every add the
     # seat probes the address (probeCount ARP probes, DAD style); a conflict (any answer) is
     # refused and alarmed and the address is never taken: the seat stays not Ready. The
     # subnet may hold addresses of other devices (gNB / CU-CP, an off-host DHCP pool), so the
     # probe is the last check. The seat drops the address dropBeforeTtlMs before its lease TTL
-    # ends (deadline = last renew SENT + TTL - dropBeforeTtlMs, conservative: the UDSF's expiry
-    # is at least that); sidecar n4-addr-guard removes it at that deadline if the SMF cannot
+    # ends (deadline = the earlier of the SMF's serve deadline and last renew SENT + TTL -
+    # dropBeforeTtlMs, conservative: the UDSF's expiry is at least that); sidecar n4-addr-guard removes it at that deadline if the SMF cannot
     # (hung process). The adopting seat never takes this address: it keeps its own and moves
     # the sessions' CP F-SEID to it; the bound protects a replacement pod of this seat on
     # another node, which the probe also covers. A pod name without a seat number or a seat without an entry
