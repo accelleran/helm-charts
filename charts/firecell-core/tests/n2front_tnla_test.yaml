@@ -54,6 +54,57 @@ tests:
           path: spec.template.spec.containers[?(@.name == "n2f")].env
           content: {name: N2F_TNLA_RETRY_MS, value: "10000"}
 
+  - it: "TNLA-G1-C1 multi: n2f gets the NG-C image store on the holder's UDSF (N2F_NGC_UDSF_*), no N2F_UDSF_URI"
+    set:
+      n2front.tnla.mode: multi
+      global.sbi.tls.enabled: true
+      global.sbi.tls.requireClientCert: true
+      n2front.udsfRpcTimeoutMs: 700
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_URI, value: "https://oai-udsf:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_TLS_CA, value: /etc/firecell/sbi-tls/ca.crt}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_TLS_KEY, value: /etc/firecell/sbi-tls/tls.key}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_RPC_TIMEOUT_MS, value: "700"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_URI}
+          any: true
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_NGC_UDSF_URI}
+          any: true
+
+  - it: "TNLA-G1-C2 multi without TLS: plain URI, no TLS variables"
+    set:
+      n2front.tnla.mode: multi
+      global.sbi.tls.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_URI, value: "http://oai-udsf:8080"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_TLS_CA}
+          any: true
+
+  - it: "TNLA-G1-C3 single: no N2F_NGC_UDSF_* (as before)"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_URI}
+          any: true
+
   - it: "single ignores weight and retryMs"
     set:
       n2front.tnla.weight: 50
