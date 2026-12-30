@@ -3936,7 +3936,7 @@ them, ~16 s on fc-ha) no SBI call goes to them. Unset or empty (default): nothin
 the Services stay Cluster as before. Only NFs whose every pod serves: ausf, udm and eir with
 <nf>.ha.mode activeActive, the UDSF with udsf.replicas 2 or more, the NRF with
 nrf.activeActive and 2 or more replicas (one NRF instance on the UDSF shared store: every
-replica serves). The warm-standby NFs (udr,
+replica serves), and the UDR with udr.ha.mode activeActive (D-80 U-3). The warm-standby NFs (udr in warmStandby,
 nef, pcf, nssf) stay Cluster: their one Ready endpoint is the holder, so a node-local Service
 would give the other node no endpoint; in a node loss their holder is on the survivor and no
 dead endpoint is left behind.
@@ -3953,11 +3953,11 @@ Usage: include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") -> "Local
 {{- $l := dig "sbi" "nodeLocalServices" list ($root.Values.global | default dict) -}}
 {{- if kindIs "invalid" $l -}}{{- $l = list -}}{{- end -}}
 {{- if not (kindIs "slice" $l) -}}
-{{- fail (printf "global.sbi.nodeLocalServices must be a list of NF names (ausf, udm, udsf, eir, nrf), got %v" $l) -}}
+{{- fail (printf "global.sbi.nodeLocalServices must be a list of NF names (ausf, udm, udsf, eir, nrf, udr), got %v" $l) -}}
 {{- end -}}
 {{- range $l -}}
-{{- if not (has (toString .) (list "ausf" "udm" "udsf" "eir" "nrf")) -}}
-{{- fail (printf "global.sbi.nodeLocalServices: %q is not one of ausf, udm, udsf, eir, nrf (a warm-standby NF such as udr, nef, pcf or nssf has one Ready endpoint, the holder: a node-local Service would leave the other node without an endpoint)" (toString .)) -}}
+{{- if not (has (toString .) (list "ausf" "udm" "udsf" "eir" "nrf" "udr")) -}}
+{{- fail (printf "global.sbi.nodeLocalServices: %q is not one of ausf, udm, udsf, eir, nrf, udr (a warm-standby NF such as nef, pcf or nssf has one Ready endpoint, the holder: a node-local Service would leave the other node without an endpoint)" (toString .)) -}}
 {{- end -}}
 {{- end -}}
 {{- if has .nf $l -}}

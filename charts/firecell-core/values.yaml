@@ -137,10 +137,11 @@ global:
     # Needs ausf/udm/eir ha.mode activeActive and udsf.replicas 2 or more. No fallback:
     # while the local copy is not Ready (rolling update, crash, both copies on one node),
     # calls from that node fail; a caller on a node without a copy (an NMS pod there, for
-    # its MnS calls) gets no answer. Warm-standby NFs (udr, nef, pcf, nssf) are refused.
-    # nrf (AMF-NRF-DEADBACKEND-F1) needs nrf.activeActive with 2 or more replicas; every NF
-    # and the NMS (NRF MnS) then call the NRF replica on their own node.
-    # nodeLocalServices: [ausf, udm, udsf, eir, nrf]
+    # its MnS calls) gets no answer. Warm-standby NFs (nef, pcf, nssf; udr in warmStandby)
+    # are refused. nrf (AMF-NRF-DEADBACKEND-F1) needs nrf.activeActive with 2 or more
+    # replicas; every NF and the NMS (NRF MnS) then call the NRF replica on their own node.
+    # udr (D-80 U-3) needs udr.ha.mode activeActive.
+    # nodeLocalServices: [ausf, udm, udsf, eir, nrf, udr]
     tls:
       enabled: true
       # Mutual TLS: a client must present a certificate the CA verifies. verifyPeer: the NFs verify
@@ -1032,8 +1033,12 @@ udr:
   # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
   # and the Services select it (lease ServiceAccount, Role and admission policy,
   # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # activeActive (D-80 U-3): two or more Ready replicas (ha.replicas 2-8, ha.spread),
+  # no lease, each its own NF instance; the writers meet in the database (needs a UDR
+  # image with accelleran/cn5g-udr#98). May be listed in global.sbi.nodeLocalServices.
+  # The warm-standby keys below are refused with activeActive.
   # ha:
-  #   mode: none                   # none | warmStandby
+  #   mode: none                   # none | warmStandby | activeActive
   #   steering: holderLabel        # holderLabel | readiness
   #   leaseTtlSeconds: 15          # 3..15
   #   readinessFailureThreshold: 2
