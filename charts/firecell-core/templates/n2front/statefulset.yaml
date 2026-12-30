@@ -83,6 +83,12 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- /* LIM-152 / RESTR-18: node-loss tolerations only with n2front.ha.nodeLossClass
+             (firecell-5gc.n2frontNodeLossTolerations); none by default, as before. */}}
+      {{- with include "firecell-5gc.n2frontNodeLossTolerations" $ }}
+      tolerations:
+        {{- . | nindent 8 }}
+      {{- end }}
       containers:
         {{- range $c := list (dict "name" "sctp-holder" "bin" "/usr/local/bin/n2f-sctp-holder") (dict "name" "n2f" "bin" "/usr/local/bin/n2f") }}
         - name: {{ $c.name }}
