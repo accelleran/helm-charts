@@ -192,5 +192,20 @@ tests:
       - contains:
           path: spec.template.spec.containers[?(@.name == "pcf")].env
           content: {name: SBI_CLIENT_ENDPOINT_DOWN_MS, value: "20000"}
+  - it: "U-LIM236-C17 on: clusterDomain sets the FQDN entries"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.clients: [pcf]
+      global.sbi.endpointFailover.clusterDomain: edge.example
+    template: templates/pcf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env[?(@.name == "SBI_CLIENT_ENDPOINTS")].value
+          pattern: '(^|,)oai-udm\.firecell-core\.svc\.edge\.example:8080=oai-udm-sbi-eps:8080(,|$)'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env[?(@.name == "SBI_CLIENT_ENDPOINTS")].value
+          pattern: 'cluster\.local'
+
   # Refusals: tests/sbi_endpoint_failover_refusals_test.yaml (one template, so the
   # render error is attributed to it).

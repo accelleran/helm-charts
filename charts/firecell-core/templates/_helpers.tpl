@@ -4662,7 +4662,8 @@ seats: {{ join "," $seats | quote }}
   - endpointDownMs (optional, 1000-600000): SBI_CLIENT_ENDPOINT_DOWN_MS (the
     client skips a failed pod IP this long; unset: its default 10000).
   SBI_CLIENT_ENDPOINTS: comma-separated <authority>=<headless>:<container port>,
-  for the short Service name and its FQDN (<name>.<ns>.svc.cluster.local), each
+  for the short Service name and its FQDN (<name>.<ns>.svc.<clusterDomain>, default
+  cluster.local; a URI with another domain matches no entry and keeps "once"), each
   SBI Service port (the authority as the NFs' URIs give it), the target the
   container port (a headless name resolves to pod IPs: no Service port remap;
   oai-udr 80 -> 8080).
@@ -4720,7 +4721,11 @@ seats: {{ join "," $seats | quote }}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- dict "enabled" $on "targets" $t "clients" $cl "connectTimeoutMs" (int64 $ctn) "endpointDownMs" $dn | toJson -}}
+{{- $cd := toString ($c.clusterDomain | default "cluster.local") -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" $cd) -}}
+{{- fail (printf "global.sbi.endpointFailover.clusterDomain %q: a DNS domain such as cluster.local (the FQDN form <service>.<namespace>.svc.<clusterDomain> in SBI_CLIENT_ENDPOINTS)" $cd) -}}
+{{- end -}}
+{{- dict "enabled" $on "targets" $t "clients" $cl "connectTimeoutMs" (int64 $ctn) "endpointDownMs" $dn "clusterDomain" $cd | toJson -}}
 {{- end -}}
 
 {{- /* Whether the target nf gets its headless Service: "true" or "". Context: dict root nf. */ -}}
@@ -4762,7 +4767,7 @@ seats: {{ join "," $seats | quote }}
 {{- $i := include "firecell-5gc.sbiEpsTargetInfo" (dict "root" $root "nf" (toString .)) | fromJson -}}
 {{- if $i.enabled -}}
 {{- $eps := printf "%s-sbi-eps" $i.name -}}
-{{- range list $i.name (printf "%s.%s.svc.cluster.local" $i.name $root.Values.global.namespace) -}}
+{{- range list $i.name (printf "%s.%s.svc.%s" $i.name $root.Values.global.namespace $s.clusterDomain) -}}
 {{- $host := . -}}
 {{- range $i.ports -}}
 {{- $out = append $out (printf "%s:%d=%s:%d" $host (int64 (index . 0)) $eps (int64 (index . 1))) -}}
