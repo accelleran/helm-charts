@@ -275,6 +275,27 @@ o1:
   restartOnColdCommit: false
   # -- netopeer2 log level: error, warning, info (a few [INF] lines per NMS request) or debug; 0-3 also accepted. Images built before the entrypoint read NETCONF_VERBOSITY always log at info.
   netconfVerbosity: warning
+  # NETCONF login and access control (README, O1 NETCONF Login). With nothing set, an image that
+  # reads these values keeps NETCONF off: name a Secret, or set requireSecret: false in a lab.
+  netconf:
+    # -- Existing Secret (a quoted string), mounted at /etc/ocudu/o1-netconf, with key authorized_keys (the public key of the NMS, recommended) or password, and optionally username. One Secret per RAN namespace, named by every element, is enough. The DU reads it at start only: restart it after changing the Secret. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+    existingSecret: ""
+    # -- User (letters, digits, . _ -, at most 64 characters, not root) of a chart-made Secret <name>-o1-netconf. Empty: netconf. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+    username: ""
+    # -- Password of a chart-made Secret <name>-o1-netconf, for an NMS that has no key: one line of clear text, or a $6$ or $5$ crypt hash. Prefer authorizedKeys or existingSecret: this value also stays in the Helm release record, and the pod annotation holds its unsalted SHA-256, so use a long random value. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+    password: ""
+    # -- Public keys of a chart-made Secret <name>-o1-netconf: ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa (2048 bits or more) lines without options, one string with one key per line, or a list. The DU then takes no password, so the NMS must have the matching private key (firecell-nms backend.o1.netconf.key). Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+    authorizedKeys: ""
+    # -- (bool) O1_REQUIRE_SECRET. The chart sets true whenever it mounts a Secret, so a deleted Secret keeps NETCONF off; false is then refused. Without a Secret: unset or true keeps NETCONF off, false opens the image's lab login, for labs only. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+    requireSecret: null
+    # -- Access control group of the Secret's user (O1_NETCONF_GROUP): admin, operator or read-only. Empty: the image default, operator. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+    group: ""
+    # -- (bool) NETCONF access control (O1_NACM_ENABLED). Unset: the image default, true. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+    nacm: null
+    # -- (bool) Keep the RSA SSH host key of an older image (O1_HOSTKEY_KEEP_RSA) instead of the element's own ECDSA key, for a transition in which the NMS cannot take the new host key yet. Not for new elements. Unset: the image default, false. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+    keepRsaHostKey: null
+    # -- Address NETCONF listens on (NETCONF_LISTEN_ADDRESS, an IPv4 or IPv6 literal). Empty: the pod IP, so NETCONF is not open on the Multus interfaces (M-plane, fronthaul, F1-U); the NMS reaches it through the Service. With ru.vendor aw2s (host network) the pod IP is the node's address. 0.0.0.0 opens all addresses. Minimum image: the first ran release after 0.2.0; 0.2.0 ignores it.
+    listenAddress: ""
   ueMetrics:
     # -- Publish per-UE PM (/ocudu-performance gnb-du-id and ue-metrics) for the NMS UE dashboard. Needs o1.enabled. Turns on scheduler metrics (metrics.layers.enable_sched).
     enabled: true
