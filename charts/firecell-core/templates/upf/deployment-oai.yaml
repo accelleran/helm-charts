@@ -560,10 +560,25 @@ spec:
                 # a.b.c.d/len -> network/len (busybox sh, no ipcalc needed)
                 echo "$1" | awk -F'[./]' '{l=$5; n=""; for (i=1; i<=4; i++) {b=l-8*(i-1); if (b>8) b=8; if (b<0) b=0; s=1; for (k=b; k<8; k++) s*=2; o=int($i/s)*s; n=n (i>1?".":"") o}; print n "/" l}'
               }
-              # A macvlan child: DEVTYPE in sysfs (busybox ip may not print -d details)
+              # A child device on a parent (the host_macvlans N4 child): both a sysfs
+              # lower_<parent> link and iflink != ifindex. The kernel's macvlan sets no DEVTYPE
+              # in uevent and busybox `ip -d` does not print "macvlan mode" (fc-ha, 30 Dec), so
+              # neither can be the test. A plain NIC has neither; a veth has iflink != ifindex
+              # but no lower_ link. The ip -d test stays for a full ip.
               _n4_macvlan=""
-              if grep -qs '^DEVTYPE=macvlan$' "/sys/class/net/${N4_DEV}/uevent" || \
-                 ip -d link show "${N4_DEV}" 2>/dev/null | grep -q "macvlan mode"; then
+              _n4_sys="/sys/class/net/${N4_DEV}"
+              _n4_lower=""
+              for _l in "${_n4_sys}"/lower_*; do
+                [ -e "${_l}" ] && _n4_lower=1
+                break
+              done
+              _n4_iflink=$(cat "${_n4_sys}/iflink" 2>/dev/null || true)
+              _n4_ifindex=$(cat "${_n4_sys}/ifindex" 2>/dev/null || true)
+              if [ -n "${_n4_lower}" ] && [ -n "${_n4_iflink}" ] && [ -n "${_n4_ifindex}" ] && \
+                 [ "${_n4_iflink}" != "${_n4_ifindex}" ]; then
+                _n4_macvlan=1
+              fi
+              if [ -z "${_n4_macvlan}" ] && ip -d link show "${N4_DEV}" 2>/dev/null | grep -q "macvlan mode"; then
                 _n4_macvlan=1
               fi
               if [ -n "${_n4_macvlan}" ]; then
@@ -590,7 +605,7 @@ spec:
                 echo "[datapath-init] ${UPF_APP}: N4 source route: table ${N4_TABLE} on ${N4_DEV} for ${_n4_ips}"
                 ip route show table "${N4_TABLE}" || true
               else
-                echo "[datapath-init] ${UPF_APP}: N4 source route skipped: ${N4_DEV} is not a macvlan"
+                echo "[datapath-init] ${UPF_APP}: N4 source route skipped: ${N4_DEV} is not a child device (lower_*=${_n4_lower:-none} iflink=${_n4_iflink:-?} ifindex=${_n4_ifindex:-?})"
               fi
               {{- end }}
 
