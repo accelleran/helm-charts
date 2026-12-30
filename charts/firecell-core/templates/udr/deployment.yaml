@@ -1,9 +1,25 @@
 {{- if .Values.udr.enabled }}
-{{- /* AD-550: udr.ha.mode (templates/_nf-ha.tpl): none (default) or warmStandby (the
-       writer lease udr-control-plane; templates/_nf-ws.tpl). */}}
+{{- /* AD-550: udr.ha.mode (templates/_nf-ha.tpl): none (default), warmStandby (the
+       writer lease udr-control-plane; templates/_nf-ws.tpl) or activeActive (D-80 U-3:
+       two or more Ready replicas, no lease, each its own NF instance).
+       activeActive: no UDR_UDSF_ENDPOINT, no shared UDR_INSTANCE_NAME, no holder label,
+       ServiceAccount or lease RBAC (the nfWs* helpers render nothing outside warm standby),
+       so every UDR process starts without a lease and registers its own random NF instance
+       ID; one pod's NRF deregistration never removes the other's profile. The writers
+       meet in the database: needs a UDR image with accelleran/cn5g-udr#98 (1213 run once
+       more, lost INSERT races, run_atomic for the JSON Patch handlers). */}}
 {{- $nfHa := dict "root" $ "nf" "udr" "app" "oai-udr" "prefix" "UDR" }}
 {{- $udrWarm := include "firecell-5gc.nfWsOn" $nfHa }}
+{{- $udrAa := eq (include "firecell-5gc.nfHaMode" $nfHa) "activeActive" }}
 {{- include "firecell-5gc.nfWsCheck" $nfHa }}
+{{- if $udrAa }}
+{{- $ha := (.Values.udr.ha | default dict) }}
+{{- range $k := list "steering" "leaseTtlSeconds" "readinessFailureThreshold" "minReadySeconds" "recoveryReadRetryMs" }}
+{{- if hasKey $ha $k }}
+{{- fail (printf "udr.ha.%s is a warm-standby key; udr.ha.mode activeActive has no writer lease and no standby: remove it" $k) }}
+{{- end }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,6 +40,9 @@ spec:
   strategy:
     type: RollingUpdate
     {{- with (include "firecell-5gc.nfWsRollingUpdate" $nfHa) }}
+    {{- . | nindent 4 }}
+    {{- end }}
+    {{- with (include "firecell-5gc.nfHaRollingUpdate" $nfHa) }}
     {{- . | nindent 4 }}
     {{- end }}
   template:
@@ -49,8 +68,9 @@ spec:
         {{- with (include "firecell-5gc.nfWsInit" $nfHa) }}
         {{- . | nindent 8 }}
         {{- end }}
-      {{- if $udrWarm }}
-      {{- /* the two copies never share a node (required anti-affinity) */}}
+      {{- if or $udrWarm $udrAa }}
+      {{- /* the copies spread over the core servers (udr.ha.spread with activeActive;
+             warm standby: required anti-affinity) */}}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" (include "firecell-5gc.nfHaPlacementNf" $nfHa | fromYaml) "nodeLossClass" (include "firecell-5gc.nfHaNodeLossClass" $nfHa) "indent" 6) }}
       {{- else }}
       {{- include "firecell-5gc.placement" (dict "root" $ "nf" $.Values.udr "indent" 6) }}
