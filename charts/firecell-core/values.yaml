@@ -2618,6 +2618,9 @@ upf:
     # destinations fall through to the main table as before. Only when the N4 device is a
     # macvlan (hostNetwork with n3IP and n6Cidr). Removed by the
     # post-delete hook. Default false: renders as before (AD-547).
+    # upf.instances[].datapathInit.n4SourceRoute wins over this key: a UPF pair takes it one
+    # member per release, since changing both members' pods in one render is refused by the
+    # pair rollout guard (only upf.ha.allowPairRestart, a pair cold start, passes it).
     n4SourceRoute: false
   # When true, n3-ip-init automatically creates n3Interface (e.g. upf-n3) as a
   # bridge-mode macvlan on n4Interface and adds an on-link route to remoteN6Gw.
