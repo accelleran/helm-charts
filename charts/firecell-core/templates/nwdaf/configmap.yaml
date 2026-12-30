@@ -2,6 +2,9 @@
 {{- if and (not .Values.global.sbi.tls.enabled) (ne (int .Values.coreConfig.httpVersion) 2) }}
 {{- fail "nwdaf.enabled needs HTTP/2: set global.sbi.tls.enabled true (HTTP/2 over TLS) or coreConfig.httpVersion 2" }}
 {{- end }}
+{{- if and .Values.nwdaf.config.nmsAddress (not .Values.global.sbi.tls.enabled) }}
+{{- fail "nwdaf.config.nmsAddress needs global.sbi.tls.enabled: the NWDAF asks the NMS over mutual TLS only" }}
+{{- end }}
 {{- $sbi := .Values.global.sbi }}
 {{- /* A file of its own, not the shared configuration: turning the NWDAF on or changing it restarts no
        other NF. */}}
@@ -40,6 +43,10 @@ data:
       {{- end }}
       platform_monitor: {{ $monitor | quote }}
       management_addresses: {{ .Values.nwdaf.config.managementAddresses | default dict | toJson }}
+      {{- with .Values.nwdaf.config.nmsAddress }}
+      nms_address: {{ . | quote }}
+      nms_port: {{ int $.Values.nwdaf.config.nmsPort }}
+      {{- end }}
     nfs:
       nwdaf:
         # The full name: the NWDAF registers it at the NRF, and others check its certificate against it.

@@ -65,6 +65,40 @@ tests:
         template: templates/nwdaf/configmap.yaml
         documentIndex: 0
 
+  - it: "the NMS is not asked by default"
+    set: {nwdaf.enabled: true}
+    template: templates/nwdaf/configmap.yaml
+    documentIndex: 0
+    asserts:
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: "nms_"}
+
+  - it: "the NMS reports the radio cells"
+    set: {nwdaf.enabled: true, nwdaf.config.nmsAddress: nms-api.my-nms.svc.cluster.local}
+    template: templates/nwdaf/configmap.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: '\nnwdaf:\n(  .*\n)*  nms_address: "nms-api\.my-nms\.svc\.cluster\.local"\n  nms_port: 8443\n'
+
+  - it: "the NMS on another port"
+    set: {nwdaf.enabled: true, nwdaf.config.nmsAddress: nms-api.my-nms, nwdaf.config.nmsPort: 9444}
+    template: templates/nwdaf/configmap.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "nms_port: 9444"}
+
+  - it: "the NMS is asked over TLS only"
+    set:
+      nwdaf.enabled: true
+      nwdaf.config.nmsAddress: nms-api.my-nms
+      coreConfig.httpVersion: 2
+      global.sbi.tls.enabled: false
+      global.sbi.oauth2.enabled: false
+    template: templates/nwdaf/configmap.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "nwdaf.config.nmsAddress needs global.sbi.tls.enabled"}
+
   - it: "no volume for the history by default"
     set: {nwdaf.enabled: true}
     asserts:
