@@ -35,3 +35,29 @@ spec:
     {{- . | nindent 4 }}
     {{- end }}
 {{- end }}
+{{- if include "firecell-5gc.pcfAa" . }}
+---
+# pcf.ha.mode activeActive: the governing Service of StatefulSet oai-pcf-aa. Every seat
+# gets its own name oai-pcf-aa-<n>.oai-pcf-aa.<ns>.svc for the seat-to-seat forward
+# (PCF_AA_INTERNAL_API_ROOT), Ready or not (a seat that is starting must still be
+# reachable by the seat that forwards to it). Service oai-pcf stays the set's SBI Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: oai-pcf-aa
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-pcf
+    tier: core-network
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+  selector:
+    app: oai-pcf
+{{- end }}
