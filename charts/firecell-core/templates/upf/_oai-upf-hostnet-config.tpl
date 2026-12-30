@@ -428,3 +428,37 @@ upf:
 {{ include "firecell-5gc.oaiUpfHostnetConfig" (list .ctx .inst .idx .role) }}
 {{- end -}}
 {{- end }}
+
+{{/*
+LIM-183: the routing table of the N4 source route (datapath-init and the post-delete
+cleanup). The init container's busybox ip takes a table ID only up to 255 ("invalid
+argument '3166' to 'table'", fc-ha 30 Dec), 253-255 are the kernel's default, main and
+local tables, and the N6 tables of datapath-init take 1-249. So the default is
+250 + the instance index (250, 251, 252); upf.instances[].datapathInit.n4SourceRouteTable
+(1-252) sets it for any other layout. Two UPFs on one host need two tables: datapath-init
+flushes its N4 table at start.
+dict: inst, idx, n6Table (0 = no check against the N6 table)
+*/}}
+{{- define "firecell-5gc.upfN4Table" -}}
+{{- $instDi := .inst.datapathInit | default dict -}}
+{{- $t := 0 -}}
+{{- if hasKey $instDi "n4SourceRouteTable" -}}
+{{- $raw := toString (get $instDi "n4SourceRouteTable") -}}
+{{- if not (regexMatch "^[0-9]+$" $raw) -}}
+{{- fail (printf "upf.instances[%d].datapathInit.n4SourceRouteTable %q: a whole number 1-252 (busybox ip takes table IDs up to 255; 253-255 are default, main and local)" (int .idx) $raw) -}}
+{{- end -}}
+{{- $t = atoi $raw -}}
+{{- if or (lt $t 1) (gt $t 252) -}}
+{{- fail (printf "upf.instances[%d].datapathInit.n4SourceRouteTable %d: 1-252 (busybox ip takes table IDs up to 255; 253-255 are default, main and local)" (int .idx) $t) -}}
+{{- end -}}
+{{- else -}}
+{{- if gt (int .idx) 2 -}}
+{{- fail (printf "upf instance %d with the N4 source route: the default N4 tables are 250-252 (instances 0-2); set upf.instances[%d].datapathInit.n4SourceRouteTable (1-252, unused on its host)" (int .idx) (int .idx)) -}}
+{{- end -}}
+{{- $t = add 250 (int .idx) -}}
+{{- end -}}
+{{- if and (gt (int .n6Table) 0) (eq (int $t) (int .n6Table)) -}}
+{{- fail (printf "upf instance %d: N4 source route table %d is its own N6 table; set upf.instances[%d].datapathInit.n4SourceRouteTable to another value" (int .idx) (int $t) (int .idx)) -}}
+{{- end -}}
+{{- $t -}}
+{{- end -}}
