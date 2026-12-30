@@ -1,0 +1,46 @@
+# LIM-158: udsf.redis.sentinel.tokenEpoch sets UDSF_TOKEN_EPOCH=on on the UDSF in the
+# Redis sentinel modes; off (the default) the env list is as before.
+suite: udsf lease token epoch (LIM-158)
+templates:
+- templates/udsf/deployment.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'default: no UDSF_TOKEN_EPOCH'
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_TOKEN_EPOCH
+        value: 'on'
+- it: 'sentinel layout, tokenEpoch false (default): no UDSF_TOKEN_EPOCH'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_TOKEN_EPOCH
+        value: 'on'
+- it: 'sentinel layout, tokenEpoch true: UDSF_TOKEN_EPOCH=on'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.sentinel.tokenEpoch: true
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_TOKEN_EPOCH
+        value: 'on'
+- it: 'standalone Redis, tokenEpoch true: no UDSF_TOKEN_EPOCH (no promotion without replicas)'
+  set:
+    udsf.redis.sentinel.tokenEpoch: true
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_TOKEN_EPOCH
+        value: 'on'
