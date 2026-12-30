@@ -70,6 +70,33 @@ Every DU release adds its own pair, so the NMS can manage all the DUs in the nam
 
 Every install and upgrade also writes ConfigMap `<release>-release-info` (label `firecell.io/release-info: "true"`) in the release namespace, for the NMS support bundles and drift checks, since the NMS reads no Helm release Secret. `release.json` holds the release, namespace, chart (`<name>-<version>`), appVersion, revision, render time (`renderedAt`, UTC), a SHA-256 digest of the values (`valuesDigest`) and the image of every container the chart renders (`images`, keyed `<workload>/<container>`, taken from the rendered pods themselves). `history.json` keeps up to 20 earlier `release.json` records, newest first, read back from the live ConfigMap with `lookup`; it starts empty after `helm template` or a client-side dry run. Neither holds any values content or anything from a Secret. `helm rollback` reapplies the stored manifest of the target revision, so the record and its history roll back with it.
 
+### 2.3 O1 NETCONF Login
+With `o1.enabled`, the DU takes its NETCONF login from a Secret, mounted read-only at `/etc/ocudu/o1-netconf`. This needs a ran image newer than 0.2.0; 0.2.0 ignores the values under `o1.netconf`.
+
+| Setup | Values | Login |
+|-------|--------|-------|
+| The NMS's key (recommended) | `o1.netconf.existingSecret: <secret>`, a Secret with key `authorized_keys` | Only the NMS's key; the DU takes no password |
+| A password, for an NMS without a key | `o1.netconf.existingSecret: <secret>`, a Secret with keys `password` and, for a user other than `netconf`, `username` | That user and password |
+| Chart-made Secret | `o1.netconf.authorizedKeys` (or `o1.netconf.password`), optional `o1.netconf.username` | As above, from Secret `<name>-o1-netconf` |
+| None (default) | nothing | NETCONF stays off, with an ERROR in the log of the DU, and the NMS shows it as unreachable |
+| Lab | `o1.netconf.requireSecret: false` and no Secret | The image's lab login; not for a site |
+
+The [`firecell-nms`](../firecell-nms) chart makes the NMS's key and publishes its public half. One Secret per RAN namespace is enough for all its elements:
+
+```sh
+pub="$(kubectl -n firecell-nms get configmap nms-o1-netconf-public-key -o jsonpath='{.data.authorized_keys}')"
+kubectl -n <namespace> create secret generic o1-netconf --from-literal=authorized_keys="$pub"
+```
+
+- **The NMS side.** With `authorized_keys`, the NMS must have the matching private key (`backend.o1.netconf.key` of firecell-nms), otherwise it cannot log in. For a password, set `backend.o1.netconf.key.source: none` there and name a Secret with the same `username` and `password` in `backend.o1.netconf.existingSecret`. With keys and a password in one Secret, only the keys count.
+- **Upgrading from chart 0.2.2 or older.** Follow the order in section 4 of the firecell-nms README: first `requireSecret: false` without a Secret, and the Secret after the NMS is upgraded. In that second step set `requireSecret: true` as well: `helm upgrade --reuse-values` keeps the earlier `false`, which the chart refuses next to a Secret.
+- **Changing or losing the Secret.** The DU reads the Secret at start only: restart it after changing an `existingSecret` (its cells are down while it restarts). A chart-made Secret rolls the pod by itself. A deleted Secret does not stop the pod or the radio; after the next start NETCONF stays off until the Secret is back and the DU has restarted.
+- **Chart-made password.** `password` also stays in the Helm release record and in your values files. The pod annotation `checksum/o1-netconf-secret` and `valuesDigest` in ConfigMap `<release>-release-info` are unsalted SHA-256 digests that cover it. Prefer a key or an `existingSecret`; otherwise use a long random value.
+- **Listen address.** NETCONF listens on the pod IP, so it is not open on the Multus interfaces, where a NetworkPolicy does not apply. The NMS reaches it through the Service. `kubectl port-forward` to port 830 does not work, because it connects to localhost in the pod. On a dual-stack cluster the pod IP is the one of the cluster's primary address family, so the NMS must use that family. `o1.netconf.listenAddress` sets another address. With `ru.vendor: aw2s` the DU is in the host network and the pod IP is the node's address: limit port 830 to the NMS with the node's firewall.
+- **Access control and host key.** `o1.netconf.group` is the access control group of the Secret's user (default `operator`), and `o1.netconf.nacm` switches access control. `o1.netconf.keepRsaHostKey` keeps the RSA host key of an older image while the NMS cannot take the new one yet; not for new elements.
+- **Chart rollback with the newer image** (`helm rollback` to 0.2.2). That chart mounts no Secret, so NETCONF stays off until this chart is back. An element that had `keepRsaHostKey` then uses its own ECDSA key: accept the new host key in the NMS.
+- **Image rollback to 0.2.0 or older.** Set `o1.enabled: false` first, and switch O1 on again with the newer image: the older image does not apply the Secret, the access control or the listen address.
+
 ## 3. Node prerequisites
 - `ofh.mode: dpdk`: VFs created and bound to `vfio-pci` before kubelet starts; one VF per DU (`ofh.vfPciAddr`).
 - `ofh.mode: dpdk`: 2 MiB hugepages, at least `hugepages2Mi` per DU on the node (`vm.nr_hugepages`); restart kubelet after changing them.
