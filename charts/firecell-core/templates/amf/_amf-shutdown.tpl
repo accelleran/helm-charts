@@ -179,8 +179,11 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
   fails in transport (no connection, no answer). mode none (default) renders nothing,
   as before the key existed (one attempt, then the session is reported as not
   re-activated); transport renders AMF_UP_ACTIVATION_RETRY=transport (the AMF retries
-  within the Service Request wait, which grows by the retry budget). An AMF image
-  without the strategy ignores it. Context: root. Returns the env items as YAML, or "".
+  within the Service Request wait, which grows by the retry budget); takeover renders
+  AMF_UP_ACTIVATION_RETRY=takeover (LIM-162: only a request the SMF provably did not
+  process is sent again - never reached it, 503, or 403/504 PEER_NOT_RESPONDING - within
+  the Service Request wait, which does not grow). An AMF image without the strategy
+  ignores it. Context: root. Returns the env items as YAML, or "".
 */ -}}
 {{- define "firecell-5gc.amfUpActivationRetryEnv" -}}
 {{- $c := .Values.amf.upActivationRetry | default dict -}}
@@ -188,13 +191,13 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 {{- if kindIs "invalid" $m -}}{{- $m = "none" -}}{{- end -}}
 {{- $m = toString $m -}}
 {{- if eq $m "" -}}{{- $m = "none" -}}{{- end -}}
-{{- $ok := list "none" "transport" -}}
+{{- $ok := list "none" "transport" "takeover" -}}
 {{- if not (has $m $ok) -}}
 {{- fail (printf "amf.upActivationRetry.mode must be one of %v (got %q)" $ok $m) -}}
 {{- end -}}
-{{- if eq $m "transport" }}
+{{- if ne $m "none" }}
 - name: AMF_UP_ACTIVATION_RETRY
-  value: "transport"
+  value: {{ $m | quote }}
 {{- end -}}
 {{- end -}}
 
