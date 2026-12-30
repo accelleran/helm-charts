@@ -92,6 +92,13 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
+            {{- if $udrAa }}
+            # activeActive: exit (and be restarted) when the first MySQL connect gives up,
+            # so a replica never listens, and passes the SBI-port readiness check, without
+            # having reached the database once (cn5g-udr#100; an older image ignores it)
+            - name: UDR_REQUIRE_DB_AT_START
+              value: "true"
+            {{- end }}
             {{- /* UDR-MYSQL-STALE-F1 (cn5g-udr#82): a read that lost its MySQL
                    connection waits up to this long for the reconnect and runs
                    once more. Unset or null: no env (no retry, as before). */}}
