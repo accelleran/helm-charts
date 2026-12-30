@@ -72,3 +72,14 @@ tests:
   asserts:
   - failedTemplate:
       errorMessage: 'udsf.redis.sentinel.tokenEpoch: "yes", want true or false (LIM-158)'
+- it: 'sentinel layout, tokenEpoch null (an overlay): read as unset, no UDSF_TOKEN_EPOCH'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.sentinel.tokenEpoch: null
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_TOKEN_EPOCH
+        value: 'on'

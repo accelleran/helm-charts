@@ -3,8 +3,8 @@
 {{- $redis := include "firecell-5gc.udsfRedisAddr" . | fromYaml }}
 {{- $redisAuth := .Values.udsf.redis.auth | default dict }}
 {{- $redisSidecar := eq $redis.mode "sentinel-sidecar" }}
-{{- /* LIM-158: udsf.redis.sentinel.tokenEpoch, true or false only (unset: false). */}}
-{{- $tokenEpoch := toString (dig "tokenEpoch" false (.Values.udsf.redis.sentinel | default dict)) }}
+{{- /* LIM-158: udsf.redis.sentinel.tokenEpoch, true or false only (unset or null: false). */}}
+{{- $tokenEpoch := toString (dig "tokenEpoch" false (.Values.udsf.redis.sentinel | default dict) | default false) }}
 {{- if not (has $tokenEpoch (list "true" "false")) }}
 {{- fail (printf "udsf.redis.sentinel.tokenEpoch: %q, want true or false (LIM-158)" $tokenEpoch) }}
 {{- end }}
