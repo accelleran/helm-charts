@@ -13,6 +13,8 @@
 */}}
 {{- $aaOn := include "firecell-5gc.smfAaWorkload" . }}
 {{- $aa := .Values.smf.activeActive | default dict }}
+{{- /* D-81 (S-N4-2): a fixed N4 address per seat on net1 (firecell-5gc.smfN4Seat). */}}
+{{- $n4Seat := and $aaOn (include "firecell-5gc.smfN4Seat" .) }}
 {{- $aaDrain := int ($aa.drainTimeoutS | default 120) }}
 {{- $smfShutdown := include "firecell-5gc.smfShutdown" . | fromJson }}
 {{- if and (not $aaOn) (not $aa.allowDirectSwitch) }}
@@ -116,6 +118,10 @@ spec:
         {{- if $smfMultus }}
         k8s.v1.cni.cncf.io/networks: '[{"name":"{{ .Values.smf.multus.nadName }}","namespace":"{{ .Values.global.namespace }}"}]'
         {{- end }}
+        {{- if $n4Seat }}
+        # D-81 (S-N4-2): net1, macvlan with IPAM none; the seat adds its own N4 address under its lease.
+        k8s.v1.cni.cncf.io/networks: '[{"name":"{{ .Values.smf.activeActive.n4Seat.nadName | default "smf-n4-seat" }}","namespace":"{{ .Values.global.namespace }}","interface":"net1"}]'
+        {{- end }}
     spec:
       priorityClassName: {{ .Values.smf.priorityClassName }}
       # accelleran/cn5g-smf#198: the same value as SMF_TERMINATION_GRACE_SECONDS. Seats: at least the preStop
@@ -197,6 +203,13 @@ spec:
         - name: smf
           image: {{ .Values.smf.imageOverride | default (include "firecell-5gc.nfImage" (dict "registry" .Values.global.imageRegistry "image" .Values.smf.image "imageTag" .Values.smf.imageTag "pkgVersion" .Values.global.pkgVersion)) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- if $n4Seat }}
+          # D-81 (S-N4-2): NET_ADMIN to add and delete the seat's N4 address and its /32 routes on
+          # net1, NET_RAW for the duplicate probe and the gARP.
+          securityContext:
+            capabilities:
+              add: [NET_ADMIN, NET_RAW]
+          {{- end }}
           {{- if and (not (.Values.upf.hostNetwork | default false)) ((.Values.upf.multus).enabled | default false) .Values.upf.n3IP }}
           {{- /* The UPF's PFCP Node ID is an FQDN (upf.pfcpNodeIdFqdn, by default the headless Service
                  name on this path): the SMF matches it with its upfs[] entry, which carries
@@ -566,6 +579,29 @@ spec:
               value: /tmp/nf-drain
             - name: NF_DRAINED_FILE
               value: /tmp/nf-drained
+            {{- if $n4Seat }}
+            {{- $n4s := .Values.smf.activeActive.n4Seat }}
+            # D-81 (S-N4-2, contract with cn5g-smf S-N4-1): seat k takes SMF_AA_N4_ADDRS entry k on
+            # SMF_AA_N4_IFACE only while it holds its seat lease (probe, add, gARP, /32 routes to
+            # SMF_AA_N4_UPF_PEERS, then the PFCP bind; Node ID and CP F-SEID = that address). Before
+            # the add it writes its address deadline (CLOCK_BOOTTIME ms = last renew + TTL -
+            # SMF_AA_N4_DROP_BEFORE_TTL_MS) to SMF_AA_N4_HB_FILE, and deletes the address itself
+            # when it passes; n4-addr-guard removes it if the SMF cannot.
+            - name: SMF_AA_N4_ADDRS
+              value: {{ join "," $n4s.addrs | quote }}
+            - name: SMF_AA_N4_IFACE
+              value: net1
+            - name: SMF_AA_N4_UPF_PEERS
+              value: {{ join "," $n4s.upfPeers | quote }}
+            - name: SMF_AA_N4_GARP_COUNT
+              value: {{ include "firecell-5gc.wholeNumber" ($n4s.garpCount | default 2) | quote }}
+            - name: SMF_AA_N4_PROBE_COUNT
+              value: {{ include "firecell-5gc.wholeNumber" ($n4s.probeCount | default 2) | quote }}
+            - name: SMF_AA_N4_DROP_BEFORE_TTL_MS
+              value: {{ include "firecell-5gc.wholeNumber" ($n4s.dropBeforeTtlMs | default 2000) | quote }}
+            - name: SMF_AA_N4_HB_FILE
+              value: /run/n4-hb/deadline
+            {{- end }}
             {{- end }}
           {{- if not $smfHostNet }}
           ports:
@@ -611,6 +647,10 @@ spec:
               {{- if and .Values.smf.fcaps.enabled (eq .Values.smf.fcaps.intentMode "configmap") }}
               readOnly: true
               {{- end }}
+            {{- if $n4Seat }}
+            - name: n4-hb
+              mountPath: /run/n4-hb
+            {{- end }}
           resources:
             {{- toYaml .Values.smf.resources | nindent 12 }}
           {{- $smfHealthPort := .Values.smf.healthPort | default (ternary 9099 9090 $smfHostNet) }}
@@ -664,6 +704,9 @@ spec:
           {{- end }}
           {{- include "firecell-5gc.nfLivenessProbe" (dict "healthPort" $smfHealthPort "path" (ternary "/alive" "/health" $smfWarm) "initialDelaySeconds" 0 "periodSeconds" 10 "failureThreshold" 8 "timeoutSeconds" 5) | nindent 10 }}
         {{- include "firecell-5gc.healthzSidecar" (dict "Values" .Values "nfName" "smf" "healthPath" "/nsmf-pdusession/v1/health" "healthPort" $smfHealthPort "omitContainerPort" $smfHostNet "readyFile" (ternary "/run/nf-ready/ready" "" $readyMarker) "standbyFile" (ternary "/run/nf-ready/standby" "" $smfWarm) "standbyAnsweredFile" (ternary "/run/nf-ready/standby-answered" "" $smfWarm) "leaseLabelsFile" (ternary "/etc/podinfo/labels" "" $smfWarm) "takeoverReadyGraceS" (ternary (dig "warmStandby" "takeoverReadyGraceS" 0 (.Values.smf | default dict)) 0 $smfWarm) "probeFile" (ternary "/run/nf-ready/probed" "" $smfStepDown)) | nindent 8 }}
+        {{- if $n4Seat }}
+        {{- include "firecell-5gc.smfN4Guard" . | nindent 8 }}
+        {{- end }}
       volumes:
 {{- with (include "firecell-5gc.sbiSecurityVolumes" (dict "ctx" . "nf" "smf")) }}
 {{ . | indent 8 }}
@@ -700,6 +743,9 @@ spec:
             claimName: oai-smf-cm-state
           {{- end }}
         {{- include "firecell-5gc.healthzVolume" . | nindent 8 }}
+        {{- if $n4Seat }}
+        {{- include "firecell-5gc.smfN4HbVolume" . | nindent 8 }}
+        {{- end }}
         {{- if $readyMarker }}
         {{- include "firecell-5gc.nfReadyVolume" . | nindent 8 }}
         {{- end }}

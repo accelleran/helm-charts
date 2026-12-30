@@ -26,6 +26,37 @@ spec:
       }
     }
 {{- end }}
+{{- /* smfN4Seat first: it also fails n4Seat.addrs set without smf.activeActive.enabled. */}}
+{{- $smfN4Seat := include "firecell-5gc.smfN4Seat" . }}
+{{- if and $smfN4Seat (include "firecell-5gc.smfAaWorkload" .) }}
+{{- /*
+  D-81 (S-N4-2): net1 of the SMF seats. macvlan bridge on smf.activeActive.n4Seat.masterInterface
+  with IPAM none: the CNI adds no address; each seat adds its own n4Seat.addrs entry under its
+  seat lease. Bridge mode on the parent of the UPF members' N4 host macvlans, so a seat reaches
+  the UPF member on its own node child to child (a macvlan child cannot reach the parent's own
+  address). Not ipvlan: a parent cannot carry ipvlan and macvlan children at once.
+*/}}
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: {{ .Values.smf.activeActive.n4Seat.nadName | default "smf-n4-seat" }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{- include "firecell-5gc.labels" . | nindent 4 }}
+    app: oai-smf
+    tier: core-network
+spec:
+  config: |
+    {
+      "cniVersion": "0.3.1",
+      "name": "{{ .Values.smf.activeActive.n4Seat.nadName | default "smf-n4-seat" }}",
+      "type": "macvlan",
+      "master": "{{ .Values.smf.activeActive.n4Seat.masterInterface }}",
+      "mode": "bridge",
+      "ipam": {}
+    }
+{{- end }}
 {{- if include "firecell-5gc.amfN2Address" . }}
 {{- /*
   N2D-1 (contract CH-2): net1 of the AMF pods. macvlan on
