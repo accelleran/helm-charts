@@ -33,6 +33,26 @@ __POD_IP__ and __MPLANE_SSH_PASSWORD__ are filled in by du-launcher.sh.
 {{- if not $ofh.vendorProfile }}
 {{- $ruOfhBase = include "firecell-du.merge" (dict "dst" (deepCopy $ofh.genericTiming) "src" $ofh.ruOfh) | fromJson -}}
 {{- end }}
+{{- /* Power model (FCRD-537): ocudu refuses iq_scaling together with ru_reference_level_dBFS or subcarrier_rms_backoff_dB. The chart renders iq_scaling 1.0 only when none of the three is set (in ofh.ruOfh or extraConfig.ru_ofh); a null counts as unset. Split 8 radios render no ru_ofh and are skipped. */ -}}
+{{- $userRu := dict -}}
+{{- range $src := (list ($ofh.ruOfh | default dict) (dig "ru_ofh" dict ($i.extraConfig | default dict))) }}
+{{- range $k, $val := $src }}{{ if not (kindIs "invalid" $val) }}{{ $_ := set $userRu $k $val }}{{ end }}{{ end }}
+{{- end }}
+{{- $dbfs := list -}}
+{{- range $k := (list "ru_reference_level_dBFS" "subcarrier_rms_backoff_dB") }}{{ if hasKey $userRu $k }}{{ $dbfs = append $dbfs $k }}{{ end }}{{ end }}
+{{- if not $sdrRadio }}
+{{- if and (hasKey $userRu "iq_scaling") $dbfs }}
+{{- fail (printf "%s: ru_ofh sets iq_scaling together with %s: ocudu refuses both power models at once. Keep one: iq_scaling, or the dBFS keys (ru_reference_level_dBFS, subcarrier_rms_backoff_dB). Remove iq_scaling from ofh.ruOfh / extraConfig.ru_ofh" $i.name (join " and " $dbfs)) }}
+{{- end }}
+{{- if and (hasKey $userRu "subcarrier_rms_backoff_dB") (not (hasKey $userRu "ru_reference_level_dBFS")) }}
+{{- fail (printf "%s: ru_ofh sets subcarrier_rms_backoff_dB without ru_reference_level_dBFS: ocudu requires the RU reference level when the subcarrier back-off is set. Add ru_reference_level_dBFS to ofh.ruOfh / extraConfig.ru_ofh" $i.name) }}
+{{- end }}
+{{- if and (not (hasKey $userRu "iq_scaling")) (not $dbfs) }}
+{{- $ruOfhBase = include "firecell-du.merge" (dict "dst" $ruOfhBase "src" (dict "iq_scaling" 1.0)) | fromJson -}}
+{{- else if hasKey $ruOfhBase "iq_scaling" }}
+{{- if kindIs "invalid" (get $ruOfhBase "iq_scaling") }}{{ $_ := unset $ruOfhBase "iq_scaling" }}{{ end }}
+{{- end }}
+{{- end }}
 {{- $ruOfh := include "firecell-du.merge" (dict "dst" $ruOfhBase "src" (dict "cells" (list $cell))) | fromJson -}}
 
 {{- $slicing := list -}}
