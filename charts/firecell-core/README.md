@@ -1159,7 +1159,6 @@ The following table lists the configurable parameters of the Firecell Core chart
 | udsf.redis.sentinel.sidecar.timeouts.check | string | `"300ms"` |  |
 | udsf.redis.sentinel.sidecar.timeouts.connect | string | `"1s"` |  |
 | udsf.redis.sentinel.sidecar.timeouts.idle | string | `"10m"` |  |
-| udsf.redis.sentinel.tokenEpoch | bool | `false` |  |
 | udsf.redis.sentinel.waitMs | int | `200` |  |
 | udsf.redis.sentinel.writeFenceAcknowledged | bool | `false` |  |
 | udsf.redis.statefulset.clusterDomain | string | `"cluster.local"` |  |

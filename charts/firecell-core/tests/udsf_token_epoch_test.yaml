@@ -44,3 +44,31 @@ tests:
       content:
         name: UDSF_TOKEN_EPOCH
         value: 'on'
+- it: 'sentinel layout, tokenEpoch "false" (a quoted string): no UDSF_TOKEN_EPOCH'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.sentinel.tokenEpoch: 'false'
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_TOKEN_EPOCH
+        value: 'on'
+- it: 'sentinel layout, tokenEpoch "true" (a quoted string): UDSF_TOKEN_EPOCH=on'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.sentinel.tokenEpoch: 'true'
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_TOKEN_EPOCH
+        value: 'on'
+- it: 'tokenEpoch neither true nor false: the render fails'
+  set:
+    udsf.redis.sentinel.tokenEpoch: 'yes'
+  asserts:
+  - failedTemplate:
+      errorMessage: 'udsf.redis.sentinel.tokenEpoch: "yes", want true or false (LIM-158)'
