@@ -3370,6 +3370,29 @@ Context: the firecell-5gc.placement dict.
 {{- end -}}
 
 {{/*
+Node survival (AD-547, LIM-152, RESTR-18): the node-loss tolerations of the N2 front
+StatefulSet, as YAML ("" when none). Only with n2front.ha.nodeLossClass set (fenced,
+stateless or nodeBound; checked as for the NFs): the class's
+ha.nodeLoss.tolerationSeconds as NoExecute tolerations for node.kubernetes.io/not-ready
+and unreachable (never: no seconds), as firecell-5gc.haPlacementApply renders them; a
+class with null adds nothing (Kubernetes adds 300 s). Without the key nothing is rendered,
+so the front keeps the Kubernetes default on every site, as before. A front pod on a lost
+node is not replaced until the node answers (StatefulSet), so an eviction moves nothing
+and only restarts that front at the heal. Context: the root.
+*/}}
+{{- define "firecell-5gc.n2frontNodeLossTolerations" -}}
+{{- $n := .Values.n2front | default dict -}}
+{{- $h := get $n "ha" -}}
+{{- $class := "" -}}
+{{- if kindIs "map" $h -}}{{- $class = get $h "nodeLossClass" | default "" | toString -}}{{- end -}}
+{{- if $class -}}
+{{- $out := dict -}}
+{{- $_ := include "firecell-5gc.haPlacementApply" (dict "ctx" (dict "root" . "nf" $n) "out" $out "from" dict) -}}
+{{- with get $out "tolerations" -}}{{- toYaml . -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Node survival (AD-547, AD-563): the required nodeAffinity that keeps core workloads
 on the core nodes under ha.placement.mode spread, as YAML (empty: none), by
 ha.placement.coreNodes. Context: the firecell-5gc.haSettings result.
