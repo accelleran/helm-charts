@@ -102,3 +102,21 @@ tests:
       - matchRegex:
           path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
           pattern: 'ip route replace "\$\(_net_of "\$\{N4_VIP_CIDR\}"\)" dev "\$\{N4_DEV\}" table "\$\{N4_TABLE\}"'
+
+  - it: "on: a child device is detected by sysfs lower_* and iflink != ifindex (no DEVTYPE, which macvlan lacks)"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-ha-strategy-optout.yaml
+    set:
+      upf.datapathInit.n4SourceRoute: true
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'for _l in "\$\{_n4_sys\}"/lower_\*; do'
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: '\[ "\$\{_n4_iflink\}" != "\$\{_n4_ifindex\}" \]'
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'DEVTYPE=macvlan'
