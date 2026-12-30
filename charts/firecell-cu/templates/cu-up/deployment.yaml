@@ -3,7 +3,11 @@
 {{- $o1 := $c.o1 | default dict }}
 {{- $cpO1 := .Values.cuCp.o1 | default dict }}
 {{- if and .Values.cuCp.enabled $cpO1.enabled $o1.enabled }}
-{{- if eq ($cpO1.statePath | default "/var/lib/firecell/ocudu/cu-cp") ($o1.statePath | default "/var/lib/firecell/ocudu/cu-up") }}
+{{- if and $cpO1.stateClaim $o1.stateClaim }}
+{{- if eq (toString $cpO1.stateClaim) (toString $o1.stateClaim) }}
+{{- fail (printf "cuCp.o1.stateClaim and cuUp.o1.stateClaim are both %v: the CU-CP and the CU-UP each need their own claim" $o1.stateClaim) }}
+{{- end }}
+{{- else if and (not $cpO1.stateClaim) (not $o1.stateClaim) (eq ($cpO1.statePath | default "/var/lib/firecell/ocudu/cu-cp") ($o1.statePath | default "/var/lib/firecell/ocudu/cu-up")) }}
 {{- fail (printf "cuCp.o1.statePath and cuUp.o1.statePath are both %s: the CU-CP and the CU-UP each need their own O1 state directory" ($o1.statePath | default "/var/lib/firecell/ocudu/cu-up")) }}
 {{- end }}
 {{- end }}

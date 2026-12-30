@@ -1,0 +1,107 @@
+# Where the CU-CP and the CU-UP keep their O1 state (statePath, stateClaim), and the install notes.
+suite: CU O1 state and install notes
+release:
+  name: t
+  namespace: oran
+templates:
+  - templates/cu-cp/deployment.yaml
+  - templates/cu-up/deployment.yaml
+  - templates/NOTES.txt
+values:
+  - ../ci/ci-values.yaml
+set:
+  cuCp.o1.enabled: true
+  cuUp.o1.enabled: true
+tests:
+  - it: the CU-CP uses its host directory by default
+    template: templates/cu-cp/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: o1-state, hostPath: {path: /var/lib/firecell/ocudu/cu-cp, type: DirectoryOrCreate}}
+
+  - it: the CU-UP uses its host directory by default
+    template: templates/cu-up/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: o1-state, hostPath: {path: /var/lib/firecell/ocudu/cu-up, type: DirectoryOrCreate}}
+
+  - it: the CU-CP takes a claim
+    template: templates/cu-cp/deployment.yaml
+    set:
+      cuCp.o1.stateClaim: cp-state
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: o1-state, persistentVolumeClaim: {claimName: cp-state}}
+
+  - it: the CU-UP takes a claim
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuUp.o1.stateClaim: up-state
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: o1-state, persistentVolumeClaim: {claimName: up-state}}
+
+  - it: refuses the same claim twice
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuCp.o1.stateClaim: state
+      cuUp.o1.stateClaim: state
+    asserts:
+      - failedTemplate:
+          errorMessage: "cuCp.o1.stateClaim and cuUp.o1.stateClaim are both state: the CU-CP and the CU-UP each need their own claim"
+
+  - it: takes equal state paths when each element has its own claim
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuCp.o1: {enabled: true, statePath: /data/o1, stateClaim: cp-state}
+      cuUp.o1: {enabled: true, statePath: /data/o1, stateClaim: up-state}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: takes equal state paths when one element has a claim
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuCp.o1: {enabled: true, statePath: /data/o1, stateClaim: cp-state}
+      cuUp.o1: {enabled: true, statePath: /data/o1}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: refuses equal state paths without claims
+    template: templates/cu-up/deployment.yaml
+    set:
+      cuCp.o1.statePath: /data/o1
+      cuUp.o1.statePath: /data/o1
+    asserts:
+      - failedTemplate:
+          errorPattern: "^cuCp.o1.statePath and cuUp.o1.statePath are both /data/o1"
+
+  - it: refuses a claim that is not a string
+    template: templates/cu-cp/deployment.yaml
+    set:
+      cuCp.o1.stateClaim: 1234
+    asserts:
+      - failedTemplate:
+          errorMessage: "cuCp.o1.stateClaim must be a string; quote it (got 1234)"
+
+  - it: the notes name each element without a Secret and without a node
+    template: templates/NOTES.txt
+    asserts:
+      - matchRegexRaw: {pattern: "NOTE: NETCONF of cu-cp stays off"}
+      - matchRegexRaw: {pattern: "NOTE: NETCONF of cu-up stays off"}
+      - matchRegexRaw: {pattern: "WARNING: cu-cp keeps its NETCONF host key"}
+      - matchRegexRaw: {pattern: "WARNING: cu-up keeps its NETCONF host key"}
+
+  - it: the notes are silent with a Secret and a node or a claim
+    template: templates/NOTES.txt
+    set:
+      cuCp.o1.netconf.existingSecret: o1-netconf
+      cuCp.o1.stateClaim: cp-state
+      cuUp.o1.netconf.existingSecret: o1-netconf
+      cuUp.nodeSelector: {kubernetes.io/hostname: node-1}
+    asserts:
+      - notMatchRegexRaw: {pattern: "NOTE: NETCONF"}
+      - notMatchRegexRaw: {pattern: "WARNING:"}
