@@ -90,13 +90,11 @@ global:
   # certificates and the OAuth2 key pair made by the chart (tls.source helm, oauth2.keySource
   # helm): a plain install needs no PKI. They remain the operator's choice (TS 33.501 13.1.0
   # NOTE 2): enabled false renders nothing below. cn5g-common-src tls / oauth2 blocks.
-  # FIXME(limitation): the NMS-NG (firecell-nms chart) calls the PCF provisioning API and the
-  # UDR (nudr-dr) over cleartext HTTP/1.1 with no client certificate and no token. With TLS on,
-  # both refuse it (each NF serves one TLS-only SBI port; no cleartext listener exists); with
-  # OAuth2 on, the UDR refuses it even without TLS (nudr-dr checks tokens; the PCF provisioning
-  # routes do not). NMS provisioning therefore fails with these defaults until the NMS speaks
-  # HTTP/2 over TLS with a client certificate from the SBI CA (and gets tokens for the UDR), or
-  # the PCF and UDR get a cleartext provisioning listener (NF code change).
+  # The NMS (firecell-nms chart) follows these settings. With tls.source helm this chart writes the
+  # NMS's client certificate into its namespace (nms.sbiClientCert); with another source, make that
+  # Secret yourself. With it the NMS calls the UDR, UDM, PCF, AMF and NRF over HTTP/2 and mutual
+  # TLS, and gets its OAuth2 tokens for the UDR and the UDM from the NRF. The minimum backend image
+  # is at backend.sbi.clientCertSecret of firecell-nms; the order of an upgrade is in its README.
   # With TLS on, the healthz sidecars check the SBI port by TCP only, and the post-flight hook
   # checks the NF SBI ports instead of reading the NRF registrations (no client certificate).
   #
@@ -109,7 +107,7 @@ global:
   # IWF is Diameter, not SBI.
   # Not covered when TLS is on (FIXME(limitation)): the P-CSCF restoration request of the
   # alternative P-CSCF (cleartext, no token: the PCF refuses it with TLS or OAuth2 on), the PCF's
-  # notifications to the IWF (http), the NMS and ACS agents, and the post-flight verify hook (it
+  # notifications to the IWF (http), the ACS agent, and the post-flight verify hook (it
   # reads the NRF over http).
   # The NEF (nef.enabled) is covered: TLS on its northbound API and toward the AMF, SMF, UDM and
   # NRF; OAuth2 needs nef.config.nrf.register (the render fails without it). Its image must be a
