@@ -1,8 +1,8 @@
 {{- /*
 What this release rendered, for the NMS support bundles and drift checks:
 the NMS reads no Helm release Secret. No values content and nothing from a
-Secret: the values appear only as a digest. List every template that
-renders a pod.
+Secret: the values appear only as a digest, without the passwords. List
+every template that renders a pod.
 */}}
 {{- $ns := include "firecell-cu.namespace" . }}
 {{- $name := printf "%s-release-info" .Release.Name }}
@@ -19,5 +19,5 @@ metadata:
     {{- include "firecell-cu.labels" (dict "root" . "component" "release-info") | nindent 4 }}
     firecell.io/release-info: "true"
 data:
-  release.json: {{ include "firecell-cu.releaseInfo.record" (dict "root" . "namespace" $ns "templates" $templates) | quote }}
+  release.json: {{ include "firecell-cu.releaseInfo.record" (dict "root" . "namespace" $ns "templates" $templates "passwords" (list "cuCp.o1.netconf.password" "cuUp.o1.netconf.password")) | quote }}
   history.json: {{ include "firecell-cu.releaseInfo.history" (dict "root" . "live" (lookup "v1" "ConfigMap" $ns $name)) | quote }}

@@ -44,6 +44,29 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
 
+  - it: sets POD_IP before NETCONF_LISTEN_ADDRESS, which refers to it
+    template: templates/cu-cp/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[0].name', value: POD_IP}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NETCONF_LISTEN_ADDRESS, value: $(POD_IP)}
+
+  - it: renders with o1.netconf null, as --reuse-values from an older chart gives it
+    template: templates/cu-cp/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      cuCp.o1.netconf: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf}
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NETCONF_LISTEN_ADDRESS, value: $(POD_IP)}
+
   - it: mounts an existing Secret
     template: templates/cu-cp/deployment.yaml
     documentSelector: {path: kind, value: Deployment}
@@ -76,18 +99,18 @@ tests:
       - hasDocuments: {count: 1}
       - equal: {path: metadata.name, value: cu-cp-o1-netconf}
       - equal:
-          path: stringData
-          value:
-            authorized_keys: |-
-              ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms
-              ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABB nms-2
+          path: data.authorized_keys
+          decodeBase64: true
+          value: |-
+            ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms
+            ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABB nms-2
 
   - it: takes the keys as one string with a comment line
     template: templates/o1-netconf-secret.yaml
     set:
       cuCp.o1.netconf.authorizedKeys: "# the NMS\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms\n"
     asserts:
-      - equal: {path: stringData, value: {authorized_keys: "# the NMS\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms\n"}}
+      - equal: {path: data.authorized_keys, value: "# the NMS\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms\n", decodeBase64: true}
 
   - it: makes a Secret from a password and drops the newline of --set-file
     template: templates/o1-netconf-secret.yaml
@@ -95,16 +118,16 @@ tests:
       cuCp.o1.netconf.password: "long-random-value\n"
       cuCp.o1.netconf.username: nms
     asserts:
-      - equal: {path: stringData.username, value: nms}
-      - equal: {path: stringData.password, value: long-random-value}
-      - matchRegex: {path: 'stringData["checksum-salt"]', pattern: "^[A-Za-z0-9]{32}$"}
+      - equal: {path: data.username, value: nms, decodeBase64: true}
+      - equal: {path: data.password, value: long-random-value, decodeBase64: true}
+      - matchRegex: {path: 'data["checksum-salt"]', pattern: "^[A-Za-z0-9]{32}$", decodeBase64: true}
 
   - it: takes a password that is a crypt hash
     template: templates/o1-netconf-secret.yaml
     set:
       cuCp.o1.netconf.password: '$6$salt$hash'
     asserts:
-      - equal: {path: stringData.password, value: $6$salt$hash}
+      - equal: {path: data.password, value: $6$salt$hash, decodeBase64: true}
 
   - it: puts keys and a password into one Secret
     template: templates/o1-netconf-secret.yaml
@@ -112,8 +135,19 @@ tests:
       cuCp.o1.netconf.password: pw
       cuCp.o1.netconf.authorizedKeys: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms"
     asserts:
-      - equal: {path: stringData.password, value: pw}
-      - equal: {path: stringData.authorized_keys, value: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms"}
+      - equal: {path: data.password, value: pw, decodeBase64: true}
+      - equal: {path: data.authorized_keys, value: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms", decodeBase64: true}
+
+  - it: writes data, so that Helm removes a password that is no longer set
+    template: templates/o1-netconf-secret.yaml
+    set:
+      cuCp.o1.netconf.password: ""
+      cuCp.o1.netconf.authorizedKeys: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms"
+    asserts:
+      - exists: {path: data.authorized_keys}
+      - notExists: {path: data.password}
+      - notExists: {path: 'data["checksum-salt"]'}
+      - notExists: {path: stringData}
 
   - it: mounts the Secret that the chart makes, and rolls the pod with it
     template: templates/cu-cp/deployment.yaml
@@ -147,7 +181,7 @@ tests:
           metadata: {name: cu-cp-o1-netconf, namespace: oran}
           data: {checksum-salt: bGl2ZS1zYWx0}     # live-salt
     asserts:
-      - equal: {path: 'stringData["checksum-salt"]', value: live-salt}
+      - equal: {path: 'data["checksum-salt"]', value: live-salt, decodeBase64: true}
 
   - it: salts the checksum, so the pod rolls only when the login changes
     template: templates/cu-cp/deployment.yaml
@@ -410,3 +444,19 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "^cuCp[.]o1[.]netconf[.]authorizedKeys: .* is not"
+
+  - it: renders nothing of it with O1 off
+    template: templates/cu-cp/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      cuCp.o1.enabled: false
+      cuCp.o1.netconf.existingSecret: o1-netconf
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: NETCONF_LISTEN_ADDRESS}
+          any: true

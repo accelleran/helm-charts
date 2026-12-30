@@ -573,6 +573,8 @@ when the chart makes it (username, password or authorizedKeys set), or "". Runs 
 
 {{/*
 Chart-made Secret, or nothing. The argument also carries "namespace" and "labels" (YAML).
+data and not stringData: Helm then removes a key that is no longer set, such as the password
+after a change to authorizedKeys.
 */}}
 {{- define "firecell-du.o1NetconfSecretObject" -}}
 {{- $n := .netconf | default dict }}
@@ -586,16 +588,16 @@ metadata:
   labels:
     {{- .labels | nindent 4 }}
 type: Opaque
-stringData:
+data:
   {{- with $n.username }}
-  username: {{ . | quote }}
+  username: {{ . | b64enc | quote }}
   {{- end }}
   {{- with include "firecell-du.o1NetconfPassword" $n.password }}
-  password: {{ . | quote }}
-  checksum-salt: {{ include "firecell-du.o1NetconfSalt" $ | quote }}
+  password: {{ . | b64enc | quote }}
+  checksum-salt: {{ include "firecell-du.o1NetconfSalt" $ | b64enc | quote }}
   {{- end }}
   {{- with include "firecell-du.o1NetconfKeys" $n.authorizedKeys }}
-  authorized_keys: {{ . | quote }}
+  authorized_keys: {{ . | b64enc | quote }}
   {{- end }}
 {{- end }}
 {{- end }}
