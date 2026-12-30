@@ -15,6 +15,9 @@
        labels firecell.io/lease=holder serves (SBI, N2, MnS), so both Services
        select it. */}}
 {{- $amfWarm := (.Values.amf.warmStandby | default dict).enabled | default false }}
+{{- /* LIM-236: the SBI selector of oai-amf, shared with the headless oai-amf-sbi-eps Service. */}}
+{{- $sbiSel := "app: oai-amf" }}
+{{- if $amfWarm }}{{- $sbiSel = printf "%s\nfirecell.io/lease: holder" $sbiSel }}{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -71,10 +74,8 @@ spec:
       protocol: TCP
     {{- end }}
   selector:
-    app: oai-amf
-    {{- if $amfWarm }}
-    firecell.io/lease: holder
-    {{- end }}
+    {{- $sbiSel | nindent 4 }}
+{{- include "firecell-5gc.sbiEpsService" (dict "root" . "nf" "amf" "selector" $sbiSel) }}
 {{- if dig "headlessN2" "enabled" false .Values.amf }}
 ---
 apiVersion: v1
