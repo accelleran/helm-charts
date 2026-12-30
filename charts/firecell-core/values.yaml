@@ -2381,7 +2381,7 @@ smf:
     drainTimeoutS: 120
     # -- AD-214; accelleran/cn5g-smf#198: terminationGracePeriodSeconds of the seats (also SMF_TERMINATION_GRACE_SECONDS); empty = drainTimeoutS + 5 (preStop wait) + ceil(smf.shutdownDrainBudgetMs / 1000) + 5, 150 s at the defaults, and a smaller value is refused (§3.3).
     terminationGracePeriodSeconds: ""
-    # -- AD-214: the site asserts that SMF → UPF N4 traffic from the pod network is not masqueraded (the UPF N4 subnet is excluded from SNAT; galaxy change, AD-204). Needed for more than one seat without Multus: each seat's CP F-SEID must be the source address of its own PFCP association (AD-190-upd), or the UPF deletes the sessions moved to it at the drain.
+    # -- AD-214: the site asserts that SMF → UPF N4 traffic from the pod network is not masqueraded (the UPF N4 subnet is excluded from SNAT; galaxy change, AD-204). Needed for more than one seat without Multus, unless `smf.activeActive.n4Seat` gives each seat its own macvlan N4 address (D-81): each seat's CP F-SEID must be the source address of its own PFCP association (AD-190-upd), or the UPF deletes the sessions moved to it at the drain.
     n4NoMasquerade: false
     # D-81 (S-N4-2): a fixed N4 address per seat on a Multus macvlan net1 (bridge, IPAM none),
     # instead of the pod network + n4NoMasquerade. Seat k owns addrs[k] (/32), adds it only while
@@ -2391,7 +2391,14 @@ smf:
     # refused and alarmed and the address is never taken: the seat stays not Ready. The
     # subnet may hold addresses of other devices (gNB / CU-CP, an off-host DHCP pool), so the
     # probe is the last check. The seat drops the address dropBeforeTtlMs before its lease TTL
-    # ends; sidecar n4-addr-guard removes it at that deadline if the SMF cannot (hung process).
+    # ends (deadline = last renew SENT + TTL - dropBeforeTtlMs, conservative: the UDSF's expiry
+    # is at least that); sidecar n4-addr-guard removes it at that deadline if the SMF cannot
+    # (hung process). The adopting seat never takes this address: it keeps its own and moves
+    # the sessions' CP F-SEID to it; the bound protects a replacement pod of this seat on
+    # another node, which the probe also covers. A bad hostname or a seat without an entry
+    # makes the guard exit 1 (crash loop): the pod is NotReady because a container is not
+    # running (the guard has no probe of its own). This mode adds NET_ADMIN and NET_RAW to
+    # the smf container (address, routes, probe, gARP).
     # upfPeers: every UPF N4 address the seats associate with (routed via net1 as /32). fc-ha
     # values (D-81, LAB-C pre-gate evidence/d81): parent enp2s0f1np1, seats .114/.115.
     # n4Seat:
