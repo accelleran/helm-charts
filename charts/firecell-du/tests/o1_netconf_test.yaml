@@ -95,14 +95,16 @@ tests:
       o1.netconf.password: "long-random-value\n"
       o1.netconf.username: nms
     asserts:
-      - equal: {path: stringData, value: {username: nms, password: long-random-value}}
+      - equal: {path: stringData.username, value: nms}
+      - equal: {path: stringData.password, value: long-random-value}
+      - matchRegex: {path: 'stringData["checksum-salt"]', pattern: "^[A-Za-z0-9]{32}$"}
 
   - it: takes a password that is a crypt hash
     template: templates/o1-netconf-secret.yaml
     set:
       o1.netconf.password: '$6$salt$hash'
     asserts:
-      - equal: {path: stringData, value: {password: $6$salt$hash}}
+      - equal: {path: stringData.password, value: $6$salt$hash}
 
   - it: puts keys and a password into one Secret
     template: templates/o1-netconf-secret.yaml
@@ -110,7 +112,8 @@ tests:
       o1.netconf.password: pw
       o1.netconf.authorizedKeys: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms"
     asserts:
-      - equal: {path: stringData, value: {password: pw, authorized_keys: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms"}}
+      - equal: {path: stringData.password, value: pw}
+      - equal: {path: stringData.authorized_keys, value: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms"}
 
   - it: mounts the Secret that the chart makes, and rolls the pod with it
     template: templates/deployment.yaml
@@ -123,11 +126,68 @@ tests:
           content: {name: o1-netconf, mountPath: /etc/ocudu/o1-netconf, readOnly: true}
       - contains:
           path: spec.template.spec.volumes
-          content: {name: o1-netconf, secret: {secretName: du-2-o1-netconf, optional: true, defaultMode: 0400}}
+          content: {name: o1-netconf, secret: {secretName: du-2-o1-netconf, optional: true, defaultMode: 0400, items: [{key: password, path: password}]}}
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: O1_REQUIRE_SECRET, value: "true"}
       - matchRegex: {path: 'spec.template.metadata.annotations["checksum/o1-netconf-secret"]', pattern: "^[0-9a-f]{64}$"}
+
+  - it: keeps the salt of the live Secret
+    template: templates/o1-netconf-secret.yaml
+    set:
+      o1.netconf.password: pw
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: du-2-o1-netconf, namespace: oran}
+          data: {checksum-salt: bGl2ZS1zYWx0}     # live-salt
+    asserts:
+      - equal: {path: 'stringData["checksum-salt"]', value: live-salt}
+
+  - it: salts the checksum, so the pod rolls only when the login changes
+    template: templates/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      o1.netconf.password: pw
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: du-2-o1-netconf, namespace: oran}
+          data: {checksum-salt: bGl2ZS1zYWx0}     # live-salt
+    asserts:
+      # sha256 of live-salt/["","","pw"]
+      - equal: {path: 'spec.template.metadata.annotations["checksum/o1-netconf-secret"]', value: b59e3a05a4c84fb5e84bd5a8bbe17cf5fe5c3bb19fa37212520713f03ce0b2f4}
+
+  - it: does not annotate a checksum without the salt
+    template: templates/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      o1.netconf.password: pw
+    asserts:
+      # sha256 of ["","","pw"]
+      - notEqual: {path: 'spec.template.metadata.annotations["checksum/o1-netconf-secret"]', value: 23f5da0cae7d27aa0828955447d90f17084af319541d8c50184138461b1fe9e2}
+
+  - it: needs no salt for keys only, and mounts the entries of the login
+    template: templates/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      o1.netconf.authorizedKeys: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheChartTestsOnlyNotAReal0 nms"
+      o1.netconf.username: nms
+    asserts:
+      - equal: {path: 'spec.template.metadata.annotations["checksum/o1-netconf-secret"]', value: 69f3e86c6d2c9b2a560105a03b1b66441bbb90af56865d2294d9cdbcce5b1214}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: o1-netconf, secret: {secretName: du-2-o1-netconf, optional: true, defaultMode: 0400, items: [{key: authorized_keys, path: authorized_keys}, {key: username, path: username}]}}
 
   - it: requireSecret true with a Secret
     template: templates/deployment.yaml
@@ -310,6 +370,30 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: 'o1.netconf.listenAddress "10.0.0.256" is not an IPv4 or IPv6 address'
+
+  - it: refuses a listen address with a port
+    template: templates/o1-netconf-secret.yaml
+    set:
+      o1.netconf.listenAddress: "10.0.0.1:830"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'o1.netconf.listenAddress "10.0.0.1:830" is not an IPv4 or IPv6 address'
+
+  - it: refuses a listen address that is only a host and a port in short form
+    template: templates/o1-netconf-secret.yaml
+    set:
+      o1.netconf.listenAddress: "1:2"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'o1.netconf.listenAddress "1:2" is not an IPv4 or IPv6 address'
+
+  - it: refuses a listen address with three colons in a row
+    template: templates/o1-netconf-secret.yaml
+    set:
+      o1.netconf.listenAddress: ":::"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'o1.netconf.listenAddress ":::" is not an IPv4 or IPv6 address'
 
   - it: refuses options in a key line
     template: templates/o1-netconf-secret.yaml

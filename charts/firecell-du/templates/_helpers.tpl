@@ -470,7 +470,7 @@ netopeer2 log level for NETCONF_VERBOSITY: error, warning, info, debug or 0-3. P
 
 {{/*
 O1 NETCONF settings. Every helper below takes (dict "netconf" <o1.netconf map>
-"name" <element name> "path" <values path, e.g. o1.netconf>).
+"name" <element name> "path" <values path, e.g. o1.netconf> "root" $).
 */}}
 
 {{/*
@@ -531,7 +531,7 @@ length of a password are left to the element, which logs an ERROR.
 {{- end }}
 {{- with $n.listenAddress }}
 {{- $octet := "(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])" }}
-{{- if not (or (regexMatch (printf "^(%s\\.){3}%s$" $octet $octet) .) (and (contains ":" .) (regexMatch "^[0-9A-Fa-f:.]{2,45}$" .))) }}
+{{- if not (or (regexMatch (printf "^(%s\\.){3}%s$" $octet $octet) .) (and (contains ":" .) (regexMatch "^[0-9A-Fa-f:.]{2,45}$" .) (regexMatch ":.*:" .) (not (contains ":::" .)))) }}
 {{- fail (printf "%s.listenAddress %q is not an IPv4 or IPv6 address" $p .) }}
 {{- end }}
 {{- end }}
@@ -592,6 +592,7 @@ stringData:
   {{- end }}
   {{- with include "firecell-du.o1NetconfPassword" $n.password }}
   password: {{ . | quote }}
+  checksum-salt: {{ include "firecell-du.o1NetconfSalt" $ | quote }}
   {{- end }}
   {{- with include "firecell-du.o1NetconfKeys" $n.authorizedKeys }}
   authorized_keys: {{ . | quote }}
@@ -600,12 +601,33 @@ stringData:
 {{- end }}
 
 {{/*
+Salt of the pod annotation below, for a chart-made Secret with a password. Random when the Secret
+is made, kept in it (key checksum-salt, not mounted) and read back on every later render, so that
+the annotation changes only with the login. lookup finds nothing under helm template or a
+client-side dry run: those render a new salt. Kept on the root context, so that the Secret and the
+pod of one render have the same salt.
+*/}}
+{{- define "firecell-du.o1NetconfSalt" -}}
+{{- $k := printf "o1NetconfSalt/%s" .name }}
+{{- if not (hasKey .root $k) }}
+{{- $live := lookup "v1" "Secret" (include "firecell-du.namespace" .root) (printf "%s-o1-netconf" .name) }}
+{{- $salt := index ($live.data | default dict) "checksum-salt" | default "" | b64dec }}
+{{- $_ := set .root $k ($salt | default (randAlphaNum 32)) }}
+{{- end }}
+{{- get .root $k -}}
+{{- end }}
+
+{{/*
 Pod annotation that rolls the pod when a chart-made Secret changes: the element reads it at
 start only. Nothing for an existingSecret.
 */}}
 {{- define "firecell-du.o1NetconfChecksum" -}}
-{{- with include "firecell-du.o1NetconfSecretObject" (merge (dict "namespace" "" "labels" "") .) | trim }}
-checksum/o1-netconf-secret: {{ sha256sum . }}
+{{- $n := .netconf | default dict }}
+{{- if and (include "firecell-du.o1NetconfSecret" .) (not $n.existingSecret) }}
+{{- $pw := include "firecell-du.o1NetconfPassword" $n.password }}
+{{- $text := list ($n.username | default "") (include "firecell-du.o1NetconfKeys" $n.authorizedKeys) $pw | toJson }}
+{{- if $pw }}{{ $text = printf "%s/%s" (include "firecell-du.o1NetconfSalt" .) $text }}{{ end }}
+checksum/o1-netconf-secret: {{ sha256sum $text }}
 {{- end }}
 {{- end }}
 
@@ -652,14 +674,23 @@ Secret volume mount, or nothing.
 
 {{/*
 Secret volume, or nothing. optional: without the Secret the pod and the radio still start, and
-only NETCONF stays off.
+only NETCONF stays off. Of a chart-made Secret only the login is mounted, not the salt.
 */}}
 {{- define "firecell-du.o1NetconfVolume" -}}
+{{- $n := .netconf | default dict }}
 {{- with include "firecell-du.o1NetconfSecret" . }}
 - name: o1-netconf
   secret:
     secretName: {{ . | quote }}
     optional: true
     defaultMode: 0400
+    {{- if not $n.existingSecret }}
+    items:
+      {{- range $key, $v := dict "authorized_keys" $n.authorizedKeys "password" $n.password "username" $n.username }}
+      {{- if $v }}
+      - {key: {{ $key }}, path: {{ $key }}}
+      {{- end }}
+      {{- end }}
+    {{- end }}
 {{- end }}
 {{- end }}
