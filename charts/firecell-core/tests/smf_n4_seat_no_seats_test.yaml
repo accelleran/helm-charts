@@ -1,0 +1,25 @@
+# D-81 (S-N4-2): n4Seat.addrs without the seats. Only the NAD template calls
+# firecell-5gc.smfN4Seat when smf.activeActive.enabled is off, so it is the only template here.
+suite: smf n4Seat without the seats (D-81)
+templates:
+  - templates/network-attachment-definition.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.enabled: true
+  smf.activeActive.enabled: true
+  smf.activeActive.preview: true
+  smf.activeActive.allowDirectSwitch: true
+  smf.activeActive.replicas: 2
+  smf.activeActive.n4Seat.addrs: ["192.168.26.114/32", "192.168.26.115/32"]
+  smf.activeActive.n4Seat.upfPeers: ["192.168.26.111/32", "192.168.26.113/32"]
+  smf.activeActive.n4Seat.masterInterface: enp2s0f1np1
+tests:
+  - it: "refuses n4Seat without the seats"
+    set:
+      smf.activeActive.enabled: false
+    template: templates/network-attachment-definition.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "n4Seat.addrs needs smf.activeActive.enabled"
