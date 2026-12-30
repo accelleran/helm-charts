@@ -1524,6 +1524,10 @@ amf:
   #   reselection; the session is reported to the UE as not re-activated).
   # - transport: the AMF retries within the Service Request wait (which grows by the
   #   retry budget, about 3.5 s).
+  # - takeover (LIM-162, cn5g-amf#439): during an SMF takeover. Only a request the SMF
+  #   provably did not process is sent again (it never reached the SMF, 503, or 403/504
+  #   with cause PEER_NOT_RESPONDING), at most twice, within the Service Request wait
+  #   (which does not grow): no activation is delivered twice.
   # Images without the strategy ignore it.
   upActivationRetry:
     mode: "none"
