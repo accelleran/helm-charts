@@ -123,3 +123,33 @@ tests:
     template: templates/smf/pdb-seats.yaml
     asserts:
       - notFailedTemplate: {}
+
+  # COND-28: every SMF upfs[].host given as an IPv4 address must be a upfPeer
+  - it: "refuses a single UPF pfcpHost that is not a upfPeer (COND-28)"
+    set:
+      upf.pfcpHost: 192.168.26.112
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "names the UPF 192.168.26.112 \\(upfs\\[\\].host\\) but upfPeers has no 192.168.26.112/32"
+
+  - it: "refuses an edge UPF instance that is not a upfPeer (COND-28)"
+    set:
+      upf.instances:
+        - {suffix: "", pfcpHost: 192.168.26.111}
+        - {suffix: "-edge", pfcpHost: 192.168.26.112}
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "names the UPF 192.168.26.112 .* upfPeers has no 192.168.26.112/32"
+
+  - it: "accepts the edge UPF once listed, and skips an instance kept out of the SMF pool (COND-28)"
+    set:
+      smf.activeActive.n4Seat.upfPeers: ["192.168.26.111/32", "192.168.26.113/32", "192.168.26.112/32"]
+      upf.instances:
+        - {suffix: "", pfcpHost: 192.168.26.111}
+        - {suffix: "-edge", pfcpHost: 192.168.26.112}
+        - {suffix: "-lab", pfcpHost: 192.168.26.120, inSmfPool: false}
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - notFailedTemplate: {}
