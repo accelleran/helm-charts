@@ -1,0 +1,93 @@
+# FCRD-537: ocudu refuses iq_scaling together with ru_reference_level_dBFS or subcarrier_rms_backoff_dB.
+suite: DU ru_ofh power model (iq_scaling vs dBFS)
+release:
+  name: t
+  namespace: oran
+templates:
+  - templates/configmap.yaml
+values:
+  - ../ci/ci-values.yaml
+tests:
+  - it: render iq_scaling 1 by default
+    asserts:
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  iq_scaling: 1$'}
+  - it: render iq_scaling 1 by default with the vendor profile
+    set:
+      ofh.vendorProfile: true
+    asserts:
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  iq_scaling: 1$'}
+  - it: render a given iq_scaling
+    set:
+      ofh.ruOfh.iq_scaling: 15
+    asserts:
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  iq_scaling: 15$'}
+  - it: render only the dBFS keys without iq_scaling
+    set:
+      ofh.ruOfh.ru_reference_level_dBFS: -14
+      ofh.ruOfh.subcarrier_rms_backoff_dB: 12
+    asserts:
+      - notMatchRegex: {path: 'data["du.yml"]', pattern: 'iq_scaling'}
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  ru_reference_level_dBFS: -14$'}
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  subcarrier_rms_backoff_dB: 12$'}
+  - it: render only the dBFS key without iq_scaling, vendor profile
+    set:
+      ofh.vendorProfile: true
+      ofh.ruOfh.ru_reference_level_dBFS: -14
+    asserts:
+      - notMatchRegex: {path: 'data["du.yml"]', pattern: 'iq_scaling'}
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  ru_reference_level_dBFS: -14$'}
+  - it: fail on subcarrier_rms_backoff_dB without ru_reference_level_dBFS, vendor profile
+    set:
+      ofh.vendorProfile: true
+      ofh.ruOfh.subcarrier_rms_backoff_dB: 12
+    asserts:
+      - failedTemplate:
+          errorPattern: 'subcarrier_rms_backoff_dB without ru_reference_level_dBFS'
+  - it: render only the dBFS key from extraConfig.ru_ofh without iq_scaling
+    set:
+      extraConfig.ru_ofh.ru_reference_level_dBFS: -14
+    asserts:
+      - notMatchRegex: {path: 'data["du.yml"]', pattern: 'iq_scaling'}
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  ru_reference_level_dBFS: -14$'}
+  - it: fail on iq_scaling with ru_reference_level_dBFS
+    set:
+      ofh.ruOfh.iq_scaling: 15
+      ofh.ruOfh.ru_reference_level_dBFS: -14
+    asserts:
+      - failedTemplate:
+          errorPattern: 'iq_scaling together with ru_reference_level_dBFS'
+  - it: fail on iq_scaling with subcarrier_rms_backoff_dB
+    set:
+      ofh.vendorProfile: true
+      ofh.ruOfh.iq_scaling: 15
+      ofh.ruOfh.subcarrier_rms_backoff_dB: 12
+    asserts:
+      - failedTemplate:
+          errorPattern: 'iq_scaling together with subcarrier_rms_backoff_dB'
+  - it: fail on iq_scaling in extraConfig.ru_ofh with a dBFS key in ofh.ruOfh
+    set:
+      ofh.ruOfh.ru_reference_level_dBFS: -14
+      extraConfig.ru_ofh.iq_scaling: 15
+    asserts:
+      - failedTemplate:
+          errorPattern: 'iq_scaling together with ru_reference_level_dBFS'
+  - it: render only dBFS with iq_scaling null (old workaround)
+    set:
+      ofh.ruOfh.iq_scaling: null
+      ofh.ruOfh.ru_reference_level_dBFS: -14
+    asserts:
+      - notMatchRegex: {path: 'data["du.yml"]', pattern: 'iq_scaling'}
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  ru_reference_level_dBFS: -14$'}
+  - it: render no ru_ofh iq_scaling for a split 8 radio
+    values:
+      - ../ci/zmq-values.yaml
+    asserts:
+      - notMatchRegex: {path: 'data["du.yml"]', pattern: 'iq_scaling'}
+  - it: do not check the power keys for a split 8 radio
+    values:
+      - ../ci/zmq-values.yaml
+    set:
+      ofh.ruOfh.iq_scaling: 15
+      ofh.ruOfh.ru_reference_level_dBFS: -14
+    asserts:
+      - notFailedTemplate: {}

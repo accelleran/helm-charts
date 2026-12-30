@@ -18,6 +18,8 @@ Install one release per DU; each attaches over F1 to the CU-CP of a [`firecell-c
 
 **Timing and compression per O-RU type.** The DU holds the Open Fronthaul timing windows and IQ compression of benetel, comba, eridan, liteon, vvdn and mti (a generic set for any other type). With `ofh.vendorProfile: true` the chart names `ru.vendor` in the cell and stops rendering the generic set, so the DU applies the vendor's profile to every key not set in `ofh.ruOfh`; a key set there wins. The default (`false`) keeps the generic set every OFH DU got before, so upgrading the chart does not change a running DU. liteon, vvdn and mti have a timing profile only: no M-plane profile, so `mplane.enabled` must stay false for them.
 
+**TX power model (`ru_ofh`).** ocudu has two power models and refuses both at once: `iq_scaling`, or the dBFS pair `ru_reference_level_dBFS` / `subcarrier_rms_backoff_dB` (typical for Benetel). The chart default is `iq_scaling: 1.0`, rendered only when `ofh.ruOfh` (or `extraConfig.ru_ofh`) sets none of the three keys, so an existing values file renders as before. Set `ru_reference_level_dBFS` (with or without `subcarrier_rms_backoff_dB`) and the chart renders only those; `subcarrier_rms_backoff_dB` alone fails the render, because ocudu requires the reference level with it. Set `iq_scaling` and it renders as given. `iq_scaling` together with a dBFS key fails the render: keep one model. A null `iq_scaling` in `ofh.ruOfh` counts as unset (in `extraConfig.ru_ofh` a null is passed through to the DU as written).
+
 Everything under `ru` and `txPower` is the **boot default**: a value the NMS sets over O1 (ru-type, radio-unit/sdr, tx-power) is persisted by the DU and overrides it at the next start. A radio the NMS selects that needs another attachment than the one this DU was installed with is refused and raised as the alarm `ru-attachment-mismatch`.
 
 ### 1.1 Components
@@ -204,7 +206,7 @@ kubectl -n <namespace> create secret generic o1-netconf --from-literal=authorize
 | ofh.prachPorts[1] | int | `5` |  |
 | ofh.promiscuous | bool | `false` |  |
 | ofh.ruMac | string | `""` |  |
-| ofh.ruOfh | object | `{"enable_dl_static_compr_hdr":true,"enable_ul_static_compr_hdr":true,"iq_scaling":1,"is_prach_cp_enabled":true,"ru_bandwidth_MHz":100}` | Raw ru_ofh keys merged into ru_ofh. A timing or compression key set here wins over both the generic set and the vendor profile. |
+| ofh.ruOfh | object | `{"enable_dl_static_compr_hdr":true,"enable_ul_static_compr_hdr":true,"is_prach_cp_enabled":true,"ru_bandwidth_MHz":100}` | Raw ru_ofh keys merged into ru_ofh. A timing or compression key set here wins over both the generic set and the vendor profile. Power: the chart renders iq_scaling 1.0 unless this map (or extraConfig.ru_ofh) sets iq_scaling, ru_reference_level_dBFS or subcarrier_rms_backoff_dB; iq_scaling together with a dBFS key fails the render. |
 | ofh.ruType | string | `""` | Deprecated: use ru.vendor. When set (benetel | comba | eridan) it wins over ru.vendor for the M-plane profile. |
 | ofh.ulPorts[0] | int | `0` |  |
 | ofh.ulPorts[1] | int | `1` |  |
