@@ -1,0 +1,72 @@
+# LIM-160 (LIM-146): with udsf in global.sbi.nodeLocalServices the writer-lease warm standby
+# NFs (UDR, PCF, NEF) get UDSF_LEASE_FALLBACK_URI, the Cluster-policy UDSF their lease client
+# (cn5g-common-src#233) asks when the node-local UDSF gives no usable answer.
+suite: warm standby udsf lease fallback
+templates:
+  - templates/udr/deployment.yaml
+  - templates/pcf/deployment.yaml
+  - templates/nef/deployment.yaml
+  # Included by the pod checksums (firecell-5gc.configChecksum).
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  global.sbi.tls.enabled: false
+  global.sbi.oauth2.enabled: false
+  udsf.replicas: 2
+  udsf.cmInRedis: true
+  udr.ha.mode: warmStandby
+  pcf.ha.mode: warmStandby
+  nef.ha.mode: warmStandby
+tests:
+  - it: "U-LIM160-1 udsf not node-local: no UDSF_LEASE_FALLBACK_URI"
+    templates:
+      - templates/udr/deployment.yaml
+      - templates/pcf/deployment.yaml
+      - templates/nef/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDSF_LEASE_FALLBACK_URI
+          any: true
+  - it: "U-LIM160-2 udsf node-local: UDR, PCF and NEF get the fallback URI (http without SBI TLS)"
+    set:
+      global.sbi.nodeLocalServices: [udsf]
+    templates:
+      - templates/udr/deployment.yaml
+      - templates/pcf/deployment.yaml
+      - templates/nef/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDSF_LEASE_FALLBACK_URI
+            value: http://oai-udsf-cluster:8080
+  - it: "U-LIM160-3 udsf.clusterFallback false: no fallback env"
+    set:
+      global.sbi.nodeLocalServices: [udsf]
+      udsf.clusterFallback: false
+    templates:
+      - templates/udr/deployment.yaml
+      - templates/pcf/deployment.yaml
+      - templates/nef/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDSF_LEASE_FALLBACK_URI
+          any: true
+  - it: "U-LIM160-4 not warm standby (UDR default mode): no fallback env, no writer lease"
+    set:
+      global.sbi.nodeLocalServices: [udsf]
+      udr.ha.mode: null
+    template: templates/udr/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UDSF_LEASE_FALLBACK_URI
+          any: true
