@@ -1,5 +1,5 @@
 # LIM-183: upf.datapathInit.n4SourceRoute. A UPF reply from its N4 address leaves by the
-# N4 macvlan child (table 3000 + <N6 table>, rule from <N4>/32), so an SMF seat address
+# N4 macvlan child (table 250 + instance index or n4SourceRouteTable, rule from <N4>/32), so an SMF seat address
 # on the same host gets PFCP answers. Default false renders as before (AD-547).
 suite: upf N4 source route (LIM-183)
 templates:
@@ -34,7 +34,7 @@ tests:
           value: oai-upf-central
       - matchRegex:
           path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
-          pattern: 'N4_DEV="upfc-n4"\s+N4_TABLE="3166"\s+RULE_PRIO_N4="300"\s+N4_LITERAL="192\.168\.26\.111"'
+          pattern: 'N4_DEV="upfc-n4"\s+N4_TABLE="250"\s+RULE_PRIO_N4="300"\s+N4_LITERAL="192\.168\.26\.111"'
       - matchRegex:
           path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
           pattern: 'ip rule add from "\$\{_ip\}/32" lookup "\$\{N4_TABLE\}" priority "\$\{RULE_PRIO_N4\}"'
@@ -56,7 +56,7 @@ tests:
           value: oai-upf-central-1
       - matchRegex:
           path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
-          pattern: 'N4_DEV="upfc-n4"\s+N4_TABLE="3166"\s+RULE_PRIO_N4="301"\s+N4_LITERAL="192\.0\.2\.12"'
+          pattern: 'N4_DEV="upfc-n4"\s+N4_TABLE="251"\s+RULE_PRIO_N4="301"\s+N4_LITERAL="192\.0\.2\.12"'
 
 
   - it: "per instance: member 0 alone takes it (one member per release; the pair rollout guard refuses both)"
@@ -68,7 +68,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
-          pattern: 'N4_DEV="upfc-n4"\s+N4_TABLE="3166"\s+RULE_PRIO_N4="300"'
+          pattern: 'N4_DEV="upfc-n4"\s+N4_TABLE="250"\s+RULE_PRIO_N4="300"'
         documentIndex: 0
       - notMatchRegex:
           path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
@@ -120,3 +120,38 @@ tests:
       - notMatchRegex:
           path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
           pattern: 'DEVTYPE=macvlan'
+
+  - it: "table: n4SourceRouteTable sets the N4 table (busybox ip takes IDs up to 255)"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-n4-source-route-pair-member0.yaml
+    set:
+      smf.upfPair.syncDone: sessions
+      upf.instances[0].datapathInit.n4SourceRouteTable: 200
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "datapath-init")].command[2]
+          pattern: 'N4_TABLE="200"\s+RULE_PRIO_N4="300"'
+
+  - it: "table: above 252 is refused"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-n4-source-route-pair-member0.yaml
+    set:
+      smf.upfPair.syncDone: sessions
+      upf.instances[0].datapathInit.n4SourceRouteTable: 3166
+    asserts:
+      - failedTemplate:
+          errorPattern: "n4SourceRouteTable 3166: 1-252"
+
+  - it: "table: its own N6 table is refused"
+    template: templates/upf/deployment-oai.yaml
+    values:
+      - values/upf-n4-source-route-pair-member0.yaml
+    set:
+      smf.upfPair.syncDone: sessions
+      upf.instances[0].datapathInit.n4SourceRouteTable: 166
+    asserts:
+      - failedTemplate:
+          errorPattern: "N4 source route table 166 is its own N6 table"

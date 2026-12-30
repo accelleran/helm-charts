@@ -142,8 +142,8 @@ spec:
                 {{- $n4On := dig "datapathInit" "n4SourceRoute" false $.Values.upf }}
                 {{- if hasKey ($inst.datapathInit | default dict) "n4SourceRoute" }}{{- $n4On = $inst.datapathInit.n4SourceRoute }}{{- end }}
                 {{- if $n4On }}
-                # LIM-183: the N4 source route of datapath-init (table 3000 + TABLE)
-                N4_TABLE=$(( TABLE + 3000 ))
+                # LIM-183: the N4 source route of datapath-init (firecell-5gc.upfN4Table)
+                N4_TABLE="{{ include "firecell-5gc.upfN4Table" (dict "inst" $inst "idx" $idx "n6Table" 0) }}"
                 while ip rule del lookup "${N4_TABLE}" 2>/dev/null; do :; done
                 ip route flush table "${N4_TABLE}" 2>/dev/null || true
                 {{- end }}
