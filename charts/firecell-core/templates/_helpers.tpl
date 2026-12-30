@@ -2856,6 +2856,18 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- $cout = dict "on" true "addrs" (join "," $caddrs) "ifaces" (join "," $cifs) "graceMs" $g -}}
 {{- end }}
+{{- /* LIM-164 (accelleran/cn5g-n2-front#67): n2front.compat.takeoverAbort, true or false
+       only (unset or null: false); true needs n2front.compat.addrs. The holder then records
+       its compat associations in the UDSF and the next role holder ABORTs them. NET_RAW is
+       already granted with compat on (announcements); nothing more is added. */ -}}
+{{- $ta := toString (dig "takeoverAbort" false $compat | default false) -}}
+{{- if not (has $ta (list "true" "false")) -}}
+{{- fail (printf "n2front.compat.takeoverAbort: %q, want true or false (N2F_COMPAT_TAKEOVER_ABORT, LIM-164)" $ta) -}}
+{{- end -}}
+{{- if and (eq $ta "true") (not $cout.on) -}}
+{{- fail "n2front.compat.takeoverAbort: true needs n2front.compat.addrs (N2F_COMPAT_TAKEOVER_ABORT, LIM-164)" -}}
+{{- end -}}
+{{- $_ := set $cout "takeoverAbort" (eq $ta "true") -}}
 {{- /* N2-10a (accelleran/cn5g-n2-front#34): n2front.mns.enabled is N2F_MNS (1 or 0). Unset: on,
        the image default. */ -}}
 {{- $mns := $n.mns | default dict -}}
