@@ -274,9 +274,12 @@ spec:
             # Its group is the n2f group, so the socket it creates in /run/n2f is group
             # n2f (no CAP_CHOWN needed); its peer check accepts N2F_HOLDER_PEER_UID.
             # N2-6a: NET_ADMIN adds and removes the N2 addresses under the endpoint lease
-            # (the link bounce too: netlink and sysctl). N2-6c: NET_RAW only with
-            # n2front.compat, for the ARP announcement (AF_PACKET) and the unsolicited NA
-            # (raw ICMPv6) of the compatibility address (AD-187 R2-I1, AD-203).
+            # (the link bounce too: netlink and sysctl). NET_RAW for the ARP Announcements
+            # (AF_PACKET) and unsolicited NAs (raw ICMPv6) the holder sends for its endpoint
+            # addresses when it starts serving (LIM-244, accelleran/cn5g-n2-front#69) and,
+            # with n2front.compat, for the compatibility address (N2-6c; AD-187 R2-I1,
+            # AD-203). Every endpoint has managed addresses (n2front.extAddrs is always
+            # address/prefix), so it is always added.
             # FIXME(owner: lane8) [P]: the holder's peer check and socket mode for a root
             # holder (N2F_HOLDER_PEER_UID, group-writable socket), and the .18 check of
             # both cases (UID 10001: CapEff 0; UID 0 + NET_ADMIN only: ip addr add works).
@@ -292,9 +295,7 @@ spec:
                 - ALL
               add:
                 - NET_ADMIN
-                {{- if $chk.compat.on }}
                 - NET_RAW
-                {{- end }}
             {{- else }}
             runAsUser: {{ $n.runAsUser }}
             runAsGroup: {{ $n.runAsUser }}
