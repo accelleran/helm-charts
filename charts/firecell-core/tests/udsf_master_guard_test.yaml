@@ -1,0 +1,120 @@
+# LIM-254: udsf.redis.sentinel.masterChangeGuardMs sets UDSF_MASTER_CHANGE_GUARD_MS on the
+# UDSF in the Redis sentinel-sidecar mode; 0 or unset (the default) leaves the env list as
+# before. The value is checked as cn5g-udsf checks it (0-301500, > 0 needs CAS).
+suite: udsf master-change guard (LIM-254)
+templates:
+- templates/udsf/deployment.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'LIM-254-G1 default: no UDSF_MASTER_CHANGE_GUARD_MS'
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_MASTER_CHANGE_GUARD_MS
+      any: true
+- it: 'LIM-254-G2 sentinel layout, guard unset: no UDSF_MASTER_CHANGE_GUARD_MS'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.casAllowed: true
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_MASTER_CHANGE_GUARD_MS
+      any: true
+- it: 'LIM-254-G3 sentinel layout, guard 0: no UDSF_MASTER_CHANGE_GUARD_MS'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.casAllowed: true
+    udsf.redis.sentinel.masterChangeGuardMs: 0
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_MASTER_CHANGE_GUARD_MS
+      any: true
+- it: 'LIM-254-G4 sentinel layout, CAS on, guard 16500: UDSF_MASTER_CHANGE_GUARD_MS=16500'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.casAllowed: true
+    udsf.redis.sentinel.masterChangeGuardMs: 16500
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_MASTER_CHANGE_GUARD_MS
+        value: '16500'
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_CAS_ALLOWED
+        value: 'true'
+- it: 'LIM-254-G5 guard 16500 without CAS: refused'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.sentinel.masterChangeGuardMs: 16500
+  asserts:
+  - failedTemplate:
+      errorPattern: 'masterChangeGuardMs 16500 needs UDSF_CAS_ALLOWED'
+- it: 'LIM-254-G6 guard 16500 on standalone Redis: refused (no master change)'
+  set:
+    udsf.casAllowed: true
+    udsf.redis.sentinel.masterChangeGuardMs: 16500
+  asserts:
+  - failedTemplate:
+      errorPattern: 'masterChangeGuardMs 16500 needs udsf.redis.mode sentinel-sidecar'
+- it: 'LIM-254-G7 guard above 301500 (TTL 300 s + 1500): refused'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.casAllowed: true
+    udsf.redis.sentinel.masterChangeGuardMs: 301501
+  asserts:
+  - failedTemplate:
+      errorPattern: 'masterChangeGuardMs 301501: must be a whole number of milliseconds, 0-301500'
+- it: 'LIM-254-G8 negative guard: refused'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.casAllowed: true
+    udsf.redis.sentinel.masterChangeGuardMs: -1
+  asserts:
+  - failedTemplate:
+      errorPattern: 'masterChangeGuardMs -1: must be a whole number of milliseconds'
+- it: 'LIM-254-G9 guard as a string: refused'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.casAllowed: true
+    udsf.redis.sentinel.masterChangeGuardMs: '16500'
+  asserts:
+  - failedTemplate:
+      errorPattern: 'masterChangeGuardMs 16500: must be a whole number of milliseconds'
+- it: 'LIM-254-G10 fractional guard: refused'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.casAllowed: true
+    udsf.redis.sentinel.masterChangeGuardMs: 16500.5
+  asserts:
+  - failedTemplate:
+      errorPattern: 'masterChangeGuardMs 16500.5: must be a whole number of milliseconds'
+- it: 'LIM-254-G11 guard 301500 (the largest): UDSF_MASTER_CHANGE_GUARD_MS=301500'
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.casAllowed: true
+    udsf.redis.sentinel.masterChangeGuardMs: 301500
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: UDSF_MASTER_CHANGE_GUARD_MS
+        value: '301500'

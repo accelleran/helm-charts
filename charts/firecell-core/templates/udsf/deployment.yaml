@@ -4,6 +4,19 @@
 {{- $redisAuth := .Values.udsf.redis.auth | default dict }}
 {{- $redisSidecar := eq $redis.mode "sentinel-sidecar" }}
 {{- $udsfReplicas := int64 (include "firecell-5gc.udsfReplicas" .) }}
+{{- $udsfCas := or .Values.udsf.casAllowed (include "firecell-5gc.amfAaWorkload" .) (dig "enabled" false (.Values.n2front | default dict)) (include "firecell-5gc.smfAaWorkload" .) (include "firecell-5gc.nrfAa" .) (and .Values.nef.enabled (eq (include "firecell-5gc.nfHaMode" (dict "root" . "nf" "nef")) "activeActive")) (include "firecell-5gc.pcfAa" .) }}
+{{- /* LIM-254: UDSF_MASTER_CHANGE_GUARD_MS (cn5g-udsf config: 0-301500, > 0 needs CAS). */}}
+{{- $guardRaw := .Values.udsf.redis.sentinel.masterChangeGuardMs | default 0 }}
+{{- if or (kindIs "string" $guardRaw) (kindIs "bool" $guardRaw) (lt (int64 $guardRaw) 0) (gt (int64 $guardRaw) 301500) (ne (float64 $guardRaw) (float64 (int64 $guardRaw))) }}
+{{- fail (printf "udsf.redis.sentinel.masterChangeGuardMs %v: must be a whole number of milliseconds, 0-301500 (0 = off; LIM-254: the largest seat or role lease TTL of any client + 1500)" $guardRaw) }}
+{{- end }}
+{{- $guardMs := int64 $guardRaw }}
+{{- if and (gt $guardMs 0) (not $redisSidecar) }}
+{{- fail (printf "udsf.redis.sentinel.masterChangeGuardMs %d needs udsf.redis.mode sentinel-sidecar (LIM-254: the guard is for a Redis master change)" $guardMs) }}
+{{- end }}
+{{- if and (gt $guardMs 0) (not $udsfCas) }}
+{{- fail (printf "udsf.redis.sentinel.masterChangeGuardMs %d needs UDSF_CAS_ALLOWED on the UDSF (udsf.casAllowed, or an A-A workload that forces it): seat and role leases exist only in CAS mode, and the UDSF refuses to start otherwise" $guardMs) }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -99,7 +112,7 @@ spec:
           env:
             - name: TZ
               value: {{ .Values.global.timezone }}
-            {{- if or .Values.udsf.casAllowed (include "firecell-5gc.amfAaWorkload" .) (dig "enabled" false (.Values.n2front | default dict)) (include "firecell-5gc.smfAaWorkload" .) (include "firecell-5gc.nrfAa" .) (and .Values.nef.enabled (eq (include "firecell-5gc.nfHaMode" (dict "root" . "nf" "nef")) "activeActive")) (include "firecell-5gc.pcfAa" .) }}
+            {{- if $udsfCas }}
             # AD-201: this replica may take part in the UDSF cas-on mode (seat leases,
             # fences). The mode itself is switched on once with `udsf mode cas-on`.
             - name: UDSF_CAS_ALLOWED
@@ -142,6 +155,14 @@ spec:
             # on every UDSF replica; an image without it ignores the variable.
             - name: UDSF_TOKEN_EPOCH
               value: "on"
+            {{- end }}
+            {{- if gt $guardMs 0 }}
+            # LIM-254: after a Redis master change, a seat or role lease is acquired
+            # only by the owner of its existing hash, for the lease's TTL + 1500 ms
+            # (cn5g-udsf storage/master_guard.go); this value is the window for a
+            # missing hash or one without a stored TTL. Older images ignore it.
+            - name: UDSF_MASTER_CHANGE_GUARD_MS
+              value: {{ $guardMs | toString | quote }}
             {{- end }}
             {{- end }}
             - name: PORT
