@@ -186,6 +186,12 @@ spec:
               value: "multi"
             - name: N2F_TNLA_PEERS
               value: {{ $chk.tnla.peers | quote }}
+            {{- with $n.endpointLeaseTtlS }}
+            # The peers' endpoint lease TTL (the holders' value): sizes the lease view's window
+            # after a Redis master change (cn5g-n2-front#73).
+            - name: N2F_ENDPOINT_LEASE_TTL_S
+              value: {{ include "firecell-5gc.wholeNumber" . | quote }}
+            {{- end }}
             {{- range $k := list (list "weight" "N2F_TNLA_WEIGHT") (list "retryMs" "N2F_TNLA_RETRY_MS") (list "removeLost" "N2F_TNLA_REMOVE_LOST") (list "removeMinGapMs" "N2F_TNLA_REMOVE_MIN_GAP_MS") }}
             {{- if hasKey $chk.tnla (index $k 0) }}
             - name: {{ index $k 1 }}
