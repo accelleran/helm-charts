@@ -2014,6 +2014,14 @@ n2front:
     # image with the switch. true or false only (unset: false); any other
     # value fails the render.
     # takeoverAbort: true
+    # N2F_ROLE_LEASE_TTL_S (LIM-254, D-85): the role lease's own TTL, 3-15 s
+    # (whole seconds). Unset: the endpoint lease's TTL (endpointLeaseTtlS).
+    # A longer TTL lets the holder of the compatibility address ride a longer
+    # UDSF outage (the n2-front hold), but after its holder died the address
+    # moves to the other front only after TTL + G (12.5 s at 8 s and G 4.5 s,
+    # 7.5 s at 3 s), which single-TNLA gNBs feel. Needs compat.addrs and an
+    # n2-front image with the variable.
+    # roleLeaseTtlS: 8
   image:
     # -- AD-152: N2 front image (Dockerfile docker/Dockerfile.n2-front.ubuntu, target oai-n2-front, binaries n2f and n2f-sctp-holder). Required, no default: for example ghcr.io/accelleran/cn5g-n2-front (CI tags pr-<N>-<sha>, edge-<sha>).
     repository: ""
@@ -2041,7 +2049,7 @@ n2front:
     livenessFailureThreshold: null
     # -- (int) Largest age (ms) of holder-stats.json that counts as fresh, measured on CLOCK_BOOTTIME (written_boottime_ms against /proc/uptime). Above 2 x holderStatsMs, at most 600000. Empty: 6 x holderStatsMs (5000 when empty), at least 30000.
     statsMaxAgeMs: null
-  # -- AD-152 N2-6a: N2F_ENDPOINT_LEASE_TTL_S of the holder's UDSF endpoint lease, 3-15 s. Empty: the holder default (3).
+  # -- AD-152 N2-6a: N2F_ENDPOINT_LEASE_TTL_S of the holder's UDSF endpoint lease, 3-15 s. Empty: the holder default (3). LIM-254 (D-85): with an n2-front image that holds through a UDSF outage, the outage it rides from the first failed renew is about 1.75 s at 3 and 4.6 s at 8 (G 4.5 s); a longer TTL moves a dead holder's endpoint later (TTL + G). The role lease takes the same TTL unless compat.roleLeaseTtlS is set.
   endpointLeaseTtlS: null
   # -- AD-152 N2-6a: N2F_UDSF_RPC_TIMEOUT_MS of the holder's UDSF calls. Empty: the holder default (500).
   udsfRpcTimeoutMs: null

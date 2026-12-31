@@ -1,0 +1,110 @@
+# LIM-254 (D-85): n2front.compat.roleLeaseTtlS sets N2F_ROLE_LEASE_TTL_S on
+# sctp-holder only, 3-15 whole seconds, only with a compatibility address;
+# unset, nothing is rendered (the holder takes the endpoint lease's TTL).
+# endpointLeaseTtlS keeps rendering N2F_ENDPOINT_LEASE_TTL_S as before.
+suite: n2 front role lease TTL (LIM-254)
+templates:
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+  n2front.preview: true
+  n2front.enabled: true
+  n2front.image.repository: oai-n2-front
+  n2front.image.tag: dev
+  n2front.site: fcha
+  amf.activeActive.site: fcha
+  n2front.amfName: FC-AMF-SET-1
+  n2front.extAddrs:
+    - ["10.31.1.10/24", "10.31.2.10/24"]
+    - ["10.31.1.11/24", "10.31.2.11/24"]
+  n2front.network.masterInterfaces: [enp1s0f0, enp1s0f1]
+  n2front.compat.addrs: ["192.168.30.158/24"]
+  n2front.compat.ifaces: [net1]
+tests:
+  - it: "LIM-254-R1 unset (default): no N2F_ROLE_LEASE_TTL_S, no N2F_ENDPOINT_LEASE_TTL_S"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_ROLE_LEASE_TTL_S}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_ENDPOINT_LEASE_TTL_S}
+
+  - it: "LIM-254-R2 null or empty: read as unset"
+    set:
+      n2front.compat.roleLeaseTtlS: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_ROLE_LEASE_TTL_S}
+
+  - it: "LIM-254-R3 8 with endpointLeaseTtlS 8: both on sctp-holder only"
+    set:
+      n2front.compat.roleLeaseTtlS: 8
+      n2front.endpointLeaseTtlS: 8
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: sctp-holder
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_ROLE_LEASE_TTL_S, value: "8"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_ENDPOINT_LEASE_TTL_S, value: "8"}
+      - notContains:
+          path: spec.template.spec.containers[1].env
+          any: true
+          content: {name: N2F_ROLE_LEASE_TTL_S}
+
+  - it: "LIM-254-R4 the role TTL alone (3): only N2F_ROLE_LEASE_TTL_S"
+    set:
+      n2front.compat.roleLeaseTtlS: 3
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: N2F_ROLE_LEASE_TTL_S, value: "3"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: N2F_ENDPOINT_LEASE_TTL_S}
+
+  - it: "LIM-254-R5 out of range (2) fails"
+    set:
+      n2front.compat.roleLeaseTtlS: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.compat.roleLeaseTtlS 2: 3-15 whole seconds"
+
+  - it: "LIM-254-R6 out of range (16) fails"
+    set:
+      n2front.compat.roleLeaseTtlS: 16
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.compat.roleLeaseTtlS 16: 3-15 whole seconds"
+
+  - it: "LIM-254-R7 not a whole number fails"
+    set:
+      n2front.compat.roleLeaseTtlS: "8s"
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.compat.roleLeaseTtlS 8s: 3-15 whole seconds"
+
+  - it: "LIM-254-R8 without a compatibility address fails"
+    set:
+      n2front.compat.addrs: []
+      n2front.compat.ifaces: []
+      n2front.compat.roleLeaseTtlS: 8
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.compat.roleLeaseTtlS needs n2front.compat.addrs"

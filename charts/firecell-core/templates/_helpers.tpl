@@ -2883,6 +2883,20 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- fail "n2front.compat.takeoverAbort: true needs n2front.compat.addrs (N2F_COMPAT_TAKEOVER_ABORT, LIM-164)" -}}
 {{- end -}}
 {{- $_ := set $cout "takeoverAbort" (eq $ta "true") -}}
+{{- /* LIM-254 (D-85): n2front.compat.roleLeaseTtlS, N2F_ROLE_LEASE_TTL_S, 3-15 whole
+       seconds; unset or null: not rendered (the holder uses the endpoint lease's TTL).
+       Needs n2front.compat.addrs. */ -}}
+{{- $rt := dig "roleLeaseTtlS" nil $compat -}}
+{{- if not (or (kindIs "invalid" $rt) (eq (toString $rt) "")) -}}
+{{- $rtv := include "firecell-5gc.wholeNumber" $rt -}}
+{{- if or (not $rtv) (lt (int64 $rtv) 3) (gt (int64 $rtv) 15) -}}
+{{- fail (printf "n2front.compat.roleLeaseTtlS %v: 3-15 whole seconds (N2F_ROLE_LEASE_TTL_S, LIM-254)" $rt) -}}
+{{- end -}}
+{{- if not $cout.on -}}
+{{- fail "n2front.compat.roleLeaseTtlS needs n2front.compat.addrs (N2F_ROLE_LEASE_TTL_S, LIM-254)" -}}
+{{- end -}}
+{{- $_ := set $cout "roleLeaseTtlS" (int64 $rtv) -}}
+{{- end -}}
 {{- /* N2-10a (accelleran/cn5g-n2-front#34): n2front.mns.enabled is N2F_MNS (1 or 0). Unset: on,
        the image default. */ -}}
 {{- $mns := $n.mns | default dict -}}
