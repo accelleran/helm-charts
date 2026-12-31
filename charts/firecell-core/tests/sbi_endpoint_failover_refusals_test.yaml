@@ -23,6 +23,16 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "global.sbi.endpointFailover.targets udm is also in global.sbi.nodeLocalServices"
+  - it: "U-LIM236-C19 refused: udsf as a target while the UDSF is node-local"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.targets: [pcf, udsf]
+      global.sbi.nodeLocalServices: [udsf]
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.endpointFailover.targets udsf: the UDSF Service is node-local"
   - it: "U-LIM236-C14 refused: an unknown client"
     set:
       global.sbi.endpointFailover.enabled: true
