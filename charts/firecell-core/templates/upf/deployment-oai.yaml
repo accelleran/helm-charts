@@ -455,6 +455,21 @@ spec:
         {{- end }}
         {{- $ruleBase := add 100 (mul $idx 2) }}
         {{- $injectCiliumRoute := coalesce $inst.injectCiliumPodRoute $.Values.upf.injectCiliumPodRoute true }}
+        {{- /* LIM-183: N4 source route (upf.datapathInit.n4SourceRoute; default off, AD-547).
+               upf.instances[].datapathInit.n4SourceRoute wins over the global key, so that a
+               pair can take it one member per release (the UPF HA rollout guard refuses a
+               render that changes both members). The N4 device as
+               _oai-upf-hostnet-config.tpl names it. The PFCP address (pfcpHost, else
+               hostPfcpIP) gets a rule too, and in takeover mode the vips.n4 prefix a route,
+               since the agent adds that address only after the UPF is ready. */}}
+        {{- $n4SrcRoute := $di.n4SourceRoute | default false }}
+        {{- $instDi := $inst.datapathInit | default dict }}
+        {{- if hasKey $instDi "n4SourceRoute" }}{{- $n4SrcRoute = $instDi.n4SourceRoute }}{{- end }}
+        {{- $n4dev := coalesce $inst.hostPfcpMacvlan $inst.n4Interface $.Values.upf.hostPfcpMacvlan $.Values.upf.n4Interface "eno1" }}
+        {{- $n4lit := coalesce $inst.pfcpHost $inst.hostPfcpIP "" | toString | trim }}
+        {{- $n4vip := "" }}
+        {{- if $haOn }}{{- with get ($h.vips | default dict) "n4" }}{{- $n4vip = .cidr | default "" | toString }}{{- end }}{{- end }}
+        {{- if not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$" $n4lit) }}{{- $n4lit = "" }}{{- end }}
         - name: datapath-init
           image: {{ $.Values.global.busyboxImage | default (printf "%s/busybox:stable" $.Values.global.imageRegistry) }}
           imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
@@ -557,6 +572,74 @@ spec:
               ip rule del from "${N3_IP}/32" lookup "${TABLE}" priority "${RULE_PRIO_N3}" 2>/dev/null || true
               ip rule del from "${N6_IP}/32" lookup "${TABLE}" priority "${RULE_PRIO_N6}" 2>/dev/null || true
               ip rule add from "${N6_IP}/32" lookup "${TABLE}" priority "${RULE_PRIO_N6}"
+              {{- if $n4SrcRoute }}
+
+              # LIM-183 (upf.datapathInit.n4SourceRoute): replies from the N4 address must leave
+              # by the N4 macvlan child, not the parent. The host's main table has only the
+              # parent's connected route (the children carry their addresses with
+              # noprefixroute), and in macvlan bridge mode the parent cannot reach a child on
+              # the same host: an SMF seat address (n4Seat) on this node never got a PFCP
+              # answer. Table N4_TABLE holds only the child's connected prefix, so N4-sourced
+              # traffic to that subnet goes by the child (child to child on this host, child to
+              # the wire otherwise) and every other destination falls through to the next
+              # rules (main), as before. Not the N6 table: its default route goes via N6.
+              N4_DEV="{{ $n4dev }}"
+              N4_TABLE="{{ include "firecell-5gc.upfN4Table" (dict "inst" $inst "idx" $idx "n6Table" $tableId) }}"
+              RULE_PRIO_N4="{{ add 300 $idx }}"
+              N4_LITERAL="{{ $n4lit }}"
+              N4_VIP_CIDR="{{ $n4vip }}"
+              _net_of() {
+                # a.b.c.d/len -> network/len (busybox sh, no ipcalc needed)
+                echo "$1" | awk -F'[./]' '{l=$5; n=""; for (i=1; i<=4; i++) {b=l-8*(i-1); if (b>8) b=8; if (b<0) b=0; s=1; for (k=b; k<8; k++) s*=2; o=int($i/s)*s; n=n (i>1?".":"") o}; print n "/" l}'
+              }
+              # A child device on a parent (the host_macvlans N4 child): both a sysfs
+              # lower_<parent> link and iflink != ifindex. The kernel's macvlan sets no DEVTYPE
+              # in uevent and busybox `ip -d` does not print "macvlan mode" (fc-ha, 30 Dec), so
+              # neither can be the test. A plain NIC has neither; a veth has iflink != ifindex
+              # but no lower_ link. The ip -d test stays for a full ip.
+              _n4_macvlan=""
+              _n4_sys="/sys/class/net/${N4_DEV}"
+              _n4_lower=""
+              for _l in "${_n4_sys}"/lower_*; do
+                [ -e "${_l}" ] && _n4_lower=1
+                break
+              done
+              _n4_iflink=$(cat "${_n4_sys}/iflink" 2>/dev/null || true)
+              _n4_ifindex=$(cat "${_n4_sys}/ifindex" 2>/dev/null || true)
+              if [ -n "${_n4_lower}" ] && [ -n "${_n4_iflink}" ] && [ -n "${_n4_ifindex}" ] && \
+                 [ "${_n4_iflink}" != "${_n4_ifindex}" ]; then
+                _n4_macvlan=1
+              fi
+              if [ -z "${_n4_macvlan}" ] && ip -d link show "${N4_DEV}" 2>/dev/null | grep -q "macvlan mode"; then
+                _n4_macvlan=1
+              fi
+              if [ -n "${_n4_macvlan}" ]; then
+                ip route flush table "${N4_TABLE}" 2>/dev/null || true
+                _n4_ips="${N4_LITERAL}"
+                if [ -n "${N4_VIP_CIDR}" ]; then
+                  # takeover: the N4 VIP comes later (agent); its prefix is routed now
+                  _n4_ips="${_n4_ips} ${N4_VIP_CIDR%/*}"
+                  if [ "${N4_VIP_CIDR##*/}" != "32" ]; then
+                    ip route replace "$(_net_of "${N4_VIP_CIDR}")" dev "${N4_DEV}" table "${N4_TABLE}" || \
+                      echo "[datapath-init] ${UPF_APP}: WARNING: no route for ${N4_VIP_CIDR} on ${N4_DEV} (link down?)"
+                  fi
+                fi
+                for _c in $(ip -4 -o addr show dev "${N4_DEV}" | awk '{print $4}'); do
+                  _ip="${_c%/*}"
+                  _n4_ips="${_n4_ips} ${_ip}"
+                  [ "${_c##*/}" = "32" ] && continue
+                  ip route replace "$(_net_of "${_c}")" dev "${N4_DEV}" table "${N4_TABLE}"
+                done
+                for _ip in $(echo ${_n4_ips} | tr ' ' '\n' | sort -u); do
+                  ip rule del from "${_ip}/32" lookup "${N4_TABLE}" priority "${RULE_PRIO_N4}" 2>/dev/null || true
+                  ip rule add from "${_ip}/32" lookup "${N4_TABLE}" priority "${RULE_PRIO_N4}"
+                done
+                echo "[datapath-init] ${UPF_APP}: N4 source route: table ${N4_TABLE} on ${N4_DEV} for ${_n4_ips}"
+                ip route show table "${N4_TABLE}" || true
+              else
+                echo "[datapath-init] ${UPF_APP}: N4 source route skipped: ${N4_DEV} is not a child device (lower_*=${_n4_lower:-none} iflink=${_n4_iflink:-?} ifindex=${_n4_ifindex:-?})"
+              fi
+              {{- end }}
 
               # N6 gateway ARP: required for XDP FIB lookup (NO_NEIGH rc=7 without it).
               # Retry until L2 is up (RUTX50/cable may lag host boot) — do not start UPF with empty neigh.

@@ -2373,6 +2373,22 @@ upf:
     # n6-ipv6-init (IPv6 user plane): tries for the remoteN6GwIpv6 neighbour, same interval.
     # Not fatal: the UPF starts with a WARNING when the neighbour is still missing.
     n6GatewayNdRetries: 12
+    # LIM-183: route replies from the UPF's N4 address by its N4 macvlan child. Needed when
+    # an N4 peer (an SMF seat address, smf.activeActive.n4Seat) is a macvlan child of the
+    # same parent on the same host: the host main table has only the parent's connected
+    # route, and in macvlan bridge mode the parent cannot reach a child on its own host,
+    # so those replies are dropped. true: datapath-init adds table 250 + <instance index>
+    # (upf.instances[].datapathInit.n4SourceRouteTable, 1-252, for another value: the
+    # init container's busybox ip takes table IDs only up to 255, and 1-249 are the N6
+    # tables) with the N4 child's connected prefix and `ip rule from <N4 address>/32` (priority 300 +
+    # instance index) for every IPv4 on the N4 device and the literal pfcpHost; other
+    # destinations fall through to the main table as before. Only when the N4 device is a
+    # macvlan (hostNetwork with n3IP and n6Cidr). Removed by the
+    # post-delete hook. Default false: renders as before (AD-547).
+    # upf.instances[].datapathInit.n4SourceRoute wins over this key: a UPF pair takes it one
+    # member per release, since changing both members' pods in one render is refused by the
+    # pair rollout guard (only upf.ha.allowPairRestart, a pair cold start, passes it).
+    n4SourceRoute: false
   # When true, n3-ip-init automatically creates n3Interface (e.g. upf-n3) as a
   # bridge-mode macvlan on n4Interface and adds an on-link route to remoteN6Gw.
   # GTP-U Error Indication report to the SMF (accelleran/cn5g-upf#202,
