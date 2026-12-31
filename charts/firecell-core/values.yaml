@@ -845,8 +845,11 @@ udsf:
         # Official HAProxy image, 3.2 LTS branch (docs.haproxy.org, 2 Dec
         # 2026: 3.4 and 3.2 are LTS), pinned to a patch tag: 3.2.28-alpine
         # was the newest 3.2.x-alpine on Docker Hub on 2 Dec 2026. Verbatim:
-        # a mirror goes here as a full reference.
-        image: haproxy:3.5.0-alpine
+        # a mirror goes here as a full reference. Renovate keeps it below 3.3
+        # (.github/renovate.json): 3.5 enters a read-only filesystem jail at
+        # start-up by default and 3.3 changed the resolver defaults, untested
+        # with this sidecar; a move to a newer LTS line is a reviewed change.
+        image: haproxy:3.2.28-alpine
         # Health check interval (HAProxy "inter"); fall 2, rise 1.
         checkInterval: 500ms
         maxconn: 1024
