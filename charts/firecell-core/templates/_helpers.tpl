@@ -4028,7 +4028,10 @@ Local
     invalid, i.e. off, which would drop global.sbi.clientRetry once. Every other
     NF keeps global.sbi.clientRetry as before. One of amf, ausf, udm, smf, pcf,
     udr, nef, nssf;
-  - connectTimeoutMs (default 300, 50-30000): SBI_CLIENT_CONNECT_TIMEOUT_MS;
+  - connectTimeoutMs (optional, 50-30000): SBI_CLIENT_CONNECT_TIMEOUT_MS. Unset
+    (default): not rendered, the client's own connect timeout. It applies to every
+    call of the client, its UDSF calls included, so a pool that times those
+    calls itself leaves it unset;
   - endpointDownMs (optional, 1000-600000): SBI_CLIENT_ENDPOINT_DOWN_MS (the
     client skips a failed pod IP this long; unset: its default 10000).
   SBI_CLIENT_ENDPOINTS: comma-separated <authority>=<headless>:<container port>,
@@ -4064,10 +4067,12 @@ Local
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- $ct := $c.connectTimeoutMs | default 300 -}}
-{{- $ctn := include "firecell-5gc.wholeNumber" $ct -}}
+{{- $ctn := "" -}}
+{{- if and (hasKey $c "connectTimeoutMs") (ne (toString $c.connectTimeoutMs) "") -}}
+{{- $ctn = include "firecell-5gc.wholeNumber" $c.connectTimeoutMs -}}
 {{- if or (not $ctn) (lt (int64 $ctn) 50) (gt (int64 $ctn) 30000) -}}
-{{- fail (printf "global.sbi.endpointFailover.connectTimeoutMs %v: a whole number 50-30000 (SBI_CLIENT_CONNECT_TIMEOUT_MS)" $ct) -}}
+{{- fail (printf "global.sbi.endpointFailover.connectTimeoutMs %v: a whole number 50-30000 (SBI_CLIENT_CONNECT_TIMEOUT_MS)" $c.connectTimeoutMs) -}}
+{{- end -}}
 {{- end -}}
 {{- $dn := "" -}}
 {{- if and (hasKey $c "endpointDownMs") (ne (toString $c.endpointDownMs) "") -}}
@@ -4082,6 +4087,13 @@ Local
 {{- if and (has "smf" $t) (.Values.smf.hostNetwork | default false) -}}
 {{- fail "global.sbi.endpointFailover.targets smf: smf.hostNetwork gives oai-smf manual Endpoints (no selector), which a headless Service cannot copy; leave smf out of targets" -}}
 {{- end -}}
+{{- /* The UDSF while node-local (global.sbi.nodeLocalServices udsf: internalTrafficPolicy
+       Local, or trafficDistribution PreferSameNode): its lease clients must reach their
+       own node's copy, then the LIM-146 fallback <serviceName>-cluster. A headless list
+       would name every UDSF pod and the fallback name is not in it. */ -}}
+{{- if and (has "udsf" $t) (include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "udsf")) -}}
+{{- fail "global.sbi.endpointFailover.targets udsf: the UDSF Service is node-local (global.sbi.nodeLocalServices udsf), and a headless list would send its clients to every UDSF pod, past their own node's copy and the LIM-146 fallback; leave udsf out of targets" -}}
+{{- end -}}
 {{- /* global.sbi.nodeLocalServices keeps a caller on its own node's copy; the
        headless list names every Ready pod, so the two would route differently. */ -}}
 {{- $nl := dig "sbi" "nodeLocalServices" list (.Values.global | default dict) | default list -}}
@@ -4095,7 +4107,7 @@ Local
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" $cd) -}}
 {{- fail (printf "global.sbi.endpointFailover.clusterDomain %q: a DNS domain such as cluster.local (the FQDN form <service>.<namespace>.svc.<clusterDomain> in SBI_CLIENT_ENDPOINTS)" $cd) -}}
 {{- end -}}
-{{- dict "enabled" $on "targets" $t "clients" $cl "connectTimeoutMs" (int64 $ctn) "endpointDownMs" $dn "clusterDomain" $cd | toJson -}}
+{{- dict "enabled" $on "targets" $t "clients" $cl "connectTimeoutMs" $ctn "endpointDownMs" $dn "clusterDomain" $cd | toJson -}}
 {{- end -}}
 
 {{- /* Whether the target nf gets its headless Service: "true" or "". Context: dict root nf. */ -}}
@@ -4159,8 +4171,10 @@ Local
   value: "endpoints"
 - name: SBI_CLIENT_ENDPOINTS
   value: {{ include "firecell-5gc.sbiEpsEndpoints" .root | quote }}
+{{- if $s.connectTimeoutMs }}
 - name: SBI_CLIENT_CONNECT_TIMEOUT_MS
   value: {{ $s.connectTimeoutMs | toString | quote }}
+{{- end }}
 {{- if $s.endpointDownMs }}
 - name: SBI_CLIENT_ENDPOINT_DOWN_MS
   value: {{ $s.endpointDownMs | toString | quote }}
