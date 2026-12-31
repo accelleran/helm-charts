@@ -11,6 +11,11 @@ metadata:
     tier: core-network
 spec:
   type: ClusterIP
+  {{- with include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "udr") }}
+  # global.sbi.nodeLocalServices (B-EPS-F1): only the copy on the caller's node
+  # (udr.ha.mode activeActive).
+  internalTrafficPolicy: {{ . }}
+  {{- end }}
   ports:
     # The UDR process binds SBI on 8080 only (measured 2026-09-21 on
     # firecell-core/oai-udr: nothing listens on :80). A Service port 80 that
