@@ -1,4 +1,7 @@
 {{- if .Values.nef.enabled }}
+{{- /* LIM-236: the SBI selector, shared with the headless oai-nef-sbi-eps Service. */}}
+{{- $sbiSel := "app: oai-nef" }}
+{{- with (include "firecell-5gc.nfWsSelector" (dict "root" . "nf" "nef")) }}{{- $sbiSel = printf "%s\n%s" $sbiSel . }}{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -27,8 +30,6 @@ spec:
       protocol: TCP
     {{- end }}
   selector:
-    app: oai-nef
-    {{- with (include "firecell-5gc.nfWsSelector" (dict "root" $ "nf" "nef")) }}
-    {{- . | nindent 4 }}
-    {{- end }}
+    {{- $sbiSel | nindent 4 }}
+{{- include "firecell-5gc.sbiEpsService" (dict "root" . "nf" "nef" "selector" $sbiSel) }}
 {{- end }}

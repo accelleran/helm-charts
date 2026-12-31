@@ -1,4 +1,6 @@
 {{- if .Values.udsf.enabled }}
+{{- /* LIM-236: the SBI selector, shared with the headless <serviceName>-sbi-eps Service. */}}
+{{- $sbiSel := printf "app: %s" .Values.udsf.serviceName }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -21,7 +23,7 @@ spec:
   {{- end }}
   {{- end }}
   selector:
-    app: {{ .Values.udsf.serviceName }}
+    {{- $sbiSel | nindent 4 }}
   ports:
     - name: sbi
       port: 80
@@ -40,6 +42,7 @@ spec:
       targetPort: {{ .Values.udsf.fcaps.mnsPort }}
       protocol: TCP
     {{- end }}
+{{- include "firecell-5gc.sbiEpsService" (dict "root" . "nf" "udsf" "selector" $sbiSel) }}
 {{- with include "firecell-5gc.udsfFallbackService" . }}
 ---
 # LIM-146: the same UDSF through a Cluster-policy Service, the fallback of a lease client whose
