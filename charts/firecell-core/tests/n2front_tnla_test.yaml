@@ -267,6 +267,25 @@ tests:
       - failedTemplate:
           errorPattern: "n2front.tnla.removeMinGapMs 60001: a whole number 1000-60000"
 
+  - it: "LIM259-C9 multi: an unquoted off (YAML boolean false) renders off"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.removeLost: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_REMOVE_LOST, value: "off"}
+
+  - it: "LIM259-C10 refused: removeLost true"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.removeLost: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.removeLost true: off, remove or weight0"
+
   - it: "LIM259-C6 multi: weight0 rendered"
     set:
       n2front.tnla.mode: multi
