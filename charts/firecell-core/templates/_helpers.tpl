@@ -2954,7 +2954,7 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- $peers = append $peers (printf "%d=%s" $i $ip) -}}
 {{- end -}}
 {{- $tout = dict "mode" "multi" "peers" (join "," $peers) -}}
-{{- range $k := list (list "weight" 1 255 "N2F_TNLA_WEIGHT") (list "retryMs" 1000 600000 "N2F_TNLA_RETRY_MS") -}}
+{{- range $k := list (list "weight" 1 255 "N2F_TNLA_WEIGHT") (list "retryMs" 1000 600000 "N2F_TNLA_RETRY_MS") (list "removeMinGapMs" 1000 60000 "N2F_TNLA_REMOVE_MIN_GAP_MS") -}}
 {{- $raw := index $tn (index $k 0) -}}
 {{- if not (kindIs "invalid" $raw) -}}
 {{- $v := include "firecell-5gc.wholeNumber" $raw -}}
@@ -2963,6 +2963,16 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- $_ := set $tout (index $k 0) $v -}}
 {{- end -}}
+{{- end -}}
+{{- /* LIM-259: N2F_TNLA_REMOVE_LOST, what an endpoint tells its gNBs about a peer whose
+       endpoint lease lapsed (cn5g-n2-front#73): off, remove or weight0. Unset: not rendered,
+       the n2f default off. */ -}}
+{{- if not (kindIs "invalid" $tn.removeLost) -}}
+{{- $rl := toString $tn.removeLost -}}
+{{- if not (has $rl (list "off" "remove" "weight0")) -}}
+{{- fail (printf "n2front.tnla.removeLost %v: off, remove or weight0 (N2F_TNLA_REMOVE_LOST)" $tn.removeLost) -}}
+{{- end -}}
+{{- $_ := set $tout "removeLost" $rl -}}
 {{- end -}}
 {{- /* N2F_TNLA_GNBS (B-0a): the gNBs the peers are advertised to, as the front names an NG-C
        instance (n2f node_id_text: "<PLMN hex>-<gNB ID hex, 8 digits>[-<bits>]" or "x-<hex>").
