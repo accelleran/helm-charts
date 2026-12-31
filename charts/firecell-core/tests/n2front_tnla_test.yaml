@@ -204,6 +204,28 @@ tests:
           content: {name: N2F_TNLA_REMOVE_LOST}
           any: true
 
+  - it: "LIM259-C7 multi: n2f gets the endpoint lease TTL when set, as sctp-holder does"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.endpointLeaseTtlS: 8
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_ENDPOINT_LEASE_TTL_S, value: "8"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_ENDPOINT_LEASE_TTL_S, value: "8"}
+
+  - it: "LIM259-C8 single: n2f gets no endpoint lease TTL"
+    set:
+      n2front.endpointLeaseTtlS: 8
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_ENDPOINT_LEASE_TTL_S}
+          any: true
+
   - it: "LIM259-C2 multi without removeLost: neither variable rendered (the n2f default off)"
     set:
       n2front.tnla.mode: multi
