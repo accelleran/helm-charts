@@ -152,18 +152,23 @@ global:
     # headless Service <service>-sbi-eps (clusterIP None, publishNotReadyAddresses false, the
     # selector of its ClusterIP SBI Service, the container ports), and each client gets
     # SBI_CLIENT_RETRY=endpoints, SBI_CLIENT_ENDPOINTS (<authority>=<headless>:<container
-    # port> for the short name and the FQDN of each target, each Service port) and
-    # SBI_CLIENT_CONNECT_TIMEOUT_MS. The client then connects to a Ready pod IP itself and
+    # port> for the short name and the FQDN of each target, each Service port) and, when
+    # connectTimeoutMs is set, SBI_CLIENT_CONNECT_TIMEOUT_MS. The client then connects to a
+    # Ready pod IP itself and
     # moves to the next pod on a connect, send or receive failure; TLS keeps the URI's name
     # (SNI, certificate check, Host). List as clients only NFs whose image carries the
     # strategy: an older image reads "endpoints" as invalid (off) and loses the clientRetry
     # once retry. Every NF not listed keeps clientRetry. Refused: smf as a target with
-    # smf.hostNetwork, and a target also in nodeLocalServices.
+    # smf.hostNetwork, a target also in nodeLocalServices, and udsf as a target while the
+    # UDSF is node-local (its lease clients keep their own node's copy and the LIM-146
+    # fallback, which a headless list would bypass).
     # endpointFailover:
     #   enabled: true
     #   targets: [amf, smf, pcf, udm, udr, ausf, nssf, nef, udsf]   # default: all nine
     #   clients: [smf]          # of amf, ausf, udm, smf, pcf, udr, nef, nssf; default none
-    #   connectTimeoutMs: 300   # 50-30000. 300 detects a dead pod (no SYN answer)
+    #   connectTimeoutMs: 300   # 50-30000; unset (default): not rendered, the client's
+    #                           # own connect timeout. It covers every call of the
+    #                           # client, UDSF calls included. 300 detects a dead pod (no SYN answer)
     #                           # fast; a single lost SYN to a live pod (the kernel
     #                           # retransmits only after 1 s) then also counts as a
     #                           # connect failure: the request goes to the next pod and
