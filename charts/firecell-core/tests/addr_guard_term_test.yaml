@@ -1,0 +1,66 @@
+# LIM-233: the address guards n4-addr-guard (SMF seat, firecell-5gc.smfN4Guard) and
+# n2-addr-guard (AMF, firecell-5gc.amfN2Guard) exit on SIGTERM once the address is off net1.
+# In busybox 1.38 ash the read builtin never returns once the TERM trap has run, so the
+# loop must not use it: /proc/uptime and the deadline file are read with $(cat) and $(head).
+# The sleep stays a background job with wait, so the trap runs during the tick.
+suite: address guards exit on SIGTERM (LIM-233)
+templates:
+  - templates/smf/deployment.yaml
+  - templates/amf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.enabled: true
+  smf.activeActive.enabled: true
+  smf.activeActive.preview: true
+  smf.activeActive.allowDirectSwitch: true
+  smf.activeActive.replicas: 2
+  smf.activeActive.n4Seat.addrs: ["192.168.26.114/32", "192.168.26.115/32"]
+  smf.activeActive.n4Seat.upfPeers: ["192.168.26.111/32", "192.168.26.113/32"]
+  smf.activeActive.n4Seat.masterInterface: enp2s0f1np1
+  amf.n2Address.enabled: true
+  amf.n2Address.cidr: 192.168.30.158/24
+  amf.n2Address.masterInterface: eno2
+  amf.readyMarker.enabled: true
+tests:
+  - it: "U-LIM233-1 n4-addr-guard: no read builtin, $(cat) of /proc/uptime, $(head) of the deadline, sleep & wait"
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].command[2]
+          pattern: 'read -r'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].command[2]
+          pattern: '_up=\$\(cat /proc/uptime 2>/dev/null\)'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].command[2]
+          pattern: '_raw=\$\(head -n 1 "\$\{SMF_AA_N4_HB_FILE\}" 2>/dev/null\)'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].command[2]
+          pattern: 'trap ''_term=1; '
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].command[2]
+          pattern: 'sleep "\$\{N4_GUARD_SLEEP\}" &\n\s+wait \$!'
+  - it: "U-LIM233-2 n2-addr-guard: no read builtin, $(cat) of /proc/uptime, $(head) of the deadline, sleep & wait"
+    template: templates/amf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "n2-addr-guard")].command[2]
+          pattern: 'read -r'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n2-addr-guard")].command[2]
+          pattern: '_up=\$\(cat /proc/uptime 2>/dev/null\)'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n2-addr-guard")].command[2]
+          pattern: '_raw=\$\(head -n 1 "\$\{NF_LEASE_HB_FILE\}" 2>/dev/null\)'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n2-addr-guard")].command[2]
+          pattern: 'trap ''_term=1; '
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n2-addr-guard")].command[2]
+          pattern: 'sleep "\$\{N2_GUARD_SLEEP\}" &\n\s+wait \$!'
