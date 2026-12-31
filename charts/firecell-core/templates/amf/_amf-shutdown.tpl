@@ -199,6 +199,33 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 {{- end -}}
 
 {{- /*
+  amf.sbiUePool (LIM-163, cn5g-amf#441, src/amf-app/amf_sbi_ue_pool.hpp,
+  AMF_SBI_UE_POOL): where the AMF sends its registration-path SBI calls (AUSF
+  authentication and confirmation, UDM UECM registration, SDM am-data and slice
+  selection, NSSF, NRF AMF set discovery). mode off (default, unset) renders nothing:
+  every call on TASK_AMF_SBI, as before the key existed; on renders AMF_SBI_UE_POOL=on
+  (a pool of 8 threads sends them, so a slow AUSF or UDM no longer holds the SMF
+  requests queued behind it). A YAML boolean is read as on/off. An AMF image without
+  the key ignores it. Context: root. Returns the env items as YAML, or "".
+*/ -}}
+{{- define "firecell-5gc.amfSbiUePoolEnv" -}}
+{{- $c := .Values.amf.sbiUePool | default dict -}}
+{{- $m := get $c "mode" -}}
+{{- if kindIs "invalid" $m -}}{{- $m = "off" -}}{{- end -}}
+{{- if kindIs "bool" $m -}}{{- $m = ternary "on" "off" $m -}}{{- end -}}
+{{- $m = toString $m -}}
+{{- if eq $m "" -}}{{- $m = "off" -}}{{- end -}}
+{{- $ok := list "off" "on" -}}
+{{- if not (has $m $ok) -}}
+{{- fail (printf "amf.sbiUePool.mode must be one of %v (got %q)" $ok $m) -}}
+{{- end -}}
+{{- if eq $m "on" }}
+- name: AMF_SBI_UE_POOL
+  value: "on"
+{{- end -}}
+{{- end -}}
+
+{{- /*
   amf.smfCreateRetry (cn5g-amf src/amf-app/amf_smf_reselect.hpp,
   AMF_SMF_CREATE_RETRY): what the AMF does when a Create SM Context fails. mode none
   (default) renders nothing, as before the key existed (one request; the UE retries

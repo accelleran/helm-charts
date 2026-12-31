@@ -1527,6 +1527,16 @@ amf:
   # Images without the strategy ignore it.
   upActivationRetry:
     mode: "none"
+  # Registration-path SBI calls on a pool (AMF_SBI_UE_POOL, LIM-163): the AUSF, UDM
+  # (UECM registration, SDM am-data and slice selection), NSSF and NRF AMF set
+  # discovery calls of a UE registration.
+  # - off (default, unset): nothing rendered, today's AMF (all on one SBI thread, so a
+  #   slow AUSF or UDM holds the SMF requests behind it, e.g. a UP activation step 2).
+  # - on: a pool of 8 threads sends them; the SMF requests stay on the SBI thread
+  #   (per-session order). Suggested under A-A (amf.activeActive).
+  # Images without the key ignore it.
+  # sbiUePool:
+  #   mode: "on"
   # Create SM Context retry (AMF_SMF_CREATE_RETRY): a Create SM Context that fails.
   # - none (default): nothing rendered, today's AMF (one request; the session context is
   #   dropped and the UE retries after T3580 = 16 s).
