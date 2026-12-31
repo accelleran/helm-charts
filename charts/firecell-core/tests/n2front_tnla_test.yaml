@@ -105,6 +105,105 @@ tests:
           content: {name: N2F_NGC_UDSF_URI}
           any: true
 
+  - it: "LIM-247-C1 multi with seatWatch: n2f gets the holder's UDSF as N2F_UDSF_* (image store and endpoint lease poll)"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      global.sbi.tls.enabled: true
+      global.sbi.tls.requireClientCert: true
+      n2front.udsfRpcTimeoutMs: 700
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_URI, value: "https://oai-udsf:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_TLS_CA, value: /etc/firecell/sbi-tls/ca.crt}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_TLS_CERT, value: /etc/firecell/sbi-tls/tls.crt}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_TLS_KEY, value: /etc/firecell/sbi-tls/tls.key}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_RPC_TIMEOUT_MS, value: "700"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_URI}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_TLS_CA}
+          any: true
+      # The seat lease poll stays on N2F_SEAT_UDSF_* (it wins over N2F_UDSF_* in n2f).
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_URI, value: "https://oai-udsf:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].volumeMounts
+          content: {name: sbi-tls, mountPath: /etc/firecell/sbi-tls, readOnly: true}
+
+  - it: "LIM-247-C2 multi with seatWatch and a node-local UDSF: N2F_UDSF_FALLBACK_URI on n2f, no N2F_NGC_UDSF_FALLBACK_URI"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      global.sbi.tls.enabled: false
+      global.sbi.nodeLocalServices: [udsf]
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      udsf.casOnJob.replicas: 2
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_URI, value: "http://oai-udsf:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_FALLBACK_URI, value: "http://oai-udsf-cluster:8080"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_FALLBACK_URI}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_TLS_CA}
+          any: true
+
+  - it: "LIM-247-C3 multi with seatWatch false: N2F_NGC_UDSF_* as before (N2F_UDSF_URI would start the seat lease poll)"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: false
+      global.sbi.tls.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_URI, value: "http://oai-udsf:8080"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_URI}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_URI}
+          any: true
+
+  - it: "LIM-247-C4 single with seatWatch: neither N2F_UDSF_URI nor N2F_NGC_UDSF_URI on n2f"
+    set:
+      n2front.seatWatch: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_UDSF_URI}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_NGC_UDSF_URI}
+          any: true
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_UDSF_URI}
+          any: true
+
   - it: "single ignores weight and retryMs"
     set:
       n2front.tnla.weight: 50

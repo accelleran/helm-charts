@@ -197,7 +197,7 @@ spec:
             - name: N2F_TNLA_GNBS
               value: {{ $chk.tnla.gnbs | quote }}
             {{- end }}
-            {{- include "firecell-5gc.n2frontNgcStoreEnv" $ | nindent 12 }}
+            {{- include "firecell-5gc.n2frontNgcStoreEnv" (dict "root" $ "seatWatch" $chk.seatWatch) | nindent 12 }}
             {{- end }}
             {{- if $chk.seatWatch }}
             # LIM-124 (n2front.seatWatch): the logic polls the AMF seat leases (GET
@@ -381,7 +381,8 @@ spec:
             {{- /* sctp-holder: client certificate for the UDSF. n2f: the MnS on 9091 serves mutual
                    TLS with the same files; without them it would stay cleartext. Its seat lease
                    poll reads the same files too (n2front.seatWatch, LIM-124), and in multi-TNLA
-                   mode its NG-C image store (N2F_NGC_UDSF_TLS_*). */}}
+                   mode its NG-C image store (N2F_NGC_UDSF_TLS_*, or N2F_UDSF_TLS_* with
+                   seatWatch). */}}
             {{- if and $.Values.global.sbi.tls.enabled (or (eq $c.name "sctp-holder") $chk.mnsOn (and (eq $c.name "n2f") (or $chk.seatWatch (eq $chk.tnla.mode "multi")))) }}
             - name: sbi-tls
               mountPath: /etc/firecell/sbi-tls
