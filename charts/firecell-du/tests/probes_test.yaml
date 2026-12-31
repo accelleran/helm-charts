@@ -30,7 +30,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[?(@.name == "odu")].readinessProbe.exec.command[2]
-          value: ss -H -A sctp '( dport = :38472 )' | grep -q ESTAB
+          value: ss -H -A sctp -p '( dport = :38472 )' | grep ESTAB | grep -q 'users:('
       - notExists:
           path: spec.template.spec.containers[?(@.name == "odu")].startupProbe
       - notExists:
@@ -42,7 +42,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[?(@.name == "odu")].readinessProbe.exec.command[2]
-          value: ss -H -A sctp '( dport = :38472 )' | grep -q ESTAB
+          value: ss -H -A sctp -p '( dport = :38472 )' | grep ESTAB | grep -q 'users:('
       - notExists:
           path: spec.template.spec.containers[?(@.name == "odu")].livenessProbe
 
@@ -52,6 +52,23 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[?(@.name == "odu")].readinessProbe.exec.command[2]
-          value: ss -H -A sctp '( dport = :38472 )' | grep -q ESTAB
+          value: ss -H -A sctp -p '( dport = :38472 )' | grep ESTAB | grep -q 'users:('
       - notExists:
           path: spec.template.spec.containers[?(@.name == "odu")].startupProbe
+
+  - it: counts only this pod's F1-C association with hostNetwork (aw2s), O2 off
+    values:
+      - ../ci/aw2s-values.yaml
+    set:
+      extraConfig.o2.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.spec.hostNetwork
+          value: true
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "odu")].readinessProbe.exec.command[2]
+          value: ss -H -A sctp -p '( dport = :38472 )' | grep ESTAB | grep -q 'users:('
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "odu")].startupProbe
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "odu")].livenessProbe
