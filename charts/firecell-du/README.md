@@ -99,6 +99,11 @@ kubectl -n <namespace> create secret generic o1-netconf --from-literal=authorize
 - **Chart rollback with the newer image** (`helm rollback` to 0.2.2). That chart mounts no Secret, so NETCONF stays off until this chart is back. An element that had `keepRsaHostKey` then uses its own ECDSA key: accept the new host key in the NMS.
 - **Image rollback to 0.2.0 or older.** Set `o1.enabled: false` first, and switch O1 on again with the newer image: the older image does not apply the Secret, the access control or the listen address.
 
+### 2.4 Upgrading
+- **Pre-flight on a DU that is not pinned to a node.** With `preflight.enabled` (the default), an install or upgrade now fails when the DU has no `kubernetes.io/hostname` in its `nodeSelector` (or in `global.nodeSelector` when the DU sets none) and more than one schedulable node matches that selector, because the pre-flight Job may then check another node than the DU's. Pin the DU to its node, or set `preflight.enabled: false`. A DU that upgraded fine before can hit this. The check lists the cluster's Nodes, so the account that runs `helm` needs permission to list Nodes; a hostname pin needs no such permission.
+- **`cpus.ealLcores` counts as CPUs of the DU** with `ofh.mode: dpdk`: they are in `DU_CPUS`, in the `firecell.io/cpus` annotation and in the clash check of section 2.1. Two DUs pinned to one node that share `ealLcores` (for example both `"0,1"` on housekeeping CPUs) can no longer both be upgraded: the first upgrade passes, the second fails with `CPU 0 (cpus.ealLcores) is already used by DU <other>`. Before upgrading, keep each DU's `ealLcores` within its own `pool`, as `values.yaml` says, or give each DU different ones.
+- **M-plane password checksum is salted.** A DU with `mplane.sshPassword` restarts once on the first upgrade, when the chart adds the salt to its M-plane Secret. With `helm template` and no cluster, every render makes a new salt and restarts the DU: use `mplane.existingSecret` there.
+
 ## 3. Node prerequisites
 - `ofh.mode: dpdk`: VFs created and bound to `vfio-pci` before kubelet starts; one VF per DU (`ofh.vfPciAddr`).
 - `ofh.mode: dpdk`: 2 MiB hugepages, at least `hugepages2Mi` per DU on the node (`vm.nr_hugepages`); restart kubelet after changing them.
@@ -123,7 +128,7 @@ kubectl -n <namespace> create secret generic o1-netconf --from-literal=authorize
 | cell.dlArfcn | int | `663680` |  |
 | cell.pci | int | `1` |  |
 | cell.sectorId | int | `1` |  |
-| cpus.ealLcores | string | `""` |  |
+| cpus.ealLcores | string | `""` | DPDK EAL lcores CPU set (hal.eal_args --lcores (0-1)@(...)). Required with ofh.mode dpdk. The DU's main thread and the EAL threads start here; once the OFH threads run, the launcher moves them to `pool`. Counts as a CPU of the DU (taskset mask, clash check): keep it within `pool`. |
 | cpus.nofThreads | int | `3` | Main pool worker threads. Ocudu starts min(nofThreads, len(pool) - 3). |
 | cpus.pool | string | `""` | Main pool CPUs (comma list, ranges allowed). Required. The build reserves 3 CPUs in the mask. |
 | cpus.ru | string | `""` | Radio (lower PHY) thread CPUs, comma list (cell_affinities ru_cpus). Required with ru.split "8". |
@@ -164,7 +169,7 @@ kubectl -n <namespace> create secret generic o1-netconf --from-literal=authorize
 | mplane.existingSecret | string | `""` | Existing Secret holding the password under key ssh-password. The DU reads it at start, so restart the DU after changing that Secret. |
 | mplane.extra | object | `{"cache_path":"/tmp/logs/mplane_cache","copy_to_startup_after_provision":false,"log_xml":false,"mplane_log_filename":"/tmp/logs/mplane.log","ptp_lock_timeout_ms":60000,"radiate_gate_bypass_on_timeout":false,"require_oper_state_enabled":false,"supervision_enabled":true,"supervision_watchdog_period_s":23}` | Raw mplane keys merged over the generated mplane section. |
 | mplane.parentInterface | string | `""` | Host interface the M-plane macvlan sits on. One O-RU per interface. |
-| mplane.sshPassword | string | `""` | SSH password rendered into a chart Secret. Ignored when existingSecret is set. |
+| mplane.sshPassword | string | `""` | SSH password rendered into a chart Secret. Ignored when existingSecret is set. The Secret also holds a random salt (checksum-salt) for the pod annotation that restarts the DU when the password changes. helm install/upgrade reads the salt back; helm template (Argo CD, kubectl apply) cannot, so each render has a new salt and restarts the DU: use existingSecret there. |
 | mplane.sshUser | string | `"oranbenetel"` |  |
 | mplane.txArrayGainDb | float | `27` |  |
 | name | string | `""` | DU name: Deployment, Service (O1), ConfigMaps, DPDK file prefix. Empty uses the release name. |
@@ -209,7 +214,7 @@ kubectl -n <namespace> create secret generic o1-netconf --from-literal=authorize
 | ofh.vfPciAddr | string | `""` | PCI address of the SR-IOV VF bound to vfio-pci. Required with mode dpdk. |
 | ofh.vlanCp | int | `0` | C-plane VLAN tag. 0 sends untagged. |
 | ofh.vlanUp | int | `0` | U-plane VLAN tag. 0 sends untagged. |
-| preflight.enabled | bool | `true` | Pre-install/pre-upgrade Job on the DU node: VF on vfio-pci and hugepages (dpdk), the OFH netdev (socket), or the Swallow host libraries (the image device library must resolve against them), the Swallow XML and the RMU socket (aw2s); F1-U bridge, M-plane parent NIC. |
+| preflight.enabled | bool | `true` | Pre-install/pre-upgrade Job on the DU node: VF on vfio-pci and hugepages (dpdk), the OFH netdev (socket), or the Swallow host libraries (the image device library must resolve against them), the Swallow XML and the RMU socket (aw2s); F1-U bridge, M-plane parent NIC. The Job gets the DU's nodeSelector: when that matches several schedulable nodes (no kubernetes.io/hostname pin), the install or upgrade fails, because the Job could check another node. Without a hostname pin, the check lists the cluster's Nodes, so Helm needs permission to list them. |
 | preflight.image | string | `""` | Image for the check (needs bash and, for aw2s, ldd and the DU's /usr/local/lib/aw2s). Empty uses the DU image. |
 | preflight.timeoutSeconds | int | `120` |  |
 | resources | object | `{}` |  |
