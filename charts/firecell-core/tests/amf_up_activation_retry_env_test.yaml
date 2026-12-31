@@ -65,10 +65,21 @@ tests:
             name: AMF_UP_ACTIVATION_RETRY
             value: "transport"
 
+  - it: "U-LIM162-C1 takeover renders AMF_UP_ACTIVATION_RETRY=takeover"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.upActivationRetry.mode: takeover
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content:
+            name: AMF_UP_ACTIVATION_RETRY
+            value: "takeover"
+
   - it: "an unknown mode fails the render"
     template: templates/amf/deployment.yaml
     set:
       amf.upActivationRetry.mode: always
     asserts:
       - failedTemplate:
-          errorMessage: 'amf.upActivationRetry.mode must be one of [none transport] (got "always")'
+          errorMessage: 'amf.upActivationRetry.mode must be one of [none transport takeover] (got "always")'
