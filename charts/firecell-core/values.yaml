@@ -772,6 +772,16 @@ udsf:
     # its own W-4 change (one per release). Unsetting it again leaves the
     # copies as they are; set 5 to go back.
     # replDisklessSyncDelay: 0
+    # LIM-265: Valkey latency-monitor-threshold in milliseconds on every copy
+    # (0 = off, the Valkey default). Unset: not rendered, the copies keep
+    # what they have. Set: the latency monitor records every event (a fork, an
+    # AOF fsync, a slow command) that takes at least this long, for LATENCY
+    # LATEST / HISTORY, the input for a lower Sentinel down-after. Layout
+    # statefulset only: written to the seed redis.conf and udsf-redis-w4-state,
+    # set on every live copy by the udsf-redis-converge hook (CONFIG SET +
+    # CONFIG REWRITE, no roll), and its own W-4 change (one per release).
+    # Unsetting it again leaves the copies as they are; set 0 to turn it off.
+    # latencyMonitorThresholdMs: 100
     # Revision of the agent scripts (the immutable ConfigMap
     # udsf-redis-agent-r<templateRevision>); a change is a planned Redis
     # roll and counts as the one change of its release.

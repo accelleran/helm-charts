@@ -179,6 +179,10 @@ redis.conf: |
   # LIM-153: udsf.redis.replDisklessSyncDelay (Valkey default 5 s otherwise)
   repl-diskless-sync-delay {{ . }}
   {{- end }}
+  {{- with (include "firecell-5gc.udsfRedisW4" . | fromYaml).latencyMonitorThresholdMs }}
+  # LIM-265: udsf.redis.latencyMonitorThresholdMs (Valkey default 0, off, otherwise)
+  latency-monitor-threshold {{ . }}
+  {{- end }}
 sentinel.conf: |
   # Seed of /data/sentinel.conf: no monitor line (failover off). The
   # Sentinel rewrites this file itself.

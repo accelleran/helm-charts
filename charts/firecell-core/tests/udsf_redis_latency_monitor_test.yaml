@@ -1,0 +1,224 @@
+# LIM-265: udsf.redis.latencyMonitorThresholdMs (Valkey latency-monitor-threshold). Unset: not
+# rendered anywhere (the default render is unchanged). Set: the seed redis.conf, the
+# udsf-redis-w4-state ConfigMap, the converge hook on live copies, and its own W-4 change.
+# The hook and the W-4 check read the live state with lookup (kubernetesProvider mock).
+suite: udsf redis latency-monitor-threshold
+templates:
+- templates/udsf/redis-sts-configmaps.yaml
+# the W-4 validation runs here first (udsfRedisValidate), so refusals are asserted on it
+- templates/udsf/redis-sts-services.yaml
+- templates/udsf/redis-sts-hooks.yaml
+- templates/udsf/deployment.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'U-LIM265-1 unset: no latency-monitor-threshold in the seed, no key in the W-4 state'
+  template: templates/udsf/redis-sts-configmaps.yaml
+  set:
+    udsf.redis.layout: statefulset
+  asserts:
+  - notMatchRegex:
+      path: data["redis.conf"]
+      pattern: latency-monitor-threshold
+    documentSelector:
+      path: metadata.name
+      value: udsf-redis-seed
+  - notExists:
+      path: data.latencyMonitorThresholdMs
+    documentSelector:
+      path: metadata.name
+      value: udsf-redis-w4-state
+
+- it: 'U-LIM265-2 set 100: in the seed and in the W-4 state'
+  template: templates/udsf/redis-sts-configmaps.yaml
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.latencyMonitorThresholdMs: 100
+  asserts:
+  - matchRegex:
+      path: data["redis.conf"]
+      pattern: (?m)^latency-monitor-threshold 100$
+    documentSelector:
+      path: metadata.name
+      value: udsf-redis-seed
+  - equal:
+      path: data.latencyMonitorThresholdMs
+      value: "100"
+    documentSelector:
+      path: metadata.name
+      value: udsf-redis-w4-state
+
+- it: 'U-LIM265-3 refuses a negative value'
+  template: templates/udsf/redis-sts-services.yaml
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.latencyMonitorThresholdMs: -1
+  asserts:
+  - failedTemplate:
+      errorPattern: "udsf.redis.latencyMonitorThresholdMs is -1"
+
+- it: 'U-LIM265-4 refuses a value that is not a whole number'
+  template: templates/udsf/redis-sts-services.yaml
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.latencyMonitorThresholdMs: soon
+  asserts:
+  - failedTemplate:
+      errorPattern: "udsf.redis.latencyMonitorThresholdMs is soon"
+
+- it: 'U-LIM265-5 live copies without it, set 100: the converge hook sets it on every copy'
+  template: templates/udsf/redis-sts-hooks.yaml
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.latencyMonitorThresholdMs: 100
+  kubernetesProvider: &k8s
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+  asserts:
+  - equal:
+      path: metadata.name
+      value: udsf-redis-converge
+    documentIndex: 0
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: LMT="100"
+    documentIndex: 0
+  - matchRegex:
+      path: spec.template.spec.containers[0].command[2]
+      pattern: if \[ -n "\$LMT" \]; then\n\s*setv "\$i" latency-monitor-threshold "\$LMT" && c=1
+    documentIndex: 0
+
+- it: 'U-LIM265-6 live copies already at 100: no converge hook'
+  template: templates/udsf/redis-sts-hooks.yaml
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.latencyMonitorThresholdMs: 100
+  kubernetesProvider:
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
+        latencyMonitorThresholdMs: '100'
+  asserts:
+  - notEqual:
+      path: metadata.name
+      value: udsf-redis-converge
+    documentIndex: 0
+
+- it: 'U-LIM265-7 one W-4 change per release: latencyMonitorThresholdMs with durability is refused'
+  template: templates/udsf/redis-sts-services.yaml
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b-redis
+    udsf.redis.latencyMonitorThresholdMs: 100
+  kubernetesProvider: *k8s
+  asserts:
+  - failedTemplate:
+      errorPattern: "this release changes durability, latencyMonitorThresholdMs"
+
+- it: 'U-LIM265-8 set 0 (off, the rollback value): rendered as 0, not dropped'
+  template: templates/udsf/redis-sts-configmaps.yaml
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.latencyMonitorThresholdMs: 0
+  asserts:
+  - matchRegex:
+      path: data["redis.conf"]
+      pattern: (?m)^latency-monitor-threshold 0$
+    documentSelector:
+      path: metadata.name
+      value: udsf-redis-seed
+  - equal:
+      path: data.latencyMonitorThresholdMs
+      value: "0"
+    documentSelector:
+      path: metadata.name
+      value: udsf-redis-w4-state

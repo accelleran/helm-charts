@@ -5,7 +5,9 @@ LLD-REDIS-HA v0.3.11 §9.7, W-4 design rev 5, AD-209, AD-222, AD-264).
 firecell-5gc.udsfRedisW4 emits the W-4 state as YAML (fromYaml):
   layout, instances, durability, failover, appendfsync, templateRevision,
   and replDisklessSyncDelay only when udsf.redis.replDisklessSyncDelay is set
-  (LIM-153; unset: the key is absent and nothing changes).
+  (LIM-153; unset: the key is absent and nothing changes), and
+  latencyMonitorThresholdMs only when udsf.redis.latencyMonitorThresholdMs is
+  set (LIM-265; the same rule).
 It is also the content of the udsf-redis-w4-state ConfigMap, which the next
 release compares against (one change per release).
 */ -}}
@@ -23,6 +25,13 @@ templateRevision: {{ ternary "1" ($r.templateRevision | toString) (kindIs "inval
 {{- fail (printf "udsf.redis.replDisklessSyncDelay is %v: use a whole number of seconds, 0 or more (Valkey repl-diskless-sync-delay)" $r.replDisklessSyncDelay) }}
 {{- end }}
 replDisklessSyncDelay: {{ $d | quote }}
+{{- end }}
+{{- if not (kindIs "invalid" $r.latencyMonitorThresholdMs) }}
+{{- $l := include "firecell-5gc.wholeNumber" $r.latencyMonitorThresholdMs }}
+{{- if or (eq $l "") (lt (int64 (default "-1" $l)) 0) }}
+{{- fail (printf "udsf.redis.latencyMonitorThresholdMs is %v: use a whole number of milliseconds, 0 (off) or more (Valkey latency-monitor-threshold)" $r.latencyMonitorThresholdMs) }}
+{{- end }}
+latencyMonitorThresholdMs: {{ $l | quote }}
 {{- end }}
 {{- end }}
 
@@ -154,13 +163,13 @@ against the live udsf-redis-w4-state ConfigMap (W-4 §3 validation).
 {{- fail "udsf.redis.layout statefulset -> standalone is not a W-4 step: the standalone Redis would start empty and every UDSF record and lease would be lost. Stay on layout statefulset (instances 1, durability a is the non-HA state)" -}}
 {{- end -}}
 {{- $changed := list -}}
-{{- range $k := list "layout" "instances" "durability" "failover" "appendfsync" "templateRevision" "replDisklessSyncDelay" -}}
+{{- range $k := list "layout" "instances" "durability" "failover" "appendfsync" "templateRevision" "replDisklessSyncDelay" "latencyMonitorThresholdMs" -}}
 {{- if ne (index $prev $k | default "" | toString) (index $w $k | default "" | toString) -}}
 {{- $changed = append $changed $k -}}
 {{- end -}}
 {{- end -}}
 {{- if gt (len $changed) 1 -}}
-{{- fail (printf "udsf.redis: this release changes %s; W-4 allows one of layout, instances, durability, failover, appendfsync, templateRevision and replDisklessSyncDelay per release (LLD-REDIS-HA §9.7, W-4 §3). Split it into one release per step" (join ", " $changed)) -}}
+{{- fail (printf "udsf.redis: this release changes %s; W-4 allows one of layout, instances, durability, failover, appendfsync, templateRevision, replDisklessSyncDelay and latencyMonitorThresholdMs per release (LLD-REDIS-HA §9.7, W-4 §3). Split it into one release per step" (join ", " $changed)) -}}
 {{- end -}}
 {{- $steps := dict "a" 0 "b-redis" 1 "b" 2 -}}
 {{- $pd := index $prev "durability" | default "a" -}}
