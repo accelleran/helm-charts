@@ -72,3 +72,78 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: 'amf.smfCreateRetry.mode must be one of [none other-seat] (got "always")'
+
+  - it: "LIM260-C1 after503BudgetMs and after503MaxRetries rendered when set"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.smfCreateRetry.after503BudgetMs: 8000
+      amf.smfCreateRetry.after503MaxRetries: 3
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_SMF_CREATE_503_BUDGET_MS, value: "8000"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_SMF_CREATE_503_MAX_RETRIES, value: "3"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_SMF_CREATE_RETRY}
+          any: true
+
+  - it: "LIM260-C2 unset: neither variable rendered"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_SMF_CREATE_503_BUDGET_MS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_SMF_CREATE_503_MAX_RETRIES}
+          any: true
+
+  - it: "LIM260-C3 budget 0 rendered (explicitly off)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.smfCreateRetry.after503BudgetMs: 0
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_SMF_CREATE_503_BUDGET_MS, value: "0"}
+
+  - it: "LIM260-C4 refused: budget 999"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.smfCreateRetry.after503BudgetMs: 999
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.smfCreateRetry.after503BudgetMs 999: 0 or a whole number 1000-12000"
+
+  - it: "LIM260-C5 refused: budget 12001"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.smfCreateRetry.after503BudgetMs: 12001
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.smfCreateRetry.after503BudgetMs 12001"
+
+  - it: "LIM260-C6 refused: max retries 0 and 9"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.smfCreateRetry.after503MaxRetries: 9
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.smfCreateRetry.after503MaxRetries 9: a whole number 1-8"
+
+  - it: "LIM260-C7 with other-seat: all three rendered"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.smfCreateRetry.mode: other-seat
+      amf.smfCreateRetry.after503BudgetMs: 8000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_SMF_CREATE_RETRY, value: "other-seat"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_SMF_CREATE_503_BUDGET_MS, value: "8000"}

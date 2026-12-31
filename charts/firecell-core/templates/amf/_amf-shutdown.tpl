@@ -252,4 +252,25 @@ firecell-5gc.amfShutdown returns JSON {grace, needMs}.
 - name: AMF_SMF_CREATE_RETRY
   value: "other-seat"
 {{- end -}}
+{{- /* LIM-260 (cn5g-amf amf_create_503_retry.hpp): after503BudgetMs renders
+       AMF_SMF_CREATE_503_BUDGET_MS (0 or 1000-12000), after503MaxRetries
+       AMF_SMF_CREATE_503_MAX_RETRIES (1-8); each only when set. */ -}}
+{{- $b := index $c "after503BudgetMs" -}}
+{{- if and (hasKey $c "after503BudgetMs") (not (kindIs "invalid" $b)) -}}
+{{- $bv := include "firecell-5gc.wholeNumber" $b -}}
+{{- if or (not $bv) (and (ne $bv "0") (or (lt (int64 $bv) 1000) (gt (int64 $bv) 12000))) -}}
+{{- fail (printf "amf.smfCreateRetry.after503BudgetMs %v: 0 or a whole number 1000-12000 (AMF_SMF_CREATE_503_BUDGET_MS)" $b) -}}
+{{- end }}
+- name: AMF_SMF_CREATE_503_BUDGET_MS
+  value: {{ $bv | quote }}
+{{- end -}}
+{{- $r := index $c "after503MaxRetries" -}}
+{{- if and (hasKey $c "after503MaxRetries") (not (kindIs "invalid" $r)) -}}
+{{- $rv := include "firecell-5gc.wholeNumber" $r -}}
+{{- if or (not $rv) (lt (int64 $rv) 1) (gt (int64 $rv) 8) -}}
+{{- fail (printf "amf.smfCreateRetry.after503MaxRetries %v: a whole number 1-8 (AMF_SMF_CREATE_503_MAX_RETRIES)" $r) -}}
+{{- end }}
+- name: AMF_SMF_CREATE_503_MAX_RETRIES
+  value: {{ $rv | quote }}
+{{- end -}}
 {{- end -}}
