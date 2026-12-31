@@ -1,0 +1,151 @@
+# LIM-152 (AD-547 node survival): the AMF and SMF seat StatefulSets take the node-loss
+# class seat, not fenced. A StatefulSet pod on a lost node is not replaced until the
+# node answers again (or the pod is force-deleted), so a short eviction moves nothing
+# and only restarts the seat after the heal. ha.nodeLoss.tolerationSeconds.seat
+# (default null: nothing added, the Kubernetes 300 s) sets the seats' seconds; the
+# warm-standby pairs keep fenced. The AMF seat render reads the cluster with lookup,
+# so the AMF cases mock it as amf_aa_switch_test.yaml does.
+suite: ha node-loss class seat
+templates:
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  # included by the NF workloads (config checksums)
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-LIM152-1 AMF seats with fenced 30 and seat unset: no node-loss toleration (Kubernetes 300 s)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, stateless: 10, nodeBound: never}
+    kubernetesProvider: &k8s
+      scheme:
+        "v1/Pod":
+          gvr: {version: "v1", resource: "pods"}
+          namespaced: true
+        "apps/v1/Deployment":
+          gvr: {group: "apps", version: "v1", resource: "deployments"}
+          namespaced: true
+        "apps/v1/StatefulSet":
+          gvr: {group: "apps", version: "v1", resource: "statefulsets"}
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated-0
+            namespace: firecell-core
+            labels:
+              app: unrelated
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: firecell-core
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-amf-aa
+      - notContains:
+          path: spec.template.spec.tolerations
+          content: {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists, tolerationSeconds: 30}
+      - notContains:
+          path: spec.template.spec.tolerations
+          content: {effect: NoExecute, key: node.kubernetes.io/not-ready, operator: Exists, tolerationSeconds: 30}
+
+  - it: "U-LIM152-2 AMF seats with seat never: both tolerations, no seconds"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, seat: never}
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {effect: NoExecute, key: node.kubernetes.io/not-ready, operator: Exists}
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists}
+
+  - it: "U-LIM152-3 AMF seats with seat 600: 600 s"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, seat: 600}
+    kubernetesProvider: *k8s
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists, tolerationSeconds: 600}
+
+  - it: "U-LIM152-4 the warm-standby AMF Deployment keeps fenced"
+    template: templates/amf/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      udsf.enabled: true
+      amf.warmStandby.enabled: true
+      amf.readyMarker.enabled: true
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, seat: never, stateless: 10}
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists, tolerationSeconds: 30}
+
+  - it: "U-LIM152-5 SMF seats with fenced 30 and seat 600: 600 s, not 30"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      ha.nodeLoss.tolerationSeconds: {fenced: 30, seat: 600}
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists, tolerationSeconds: 600}
+      - notContains:
+          path: spec.template.spec.tolerations
+          content: {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists, tolerationSeconds: 30}
+
+  - it: "U-LIM152-6 <nf>.ha.nodeLossClass seat is accepted"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.ha.nodeLossClass: seat
+      ha.nodeLoss.tolerationSeconds: {seat: 600, stateless: 10}
+    asserts:
+      - isKind:
+          of: Deployment
+      - contains:
+          path: spec.template.spec.tolerations
+          content: {effect: NoExecute, key: node.kubernetes.io/unreachable, operator: Exists, tolerationSeconds: 600}
+
+  - it: "U-LIM152-7 tolerationSeconds.seat refuses a value that is not null, seconds or never"
+    template: templates/smf/deployment.yaml
+    set:
+      ha.nodeLoss.tolerationSeconds: {seat: soon}
+    asserts:
+      - failedTemplate:
+          errorPattern: "tolerationSeconds.seat is soon"
