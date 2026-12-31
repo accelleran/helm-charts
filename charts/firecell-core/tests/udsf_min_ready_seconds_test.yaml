@@ -1,0 +1,37 @@
+# UDSF-DEPLOYMENT-ROLL-OVERLAP (N-1): udsf.minReadySeconds on the UDSF Deployment. Unset: not
+# rendered (the default render is unchanged).
+suite: udsf minReadySeconds
+templates:
+- templates/udsf/deployment.yaml
+capabilities:
+  majorVersion: '1'
+  minorVersion: '35'
+tests:
+- it: 'U-UDSF-MRS-1 unset: no minReadySeconds'
+  template: templates/udsf/deployment.yaml
+  documentSelector: {path: kind, value: Deployment}
+  asserts:
+  - notExists:
+      path: spec.minReadySeconds
+- it: 'U-UDSF-MRS-2 set 5 with 2 replicas: minReadySeconds 5, the one-at-a-time strategy as before'
+  template: templates/udsf/deployment.yaml
+  documentSelector: {path: kind, value: Deployment}
+  set:
+    udsf.replicas: 2
+    udsf.cmInRedis: true
+    udsf.casOnJob.replicas: 2
+    udsf.minReadySeconds: 5
+  asserts:
+  - equal:
+      path: spec.minReadySeconds
+      value: 5
+  - equal:
+      path: spec.strategy.rollingUpdate
+      value: {maxSurge: 0, maxUnavailable: 1}
+- it: 'U-UDSF-MRS-3 refuses a negative value'
+  template: templates/udsf/deployment.yaml
+  set:
+    udsf.minReadySeconds: -1
+  asserts:
+  - failedTemplate:
+      errorPattern: "udsf.minReadySeconds is -1"
