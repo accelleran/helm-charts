@@ -2968,7 +2968,15 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
        endpoint lease lapsed (cn5g-n2-front#73): off, remove or weight0. Unset: not rendered,
        the n2f default off. */ -}}
 {{- if not (kindIs "invalid" $tn.removeLost) -}}
-{{- $rl := toString $tn.removeLost -}}
+{{- $rl := $tn.removeLost -}}
+{{- /* An unquoted off is a YAML 1.1 boolean false: taken as off; true is refused. */ -}}
+{{- if kindIs "bool" $rl -}}
+{{- if $rl -}}
+{{- fail "n2front.tnla.removeLost true: off, remove or weight0 (N2F_TNLA_REMOVE_LOST); quote the value" -}}
+{{- end -}}
+{{- $rl = "off" -}}
+{{- end -}}
+{{- $rl = toString $rl -}}
 {{- if not (has $rl (list "off" "remove" "weight0")) -}}
 {{- fail (printf "n2front.tnla.removeLost %v: off, remove or weight0 (N2F_TNLA_REMOVE_LOST)" $tn.removeLost) -}}
 {{- end -}}
