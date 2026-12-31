@@ -29,13 +29,17 @@ __POD_IP__ and __MPLANE_SSH_PASSWORD__ are filled in by du-launcher.sh.
 {{- $_ := set $cell "enabled" true -}}
 {{- end }}
 {{- /* The generic timing and compression unless the DU applies the vendor's profile; ofh.ruOfh wins over both. */ -}}
-{{- $ruOfhBase := $ofh.ruOfh -}}
+{{- $ruOfhBase := deepCopy ($ofh.ruOfh | default dict) -}}
 {{- if not $ofh.vendorProfile }}
 {{- $ruOfhBase = include "firecell-du.merge" (dict "dst" (deepCopy $ofh.genericTiming) "src" $ofh.ruOfh) | fromJson -}}
 {{- end }}
 {{- /* Power model (FCRD-537): ocudu refuses iq_scaling together with ru_reference_level_dBFS or subcarrier_rms_backoff_dB. The chart renders iq_scaling 1.0 only when none of the three is set (in ofh.ruOfh or extraConfig.ru_ofh); a null counts as unset. Split 8 radios render no ru_ofh and are skipped. */ -}}
+{{- $extraRu := dig "ru_ofh" dict ($i.extraConfig | default dict) -}}
+{{- if not (or (kindIs "map" $extraRu) (kindIs "invalid" $extraRu)) }}
+{{- fail (printf "%s: extraConfig.ru_ofh must be a map of ru_ofh keys, got %s" $i.name (kindOf $extraRu)) }}
+{{- end }}
 {{- $userRu := dict -}}
-{{- range $src := (list ($ofh.ruOfh | default dict) (dig "ru_ofh" dict ($i.extraConfig | default dict))) }}
+{{- range $src := (list ($ofh.ruOfh | default dict) ($extraRu | default dict)) }}
 {{- range $k, $val := $src }}{{ if not (kindIs "invalid" $val) }}{{ $_ := set $userRu $k $val }}{{ end }}{{ end }}
 {{- end }}
 {{- $dbfs := list -}}

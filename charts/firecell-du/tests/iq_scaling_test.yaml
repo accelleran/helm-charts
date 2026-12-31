@@ -91,3 +91,44 @@ tests:
       ofh.ruOfh.ru_reference_level_dBFS: -14
     asserts:
       - notFailedTemplate: {}
+  - it: render iq_scaling from extraConfig.ru_ofh with the vendor profile and ofh.ruOfh null
+    set:
+      ofh.vendorProfile: true
+      ofh.ruOfh: null
+      extraConfig.ru_ofh.iq_scaling: 15
+    asserts:
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  iq_scaling: 15$'}
+  - it: render only the dBFS key from extraConfig.ru_ofh with the vendor profile and ofh.ruOfh null
+    set:
+      ofh.vendorProfile: true
+      ofh.ruOfh: null
+      extraConfig.ru_ofh.ru_reference_level_dBFS: -14
+    asserts:
+      - notMatchRegex: {path: 'data["du.yml"]', pattern: 'iq_scaling'}
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  ru_reference_level_dBFS: -14$'}
+  - it: render iq_scaling 1 with the vendor profile and ofh.ruOfh null
+    set:
+      ofh.vendorProfile: true
+      ofh.ruOfh: null
+    asserts:
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  iq_scaling: 1$'}
+  - it: render only dBFS with iq_scaling null (old workaround), vendor profile
+    set:
+      ofh.vendorProfile: true
+      ofh.ruOfh.iq_scaling: null
+      ofh.ruOfh.ru_reference_level_dBFS: -14
+    asserts:
+      - notMatchRegex: {path: 'data["du.yml"]', pattern: 'iq_scaling'}
+      - matchRegex: {path: 'data["du.yml"]', pattern: '(?m)^  ru_reference_level_dBFS: -14$'}
+  - it: fail on subcarrier_rms_backoff_dB in extraConfig.ru_ofh without ru_reference_level_dBFS
+    set:
+      extraConfig.ru_ofh.subcarrier_rms_backoff_dB: 12
+    asserts:
+      - failedTemplate:
+          errorPattern: 'subcarrier_rms_backoff_dB without ru_reference_level_dBFS'
+  - it: fail with a clear message when extraConfig.ru_ofh is not a map
+    set:
+      extraConfig.ru_ofh: x
+    asserts:
+      - failedTemplate:
+          errorPattern: 'extraConfig.ru_ofh must be a map of ru_ofh keys, got string'
