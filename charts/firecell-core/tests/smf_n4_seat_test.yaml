@@ -1,0 +1,133 @@
+# D-81 (S-N4-2): smf.activeActive.n4Seat, a fixed N4 address per SMF seat on a Multus macvlan
+# net1 (bridge, IPAM none), held by the seat under its lease; sidecar n4-addr-guard removes it
+# at the SMF's address deadline. Template list as smf_aa_test.yaml (the SMF pod template
+# includes configmap.yaml for its checksum). Refusals: smf_n4_seat_refusals_test.yaml.
+suite: smf seats n4Seat (D-81)
+templates:
+  - templates/smf/deployment.yaml
+  - templates/smf/service.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+  - templates/udsf/deployment.yaml
+  - templates/nms/rbac.yaml
+  - templates/sbi-security/generated.yaml
+  - templates/smf/pdb-seats.yaml
+  - templates/network-attachment-definition.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.enabled: true
+  smf.activeActive.enabled: true
+  smf.activeActive.preview: true
+  smf.activeActive.allowDirectSwitch: true
+  smf.activeActive.replicas: 2
+  smf.activeActive.n4Seat.addrs: ["192.168.26.114/32", "192.168.26.115/32"]
+  smf.activeActive.n4Seat.upfPeers: ["192.168.26.111/32", "192.168.26.113/32"]
+  smf.activeActive.n4Seat.masterInterface: enp2s0f1np1
+tests:
+  - it: "renders the macvlan NAD with IPAM none in bridge mode"
+    template: templates/network-attachment-definition.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: NetworkAttachmentDefinition
+      - equal:
+          path: metadata.name
+          value: smf-n4-seat
+      - matchRegex:
+          path: spec.config
+          pattern: '"type": "macvlan",\s+"master": "enp2s0f1np1",\s+"mode": "bridge",\s+"ipam": \{\}'
+
+  - it: "attaches net1 and gives the SMF container NET_ADMIN and NET_RAW"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.template.metadata.annotations["k8s.v1.cni.cncf.io/networks"]
+          value: '[{"name":"smf-n4-seat","namespace":"firecell-core","interface":"net1"}]'
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "smf")].securityContext.capabilities.add
+          value: [NET_ADMIN, NET_RAW]
+
+  - it: "passes the seat address contract to the SMF"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_N4_ADDRS, value: "192.168.26.114/32,192.168.26.115/32"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_N4_IFACE, value: net1}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_N4_UPF_PEERS, value: "192.168.26.111/32,192.168.26.113/32"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_N4_GARP_COUNT, value: "2"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_N4_PROBE_COUNT, value: "2"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_N4_DROP_BEFORE_TTL_MS, value: "2000"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_N4_HB_FILE, value: /run/n4-hb/deadline}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].volumeMounts
+          content: {name: n4-hb, mountPath: /run/n4-hb}
+
+  - it: "adds the n4-addr-guard sidecar with NET_ADMIN only and the deadline volume"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].securityContext.capabilities
+          value: {drop: [ALL], add: [NET_ADMIN]}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].volumeMounts
+          content: {name: n4-hb, mountPath: /run/n4-hb, readOnly: true}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].env
+          content: {name: N4_GUARD_SLEEP, value: "0.250"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].env
+          content: {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].command[2]
+          pattern: '_seat="\$\{POD_NAME##\*-\}"'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].command[2]
+          pattern: 'ip addr del "\$\{_cur\}" dev "\$\{SMF_AA_N4_IFACE\}"'
+      - notMatchRegex:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")].command[2]
+          pattern: 'ip (-4 )?addr add'
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: n4-hb, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+
+  - it: "renders 2 seats without n4NoMasquerade when n4Seat is set"
+    template: templates/smf/pdb-seats.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: "without n4Seat: no net1, no guard, no NAD"
+    set:
+      smf.activeActive.n4Seat: null
+      smf.activeActive.n4NoMasquerade: true
+    asserts:
+      - template: templates/smf/deployment.yaml
+        notExists:
+          path: spec.template.metadata.annotations["k8s.v1.cni.cncf.io/networks"]
+      - template: templates/smf/deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[?(@.name == "n4-addr-guard")]
+      - template: templates/smf/deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[?(@.name == "smf")].securityContext
+      - template: templates/network-attachment-definition.yaml
+        hasDocuments:
+          count: 0
