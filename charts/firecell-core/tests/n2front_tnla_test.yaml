@@ -186,6 +186,116 @@ tests:
           content: {name: N2F_SEAT_UDSF_URI}
           any: true
 
+  - it: "LIM259-C1 multi: removeLost and removeMinGapMs rendered when set"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.removeLost: remove
+      n2front.tnla.removeMinGapMs: 2000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_REMOVE_LOST, value: "remove"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_REMOVE_MIN_GAP_MS, value: "2000"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_TNLA_REMOVE_LOST}
+          any: true
+
+  - it: "LIM259-C7 multi: n2f gets the endpoint lease TTL when set, as sctp-holder does"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.endpointLeaseTtlS: 8
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_ENDPOINT_LEASE_TTL_S, value: "8"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_ENDPOINT_LEASE_TTL_S, value: "8"}
+
+  - it: "LIM259-C8 single: n2f gets no endpoint lease TTL"
+    set:
+      n2front.endpointLeaseTtlS: 8
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_ENDPOINT_LEASE_TTL_S}
+          any: true
+
+  - it: "LIM259-C2 multi without removeLost: neither variable rendered (the n2f default off)"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_REMOVE_LOST}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_REMOVE_MIN_GAP_MS}
+          any: true
+
+  - it: "LIM259-C3 single ignores removeLost"
+    set:
+      n2front.tnla.removeLost: remove
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_REMOVE_LOST}
+          any: true
+
+  - it: "LIM259-C4 refused: removeLost not off, remove or weight0"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.removeLost: "yes"
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.removeLost yes: off, remove or weight0"
+
+  - it: "LIM259-C5 refused: removeMinGapMs outside 1000-60000"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.removeMinGapMs: 60001
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.removeMinGapMs 60001: a whole number 1000-60000"
+
+  - it: "LIM259-C9 multi: an unquoted off (YAML boolean false) renders off"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.removeLost: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_REMOVE_LOST, value: "off"}
+
+  - it: "LIM259-C10 refused: removeLost true"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.removeLost: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.removeLost true: off, remove or weight0"
+
+  - it: "LIM259-C6 multi: weight0 rendered"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.removeLost: weight0
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_REMOVE_LOST, value: "weight0"}
+
   - it: "single ignores weight and retryMs"
     set:
       n2front.tnla.weight: 50
