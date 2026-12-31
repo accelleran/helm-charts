@@ -186,6 +186,11 @@ spec:
               value: {{ index $chk.tnla (index $k 0) | toString | quote }}
             {{- end }}
             {{- end }}
+            {{- if hasKey $chk.tnla "gnbs" }}
+            # n2front.tnla.gnbs: only these gNBs are advertised the peers; the others stay single-TNLA.
+            - name: N2F_TNLA_GNBS
+              value: {{ $chk.tnla.gnbs | quote }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- if and (eq $c.name "sctp-holder") (not (kindIs "invalid" $n.holderStatsMs)) }}
