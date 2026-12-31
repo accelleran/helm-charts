@@ -5,10 +5,10 @@
 {{- $redisSidecar := eq $redis.mode "sentinel-sidecar" }}
 {{- $udsfReplicas := int64 (include "firecell-5gc.udsfReplicas" .) }}
 {{- $udsfCas := or .Values.udsf.casAllowed (include "firecell-5gc.amfAaWorkload" .) (dig "enabled" false (.Values.n2front | default dict)) (include "firecell-5gc.smfAaWorkload" .) (include "firecell-5gc.nrfAa" .) (and .Values.nef.enabled (eq (include "firecell-5gc.nfHaMode" (dict "root" . "nf" "nef")) "activeActive")) (include "firecell-5gc.pcfAa" .) }}
-{{- /* LIM-254: UDSF_MASTER_CHANGE_GUARD_MS (cn5g-udsf config: 0-60000, > 0 needs CAS). */}}
+{{- /* LIM-254: UDSF_MASTER_CHANGE_GUARD_MS (cn5g-udsf config: 0-301500, > 0 needs CAS). */}}
 {{- $guardRaw := .Values.udsf.redis.sentinel.masterChangeGuardMs | default 0 }}
-{{- if or (kindIs "string" $guardRaw) (kindIs "bool" $guardRaw) (lt (int64 $guardRaw) 0) (gt (int64 $guardRaw) 60000) (ne (float64 $guardRaw) (float64 (int64 $guardRaw))) }}
-{{- fail (printf "udsf.redis.sentinel.masterChangeGuardMs %v: must be a whole number of milliseconds, 0-60000 (0 = off; LIM-254: the largest seat or role lease TTL of any client + 1500)" $guardRaw) }}
+{{- if or (kindIs "string" $guardRaw) (kindIs "bool" $guardRaw) (lt (int64 $guardRaw) 0) (gt (int64 $guardRaw) 301500) (ne (float64 $guardRaw) (float64 (int64 $guardRaw))) }}
+{{- fail (printf "udsf.redis.sentinel.masterChangeGuardMs %v: must be a whole number of milliseconds, 0-301500 (0 = off; LIM-254: the largest seat or role lease TTL of any client + 1500)" $guardRaw) }}
 {{- end }}
 {{- $guardMs := int64 $guardRaw }}
 {{- if and (gt $guardMs 0) (not $redisSidecar) }}
