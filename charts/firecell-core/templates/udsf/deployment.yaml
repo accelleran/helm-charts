@@ -3,6 +3,11 @@
 {{- $redis := include "firecell-5gc.udsfRedisAddr" . | fromYaml }}
 {{- $redisAuth := .Values.udsf.redis.auth | default dict }}
 {{- $redisSidecar := eq $redis.mode "sentinel-sidecar" }}
+{{- /* LIM-158: udsf.redis.sentinel.tokenEpoch, true or false only (unset or null: false). */}}
+{{- $tokenEpoch := toString (dig "tokenEpoch" false (.Values.udsf.redis.sentinel | default dict) | default false) }}
+{{- if not (has $tokenEpoch (list "true" "false")) }}
+{{- fail (printf "udsf.redis.sentinel.tokenEpoch: %q, want true or false (LIM-158)" $tokenEpoch) }}
+{{- end }}
 {{- $udsfReplicas := int64 (include "firecell-5gc.udsfReplicas" .) }}
 apiVersion: apps/v1
 kind: Deployment
@@ -127,6 +132,13 @@ spec:
             # (rc-03 config/config.go :143, refused at start with WAIT 0).
             - name: UDSF_NFWIDE_DURABLE
               value: {{ ternary "true" "false" (eq ($redis.nfWideDurable | toString) "true") | quote }}
+            {{- if eq $tokenEpoch "true" }}
+            # LIM-158: lease tokens issued after a Redis promotion start above every
+            # token the old primary issued (cn5g-udsf storage/token_epoch.go). Set
+            # on every UDSF replica; an image without it ignores the variable.
+            - name: UDSF_TOKEN_EPOCH
+              value: "on"
+            {{- end }}
             {{- end }}
             - name: PORT
               value: {{ .Values.udsf.sbiPort | quote }}

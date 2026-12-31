@@ -841,6 +841,13 @@ udsf:
       # then. cn5g-udsf reads it (rc-03 config/config.go, LR-1) and refuses to
       # start with it and waitMs 0.
       nfWideDurable: true
+      # UDSF_TOKEN_EPOCH (LIM-158): lease tokens (NF-wide, seat and role
+      # leases) issued after a Redis promotion start above every token the
+      # old primary issued, so a fencing token is never issued twice across
+      # an unplanned failover. Needs a cn5g-udsf image with the switch
+      # (older images ignore it). Every UDSF replica gets the same value.
+      # true or false only (unset: false); any other value fails the render.
+      # tokenEpoch: true
       sidecar:
         # Official HAProxy image, 3.2 LTS branch (docs.haproxy.org, 2 Dec
         # 2026: 3.4 and 3.2 are LTS), pinned to a patch tag: 3.2.28-alpine
