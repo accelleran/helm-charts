@@ -1,0 +1,91 @@
+# LIM-152 / RESTR-18 (AD-547): n2front.ha.nodeLossClass gives the N2 front StatefulSet the
+# node-loss tolerations of ha.nodeLoss.tolerationSeconds.<class>. Unset: none, as before.
+suite: n2 front node-loss class
+templates:
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+  amf.activeActive.site: fcha
+  n2front.preview: true
+  n2front.enabled: true
+  n2front.image.repository: oai-n2-front
+  n2front.image.tag: dev
+  n2front.site: fcha
+  n2front.amfName: FC-AMF-SET-1
+  n2front.extAddrs:
+    - ["10.31.1.10/24", "10.31.2.10/24"]
+    - ["10.31.1.11/24", "10.31.2.11/24"]
+  n2front.network.masterInterfaces: [enp1s0f0, enp1s0f1]
+tests:
+  - it: "U-N2FNL-1 no class (the default): no tolerations, even with every class set"
+    set:
+      ha.nodeLoss.tolerationSeconds:
+        fenced: never
+        stateless: never
+        nodeBound: never
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+  - it: "U-N2FNL-2 class nodeBound never: both NoExecute tolerations without seconds"
+    set:
+      n2front.ha.nodeLossClass: nodeBound
+      ha.nodeLoss.tolerationSeconds.nodeBound: never
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute}
+            - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute}
+  - it: "U-N2FNL-3 class fenced 600: the class's seconds"
+    set:
+      n2front.ha.nodeLossClass: fenced
+      ha.nodeLoss.tolerationSeconds.fenced: 600
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 600}
+            - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 600}
+  - it: "U-N2FNL-4 class set, its seconds null: no tolerations"
+    set:
+      n2front.ha.nodeLossClass: stateless
+      ha.nodeLoss.tolerationSeconds.fenced: never
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+  - it: "U-N2FNL-5 global.tolerations stay out of the front (as before)"
+    set:
+      n2front.ha.nodeLossClass: nodeBound
+      ha.nodeLoss.tolerationSeconds.nodeBound: never
+      global.tolerations:
+        - {key: example.com/dedicated, operator: Exists, effect: NoSchedule}
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.tolerations
+          count: 2
+  - it: "U-N2FNL-6 the hard anti-affinity and the nodeSelector stay"
+    set:
+      n2front.ha.nodeLossClass: nodeBound
+      ha.nodeLoss.tolerationSeconds.nodeBound: never
+      ha.placement.mode: spread
+      ha.placement.coreNodes: label
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {firecell.io/core: "true"}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
+          value: n2-front
+  - it: "U-N2FNL-7 an unknown class fails the render"
+    set:
+      n2front.ha.nodeLossClass: sticky
+    asserts:
+      - failedTemplate:
+          errorPattern: "ha.nodeLossClass is \"sticky\""
