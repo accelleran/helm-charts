@@ -1,0 +1,92 @@
+# LIM-125: smf.activeActive.parkRecheckMarginMs renders SMF_AA_PARK_RECHECK_MARGIN_MS
+# on every SMF seat, only when the key is set; unset renders nothing, as before the key
+# existed. A value that is not a whole number 50-1000 fails the render.
+# Base: examples/fc-ha-setup3.yaml (SMF seats on), as smf_seat_timing_test.yaml.
+suite: SMF active-active park recheck margin env
+templates:
+  - templates/smf/deployment.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "seats, unset: no SMF_AA_PARK_RECHECK_MARGIN_MS (the default render is unchanged)"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_PARK_RECHECK_MARGIN_MS}
+          any: true
+
+  - it: "seats, 150: SMF_AA_PARK_RECHECK_MARGIN_MS=150"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.parkRecheckMarginMs: 150
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_PARK_RECHECK_MARGIN_MS, value: "150"}
+
+  - it: "seats, 50: SMF_AA_PARK_RECHECK_MARGIN_MS=50"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.parkRecheckMarginMs: 50
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_PARK_RECHECK_MARGIN_MS, value: "50"}
+
+  - it: "seats, 1000: SMF_AA_PARK_RECHECK_MARGIN_MS=1000"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.parkRecheckMarginMs: 1000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_PARK_RECHECK_MARGIN_MS, value: "1000"}
+
+  - it: "seats, 49: refused"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.parkRecheckMarginMs: 49
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.activeActive.parkRecheckMarginMs .*: a whole number of milliseconds 50-1000"
+
+  - it: "seats, 1001: refused"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.parkRecheckMarginMs: 1001
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.activeActive.parkRecheckMarginMs .*: a whole number of milliseconds 50-1000"
+
+  - it: "seats, not a whole number: refused"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.parkRecheckMarginMs: 1.5
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.activeActive.parkRecheckMarginMs .*: a whole number of milliseconds 50-1000"
+
+  - it: "seats, a string: refused"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.parkRecheckMarginMs: "150ms"
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.activeActive.parkRecheckMarginMs .*: a whole number of milliseconds 50-1000"
+
+  - it: "no seats: the key renders nothing"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.enabled: false
+      smf.activeActive.parkRecheckMarginMs: 150
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_AA_PARK_RECHECK_MARGIN_MS}
+          any: true

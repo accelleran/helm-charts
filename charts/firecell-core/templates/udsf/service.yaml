@@ -11,8 +11,14 @@ metadata:
 spec:
   type: ClusterIP
   {{- with include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "udsf") }}
+  {{- if eq . "PreferSameNode" }}
+  # global.sbi.nodeLocalTraffic PreferSameNode (LIM-94): the copy on the caller's node, another
+  # node's while it has none.
+  trafficDistribution: PreferSameNode
+  {{- else }}
   # global.sbi.nodeLocalServices (B-EPS-F1): only the copy on the caller's node.
   internalTrafficPolicy: {{ . }}
+  {{- end }}
   {{- end }}
   selector:
     app: {{ .Values.udsf.serviceName }}

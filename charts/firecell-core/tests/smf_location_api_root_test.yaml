@@ -60,7 +60,7 @@ tests:
           path: data["basic_nrf_config_ebpf_qos.yaml"]
           pattern: 'location_api_root'
 
-  - it: "SMF seats (A-A): the set URI, unchanged"
+  - it: "SMF seats (A-A): the short Service name, as without seats (the shared ConfigMap does not change)"
     set:
       smf.activeActive.enabled: true
       smf.activeActive.preview: true
@@ -69,12 +69,36 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_qos.yaml"]
-          pattern: '\n  location_api_root: "https://oai-smf\.firecell-core\.svc\.cluster\.local:8080"\n'
+          pattern: '\n  location_api_root: "https://oai-smf:8080"\n'
       - notMatchRegex:
           path: data["basic_nrf_config_ebpf_qos.yaml"]
-          pattern: 'location_api_root: "https://oai-smf:8080"'
+          pattern: 'location_api_root: "https://oai-smf\.firecell-core\.svc'
 
-  - it: "SMF seats (A-A), TLS off: the http set URI, unchanged"
+  - it: "SMF seats (A-A), locationApiRoot set to the set URI FQDN: that value"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      coreConfig.smf.locationApiRoot: "https://oai-smf.firecell-core.svc.cluster.local:8080"
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '\n  location_api_root: "https://oai-smf\.firecell-core\.svc\.cluster\.local:8080"\n'
+
+  - it: "SMF seats (A-A), locationApiRoot set to the short Service name: accepted"
+    set:
+      smf.activeActive.enabled: true
+      smf.activeActive.preview: true
+      smf.activeActive.n4NoMasquerade: true
+      coreConfig.smf.locationApiRoot: "https://oai-smf:8080"
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["basic_nrf_config_ebpf_qos.yaml"]
+          pattern: '\n  location_api_root: "https://oai-smf:8080"\n'
+
+  - it: "SMF seats (A-A), TLS off: the http short Service name"
     set:
       smf.activeActive.enabled: true
       smf.activeActive.preview: true
@@ -85,7 +109,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["basic_nrf_config_ebpf_qos.yaml"]
-          pattern: '\n  location_api_root: "http://oai-smf\.firecell-core\.svc\.cluster\.local:8080"\n'
+          pattern: '\n  location_api_root: "http://oai-smf:8080"\n'
 
   - it: "warm standby (UDSF on): https://oai-smf:8080, Service oai-smf still selects the lease holder only"
     set:

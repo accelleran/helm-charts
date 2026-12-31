@@ -2135,6 +2135,53 @@ may differ from the Service name: it must be in the certificate too.
 - {{ $aa.statefulSetName | default "oai-smf-aa" }}-{{ $i }}.{{ $d }}
 {{- end }}
 {{- end }}
+{{- if and (eq .nf "amf") (not .base) (include "firecell-5gc.amfAaSeatCallsOn" .ctx) }}
+{{- /* LIM-104: with amf.activeActive.liveOwnerTransfer on (LIM-115: or sbiForward on), a
+       seat calls the owner seat at
+       <statefulSetName>-<n>.<headlessServiceName> (the short name, resolved through the pod's
+       search list) and its client checks that host against the peer certificate (curl
+       CURLOPT_SSL_VERIFYHOST 2 with verifyPeer). Every seat's name, short and qualified, one
+       per StatefulSet ordinal. FIXME(limitation): one certificate and key for all seats, as
+       the SMF seats above. With global.sbi.tls.source secret the site adds these names.
+       FIXME(LIM-114): with source certManager, turning the key on rolls the seats before
+       cert-manager re-issues the certificate; a seat that starts first serves the old one
+       (no seat names) until its next restart (values.yaml: set the key once the AMF
+       Certificate is Ready, or restart the seats then). */}}
+{{- $aa := .ctx.Values.amf.activeActive }}
+{{- $sts := $aa.statefulSetName | default "oai-amf-aa" }}
+{{- $hs := $aa.headlessServiceName | default "oai-amf-aa" }}
+{{- $dom := $aa.clusterDomain | default "cluster.local" }}
+{{- $n := len (splitList "," (include "firecell-5gc.amfAaSeats" .ctx | fromYaml).pointers) }}
+{{- range $i := until $n }}
+- {{ $sts }}-{{ $i }}.{{ $hs }}
+- {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}
+- {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}.svc
+- {{ $sts }}-{{ $i }}.{{ $hs }}.{{ $ns }}.svc.{{ $dom }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+"true" when the AMF seats run with amf.activeActive.liveOwnerTransfer on (on or true), the
+seats then call each other on the SBI (LIM-104). Empty otherwise.
+*/}}
+{{- define "firecell-5gc.amfAaLiveTransferOn" -}}
+{{- $aa := .Values.amf.activeActive | default dict -}}
+{{- if and .Values.amf.enabled $aa.enabled (has (toString $aa.liveOwnerTransfer) (list "on" "true")) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+"true" when the AMF seats call each other on the SBI: amf.activeActive.liveOwnerTransfer on
+(LIM-104, the transfer route) or amf.activeActive.sbiForward on (LIM-115, the N1N2 forward).
+The seat certificate names follow it. Empty otherwise.
+*/}}
+{{- define "firecell-5gc.amfAaSeatCallsOn" -}}
+{{- $aa := .Values.amf.activeActive | default dict -}}
+{{- if or (include "firecell-5gc.amfAaLiveTransferOn" .) (and .Values.amf.enabled $aa.enabled (has (toString $aa.sbiForward) (list "on" "true"))) -}}
+true
+{{- end -}}
 {{- end }}
 
 {{/* dict: ctx (root), nf */}}
@@ -2879,6 +2926,31 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- $mnsOn = eq (toString $mns.enabled) "true" -}}
 {{- end -}}
+{{- /* LIM-124: n2front.seatWatch (true or false; absent: off, nothing rendered). On: the n2f
+       logic gets N2F_SEAT_UDSF_URI (the holder's UDSF) and polls the AMF seat leases
+       (cn5g-n2-front seat_watch.hpp), so the UEs of a seat whose lease is not held go to the
+       adopter seat. Off: the logic has no lease view and every seat counts as live. */ -}}
+{{- $seatWatch := false -}}
+{{- if not (kindIs "invalid" $n.seatWatch) -}}
+{{- if not (has (toString $n.seatWatch) (list "true" "false")) -}}
+{{- fail (printf "n2front.seatWatch %v: true or false (N2F_SEAT_UDSF_URI on n2f, LIM-124)" $n.seatWatch) -}}
+{{- end -}}
+{{- $seatWatch = eq (toString $n.seatWatch) "true" -}}
+{{- end -}}
+{{- /* LIM-126: n2front.internalBind (podIp or off; absent: off, nothing rendered). podIp: the
+       n2f logic gets N2F_INTERNAL_LOCAL_ADDRS=$(POD_IP), so each internal association to a seat
+       is bound to the pod address and its INIT lists no Multus or gNB-facing address
+       (cn5g-n2-front n2f_config.hpp). Off: unbound, the INIT lists every pod address. */ -}}
+{{- $internalBind := "off" -}}
+{{- if not (kindIs "invalid" $n.internalBind) -}}
+{{- /* An unquoted off is the YAML boolean false: both mean off. */ -}}
+{{- if not (has (toString $n.internalBind) (list "podIp" "off" "false")) -}}
+{{- fail (printf "n2front.internalBind %v: podIp or off (N2F_INTERNAL_LOCAL_ADDRS on n2f, LIM-126)" $n.internalBind) -}}
+{{- end -}}
+{{- if eq (toString $n.internalBind) "podIp" -}}
+{{- $internalBind = "podIp" -}}
+{{- end -}}
+{{- end -}}
 {{- /* N2 multi-TNLA (cn5g-n2-front docs/MULTI-TNLA.md §4; src/config/n2f_config.cpp
        load_tnla()): n2front.tnla.mode single (default, nothing rendered, today's single
        TNLA) or multi. multi: N2F_TNLA_PEERS = every endpoint as {ordinal}={first extAddrs
@@ -2919,6 +2991,31 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- $_ := set $tout (index $k 0) $v -}}
 {{- end -}}
 {{- end -}}
+{{- /* N2F_TNLA_GNBS (B-0a): the gNBs the peers are advertised to, as the front names an NG-C
+       instance (n2f node_id_text: "<PLMN hex>-<gNB ID hex, 8 digits>[-<bits>]" or "x-<hex>").
+       Empty or unset: not rendered, every gNB. */ -}}
+{{- if not (kindIs "invalid" $tn.gnbs) -}}
+{{- if not (kindIs "slice" $tn.gnbs) -}}
+{{- fail (printf "n2front.tnla.gnbs %v: a list of gNBs as the front names them, e.g. [\"99f999-00000001-22\"] (N2F_TNLA_GNBS)" $tn.gnbs) -}}
+{{- end -}}
+{{- $gl := list -}}
+{{- range $i, $x := $tn.gnbs -}}
+{{- $g := lower (trim (toString $x)) -}}
+{{- if not (regexMatch "^[0-9a-fx-]{1,128}$" $g) -}}
+{{- fail (printf "n2front.tnla.gnbs[%d] %q: a gNB as the front names it, [0-9a-fx-]{1,128}, e.g. 99f999-00000001-22 (N2F_TNLA_GNBS)" $i (toString $x)) -}}
+{{- end -}}
+{{- if has $g $gl -}}
+{{- fail (printf "n2front.tnla.gnbs: %s given twice" $g) -}}
+{{- end -}}
+{{- $gl = append $gl $g -}}
+{{- end -}}
+{{- if gt (len $gl) 1024 -}}
+{{- fail (printf "n2front.tnla.gnbs: %d gNBs, at most 1024 (N2F_TNLA_GNBS)" (len $gl)) -}}
+{{- end -}}
+{{- if $gl -}}
+{{- $_ := set $tout "gnbs" (join "," $gl) -}}
+{{- end -}}
+{{- end -}}
 {{- else if ne $tmode "single" -}}
 {{- fail (printf "n2front.tnla.mode %q: single or multi (N2F_TNLA_MODE)" $tmode) -}}
 {{- end -}}
@@ -2926,6 +3023,8 @@ extAddrs: {{ toJson $out }}
 compat: {{ toJson $cout }}
 site: {{ toJson $site }}
 mnsOn: {{ $mnsOn }}
+seatWatch: {{ $seatWatch }}
+internalBind: {{ $internalBind | quote }}
 tnla: {{ toJson $tout }}
 {{- end -}}
 
@@ -3079,8 +3178,8 @@ internalApiRoot of the seat channel, MnS 9091). Context: root.
 {{- fail (printf "smf.activeActive.setId %q: 1-16 lower-case letters or digits, the <Set ID> of SMF_SET_ID set<Set ID>.smfset.5gc.mnc<MNC>.mcc<MCC> (AD-214)" $set) -}}
 {{- end -}}
 {{- with .Values.coreConfig.smf.locationApiRoot -}}
-{{- if ne (toString .) (include "firecell-5gc.smfAaSetUri" $) -}}
-{{- fail (printf "coreConfig.smf.locationApiRoot %q with smf.activeActive.enabled: the seats put the set-level URI %q in the Location header (any seat serves the next request, GS-11); leave locationApiRoot empty (AD-214)" . (include "firecell-5gc.smfAaSetUri" $)) -}}
+{{- if not (has (toString .) (list (include "firecell-5gc.smfServiceApiRoot" $) (include "firecell-5gc.smfAaSetUri" $))) -}}
+{{- fail (printf "coreConfig.smf.locationApiRoot %q with smf.activeActive.enabled: the seats put a set-level apiRoot of Service oai-smf in the Location header (any seat serves the next request, GS-11): %q (the default when empty) or %q (AD-214)" . (include "firecell-5gc.smfServiceApiRoot" $) (include "firecell-5gc.smfAaSetUri" $)) -}}
 {{- end -}}
 {{- end -}}
 {{- if and (not $aa.allowDirectSwitch) (lookup "apps/v1" "Deployment" .Values.global.namespace "oai-smf") -}}
@@ -3105,7 +3204,8 @@ true
 
 {{/*
 AD-214: the set-level SBI URI of the SMF seats, <scheme>://oai-smf.<namespace>.svc.<clusterDomain>:8080
-(SMF_AA_SBI_SET_URI and smf.location_api_root; LLD-SMF-SEATS-DELTA L3-D14, §3.5, GS-11): Service
+(SMF_AA_SBI_SET_URI; LLD-SMF-SEATS-DELTA L3-D14, §3.5, GS-11; smf.location_api_root uses the short
+name smfServiceApiRoot by default, D50-SMF-SEAT-COMMON-CONFIG-ROLLS-F1, and may be set to this): Service
 oai-smf, which lists Ready seats only; https with SBI TLS. The FQDN resolves from hostNetwork
 peers too, and it is in the SMF certificate. Context: root.
 */}}
@@ -3201,8 +3301,13 @@ podAntiAffinity term on kubernetes.io/hostname for its own pods (app label),
 added to the NF's affinity (or, when it has none, global.affinity), so the
 two replicas never share a node. An empty <nf>.affinity ({} or []) counts as set,
 as in firecell-5gc.placement: it keeps global.affinity out; only null falls
-back to it. Input: dict root, nf, app. Output: YAML of the NF values, to pass
-to firecell-5gc.placement as nf.
+back to it. Input: dict root, nf, app, and optional seatAware. Output: YAML of
+the NF values, to pass to firecell-5gc.placement as nf.
+seatAware (LIM-103, AA-L0A-SEATS-PENDING-ANTIAFFINITY-F1): the term also needs the
+label statefulset.kubernetes.io/pod-name to be absent, so it matches only the
+warm-standby pods and not the seat pods (a StatefulSet sets that label on each of its
+pods; the seats share the app label). At a direct switch the old pods of one kind then
+do not keep the new pods of the other kind Pending. Not set: the term is as before.
 */}}
 {{- define "firecell-5gc.warmStandbyPlacementNf" -}}
 {{- $nf := deepCopy (.nf | default dict) -}}
@@ -3214,7 +3319,11 @@ to firecell-5gc.placement as nf.
 {{- end -}}
 {{- $paa := get $aff "podAntiAffinity" | default dict -}}
 {{- $req := get $paa "requiredDuringSchedulingIgnoredDuringExecution" | default list -}}
-{{- $term := dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "app" .app)) -}}
+{{- $sel := dict "matchLabels" (dict "app" .app) -}}
+{{- if .seatAware -}}
+{{- $_ := set $sel "matchExpressions" (list (dict "key" "statefulset.kubernetes.io/pod-name" "operator" "DoesNotExist")) -}}
+{{- end -}}
+{{- $term := dict "topologyKey" "kubernetes.io/hostname" "labelSelector" $sel -}}
 {{- $_ := set $paa "requiredDuringSchedulingIgnoredDuringExecution" (append $req $term) -}}
 {{- $_ := set $aff "podAntiAffinity" $paa -}}
 {{- $_ := set $nf "affinity" $aff -}}
@@ -3959,10 +4068,20 @@ preferred), calls from that node to it fail until it is Ready. The render cannot
 every node with a caller (AMF, AUSF, SMF, UDM, n2front, the post-flight Job, the NMS MnS; for
 the NRF every NF, the IMS rx-n5-iwf and the NMS MnS on oai-nrf) also runs a copy: a caller on a node without one (for example the witness node, if a pod tolerates
 its taint) gets no answer.
-Usage: include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") -> "Local" or "".
+LIM-94: global.sbi.nodeLocalTraffic PreferSameNode (default Local) gives the listed Services
+trafficDistribution PreferSameNode instead: the copy on the caller's node, and another node's
+while the caller's node has none (its rolling update, a crash), which closes the gap above.
+Kubernetes 1.35 or later (GA there; refused below). FIXME(LIM-94): inert, and then worse than
+Local (the ~16 s dead-node window above returns: the Service behaves as Cluster), unless the
+service proxy implements it: Cilium only with kube-proxy replacement and
+loadBalancer.serviceTopology=true (default false); cilium#48348 (terminating backends dropped
+with service topology, reported on 1.20.1) to be checked on the cluster's version.
+Usage: include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") -> "Local",
+"PreferSameNode" or "".
 */}}
 {{- define "firecell-5gc.sbiNodeLocal" -}}
 {{- $root := .root -}}
+{{- $traffic := include "firecell-5gc.sbiNodeLocalTraffic" $root -}}
 {{- $l := dig "sbi" "nodeLocalServices" list ($root.Values.global | default dict) -}}
 {{- if kindIs "invalid" $l -}}{{- $l = list -}}{{- end -}}
 {{- if not (kindIs "slice" $l) -}}
@@ -3993,8 +4112,27 @@ Usage: include "firecell-5gc.sbiNodeLocal" (dict "root" . "nf" "ausf") -> "Local
 {{- fail (printf "global.sbi.nodeLocalServices %s needs %s.ha.mode activeActive (a serving copy per node), not %s: a node without one of its pods would get no answer" .nf .nf $mode) -}}
 {{- end -}}
 {{- end -}}
-Local
+{{- if eq $traffic "PreferSameNode" -}}
+{{- if not (semverCompare ">=1.35.0-0" $root.Capabilities.KubeVersion.Version) -}}
+{{- fail (printf "global.sbi.nodeLocalTraffic PreferSameNode needs Kubernetes 1.35 or later (trafficDistribution PreferSameNode is GA there), got %s; with helm template pass --kube-version" $root.Capabilities.KubeVersion.Version) -}}
 {{- end -}}
+{{- end -}}
+{{- $traffic -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+LIM-94: global.sbi.nodeLocalTraffic, how the Services of global.sbi.nodeLocalServices keep a call
+on the caller's node: Local (default, unset: internalTrafficPolicy Local) or PreferSameNode
+(trafficDistribution PreferSameNode). Checked on every render. -> "Local" or "PreferSameNode".
+*/}}
+{{- define "firecell-5gc.sbiNodeLocalTraffic" -}}
+{{- $v := dig "sbi" "nodeLocalTraffic" "Local" (.Values.global | default dict) -}}
+{{- if kindIs "invalid" $v -}}{{- $v = "Local" -}}{{- end -}}
+{{- if not (has (toString $v) (list "Local" "PreferSameNode")) -}}
+{{- fail (printf "global.sbi.nodeLocalTraffic must be Local or PreferSameNode (got %v)" $v) -}}
+{{- end -}}
+{{- toString $v -}}
 {{- end -}}
 
 {{- define "firecell-5gc.sbiClientRetryEnv" -}}
