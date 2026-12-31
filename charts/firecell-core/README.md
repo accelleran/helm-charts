@@ -109,6 +109,19 @@ Check these before `helm upgrade`. Each one changes what an existing install get
 - **Headless N2 Service** (`amf.headlessN2.enabled`) is now on by default, except with the N2 front or `amf.n2Address`: the chart renders Service `oai-amf-n2`, the address firecell-cu's default `amf.addr` points at. If a Service of that name was created outside Helm, `helm upgrade` fails with "exists and cannot be imported into the current release". Adopt it first (label `app.kubernetes.io/managed-by=Helm`, annotations `meta.helm.sh/release-name` and `meta.helm.sh/release-namespace`), or set `amf.headlessN2.enabled: false` to keep it unmanaged. If that Service is not headless (`clusterIP` is not `None`), Helm cannot change it: delete it before the upgrade (a short N2 gap for gNBs that use it). A release whose active-active seats use `amf.activeActive.headlessServiceName: oai-amf-n2` must set `amf.headlessN2.enabled: false` (that name is immutable, and the render fails on the clash). With `helm upgrade --reuse-values`, or a values file that sets `amf.headlessN2.enabled: false` (for example a copy of an older `values.yaml`), it stays off and the CU's default `amf.addr` still fails: drop that line, or upgrade with `--reset-then-reuse-values`.
 - **UPF SNAT** (`upf.enableSnat`, default `true`) now also applies to the Multus UPF. A Kamailio IMS DNN needs it `false`, plus a route back to the UE subnet (`ims.upfN6Gateway`).
 
+#### Check the settings the NMS stored
+The settings the NMS applied to each NF are in the ConfigMaps `<workload>-cm-intent`, and they win over the values of the chart. Check them before an upgrade that turns on SBI TLS or OAuth2: with a stored HTTP version 1 and TLS on, the AUSF, NRF, PCF, UDM and UDR do not start, and a stored `http://` address no longer reaches its peer. This lists such values:
+```bash
+for c in $(kubectl get configmap -n firecell-core -o name | grep -- '-cm-intent$'); do
+  kubectl get -n firecell-core "$c" -o jsonpath='{.data.cm\.json}' | grep -oE '"httpVersion": *1|"[A-Za-z]+": *"http://[^"]*"' | sed "s|^|$c |"
+done
+```
+Correct every listed value in the NMS. The NFs that can store an HTTP version are the AUSF, NRF, PCF, UDM and UDR: set it to `2`. It takes effect at the next start of the NF, so change it directly before the upgrade, without a restart, and do not restart the NF before the upgrade: with HTTP/2 it cannot work with the core that still runs without TLS. The NFs that can store an address are the AMF (`nrfHost`, and the N11 `remoteAddress`), the AUSF (`nrfHost`, `udmHost`), the UDM (`nrfHost`, `udrHost`) and the UDR (`nrfHost`); the SMF, PCF, UPF and NRF store none.
+- **AMF:** both fields hold the peer's full base URL, which the AMF uses as it is, so an `http://` value is their normal form without TLS. For TLS, set them to `https://` with the SBI port, for example `https://oai-nrf:8080` and `https://oai-smf:8080` (this chart's SBI port is 8080 with TLS on or off). Like the HTTP version, this takes effect at the next AMF start, so change it directly before the upgrade, without a restart, and do not restart the AMF before the upgrade.
+- **AUSF, UDM and UDR:** the fields take a host name or IPv4 address only, and the NF adds `http://` or `https://` from `global.sbi.tls.enabled`. Where the list shows an `http://` value, write the bare host name, for example `oai-nrf`. The defaults are bare host names and need no change, and a bare host name works before and after the upgrade, so it can be corrected at any time.
+
+The NMS keeps its own copy, so a change only in the ConfigMap is lost with the next change from the NMS.
+
 ### 3.4 IMS (Kamailio default) / Asterisk option
 Default IMS is **Kamailio** P/I/S-CSCF + Cx gateway (`CX_SOT=udr`). MySQL init applies `sql/ims_subscribers.sql` and `sql/cx_scscf_binding.sql`.
 
@@ -133,6 +146,12 @@ helm uninstall firecell-core --namespace firecell-core
 UPF HA items (`upf.instances[].ha`): the post-delete hook leaves their nodes alone (the macvlans are the host's). On each `ha.nodes` node these stay and are removed by hand or by galaxy: the BPF pins under `ha.pinRoot` (the hook's own `/sys/fs/bpf/oai-upf*` clean-up runs on the `upf.nodeSelector` node, so pins under the default pin root go there if that is an HA node), the agent state under `upf.ha.agent.stateHostPath` (its relocated mark keeps the service addresses off on a reinstall until a give-back), the N6 policy rule, table and gateway route (a later install replaces them), and any VIP the agent left on the active node's macvlans (a reinstall's address clean-up removes it).
 
 With `mysql.keepSecretOnUninstall: true`, the Secrets `mysql-secrets` and `ims-db-credentials` stay after `helm uninstall`. A new install under the same release name and namespace takes them over; delete them first to install under another release name.
+
+#### Settings the NMS stored
+The settings the NMS applied to each NF are in the ConfigMaps `<workload>-cm-intent`. The NMS creates them, so `helm uninstall` leaves them, and a new install in the same namespace starts with them. Keep them when the same NMS goes on managing the core. For a clean install, or one with another NMS, delete them after the uninstall:
+```bash
+kubectl get configmap -n firecell-core -o name | grep -- '-cm-intent$' | xargs -r kubectl delete -n firecell-core
+```
 
 ### 3.5 NMS Access
 With `nms.rbac` (the default), the chart grants ServiceAccounts `nms` and `nms-control-plane` of the [`firecell-nms`](../firecell-nms) release in `nms.namespace` (default `firecell-nms`) what the NMS needs in this namespace:
