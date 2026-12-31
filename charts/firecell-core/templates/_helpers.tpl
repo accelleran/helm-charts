@@ -2935,6 +2935,12 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- if ne (toString ($n.extPort | default 38412)) "38412" -}}
 {{- fail (printf "n2front.tnla.mode multi needs n2front.extPort 38412 (%v): the AMF TNL Association Address carries no port" $n.extPort) -}}
 {{- end -}}
+{{- /* LIM-247: the logic gets the holder's UDSF as N2F_UDSF_* in multi mode (the endpoint lease
+       poll of the TNLA view); in n2f that also starts the seat lease poll unless
+       N2F_SEAT_UDSF_URI is set, so multi needs the seat watch on. */ -}}
+{{- if not $seatWatch -}}
+{{- fail "n2front.tnla.mode multi needs n2front.seatWatch true (LIM-247): n2f gets the holder's UDSF as N2F_UDSF_* for the endpoint lease poll of the TNLA view, and without N2F_SEAT_UDSF_URI that would also start its seat lease poll" -}}
+{{- end -}}
 {{- if and (not (kindIs "invalid" $n.rcuProbe)) (eq (toString $n.rcuProbe) "0") -}}
 {{- fail "n2front.tnla.mode multi needs the RCU probe (n2front.rcuProbe 1 or empty): an endpoint binds a TNLA the gNB adds towards it only by joining its seats with the probe (MULTI-TNLA §5.3)" -}}
 {{- end -}}
@@ -4484,51 +4490,44 @@ seats: {{ join "," $seats | quote }}
 {{- end -}}
 
 {{- /*
-  TNLA G1 (accelleran/cn5g-n2-front#68): in multi-TNLA mode the logic (n2f) keeps the
-  gNBs' NG-C images in the holder's UDSF, so an endpoint that gets an added TNLA for an
-  instance another endpoint set up binds it from that image (MULTI-TNLA §5.3 B1). An
-  image write follows each NG Setup and RCU ACK (up to N2F_NGC_WRITE_BUDGET_MS, default
-  1000 ms), and a restarted logic holds until it has read the images
-  (N2F_IMAGE_HOLD_MAX_MS). A front image without #68 ignores N2F_NGC_UDSF_* (no image
-  store, no B1, as before). Context: dict root (the chart root) and seatWatch.
-  LIM-247: with n2front.seatWatch on, the store comes as N2F_UDSF_*. In the logic that
-  starts the image store and the endpoint lease poll of the multi-TNLA view (peer
-  endpoint leases n2front.{site}.seat-N, src/n2f/main.cpp); the seat lease poll stays on
-  N2F_SEAT_UDSF_* (set then, and it wins over N2F_UDSF_*). Without that view every peer
-  counts as live: a peer is advertised before its endpoint serves (LIM-245), and a peer
-  that comes back is never advertised again (LIM-247). The logic takes no lease and
-  writes only its NG-C image records, with either name. With seatWatch off the store
-  stays N2F_NGC_UDSF_* (the image store only), because N2F_UDSF_URI would also start the
-  seat lease poll: no TNLA view then (FIXME(LIM-247): until an n2f image starts the
-  endpoint lease poll from N2F_NGC_UDSF_* too).
+  TNLA G1 (accelleran/cn5g-n2-front#68) and LIM-247: in multi-TNLA mode the logic (n2f)
+  gets the holder's UDSF as N2F_UDSF_* (URI, LIM-146 fallback URI, TLS files, RPC
+  timeout). In n2f that starts:
+  - the NG-C image store: the gNBs' NG-C images, so an endpoint that gets an added TNLA
+    for an instance another endpoint set up binds it from that image (MULTI-TNLA §5.3
+    B1). An image write follows each NG Setup and RCU ACK (up to N2F_NGC_WRITE_BUDGET_MS,
+    default 1000 ms), and a restarted logic holds until it has read the images
+    (N2F_IMAGE_HOLD_MAX_MS);
+  - the endpoint lease poll of the TNLA view (the peer endpoint leases
+    n2front.{site}.seat-N, read only): a peer is advertised only while its lease is held,
+    and again when it comes back. Without that view every peer counts as live: a peer was
+    advertised before its endpoint served (LIM-245), and one that came back was never
+    advertised again (LIM-247).
+  The seat lease poll stays on N2F_SEAT_UDSF_* (multi needs n2front.seatWatch true, and
+  N2F_SEAT_UDSF_URI wins over N2F_UDSF_* in n2f). The logic takes no lease. Never
+  together with N2F_NGC_UDSF_*: n2f refuses both at once (exit 2). Context: root.
 */ -}}
 {{- define "firecell-5gc.n2frontNgcStoreEnv" -}}
-{{- $root := .root -}}
-{{- $p := ternary "N2F_UDSF_" "N2F_NGC_UDSF_" (eq (toString .seatWatch) "true") -}}
-{{- if eq $p "N2F_UDSF_" -}}
 # N2 multi-TNLA (TNLA G1, LIM-247): the holder's UDSF for the NG-C image store and the endpoint lease poll.
-{{- else -}}
-# N2 multi-TNLA (TNLA G1): the logic's NG-C image store on the holder's UDSF, nothing else.
-{{- end }}
-- name: {{ $p }}URI
-  value: {{ printf "%s://%s:%v" (ternary "https" "http" $root.Values.global.sbi.tls.enabled) ($root.Values.udsf.host | default $root.Values.udsf.serviceName | default "oai-udsf") ($root.Values.udsf.sbiPort | default 8080) | quote }}
-{{- if $root.Values.global.sbi.tls.enabled }}
-- name: {{ $p }}TLS_CA
+- name: N2F_UDSF_URI
+  value: {{ printf "%s://%s:%v" (ternary "https" "http" .Values.global.sbi.tls.enabled) (.Values.udsf.host | default .Values.udsf.serviceName | default "oai-udsf") (.Values.udsf.sbiPort | default 8080) | quote }}
+{{- if .Values.global.sbi.tls.enabled }}
+- name: N2F_UDSF_TLS_CA
   value: /etc/firecell/sbi-tls/ca.crt
-{{- if $root.Values.global.sbi.tls.requireClientCert }}
-- name: {{ $p }}TLS_CERT
+{{- if .Values.global.sbi.tls.requireClientCert }}
+- name: N2F_UDSF_TLS_CERT
   value: /etc/firecell/sbi-tls/tls.crt
-- name: {{ $p }}TLS_KEY
+- name: N2F_UDSF_TLS_KEY
   value: /etc/firecell/sbi-tls/tls.key
 {{- end }}
 {{- end }}
-{{- with include "firecell-5gc.udsfFallbackUri" $root }}
+{{- with include "firecell-5gc.udsfFallbackUri" . }}
 # LIM-146: as the holder's N2F_UDSF_FALLBACK_URI.
-- name: {{ $p }}FALLBACK_URI
+- name: N2F_UDSF_FALLBACK_URI
   value: {{ . | quote }}
 {{- end }}
-{{- with ($root.Values.n2front | default dict).udsfRpcTimeoutMs }}
-- name: {{ $p }}RPC_TIMEOUT_MS
+{{- with (.Values.n2front | default dict).udsfRpcTimeoutMs }}
+- name: N2F_UDSF_RPC_TIMEOUT_MS
   value: {{ include "firecell-5gc.wholeNumber" . | quote }}
 {{- end }}
 {{- end -}}
