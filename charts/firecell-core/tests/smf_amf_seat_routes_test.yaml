@@ -1,0 +1,116 @@
+# LIM-156: amf.activeActive.smfSeatRouting renders SMF_AMF_SERVICE_API_ROOT and
+# SMF_AMF_SEAT_API_ROOTS on oai-smf (cn5g-smf#425). Unset: nothing rendered.
+suite: smf amf seat routes
+templates:
+  - templates/smf/deployment.yaml
+  # the SMF pod template's checksums include the shared config and the healthz scripts
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  amf.activeActive.enabled: true
+  amf.activeActive.preview: true
+  amf.activeActive.seats:
+    - pointer: "01"
+    - pointer: "02"
+  coreConfig.amf.amfPointer: "01"
+  # fc-ha: SBI over http (the key is refused with SBI TLS, U-LIM156-9)
+  global.sbi.tls.enabled: false
+  global.sbi.oauth2.enabled: false
+tests:
+  - it: "U-LIM156-1 unset: no SMF_AMF_* variables"
+    template: templates/smf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SMF_AMF_SERVICE_API_ROOT
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SMF_AMF_SEAT_API_ROOTS
+          any: true
+  - it: "U-LIM156-2 on with 2 seats: the Service apiRoot and both seat apiRoots"
+    template: templates/smf/deployment.yaml
+    set:
+      amf.activeActive.smfSeatRouting: "on"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SMF_AMF_SERVICE_API_ROOT
+            value: http://oai-amf:8080
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SMF_AMF_SEAT_API_ROOTS
+            value: http://oai-amf-aa-0.oai-amf-aa:8080,http://oai-amf-aa-1.oai-amf-aa:8080
+  - it: "U-LIM156-3 the StatefulSet and headless Service names follow the values; 3 seats"
+    template: templates/smf/deployment.yaml
+    set:
+      amf.activeActive.smfSeatRouting: true
+      amf.activeActive.statefulSetName: amf-seat
+      amf.activeActive.headlessServiceName: amf-seats
+      amf.activeActive.seats:
+        - pointer: "01"
+        - pointer: "02"
+        - pointer: "03"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SMF_AMF_SEAT_API_ROOTS
+            value: http://amf-seat-0.amf-seats:8080,http://amf-seat-1.amf-seats:8080,http://amf-seat-2.amf-seats:8080
+  - it: "U-LIM156-4 off: nothing rendered"
+    template: templates/smf/deployment.yaml
+    set:
+      amf.activeActive.smfSeatRouting: "off"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SMF_AMF_SEAT_API_ROOTS
+          any: true
+  - it: "U-LIM156-5 refuses an unknown value"
+    template: templates/smf/deployment.yaml
+    set:
+      amf.activeActive.smfSeatRouting: always
+    asserts:
+      - failedTemplate:
+          errorMessage: "amf.activeActive.smfSeatRouting always: on or off (LIM-156)"
+  - it: "U-LIM156-6 refuses one seat"
+    template: templates/smf/deployment.yaml
+    set:
+      amf.activeActive.smfSeatRouting: "on"
+      amf.activeActive.seats:
+        - pointer: "01"
+    asserts:
+      - failedTemplate:
+          errorMessage: "amf.activeActive.smfSeatRouting on needs 2 or more AMF seats (amf.activeActive.seats has 1) (LIM-156)"
+  - it: "U-LIM156-7 refuses AMF active-active off"
+    template: templates/smf/deployment.yaml
+    set:
+      amf.activeActive.smfSeatRouting: "on"
+      amf.activeActive.enabled: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "amf.activeActive.smfSeatRouting on needs amf.enabled, smf.enabled and amf.activeActive.enabled: the SMF routes to the AMF seat pods (LIM-156)"
+  - it: "U-LIM156-8 refuses smf.hostNetwork"
+    template: templates/smf/deployment.yaml
+    set:
+      amf.activeActive.smfSeatRouting: "on"
+      smf.hostNetwork: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "refused with smf.hostNetwork"
+  - it: "U-LIM156-9 refuses SBI TLS"
+    template: templates/smf/deployment.yaml
+    set:
+      amf.activeActive.smfSeatRouting: "on"
+      global.sbi.tls.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "refused with global.sbi.tls.enabled"
