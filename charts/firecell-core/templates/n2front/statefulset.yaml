@@ -305,6 +305,11 @@ spec:
             - name: N2F_COMPAT_TAKEOVER_ABORT
               value: "on"
             {{- end }}
+            {{- with $chk.compat.roleLeaseTtlS }}
+            # LIM-254: the role lease's own TTL (default: N2F_ENDPOINT_LEASE_TTL_S).
+            - name: N2F_ROLE_LEASE_TTL_S
+              value: {{ . | quote }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- with include "firecell-5gc.n2frontProbeEnv" (dict "root" $ "c" $c.name) | trim }}

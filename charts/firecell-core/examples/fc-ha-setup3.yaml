@@ -94,6 +94,10 @@ n2front:
   amfName: "OAI-AMF"
   site: site0
   replicas: 2
+  # LIM-254 (D-85): the holder's leases ride a Redis failover of about 4 s (NA-90) only
+  # with a TTL of 8 s; the role lease takes it too (compat.roleLeaseTtlS unset). An
+  # unplanned endpoint or compatibility address move then takes TTL + G = 12.5 s.
+  endpointLeaseTtlS: 8
   # FIXME(site): two free addresses on the N2 subnet, one per front endpoint; check them free
   # with arping -D before the apply (P-3). .150/.151 are the dry-run choice of 8 Dec.
   extAddrs:
