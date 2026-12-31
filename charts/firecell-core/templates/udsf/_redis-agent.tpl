@@ -175,6 +175,10 @@ redis.conf: |
   min-replicas-max-lag 2
   min-replicas-to-write {{ ternary 0 1 (eq ($r.durability | default "a") "a") }}
   replica-read-only yes
+  {{- with (include "firecell-5gc.udsfRedisW4" . | fromYaml).replDisklessSyncDelay }}
+  # LIM-153: udsf.redis.replDisklessSyncDelay (Valkey default 5 s otherwise)
+  repl-diskless-sync-delay {{ . }}
+  {{- end }}
 sentinel.conf: |
   # Seed of /data/sentinel.conf: no monitor line (failover off). The
   # Sentinel rewrites this file itself.
