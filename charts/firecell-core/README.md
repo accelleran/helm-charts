@@ -1119,6 +1119,8 @@ The following table lists the configurable parameters of the Firecell Core chart
 | udsf.imageOverride | string | `""` |  |
 | udsf.imageTag | string | `""` |  |
 | udsf.priorityClassName | string | `""` |  |
+| udsf.readinessProbe.leasePath | bool | `false` | LIM-146 residual 2: the UDSF readiness probe is GET /readyz (a lease-shaped compare-and-set round trip to Redis) instead of a TCP connect, so a wedged UDSF or Redis client pool leaves the Services. Needs a UDSF image with /readyz (cn5g-udsf, LIM-146 residual 2): an older image answers 404 and every UDSF pod becomes NotReady, so set the image first, then this. Startup and liveness stay TCP. Stays TCP with global.sbi.tls.enabled and requireClientCert, this chart's default (the kubelet has no client certificate): it applies with SBI TLS off (fc-ha) or TLS without client certificates (HTTPS probe). |
+| udsf.readinessProbe.timeoutSeconds | int | `2` | Readiness probe timeout (seconds) with leasePath, above the UDSF's 1 s probe deadline (the TCP probe keeps the kubelet default). |
 | udsf.redis.appendfsync | string | `"always"` |  |
 | udsf.redis.auth.existingSecret | string | `""` |  |
 | udsf.redis.auth.passwordKey | string | `"password"` |  |

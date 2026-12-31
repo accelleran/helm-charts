@@ -1,0 +1,77 @@
+# LIM-146 residual 2: the UDSF readiness probe on the lease path (GET /readyz),
+# off by default; startup and liveness stay tcpSocket; TCP again with mTLS.
+suite: udsf readiness probe on the lease path
+templates:
+- templates/udsf/deployment.yaml
+tests:
+- it: 'off (default): readiness tcpSocket on http exactly as before (no timeoutSeconds: no pod template change)'
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].readinessProbe
+      value:
+        tcpSocket:
+          port: http
+        initialDelaySeconds: 0
+        periodSeconds: 2
+        failureThreshold: 6
+- it: 'on, SBI TLS off (as fc-ha): GET /readyz on http over HTTP, period 2 s x 6, timeout 2 s'
+  set:
+    udsf.readinessProbe.leasePath: true
+    global.sbi.tls.enabled: false
+    global.sbi.oauth2.enabled: false
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].readinessProbe
+      value:
+        httpGet:
+          path: /readyz
+          port: http
+          scheme: HTTP
+        initialDelaySeconds: 0
+        periodSeconds: 2
+        failureThreshold: 6
+        timeoutSeconds: 2
+- it: 'on: startup and liveness stay tcpSocket'
+  set:
+    udsf.readinessProbe.leasePath: true
+    global.sbi.tls.enabled: false
+    global.sbi.oauth2.enabled: false
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].startupProbe.tcpSocket.port
+      value: http
+  - equal:
+      path: spec.template.spec.containers[0].livenessProbe.tcpSocket.port
+      value: http
+  - notExists:
+      path: spec.template.spec.containers[0].livenessProbe.httpGet
+- it: 'on with SBI TLS: scheme HTTPS'
+  set:
+    udsf.readinessProbe.leasePath: true
+    global.sbi.tls.enabled: true
+    global.sbi.tls.requireClientCert: false
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].readinessProbe.httpGet.scheme
+      value: HTTPS
+- it: 'on with SBI TLS and requireClientCert (the chart default): tcpSocket (no kubelet client certificate)'
+  set:
+    udsf.readinessProbe.leasePath: true
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].readinessProbe.tcpSocket.port
+      value: http
+  - notExists:
+      path: spec.template.spec.containers[0].readinessProbe.httpGet
+  - notExists:
+      path: spec.template.spec.containers[0].readinessProbe.timeoutSeconds
+- it: 'a timeoutSeconds value is rendered'
+  set:
+    udsf.readinessProbe.leasePath: true
+    global.sbi.tls.enabled: false
+    global.sbi.oauth2.enabled: false
+    udsf.readinessProbe.timeoutSeconds: 3
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].readinessProbe.timeoutSeconds
+      value: 3
