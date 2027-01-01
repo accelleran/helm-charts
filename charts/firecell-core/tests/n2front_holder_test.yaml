@@ -1,5 +1,6 @@
-# AD-203 (lane12 #1988 I1): sctp-holder runs as UID 0 with NET_ADMIN only, so that
-# the capability is effective; the n2f container stays non-root without capabilities.
+# AD-203 (#1988 I1): sctp-holder runs as UID 0 with NET_ADMIN and NET_RAW only,
+# so that the capabilities are effective (NET_RAW for its address announcements,
+# LIM-244); the n2f container stays non-root without capabilities.
 suite: n2 front container security
 templates:
   - templates/n2front/statefulset.yaml
@@ -25,7 +26,7 @@ set:
     - ["10.31.1.11/24", "10.31.2.11/24"]
   n2front.network.masterInterfaces: [enp1s0f0, enp1s0f1]
 tests:
-  - it: runs sctp-holder as UID 0 with NET_ADMIN only
+  - it: runs sctp-holder as UID 0 with NET_ADMIN and NET_RAW only
     asserts:
       - equal:
           path: spec.template.spec.containers[0].name
@@ -45,6 +46,7 @@ tests:
                 - ALL
               add:
                 - NET_ADMIN
+                - NET_RAW
       - contains:
           path: spec.template.spec.containers[0].env
           content:

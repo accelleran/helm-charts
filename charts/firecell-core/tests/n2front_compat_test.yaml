@@ -1,5 +1,6 @@
 # N2-6c (accelleran/cn5g-n2-front#30, cd3b8bb): the compatibility address env on sctp-holder,
-# NET_RAW only with n2front.compat, and N2F_UDSF_ADOPTION_GRACE_MS from the UDSF's value.
+# NET_RAW with or without it (LIM-244: the holder announces its endpoint addresses too),
+# and N2F_UDSF_ADOPTION_GRACE_MS from the UDSF's value.
 suite: n2 front compatibility address
 templates:
   - templates/n2front/statefulset.yaml
@@ -25,7 +26,7 @@ set:
     - ["10.31.1.11/24", "10.31.2.11/24"]
   n2front.network.masterInterfaces: [enp1s0f0, enp1s0f1]
 tests:
-  - it: "off (default): no compat env, NET_ADMIN only"
+  - it: "off (default): no compat env, NET_ADMIN and NET_RAW (LIM-244)"
     asserts:
       - notContains:
           path: spec.template.spec.containers[0].env
@@ -33,7 +34,7 @@ tests:
           content: {name: N2F_COMPAT_ADDRS}
       - equal:
           path: spec.template.spec.containers[0].securityContext.capabilities.add
-          value: [NET_ADMIN]
+          value: [NET_ADMIN, NET_RAW]
 
   - it: "on: the env on sctp-holder, NET_RAW added, G 2000 without a Sentinel site"
     set:
