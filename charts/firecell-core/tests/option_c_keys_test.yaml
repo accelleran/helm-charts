@@ -87,13 +87,13 @@ tests:
       - failedTemplate:
           errorPattern: "amf.activeActive.seatServeMs 4450: below 5850 needs the Sentinel down-after-milliseconds at 1000 or less \\(today 2000\\): .* about 1400 ms on any Redis failover \\(COND-33"
 
-  - it: "U-OPTC-7 P below 1850 refused"
+  - it: "U-OPTC-7 P below 2600 refused (D-88 addendum 2)"
     template: templates/amf/deployment.yaml
     set:
-      amf.activeActive.seatServeMs: 1800
+      amf.activeActive.seatServeMs: 2550
     asserts:
       - failedTemplate:
-          errorPattern: "amf.activeActive.seatServeMs 1800: 1850 to the seat lease TTL x 1000 - 850 \\(7150 ms at leaseTtlSeconds 8\\)"
+          errorPattern: "amf.activeActive.seatServeMs 2550: 2600 to the seat lease TTL x 1000 - 850 \\(7150 ms at leaseTtlSeconds 8\\)"
 
   - it: "U-OPTC-8 P above TTL - 850 refused"
     template: templates/amf/deployment.yaml
@@ -101,7 +101,7 @@ tests:
       amf.activeActive.seatServeMs: 7200
     asserts:
       - failedTemplate:
-          errorPattern: "amf.activeActive.seatServeMs 7200: 1850 to the seat lease TTL x 1000 - 850 \\(7150 ms at leaseTtlSeconds 8\\)"
+          errorPattern: "amf.activeActive.seatServeMs 7200: 2600 to the seat lease TTL x 1000 - 850 \\(7150 ms at leaseTtlSeconds 8\\)"
 
   - it: "U-OPTC-9 P above the default serveMsMax 6000 refused, allowed with serveMsMax 7000"
     template: templates/amf/deployment.yaml
@@ -276,3 +276,11 @@ tests:
       - contains:
           path: spec.template.spec.containers[?(@.name == "smf")].env
           content: {name: SMF_UDSF_SEAT_SERVE_MS, value: "5850"}
+
+  - it: "U-OPTC-25 P 2600 (the floor) passes the range check (then COND-33 at down-after 2000)"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 2600
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatServeMs 2600: below 5850 needs the Sentinel down-after-milliseconds at 1000 or less"

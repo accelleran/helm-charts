@@ -13,7 +13,9 @@ The seat serve bound P of one NF (dict "root" $ "nf" "amf" or "smf"): the
 validated whole number of milliseconds, or "" when not set or 0 (off, today).
 
 Bounds (LLD §1.1, §2.7, COND-33):
-- 2 x I + margin <= P, with I 500 and margin 850 for P > 0: 1850;
+- 2 x I + tick + rpc + margin <= P, with I 500, tick 250, rpc 500 and margin
+  850 for P > 0: 2600 (D-88 addendum 2: one lost renew, then a late one
+  answered at the RPC timeout, pauses no seat);
 - P <= TTL x 1000 - margin (the seat lease TTL, default 15 s), and the UDSF
   refuses serveMs >= TTL x 1000 at acquire;
 - P <= udsf.earlyAdoption.serveMsMax (default 6000, the UDSF default): the UDSF
@@ -45,8 +47,8 @@ Bounds (LLD §1.1, §2.7, COND-33):
 {{- $ttl := 15 -}}
 {{- if not (kindIs "invalid" $ttlRaw) -}}{{- $ttl = int64 (include "firecell-5gc.wholeNumber" $ttlRaw | default "15") -}}{{- end -}}
 {{- $max := sub (mul $ttl 1000) 850 -}}
-{{- if or (lt (int64 $p) 1850) (gt (int64 $p) $max) -}}
-{{- fail (printf "%s.activeActive.seatServeMs %s: 1850 to the seat lease TTL x 1000 - 850 (%d ms at leaseTtlSeconds %d): 2 renew gaps + the margin at least, and the margin below the TTL (LLD-LIM-265 §1.1)" $nf $p $max $ttl) -}}
+{{- if or (lt (int64 $p) 2600) (gt (int64 $p) $max) -}}
+{{- fail (printf "%s.activeActive.seatServeMs %s: 2600 to the seat lease TTL x 1000 - 850 (%d ms at leaseTtlSeconds %d): 2 renew gaps + a late tick + the RPC timeout + the margin at least (D-88 addendum 2), and the margin below the TTL (LLD-LIM-265 §1.1)" $nf $p $max $ttl) -}}
 {{- end -}}
 {{- $ea := $root.Values.udsf.earlyAdoption | default dict -}}
 {{- $smax := 6000 -}}
