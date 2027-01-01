@@ -3046,7 +3046,7 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- $peers = append $peers (printf "%d=%s" $i $ip) -}}
 {{- end -}}
 {{- $tout = dict "mode" "multi" "peers" (join "," $peers) -}}
-{{- range $k := list (list "weight" 1 255 "N2F_TNLA_WEIGHT") (list "retryMs" 1000 600000 "N2F_TNLA_RETRY_MS") (list "removeMinGapMs" 1000 60000 "N2F_TNLA_REMOVE_MIN_GAP_MS") -}}
+{{- range $k := list (list "weight" 1 255 "N2F_TNLA_WEIGHT") (list "retryMs" 1000 600000 "N2F_TNLA_RETRY_MS") (list "removeMinGapMs" 1000 60000 "N2F_TNLA_REMOVE_MIN_GAP_MS") (list "quietRereadMs" 1000 600000 "N2F_TNLA_QUIET_REREAD_MS") (list "relinquishGraceMs" 10000 3600000 "N2F_TNLA_RELINQUISH_GRACE_MS") -}}
 {{- $raw := index $tn (index $k 0) -}}
 {{- if not (kindIs "invalid" $raw) -}}
 {{- $v := include "firecell-5gc.wholeNumber" $raw -}}
@@ -3055,6 +3055,16 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- $_ := set $tout (index $k 0) $v -}}
 {{- end -}}
+{{- end -}}
+{{- /* LIM-268 D3: N2F_TNLA_RELINQUISH, whether an endpoint releases (writerReleased) the NG-C
+       record it wrote of a gNB it holds no association of (cn5g-n2-front#75). A boolean;
+       unset: not rendered, the n2f default off. Turn it on only once every front image
+       reads writerReleased (readers first). */ -}}
+{{- if not (kindIs "invalid" $tn.relinquish) -}}
+{{- if not (kindIs "bool" $tn.relinquish) -}}
+{{- fail (printf "n2front.tnla.relinquish %v: true or false, unquoted (N2F_TNLA_RELINQUISH)" $tn.relinquish) -}}
+{{- end -}}
+{{- $_ := set $tout "relinquish" (ternary "1" "0" $tn.relinquish) -}}
 {{- end -}}
 {{- /* LIM-259: N2F_TNLA_REMOVE_LOST, what an endpoint tells its gNBs about a peer whose
        endpoint lease lapsed (cn5g-n2-front#73): off, remove or weight0. Unset: not rendered,
