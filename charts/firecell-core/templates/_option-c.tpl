@@ -77,10 +77,10 @@ label, and the chart sets no AMF_AA_ADOPT_TRIGGER, so no survival arbiter). */ -
 {{- if ne (toString $sg) "on" -}}
 {{- fail (printf "amf.activeActive.seatServeMs %s needs amf.activeActive.sbiServeGate on: without the SBI serve gate the AMF's UE requests would not stop at the serve deadline, so the AMF drops P (LIM-286). With P the AMF sends UE requests once, with no in-request failover to another endpoint" $p) -}}
 {{- end -}}
-{{- /* FIXME(LIM-286): lift once the AMF attaches the OAuth2 token before its gate check (cn5g-common-src#249). */ -}}
-{{- if (($root.Values.global).sbi).oauth2 | default dict | dig "enabled" false -}}
-{{- fail (printf "amf.activeActive.seatServeMs %s with global.sbi.oauth2 on: not supported yet (LIM-286: the token fetch would sit between the serve gate check and the write), so the AMF drops P" $p) -}}
 {{- end -}}
+{{- /* FIXME(LIM-286): lift once the AMF and SMF attach the OAuth2 token before their gate check (cn5g-common-src#249). Both NFs drop P with OAuth2 on (cn5g-amf#468 seat_serve_ms_used, the SMF seat_serve_ms_allowed). */ -}}
+{{- if (($root.Values.global).sbi).oauth2 | default dict | dig "enabled" false -}}
+{{- fail (printf "%s.activeActive.seatServeMs %s with global.sbi.oauth2 on: not supported yet (LIM-286: the token fetch would sit between the serve gate check and the write), so the %s drops P" $nf $p (upper $nf)) -}}
 {{- end -}}
 {{- if and (eq $nf "smf") (include "firecell-5gc.smfN4Seat" $root) -}}
 {{- fail (printf "smf.activeActive.seatServeMs %s with smf.activeActive.n4Seat: not supported (LIM-256: the LIM-254 pause is off with an N4 seat address, so the seat would give up at P and a Redis failover would end SMF seats)" $p) -}}
