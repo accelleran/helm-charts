@@ -7,7 +7,11 @@ firecell-5gc.udsfRedisW4 emits the W-4 state as YAML (fromYaml):
   and replDisklessSyncDelay only when udsf.redis.replDisklessSyncDelay is set
   (LIM-153; unset: the key is absent and nothing changes), and
   latencyMonitorThresholdMs only when udsf.redis.latencyMonitorThresholdMs is
-  set (LIM-265; the same rule).
+  set (LIM-265; the same rule), and replicaPriority only when
+  udsf.redis.replicaPriority is set (LIM-265 placement, D-87 addendum 2; the
+  same rule): the list as given, comma-joined, and only when the live state
+  shows layout statefulset with the same instances (the hook then reaches
+  every copy). It is not counted in the one change per release.
 It is also the content of the udsf-redis-w4-state ConfigMap, which the next
 release compares against (one change per release).
 */ -}}
@@ -32,6 +36,33 @@ replDisklessSyncDelay: {{ $d | quote }}
 {{- fail (printf "udsf.redis.latencyMonitorThresholdMs is %v: use a whole number of milliseconds, 0 (off) or more (Valkey latency-monitor-threshold)" $r.latencyMonitorThresholdMs) }}
 {{- end }}
 latencyMonitorThresholdMs: {{ $l | quote }}
+{{- end }}
+{{- if not (kindIs "invalid" $r.replicaPriority) }}
+{{- if not (kindIs "slice" $r.replicaPriority) }}
+{{- fail (printf "udsf.redis.replicaPriority is %v: use a list of whole numbers 1..1000, one per copy by ordinal (udsf-redis-0 first)" $r.replicaPriority) }}
+{{- end }}
+{{- if eq (len $r.replicaPriority) 0 }}
+{{- fail "udsf.redis.replicaPriority is an empty list: leave it unset, or give one whole number 1..1000 per copy" }}
+{{- end }}
+{{- $ps := list }}
+{{- range $i, $v := $r.replicaPriority }}
+{{- $p := include "firecell-5gc.wholeNumber" $v }}
+{{- if or (eq $p "") (lt (int64 (default "0" $p)) 1) (gt (int64 (default "0" $p)) 1000) }}
+{{- fail (printf "udsf.redis.replicaPriority[%d] is %v: use a whole number 1..1000 (0 would make the copy never promoted)" $i $v) }}
+{{- end }}
+{{- $ps = append $ps $p }}
+{{- end }}
+{{- /* Recorded only when the live state shows layout statefulset with the
+       instances this release asks for: the converge hook (the only thing that
+       applies it) then reaches every copy. Otherwise (a first StatefulSet
+       release, an instances change) it is left out, and the first release
+       after that applies it. Not a W-4 step: it is not counted in the one
+       change per release (a CONFIG SET of replica-priority moves no data). */}}
+{{- $lv := lookup "v1" "ConfigMap" .Values.global.namespace "udsf-redis-w4-state" }}
+{{- $wantN := ternary "1" ($r.instances | toString) (kindIs "invalid" $r.instances) }}
+{{- if and $lv $lv.data (eq (index $lv.data "layout" | default "") "statefulset") (eq (index $lv.data "instances" | default "" | toString) $wantN) }}
+replicaPriority: {{ join "," $ps | quote }}
+{{- end }}
 {{- end }}
 {{- end }}
 
