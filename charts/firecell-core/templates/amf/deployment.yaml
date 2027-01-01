@@ -309,6 +309,24 @@ spec:
             - name: AMF_UDSF_LEASE_TTL_SECONDS
               value: {{ include "firecell-5gc.wholeNumber" $aa.leaseTtlSeconds | quote }}
             {{- end }}
+            {{- with (include "firecell-5gc.seatServeMs" (dict "root" $ "nf" "amf")) }}
+            # LIM-265 option C (D-88): the seat serve bound P. The seat pauses at its
+            # last granted renew's send + P - margin (not TTL - margin) and sends P at
+            # acquire, so the UDSF may adopt its UEs early (udsf.earlyAdoption).
+            # LIM-286: with P the AMF sends each UE request once (no in-request
+            # failover to another endpoint of the target NF).
+            - name: AMF_UDSF_SEAT_SERVE_MS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if not (kindIs "invalid" $aa.replayParkedOnAdoption) }}
+            {{- if not (kindIs "bool" $aa.replayParkedOnAdoption) }}
+            {{- fail (printf "amf.activeActive.replayParkedOnAdoption %v: true or false (AMF_AA_REPLAY_PARKED_ON_ADOPTION)" $aa.replayParkedOnAdoption) }}
+            {{- end }}
+            # LIM-265 R2 (D-88): replay the parked messages of an adopted seat's UEs at
+            # SEAT_ADOPTION_DONE instead of at the next park re-check.
+            - name: AMF_AA_REPLAY_PARKED_ON_ADOPTION
+              value: {{ ternary "true" "false" $aa.replayParkedOnAdoption | quote }}
+            {{- end }}
             {{- with (include "firecell-5gc.amfSeatGraceMs" $) }}
             # The UDSF's adoption grace G for the park hold cap TTL + G + 1 s (the AMF
             # cannot read it from the UDSF).
