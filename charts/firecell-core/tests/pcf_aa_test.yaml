@@ -1,0 +1,202 @@
+# pcf.ha.mode activeActive (cn5g-pcf#106): StatefulSet oai-pcf-aa, one PCF seat per pod, a
+# headless governing Service, every Ready seat in oai-pcf, probes /alive and /ready, no
+# lease label or shared instance name. Default renders are unchanged (checked by golden
+# comparison in the PR).
+suite: pcf activeActive (seats)
+templates:
+  - templates/pcf/deployment.yaml
+  - templates/pcf/service.yaml
+  - templates/ha/nf-ha-pdb.yaml
+  - templates/udsf/deployment.yaml
+  - templates/sbi-security/cert-manager.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  pcf.ha.mode: activeActive
+  pcf.ha.allowDirectSwitch: true
+tests:
+  - it: "U-PCFAA-1 StatefulSet oai-pcf-aa, two seats, parallel, governed by oai-pcf-aa"
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: metadata.name
+          value: oai-pcf-aa
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.serviceName
+          value: oai-pcf-aa
+      - equal:
+          path: spec.podManagementPolicy
+          value: Parallel
+      - equal:
+          path: spec.updateStrategy
+          value: {type: RollingUpdate}
+      - notExists:
+          path: spec.strategy
+      - isNull:
+          path: spec.template.spec.serviceAccountName
+
+  - it: "U-PCFAA-2 seat env: A-A on, seat from the hostname, own internalApiRoot, Location on the Service"
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: PCF_ACTIVE_ACTIVE, value: "true"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: STATEFULSET_NAME, value: oai-pcf-aa}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: NF_SITE, value: site0}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: PCF_UDSF_ENDPOINT, value: "https://oai-udsf:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: PCF_API_ROOT_HOST, value: service}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: PCF_AA_INTERNAL_API_ROOT, value: "https://$(POD_NAME).oai-pcf-aa.firecell-core.svc:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: NF_STANDBY_ANSWERED_FILE, value: /run/nf-ready/standby-answered}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: PCF_INSTANCE_NAME}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: NF_LEASE_LABEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: NF_SEAT}
+          any: true
+
+  - it: "U-PCFAA-3 probes /alive and /ready; the sidecar gets no standby-answered file"
+    template: templates/pcf/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "pcf")].startupProbe.httpGet.path
+          value: /alive
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "pcf")].readinessProbe.httpGet.path
+          value: /ready
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "pcf")].readinessProbe.periodSeconds
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "pcf")].livenessProbe.httpGet.path
+          value: /alive
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: STANDBY_FILE, value: /run/nf-ready/standby}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "healthz")].env
+          content: {name: STANDBY_ANSWERED_FILE}
+          any: true
+
+  - it: "U-PCFAA-4 headless oai-pcf-aa publishes not-ready seats; oai-pcf selects every Ready seat"
+    template: templates/pcf/service.yaml
+    asserts:
+      - equal:
+          path: spec.clusterIP
+          value: None
+        documentIndex: 1
+      - equal:
+          path: spec.publishNotReadyAddresses
+          value: true
+        documentIndex: 1
+      - equal:
+          path: spec.selector
+          value: {app: oai-pcf}
+        documentIndex: 0
+
+  - it: "U-PCFAA-5 PodDisruptionBudget maxUnavailable 1"
+    template: templates/ha/nf-ha-pdb.yaml
+    documentSelector:
+      path: metadata.name
+      value: oai-pcf
+    asserts:
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+
+  - it: "U-PCFAA-6 the UDSF takes part in cas-on"
+    template: templates/udsf/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_CAS_ALLOWED, value: "true"}
+
+  - it: "U-PCFAA-7 refused without allowDirectSwitch (full stop)"
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.ha.allowDirectSwitch: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs pcf.ha.allowDirectSwitch true"
+
+  - it: "U-PCFAA-8 refused without udsf.enabled"
+    template: templates/pcf/deployment.yaml
+    set:
+      udsf.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "pcf.ha.mode activeActive needs udsf.enabled"
+
+  - it: "U-PCFAA-9 warm-standby key refused"
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.ha.steering: readiness
+    asserts:
+      - failedTemplate:
+          errorPattern: "pcf.ha.steering is a warm-standby key"
+
+  - it: "U-PCFAA-10 leaseTtlSeconds out of range refused"
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.ha.leaseTtlSeconds: 20
+    asserts:
+      - failedTemplate:
+          errorPattern: "pcf.ha.leaseTtlSeconds 20: a whole number 3-15"
+
+  - it: "U-PCFAA-11 fcaps intentMode pvc refused"
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.fcaps.enabled: true
+      pcf.fcaps.intentMode: pvc
+    asserts:
+      - failedTemplate:
+          errorPattern: "one ReadWriteOnce claim"
+
+  - it: "U-PCFAA-12 three seats: replicas 3"
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.ha.replicas: 3
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+
+  - it: "U-PCFAA-13 mode none: Deployment oai-pcf, no seat env"
+    template: templates/pcf/deployment.yaml
+    set:
+      pcf.ha.mode: none
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: metadata.name
+          value: oai-pcf
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "pcf")].env
+          content: {name: PCF_ACTIVE_ACTIVE}
+          any: true

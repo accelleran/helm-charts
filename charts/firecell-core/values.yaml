@@ -2215,10 +2215,23 @@ pcf:
   # steering holderLabel (default): the holder labels its own pod firecell.io/lease=holder
   # and the Services select it (lease ServiceAccount, Role and admission policy,
   # Kubernetes 1.30+); readiness: only the holder is Ready, no Kubernetes API access.
+  # activeActive (cn5g-pcf#106, PCF_ACTIVE_ACTIVE): StatefulSet oai-pcf-aa, one PCF seat
+  # per pod, each holding the UDSF seat lease pcf.<site>.seat-<n> and owning its SM
+  # associations and app sessions (any seat adopts a dead seat's records). Every Ready seat
+  # is in Service oai-pcf; the headless Service oai-pcf-aa gives each seat its own name for
+  # the seat-to-seat forward, also in the SBI certificate with TLS (LIM-184). Needs
+  # udsf.enabled and allowDirectSwitch true: the switch to or from the seats is a full stop
+  # of the PCF (pcf-control-plane and the seat leases exclude each other). replicas 2-8,
+  # spread, a PodDisruptionBudget of maxUnavailable 1; leaseTtlSeconds and
+  # readinessFailureThreshold apply; steering, minReadySeconds, recoveryReadRetryMs and
+  # pcf.fcaps.intentMode pvc are refused. Turns on UDSF_CAS_ALLOWED on the UDSF. Needs a PCF
+  # image with cn5g-pcf#106 and its Create routing and adoption follow-ups.
   # ha:
-  #   mode: none                   # none | warmStandby
-  #   steering: holderLabel        # holderLabel | readiness
+  #   mode: none                   # none | warmStandby | activeActive
+  #   steering: holderLabel        # holderLabel | readiness (warmStandby)
   #   leaseTtlSeconds: 15          # 3..15
+  #   replicas: 2                  # 2..8 (activeActive)
+  #   allowDirectSwitch: false     # activeActive: true confirms the full-stop switch
   #   recoveryReadRetryMs: 8000    # PCF-START-READ-EXIT-F1: retry the startup UDSF read this long (ms, 0..60000) while the lease is held; unset/0 = one try
   #   readinessFailureThreshold: 2
   #   minReadySeconds: 40
