@@ -3623,6 +3623,11 @@ the address (contract CH-7).
       # it then. A healthy AMF removes it on its own SIGTERM (AM-4), so the guard
       # exits on its next tick. The kubelet's SIGKILL after the grace period ends
       # it in any case.
+      # LIM-233: no read builtin in this script. In busybox 1.38 ash, once the TERM
+      # trap has run, read (here from /proc/uptime) never returns: the shell spins
+      # in it, the exit check below is never reached and the pod waits for the
+      # SIGKILL at the end of terminationGracePeriodSeconds. $(cat) and $(head)
+      # are not affected.
       _term=0
       trap '_term=1; echo "n2-addr-guard: SIGTERM, exit once ${N2_ADDR_CIDR} is off ${N2_IFACE}"' TERM
       trap 'exit 0' INT
@@ -3647,8 +3652,8 @@ the address (contract CH-7).
       # now_ms: _now = CLOCK_BOOTTIME in ms, from the first field of
       # /proc/uptime (seconds with two decimals, e.g. 12345.67).
       now_ms() {
-        _up=""; _rest=""
-        read -r _up _rest < /proc/uptime
+        _up=$(cat /proc/uptime 2>/dev/null)
+        _up=${_up%% *}
         _f=0
         case "${_up}" in *.*) _f=${_up#*.} ;; esac
         _f="${_f}000"; _f=${_f%"${_f#???}"}
@@ -3657,11 +3662,10 @@ the address (contract CH-7).
         _now=$(( _sec * 1000 + _int ))
       }
       # read_deadline: _dl = the deadline in NF_LEASE_HB_FILE (one line,
-      # CLOCK_BOOTTIME ms). Missing or unparsable: 0. read returns 1 on a
-      # last line without a newline but still sets _raw.
+      # CLOCK_BOOTTIME ms). Missing or unparsable: 0.
       read_deadline() {
         _raw=""
-        [ -r "${NF_LEASE_HB_FILE}" ] && read -r _raw < "${NF_LEASE_HB_FILE}" 2>/dev/null
+        [ -r "${NF_LEASE_HB_FILE}" ] && _raw=$(head -n 1 "${NF_LEASE_HB_FILE}" 2>/dev/null)
         to_int "${_raw}"
         _dl=${_int}
         # A deadline far ahead of now is not a lease deadline (the AMF writes at most
@@ -3675,7 +3679,8 @@ the address (contract CH-7).
       # Start self-check: without /proc/uptime or a working ip applet the guard
       # cannot do its job, so it exits non-zero (the container restarts and the pod
       # turns NotReady, which shows the fault) instead of looping silently.
-      if ! read -r _chk _rest < /proc/uptime || ! ip -4 addr show dev "${N2_IFACE}" >/dev/null 2>&1; then
+      _chk=$(cat /proc/uptime 2>/dev/null)
+      if [ -z "${_chk}" ] || ! ip -4 addr show dev "${N2_IFACE}" >/dev/null 2>&1; then
         echo "n2-addr-guard: self-check failed (/proc/uptime or ip -4 addr show dev ${N2_IFACE}); exit 1"
         exit 1
       fi
