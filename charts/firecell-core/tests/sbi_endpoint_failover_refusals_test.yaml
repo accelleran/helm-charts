@@ -1,0 +1,62 @@
+# LIM-236 refusals of global.sbi.endpointFailover (templates/_helpers.tpl
+# firecell-5gc.sbiEpsSettings). One template in the suite: a fail() stops the whole
+# render, and helm-unittest attributes it to the template that hit it.
+suite: sbi endpoint failover refusals (LIM-236)
+templates:
+  - templates/pcf/service.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+tests:
+  - it: "U-LIM236-C12 refused: smf target with smf.hostNetwork"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      smf.hostNetwork: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.endpointFailover.targets smf: smf.hostNetwork"
+  - it: "U-LIM236-C13 refused: a target also in global.sbi.nodeLocalServices"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.targets: [udm]
+      global.sbi.nodeLocalServices: [udm]
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.endpointFailover.targets udm is also in global.sbi.nodeLocalServices"
+  - it: "U-LIM236-C19 refused: udsf as a target while the UDSF is node-local"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.targets: [pcf, udsf]
+      global.sbi.nodeLocalServices: [udsf]
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.endpointFailover.targets udsf: the UDSF Service is node-local"
+  - it: "U-LIM236-C14 refused: an unknown client"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.clients: [nrf]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'global.sbi.endpointFailover.clients: "nrf" is not one of'
+  - it: "U-LIM236-C15 refused: connectTimeoutMs below 50"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.connectTimeoutMs: 10
+    asserts:
+      - failedTemplate:
+          errorPattern: "connectTimeoutMs 10: a whole number 50-30000"
+  - it: "U-LIM236-C16 refused: enabled not a boolean"
+    set:
+      global.sbi.endpointFailover.enabled: "yes"
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.endpointFailover.enabled must be true or false"
+  - it: "U-LIM236-C18 refused: clusterDomain not a DNS domain"
+    set:
+      global.sbi.endpointFailover.enabled: true
+      global.sbi.endpointFailover.clusterDomain: "Cluster_Local"
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.sbi.endpointFailover.clusterDomain"
