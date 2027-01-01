@@ -9,7 +9,8 @@ firecell-5gc.udsfRedisW4 emits the W-4 state as YAML (fromYaml):
   latencyMonitorThresholdMs only when udsf.redis.latencyMonitorThresholdMs is
   set (LIM-265; the same rule), and replicaPriority only when
   udsf.redis.replicaPriority is set (LIM-265 placement, D-87 addendum 2; the
-  same rule): the list as given, comma-joined.
+  same rule): the list as given, comma-joined, and only when the live state
+  already shows layout statefulset (the hook applies it only then).
 It is also the content of the udsf-redis-w4-state ConfigMap, which the next
 release compares against (one change per release).
 */ -}}
@@ -50,7 +51,13 @@ latencyMonitorThresholdMs: {{ $l | quote }}
 {{- end }}
 {{- $ps = append $ps $p }}
 {{- end }}
+{{- /* Recorded only once the live state shows layout statefulset: the converge
+       hook (the only thing that applies it) runs only then, so a first
+       StatefulSet release leaves it out and the next release applies it. */}}
+{{- $lv := lookup "v1" "ConfigMap" .Values.global.namespace "udsf-redis-w4-state" }}
+{{- if and $lv $lv.data (eq (index $lv.data "layout" | default "") "statefulset") }}
 replicaPriority: {{ join "," $ps | quote }}
+{{- end }}
 {{- end }}
 {{- end }}
 

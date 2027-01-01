@@ -31,11 +31,79 @@ tests:
       path: metadata.name
       value: udsf-redis-seed
 
-- it: 'U-PRIO-2 set [100, 50, 100]: comma-joined in the W-4 state, seed unchanged'
+- it: 'U-PRIO-2 set, first StatefulSet release (no live state): not recorded, so the next release applies it'
   template: templates/udsf/redis-sts-configmaps.yaml
   set:
     udsf.redis.layout: statefulset
     udsf.redis.replicaPriority: [100, 50, 100]
+  asserts:
+  - notExists:
+      path: data.replicaPriority
+    documentSelector:
+      path: metadata.name
+      value: udsf-redis-w4-state
+  - notMatchRegex:
+      path: data["redis.conf"]
+      pattern: replica-priority
+    documentSelector:
+      path: metadata.name
+      value: udsf-redis-seed
+
+- it: 'U-PRIO-2b set [100, 50, 100] on a live StatefulSet: comma-joined in the W-4 state, seed unchanged'
+  template: templates/udsf/redis-sts-configmaps.yaml
+  set:
+    udsf.redis.layout: statefulset
+    udsf.redis.instances: 3
+    udsf.redis.durability: b
+    udsf.redis.sentinel.writeFenceAcknowledged: true
+    udsf.redis.replicaPriority: [100, 50, 100]
+  kubernetesProvider: &k8s
+    scheme:
+      v1/ConfigMap:
+        gvr:
+          version: v1
+          resource: configmaps
+        namespaced: true
+      v1/Pod:
+        gvr:
+          version: v1
+          resource: pods
+        namespaced: true
+      apps/v1/Deployment:
+        gvr:
+          group: apps
+          version: v1
+          resource: deployments
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: unrelated-0
+        namespace: firecell-core
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: unrelated
+        namespace: firecell-core
+      data: {}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: udsf-redis-w4-state
+        namespace: firecell-core
+      data:
+        layout: statefulset
+        instances: '3'
+        durability: b
+        failover: 'false'
+        appendfsync: always
+        templateRevision: '1'
   asserts:
   - equal:
       path: data.replicaPriority
@@ -112,7 +180,7 @@ tests:
     udsf.redis.durability: b
     udsf.redis.sentinel.writeFenceAcknowledged: true
     udsf.redis.replicaPriority: [100, 50, 100]
-  kubernetesProvider: &k8s
+  kubernetesProvider:
     scheme:
       v1/ConfigMap:
         gvr:
