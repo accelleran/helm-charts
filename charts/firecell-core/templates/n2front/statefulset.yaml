@@ -227,11 +227,12 @@ spec:
               value: {{ include "firecell-5gc.wholeNumber" . | quote }}
             {{- end }}
             {{- if not (kindIs "invalid" $n.seatRevokedIsLost) }}
-            # LIM-265 R1/R3b (D-88): a revoked seat (the first early adoption of its
+            # LIM-265 R1/R3b (D-88): N2F_SEAT_REVOKED_LOST 0-1 (cn5g-n2-front n2f_config
+            # load_uint, as the front's other switches). A revoked seat (the first early adoption of its
             # UEs) counts as lost, and its downlink N2 is dropped and counted. Off: a
             # revoked seat reads as today (a K-20 revoke keeps today's reaction).
             - name: N2F_SEAT_REVOKED_LOST
-              value: {{ ternary "true" "false" (eq (toString $n.seatRevokedIsLost) "true") | quote }}
+              value: {{ ternary "1" "0" (eq (toString $n.seatRevokedIsLost) "true") | quote }}
             {{- end }}
             {{- end }}
             {{- end }}

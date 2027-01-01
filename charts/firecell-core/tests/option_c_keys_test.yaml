@@ -163,7 +163,7 @@ tests:
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "n2f")].env
-          content: {name: N2F_SEAT_REVOKED_LOST, value: "true"}
+          content: {name: N2F_SEAT_REVOKED_LOST, value: "1"}
 
   - it: "U-OPTC-15 n2-front: seatRevokedIsLost true without the seat watch refused"
     template: templates/n2front/statefulset.yaml
@@ -225,3 +225,13 @@ tests:
       - contains:
           path: spec.template.spec.containers[?(@.name == "amf")].env
           content: {name: AMF_UDSF_SEAT_SERVE_MS, value: "5850"}
+
+  - it: "U-OPTC-20 n2-front: seatRevokedIsLost false renders 0 (the front reads 0-1)"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.seatWatch: true
+      n2front.seatRevokedIsLost: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_REVOKED_LOST, value: "0"}
