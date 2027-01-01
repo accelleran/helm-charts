@@ -1,0 +1,142 @@
+# LIM-265 option C (D-88): udsf.earlyAdoption sets UDSF_EARLY_ADOPTION, UDSF_EARLY_CLOCK_MS,
+# UDSF_EARLY_STREAK_MS and UDSF_SERVE_MS_MAX on the UDSF, each only when its key is set
+# (AD-547). enabled true is step 4 of the LLD: it needs the Sentinel sidecar with the master
+# guard, durability b, and a serve bound on every active-active AMF and SMF seat.
+suite: udsf early adoption (LIM-265 option C)
+templates:
+  - templates/udsf/deployment.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+set:
+  udsf.redis.layout: statefulset
+  udsf.redis.instances: 3
+  udsf.casAllowed: true
+tests:
+  - it: "U-EAC-1 default: no UDSF_EARLY_* and no UDSF_SERVE_MS_MAX"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_ADOPTION}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_CLOCK_MS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_STREAK_MS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_SERVE_MS_MAX}
+          any: true
+
+  - it: "U-EAC-2 step 1 (enabled false) with every key set: all four rendered"
+    set:
+      udsf.earlyAdoption.enabled: false
+      udsf.earlyAdoption.clockMs: 650
+      udsf.earlyAdoption.streakMs: 2000
+      udsf.earlyAdoption.serveMsMax: 6000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_ADOPTION, value: "false"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_CLOCK_MS, value: "650"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_STREAK_MS, value: "2000"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_SERVE_MS_MAX, value: "6000"}
+
+  - it: "U-EAC-3 clockMs below 650 refused"
+    set:
+      udsf.earlyAdoption.clockMs: 600
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.clockMs 600: a whole number of milliseconds 650-5000"
+
+  - it: "U-EAC-4 streakMs below 1850 refused"
+    set:
+      udsf.earlyAdoption.streakMs: 1800
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.streakMs 1800: a whole number of milliseconds 1850-60000"
+
+  - it: "U-EAC-5 serveMsMax above 14150 refused"
+    set:
+      udsf.earlyAdoption.serveMsMax: 15000
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.serveMsMax 15000: a whole number of milliseconds 1850-14150"
+
+  - it: "U-EAC-6 enabled must be a bool"
+    set:
+      udsf.earlyAdoption.enabled: "on"
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.enabled on: true or false"
+
+  - it: "U-EAC-7 enabled without the master guard refused"
+    set:
+      udsf.earlyAdoption.enabled: true
+      udsf.redis.durability: b
+      udsf.redis.sentinel.writeFenceAcknowledged: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.enabled needs udsf.redis.sentinel.masterChangeGuardMs above 0"
+
+  - it: "U-EAC-8 enabled with durability a refused"
+    set:
+      udsf.earlyAdoption.enabled: true
+      udsf.redis.sentinel.masterChangeGuardMs: 16500
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.enabled needs udsf.redis.durability b"
+
+  - it: "U-EAC-9 enabled with the guard and durability b: UDSF_EARLY_ADOPTION true"
+    set:
+      udsf.earlyAdoption.enabled: true
+      udsf.earlyAdoption.clockMs: 650
+      udsf.redis.sentinel.masterChangeGuardMs: 16500
+      udsf.redis.durability: b
+      udsf.redis.sentinel.writeFenceAcknowledged: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_ADOPTION, value: "true"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_CLOCK_MS, value: "650"}
+
+  - it: "U-EAC-10 enabled with AMF seats but no AMF serve bound refused (step 3 before 4)"
+    set:
+      udsf.earlyAdoption.enabled: true
+      udsf.redis.sentinel.masterChangeGuardMs: 16500
+      udsf.redis.durability: b
+      udsf.redis.sentinel.writeFenceAcknowledged: true
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.allowDirectSwitch: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.enabled needs amf.activeActive.seatServeMs on the AMF seats"
+
+  - it: "U-EAC-11 enabled with AMF seats and P 5850: rendered"
+    set:
+      udsf.earlyAdoption.enabled: true
+      udsf.redis.sentinel.masterChangeGuardMs: 16500
+      udsf.redis.durability: b
+      udsf.redis.sentinel.writeFenceAcknowledged: true
+      amf.activeActive.enabled: true
+      amf.activeActive.preview: true
+      amf.activeActive.allowDirectSwitch: true
+      amf.activeActive.leaseTtlSeconds: 8
+      amf.activeActive.seatServeMs: 5850
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_ADOPTION, value: "true"}

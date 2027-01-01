@@ -1028,6 +1028,23 @@ udsf:
       limits:
         memory: 256Mi
         cpu: 500m
+  # LIM-265 option C (D-88, LLD-LIM-265-SERVE-BOUND-EARLY-ADOPTION): early adoption of a
+  # seat lease acquired with a serve bound P (amf/smf.activeActive.seatServeMs). Each key is
+  # rendered only when set (AD-547).
+  # earlyAdoption:
+  #   # UDSF_EARLY_ADOPTION: a record may be adopted once its owner seat got no grant for
+  #   # P + clockMs, the adopter's renew streak is streakMs old and the master guard lets it
+  #   # through; the first such adoption revokes the owner seat. Step 4 of the LLD: needs
+  #   # redis.mode sentinel-sidecar, redis.sentinel.masterChangeGuardMs > 0, durability b, and
+  #   # seatServeMs on every active-active AMF and SMF seat of this chart.
+  #   enabled: true
+  #   # UDSF_EARLY_CLOCK_MS, the clock allowance C, 650-5000 (UDSF default 1000).
+  #   clockMs: 650
+  #   # UDSF_EARLY_STREAK_MS, the streak window W, 1850-60000 (UDSF default 2000).
+  #   streakMs: 2000
+  #   # UDSF_SERVE_MS_MAX, the largest P an acquire may store, 1850-14150 (UDSF default
+  #   # 6000); it also bounds the early adoption of a record whose owner hash is gone.
+  #   serveMsMax: 6000
   resources:
     requests:
       memory: 128Mi
@@ -1798,6 +1815,18 @@ amf:
     adoptionGraceMs: null
     # -- AMF_AA_REGUTI on every seat (A-G4, amf_reguti_strategy.hpp): none (today: an adopted UE keeps the lost seat's GUTI), cuc (a CONFIGURATION UPDATE COMMAND with a new GUTI after adoption and a new GUTI in every mobility and periodic Accept) or nextRegistration (no CUC; the new GUTI at the next registration). Empty: not rendered, the AMF default none.
     reguti: ""
+    # LIM-265 option C (D-88): AMF_UDSF_SEAT_SERVE_MS, the seat serve bound P in ms. The seat
+    # pauses (N2 serve gate, SBI sends) at its last granted renew's send + P - 850 instead of
+    # TTL - 850, and sends P at acquire so the UDSF can adopt its UEs early
+    # (udsf.earlyAdoption). 1850 to leaseTtlSeconds x 1000 - 850, at most
+    # udsf.earlyAdoption.serveMsMax; below 5850 only with the Sentinel down-after at 1000 ms or
+    # less (COND-33: else a gate gap of about 5850 - P ms on every Redis failover). Unset or 0:
+    # not rendered, today's behaviour.
+    # seatServeMs: 5850
+    # LIM-265 R2 (D-88): AMF_AA_REPLAY_PARKED_ON_ADOPTION, replay the parked messages of an
+    # adopted seat's UEs at SEAT_ADOPTION_DONE instead of at the next park re-check (NB-90 #3:
+    # 0.72 s). Unset: not rendered, the AMF default false.
+    # replayParkedOnAdoption: true
     # LIM-104: AMF_AA_LIVE_TRANSFER and AMF_AA_SEAT_SERVICE (= headlessServiceName)
     # on every seat, rendered only when this key is set (unset: nothing rendered,
     # the AMF default off). on: an IDLE UE that wakes at a seat while another live
@@ -2093,6 +2122,7 @@ n2front:
   # -- N2-10a (accelleran/cn5g-n2-front#34): N2F_HOLDER_STATS_MS, the period at which sctp-holder writes holder-stats.json into the shared /run/n2f (read by n2f for its PM and holder alarms), 1000-60000. Empty: the holder default (5000).
   holderStatsMs: null
   # seatWatch: true   # LIM-124: N2F_SEAT_UDSF_URI (the holder's UDSF, with its TLS files and udsfRpcTimeoutMs) on the n2f container only: the logic polls the AMF seat leases amf.<site>.seat-N every 500 ms, and a seat whose lease is not held is not live, so its UEs (an INITIAL UE MESSAGE with its AMF Pointer, held uplinks) go to the adopter seat instead of being held for it and dropped. Front-wide (every gNB of the front). A fresh lease list without a single seat lease of the site marks every seat not live (alarm n2f-seat-leases-missing). Needs an n2f image with N2F_SEAT_UDSF_URI. Unset or false: not rendered, no lease view, every seat counts as live (today).
+  # seatRevokedIsLost: true   # LIM-265 R1/R3b (D-88): N2F_SEAT_REVOKED_LOST on n2f. A revoked seat lease (the UDSF revokes a seat at the first early adoption of its UEs) counts as lost, and its downlink N2 is dropped and counted. Needs seatWatch true. Unset: not rendered; false: a revoked seat reads as today.
   # internalBind: podIp   # LIM-126: N2F_INTERNAL_LOCAL_ADDRS=$(POD_IP) on the n2f container: each internal association to a seat is bound to the pod address, so its INIT lists neither the Multus addresses nor the address under the role lease, and a seat heartbeat cannot go to an address it reaches only through a NAT. Needs an n2f image with N2F_INTERNAL_LOCAL_ADDRS (an older one ignores it). Unset or off: not rendered, unbound (today).
   mns:
     # -- N2-10a: N2F_MNS. The FCAPS MnS of the front (ManagedElement=1, VsFirecellN2FrontEndpoint; read-only ProvMnS, alarms, PM) on 9091/TCP of the n2f container, in Kubernetes only on POD_IP (AD-286), behind the headless Service n2-front and, with network policies on, NetworkPolicy n2-front-mns. false: N2F_MNS=0, no port. n2-front has no writable CM in this release; FCAPS_CM_DATASTORE points into the pod's emptyDir and holds nothing.
@@ -2463,6 +2493,14 @@ smf:
     upfHoldS: null
     # -- (int) accelleran/cn5g-smf#311: SMF_AA_SEAT_LEASE_TTL_S, the seat lease TTL in seconds (3-15); a lost seat becomes adoptable after TTL + the UDSF's adoption grace. Empty: not rendered (the SMF default 15 s).
     leaseTtlSeconds: null
+    # LIM-265 option C (D-88): SMF_UDSF_SEAT_SERVE_MS, the seat serve bound P in ms. The seat
+    # pauses (N11, UDSF writes, N4 session messages) at its last granted renew's send + P - 850
+    # instead of TTL - 850, and sends P at acquire so the UDSF can adopt its sessions early
+    # (udsf.earlyAdoption). 1850 to leaseTtlSeconds x 1000 - 850, at most
+    # udsf.earlyAdoption.serveMsMax; below 5850 only with the Sentinel down-after at 1000 ms or
+    # less (COND-33: else a gate gap of about 5850 - P ms on every Redis failover); not with
+    # n4Seat (LIM-256). Unset or 0: not rendered, today's behaviour.
+    # seatServeMs: 5850
     # LIM-125: SMF_AA_PARK_RECHECK_MARGIN_MS on every seat, rendered only when this key
     # is set: the margin after the UDSF adoption grace before a parked request re-reads,
     # 50..1000 ms, default 1000 (unset: nothing rendered). Another value fails the render.

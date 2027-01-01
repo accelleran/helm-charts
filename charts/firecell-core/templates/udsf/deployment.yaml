@@ -165,6 +165,12 @@ spec:
               value: {{ $guardMs | toString | quote }}
             {{- end }}
             {{- end }}
+            {{- with (include "firecell-5gc.udsfEarlyAdoptionEnv" (dict "root" $)) }}
+            # LIM-265 option C (D-88, udsf.earlyAdoption): a seat lease acquired with a
+            # serve bound is adoptable once its holder got no grant for P + C, the
+            # adopter's renew streak is W old and the master guard lets it through.
+            {{- . | nindent 12 }}
+            {{- end }}
             - name: PORT
               value: {{ .Values.udsf.sbiPort | quote }}
             {{- if .Values.global.sbi.tls.enabled }}
