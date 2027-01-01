@@ -67,6 +67,21 @@ Bounds (LLD §1.1, §2.7, COND-33):
 {{- if and $root.Values.udsf.enabled (ne (toString ($root.Values.udsf.redis.appendfsync | default "always")) "always") -}}
 {{- fail (printf "%s.activeActive.seatServeMs %s needs udsf.redis.appendfsync always: a Redis restart from its AOF must not lose a granted renew (LLD-LIM-265 §2.6 ii)" $nf $p) -}}
 {{- end -}}
+{{- if eq $nf "amf" -}}
+{{- /* LIM-286 (cn5g-amf#468 seat_serve_ms_used): the AMF takes P only with its SBI
+serve gate on and OAuth2 off, else it warns and runs without P. The LIM-254 pause the
+AMF also needs is always on from this chart (an AMF with seats never uses the holder
+label, and the chart sets no AMF_AA_ADOPT_TRIGGER, so no survival arbiter). */ -}}
+{{- $sg := $aa.sbiServeGate -}}
+{{- if kindIs "bool" $sg -}}{{- $sg = ternary "on" "off" $sg -}}{{- end -}}
+{{- if ne (toString $sg) "on" -}}
+{{- fail (printf "amf.activeActive.seatServeMs %s needs amf.activeActive.sbiServeGate on: without the SBI serve gate the AMF's UE requests would not stop at the serve deadline, so the AMF drops P (LIM-286). With P the AMF sends UE requests once, with no in-request failover to another endpoint" $p) -}}
+{{- end -}}
+{{- /* FIXME(LIM-286): lift once the AMF attaches the OAuth2 token before its gate check (cn5g-common-src#249). */ -}}
+{{- if (($root.Values.global).sbi).oauth2 | default dict | dig "enabled" false -}}
+{{- fail (printf "amf.activeActive.seatServeMs %s with global.sbi.oauth2 on: not supported yet (LIM-286: the token fetch would sit between the serve gate check and the write), so the AMF drops P" $p) -}}
+{{- end -}}
+{{- end -}}
 {{- if and (eq $nf "smf") (include "firecell-5gc.smfN4Seat" $root) -}}
 {{- fail (printf "smf.activeActive.seatServeMs %s with smf.activeActive.n4Seat: not supported (LIM-256: the LIM-254 pause is off with an N4 seat address, so the seat would give up at P and a Redis failover would end SMF seats)" $p) -}}
 {{- end -}}

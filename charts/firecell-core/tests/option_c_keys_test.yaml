@@ -21,6 +21,9 @@ set:
   amf.activeActive.leaseTtlSeconds: 8
   smf.activeActive.leaseTtlSeconds: 8
   udsf.earlyAdoption.nfParserAcknowledged: true
+  # LIM-286: the AMF takes P only with its SBI serve gate on and OAuth2 off
+  amf.activeActive.sbiServeGate: true
+  global.sbi.oauth2.enabled: false
 tests:
   - it: "U-OPTC-1 default: no serve bound, no replay switch on the AMF"
     template: templates/amf/deployment.yaml
@@ -235,3 +238,32 @@ tests:
       - contains:
           path: spec.template.spec.containers[?(@.name == "n2f")].env
           content: {name: N2F_SEAT_REVOKED_LOST, value: "0"}
+
+  - it: "U-OPTC-21 LIM-286: AMF P without the SBI serve gate refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 5850
+      amf.activeActive.sbiServeGate: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatServeMs 5850 needs amf.activeActive.sbiServeGate on: .*no in-request failover to another endpoint"
+
+  - it: "U-OPTC-22 LIM-286: AMF P with OAuth2 on refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 5850
+      global.sbi.oauth2.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatServeMs 5850 with global.sbi.oauth2 on: not supported yet \\(LIM-286"
+
+  - it: "U-OPTC-23 LIM-286: SMF P with OAuth2 on and no AMF P rendered (the AMF rules apply to the AMF only)"
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    set:
+      smf.activeActive.seatServeMs: 5850
+      global.sbi.oauth2.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_SEAT_SERVE_MS, value: "5850"}
