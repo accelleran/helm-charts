@@ -792,12 +792,13 @@ udsf:
     # copies keep what they have (Valkey default 100). Set: written to
     # udsf-redis-w4-state and set on every live copy by the
     # udsf-redis-converge hook (CONFIG SET + CONFIG REWRITE, no roll; it fails
-    # if a copy is down), its own W-4 change (one per release). It does not
+    # if a copy is down). Not a W-4 step (not counted in the one change per
+    # release). It does not
     # move the primary: a planned switch (scripts/udsf-redis-switch.sh -t <n>)
     # does. Unsetting it again leaves the copies as they are; set every entry
-    # to 100 to go back. A copy past the end of the list is not touched. On
-    # the first StatefulSet release (no live state yet) it is not recorded
-    # and not applied: the next release applies it.
+    # to 100 to go back. A copy past the end of the list is not touched. In a
+    # first StatefulSet release or an instances change it is not recorded and
+    # not applied: the first release after it applies it to every copy.
     # replicaPriority: [100, 50, 100]
     # Revision of the agent scripts (the immutable ConfigMap
     # udsf-redis-agent-r<templateRevision>); a change is a planned Redis
