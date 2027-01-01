@@ -168,6 +168,10 @@ spec:
               # The pipe has no pipefail: check the file first, so a missing script fails the step.
               [ -s /docker-entrypoint-initdb.d/02e-sim-lock.sql ] || { echo "[post-flight:mysql] FATAL: 02e-sim-lock.sql missing from the init scripts" >&2; exit 1; }
               sed -e '/^USE oai_db;$/d' /docker-entrypoint-initdb.d/02e-sim-lock.sql | mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}"
+              # The IMS profile tables of the UDR, for the same two cases and in the same way.
+              echo "[post-flight:mysql] Creating ImsSubscriptionData and ImsPublicIdentity (IMS profiles) if missing"
+              [ -s /docker-entrypoint-initdb.d/02f-ims-profile.sql ] || { echo "[post-flight:mysql] FATAL: 02f-ims-profile.sql missing from the init scripts" >&2; exit 1; }
+              sed -e '/^USE oai_db;$/d' /docker-entrypoint-initdb.d/02f-ims-profile.sql | mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}"
               echo "[post-flight:mysql] Ensuring Version table is seeded (${DB_VERSION_SEED})..."
               mysql -h {{ include "firecell-5gc.dbJobHost" . }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" -e "
                 CREATE TABLE IF NOT EXISTS Version (version VARCHAR(64) PRIMARY KEY);

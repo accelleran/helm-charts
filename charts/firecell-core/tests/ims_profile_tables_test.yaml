@@ -1,0 +1,73 @@
+# The IMS profile tables of the UDR (sql/oai_db-ims-profile.sql): the init scripts create them on
+# an empty data directory, the pre-upgrade Job on an existing database, the schema Job with pxc.
+suite: IMS profile tables of the UDR
+release:
+  name: t
+tests:
+  - it: "init scripts: creates both tables and enters the identities of existing profiles"
+    template: templates/mysql/init-configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["02f-ims-profile.sql"]
+          pattern: "USE oai_db;[\\s\\S]*CREATE TABLE IF NOT EXISTS `ImsSubscriptionData` \\([\\s\\S]*CREATE TABLE IF NOT EXISTS `ImsPublicIdentity` \\([\\s\\S]*PRIMARY KEY \\(`identity`\\)[\\s\\S]*INSERT IGNORE INTO `ImsPublicIdentity`"
+
+  - it: "pre-upgrade Job: creates them in mysql.database, before the SliceDnn tables"
+    template: templates/hooks/pre-upgrade-db.yaml
+    release:
+      upgrade: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "Creating ImsSubscriptionData and ImsPublicIdentity \\(IMS profiles\\) if missing\"\\n *mysql -h mysql [^\\n]*<<'FIRECELL_DB_UPGRADE_SQL'[\\s\\S]*CREATE TABLE IF NOT EXISTS `ImsPublicIdentity`[\\s\\S]*Creating SliceDnnPolicyDecision"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "USE oai_db;"
+
+  - it: "pre-upgrade Job: also with the IMS off, because the NMS can store profiles before it is on"
+    template: templates/hooks/pre-upgrade-db.yaml
+    release:
+      upgrade: true
+    set:
+      ims.enabled: false
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "CREATE TABLE IF NOT EXISTS `ImsSubscriptionData`"
+
+  - it: "schema Job (pxc): creates them through the writer Service"
+    template: templates/database/schema-job.yaml
+    capabilities:
+      majorVersion: '1'
+      minorVersion: '35'
+      apiVersions:
+        - pxc.percona.com/v1/PerconaXtraDBCluster
+    set:
+      database.mode: pxc
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "Creating ImsSubscriptionData and ImsPublicIdentity \\(IMS profiles\\) if missing\"\\n *mysql -h firecell-db-haproxy "
+
+  - it: "post-flight Job: creates them in mysql.database, and fails when the script is missing"
+    template: templates/hooks/post-flight-verify.yaml
+    documentIndex: 3
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "\\[ -s /docker-entrypoint-initdb.d/02f-ims-profile.sql \\] \\|\\| \\{ [^\\n]*exit 1; \\}\\n *sed -e '/\\^USE oai_db;\\$/d' /docker-entrypoint-initdb.d/02f-ims-profile.sql \\| mysql -h mysql -uroot -p\"\\$\\{MYSQL_ROOT_PASSWORD\\}\" \"\\$\\{MYSQL_DB\\}\""
+
+  - it: "NOTES: names the file when no Job of the chart reaches the database"
+    template: templates/NOTES.txt
+    set:
+      mysql.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "Run sql/oai_db-ims-profile.sql"
+
+  - it: "NOTES: nothing on a default upgrade"
+    template: templates/NOTES.txt
+    release:
+      upgrade: true
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "oai_db-ims-profile.sql"

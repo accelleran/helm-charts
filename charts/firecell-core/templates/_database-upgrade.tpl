@@ -1,7 +1,7 @@
 {{/*
 The schema upgrade steps of the database Jobs (shell lines at 14 spaces, for a `- |` script
 block): widen the old callback URI columns, create MbsSubscriptionData, OperatorSpecificData
-(SIM lock) and the SliceDnnPolicyDecision tables when missing, and add the PCF ODB primary keys
+(SIM lock), the IMS profile tables and the SliceDnnPolicyDecision tables when missing, and add the PCF ODB primary keys
 (hooks.dbUpgrade.pcfPrimaryKeys) after a duplicate-key check. Every step is a no-op on a
 database that has it. Used by the pre-upgrade Job (templates/hooks/pre-upgrade-db.yaml, mode
 single) and the post-install/post-upgrade schema Job (templates/database/schema-job.yaml, mode
@@ -26,6 +26,10 @@ database address of the Job: firecell-5gc.dbJobHost).
               echo "[db-upgrade] Creating OperatorSpecificData (SIM lock) if missing"
               mysql -h {{ $h }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
 {{ .root.Files.Get "sql/oai_db-sim-lock.sql" | replace "USE oai_db;" "-- (database: mysql.database, selected on the command line)" | indent 14 }}
+              FIRECELL_DB_UPGRADE_SQL
+              echo "[db-upgrade] Creating ImsSubscriptionData and ImsPublicIdentity (IMS profiles) if missing"
+              mysql -h {{ $h }} -uroot -p"${MYSQL_ROOT_PASSWORD}" "${MYSQL_DB}" <<'FIRECELL_DB_UPGRADE_SQL'
+{{ .root.Files.Get "sql/oai_db-ims-profile.sql" | replace "USE oai_db;" "-- (database: mysql.database, selected on the command line)" | indent 14 }}
               FIRECELL_DB_UPGRADE_SQL
               # Chart 0.1.0/0.2.0 databases have no SliceDnnPolicyDecision tables, and a PCF image
               # older than accelleran/cn5g-pcf#69 creates them at run time without a key. Create them

@@ -30,7 +30,8 @@ the NMS), then run helm upgrade again. {{ if eq $c.cn "firecell-nms" }}Without i
 {{- end }}
 {{- end }}
 
-{{- /* AD-378: the SIM lock table (sql/oai_db-sim-lock.sql). The chart creates it only with its
+{{- /* AD-378: the SIM lock table (sql/oai_db-sim-lock.sql) and the IMS profile tables
+       (sql/oai_db-ims-profile.sql). The chart creates them only with its
        own MySQL: init scripts on install, the pre-upgrade Job (same condition as
        templates/hooks/pre-upgrade-db.yaml) on upgrade, and the post-flight Job (same condition
        as templates/hooks/post-flight-verify.yaml) after either. */}}
@@ -53,6 +54,9 @@ MySQL data directory (the init scripts), not on a volume kept from an earlier re
 Without it the UDR answers 500 to the UDM's SIM lock read and no UE can register.
 Create it before the UDM starts; it keeps existing data and changes nothing if the table exists:
   sql/oai_db-sim-lock.sql in this chart (CREATE TABLE IF NOT EXISTS OperatorSpecificData).
+The same goes for the IMS profile tables ImsSubscriptionData and ImsPublicIdentity: without them
+the UDR cannot store the IMS profile of a SIM. Run sql/oai_db-ims-profile.sql, which also keeps
+existing data.
 {{- end }}
 {{- if eq (include "firecell-5gc.dbMode" .) "pxc" }}
 {{- $hap := (((.Values.database | default dict).pxc | default dict).haproxy | default dict) }}
