@@ -1,0 +1,181 @@
+# LIM-265 option C (D-88, LLD-LIM-265-SERVE-BOUND-EARLY-ADOPTION): the seat serve bound P
+# (amf/smf.activeActive.seatServeMs), the AMF parked-message replay at adoption
+# (amf.activeActive.replayParkedOnAdoption), the UDSF early adoption (udsf.earlyAdoption)
+# and the n2-front revoked-seat rule (n2front.seatRevokedIsLost). Every key is absent by
+# default and then nothing is rendered (AD-547). Base: examples/fc-ha-setup3.yaml with the
+# seat lease TTL at 8 s (the lab's AMF value), so P 5850 fits under TTL - 850.
+suite: LIM-265 option C keys
+templates:
+  - templates/amf/deployment.yaml
+  - templates/smf/deployment.yaml
+  - templates/n2front/statefulset.yaml
+  - templates/configmap.yaml
+  - templates/healthz-configmap.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+set:
+  amf.activeActive.leaseTtlSeconds: 8
+  smf.activeActive.leaseTtlSeconds: 8
+tests:
+  - it: "U-OPTC-1 default: no serve bound, no replay switch on the AMF"
+    template: templates/amf/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_UDSF_SEAT_SERVE_MS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_AA_REPLAY_PARKED_ON_ADOPTION}
+          any: true
+
+  - it: "U-OPTC-2 default: no serve bound on the SMF"
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_SEAT_SERVE_MS}
+          any: true
+
+  - it: "U-OPTC-3 AMF P 5850 and the replay switch rendered"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 5850
+      amf.activeActive.replayParkedOnAdoption: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_UDSF_SEAT_SERVE_MS, value: "5850"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_AA_REPLAY_PARKED_ON_ADOPTION, value: "true"}
+
+  - it: "U-OPTC-4 P 0 is off: nothing rendered"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_UDSF_SEAT_SERVE_MS}
+          any: true
+
+  - it: "U-OPTC-5 SMF P 5850 rendered"
+    template: templates/smf/deployment.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    set:
+      smf.activeActive.seatServeMs: 5850
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "smf")].env
+          content: {name: SMF_UDSF_SEAT_SERVE_MS, value: "5850"}
+
+  - it: "U-OPTC-6 COND-33: P below 5850 refused at the Sentinel down-after 2000, the gap named"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 4450
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatServeMs 4450: below 5850 needs the Sentinel down-after-milliseconds at 1000 or less \\(today 2000\\): .* about 1400 ms on any Redis failover \\(COND-33"
+
+  - it: "U-OPTC-7 P below 1850 refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 1800
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatServeMs 1800: 1850 to the seat lease TTL x 1000 - 850 \\(7150 ms at leaseTtlSeconds 8\\)"
+
+  - it: "U-OPTC-8 P above TTL - 850 refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 7200
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatServeMs 7200: 1850 to the seat lease TTL x 1000 - 850 \\(7150 ms at leaseTtlSeconds 8\\)"
+
+  - it: "U-OPTC-9 P above the default serveMsMax 6000 refused, allowed with serveMsMax 7000"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 6500
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatServeMs 6500: above udsf.earlyAdoption.serveMsMax 6000 \\(UDSF_SERVE_MS_MAX\\)"
+
+  - it: "U-OPTC-9b P 6500 with serveMsMax 7000 rendered"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 6500
+      udsf.earlyAdoption.serveMsMax: 7000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_UDSF_SEAT_SERVE_MS, value: "6500"}
+
+  - it: "U-OPTC-10 P not a whole number refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: "5850ms"
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatServeMs 5850ms: a whole number of milliseconds"
+
+  - it: "U-OPTC-11 SMF P with an N4 seat address refused (LIM-256)"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.seatServeMs: 5850
+      smf.activeActive.n4Seat.addrs: ["192.168.26.114/32", "192.168.26.115/32"]
+      smf.activeActive.n4Seat.upfPeers: ["192.168.26.111/32", "192.168.26.113/32"]
+      smf.activeActive.n4Seat.masterInterface: enp2s0f1np1
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.activeActive.seatServeMs 5850 with smf.activeActive.n4Seat: not supported \\(LIM-256"
+
+  - it: "U-OPTC-12 the replay switch must be a bool"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.replayParkedOnAdoption: "yes"
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.replayParkedOnAdoption yes: true or false"
+
+  - it: "U-OPTC-13 n2-front: no N2F_SEAT_REVOKED_LOST by default"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.seatWatch: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_REVOKED_LOST}
+          any: true
+
+  - it: "U-OPTC-14 n2-front: seatRevokedIsLost true with the seat watch"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.seatWatch: true
+      n2front.seatRevokedIsLost: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_SEAT_REVOKED_LOST, value: "true"}
+
+  - it: "U-OPTC-15 n2-front: seatRevokedIsLost true without the seat watch refused"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.seatRevokedIsLost: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.seatRevokedIsLost true needs n2front.seatWatch true"
+
+  - it: "U-OPTC-16 n2-front: seatRevokedIsLost must be true or false"
+    template: templates/n2front/statefulset.yaml
+    set:
+      n2front.seatWatch: true
+      n2front.seatRevokedIsLost: maybe
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.seatRevokedIsLost maybe: true or false"

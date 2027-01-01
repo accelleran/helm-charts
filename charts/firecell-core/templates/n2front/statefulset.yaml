@@ -226,6 +226,13 @@ spec:
             - name: N2F_SEAT_UDSF_RPC_TIMEOUT_MS
               value: {{ include "firecell-5gc.wholeNumber" . | quote }}
             {{- end }}
+            {{- if not (kindIs "invalid" $n.seatRevokedIsLost) }}
+            # LIM-265 R1/R3b (D-88): a revoked seat (the first early adoption of its
+            # UEs) counts as lost, and its downlink N2 is dropped and counted. Off: a
+            # revoked seat reads as today (a K-20 revoke keeps today's reaction).
+            - name: N2F_SEAT_REVOKED_LOST
+              value: {{ ternary "true" "false" (eq (toString $n.seatRevokedIsLost) "true") | quote }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- if and (eq $c.name "sctp-holder") (not (kindIs "invalid" $n.holderStatsMs)) }}

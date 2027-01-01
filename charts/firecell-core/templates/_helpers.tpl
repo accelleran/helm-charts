@@ -2996,6 +2996,17 @@ lane1): no adoption of an orphaned seat's records before P2c / A-7b.
 {{- end -}}
 {{- $seatWatch = eq (toString $n.seatWatch) "true" -}}
 {{- end -}}
+{{- /* LIM-265 R1/R3b (D-88): n2front.seatRevokedIsLost (true or false; absent: nothing
+       rendered). N2F_SEAT_REVOKED_LOST on n2f: a revoked seat lease counts as lost and the
+       seat's downlink N2 is dropped. It reads the seat lease view, so it needs seatWatch. */ -}}
+{{- if not (kindIs "invalid" $n.seatRevokedIsLost) -}}
+{{- if not (has (toString $n.seatRevokedIsLost) (list "true" "false")) -}}
+{{- fail (printf "n2front.seatRevokedIsLost %v: true or false (N2F_SEAT_REVOKED_LOST on n2f, LIM-265)" $n.seatRevokedIsLost) -}}
+{{- end -}}
+{{- if and (eq (toString $n.seatRevokedIsLost) "true") (not $seatWatch) -}}
+{{- fail "n2front.seatRevokedIsLost true needs n2front.seatWatch true: the front learns a seat is revoked from the seat lease view (LIM-265 R1)" -}}
+{{- end -}}
+{{- end -}}
 {{- /* LIM-126: n2front.internalBind (podIp or off; absent: off, nothing rendered). podIp: the
        n2f logic gets N2F_INTERNAL_LOCAL_ADDRS=$(POD_IP), so each internal association to a seat
        is bound to the pod address and its INIT lists no Multus or gNB-facing address

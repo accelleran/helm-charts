@@ -652,6 +652,13 @@ spec:
             - name: SMF_AA_SEAT_LEASE_TTL_S
               value: {{ include "firecell-5gc.wholeNumber" $aa.leaseTtlSeconds | quote }}
             {{- end }}
+            {{- with (include "firecell-5gc.seatServeMs" (dict "root" $ "nf" "smf")) }}
+            # LIM-265 option C (D-88): the seat serve bound P. The seat pauses (N11, UDSF
+            # writes and N4 session messages) at its last granted renew's send + P -
+            # margin and sends P at acquire (udsf.earlyAdoption).
+            - name: SMF_UDSF_SEAT_SERVE_MS
+              value: {{ . | quote }}
+            {{- end }}
             {{- if not (kindIs "invalid" $aa.parkRecheckMarginMs) }}
             {{- $pm := include "firecell-5gc.wholeNumber" $aa.parkRecheckMarginMs }}
             {{- if or (eq $pm "") (lt (int64 $pm) 50) (gt (int64 $pm) 1000) }}
