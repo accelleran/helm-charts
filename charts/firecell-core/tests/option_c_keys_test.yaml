@@ -3,7 +3,8 @@
 # (amf.activeActive.replayParkedOnAdoption), the UDSF early adoption (udsf.earlyAdoption)
 # and the n2-front revoked-seat rule (n2front.seatRevokedIsLost). Every key is absent by
 # default and then nothing is rendered (AD-547). Base: examples/fc-ha-setup3.yaml with the
-# seat lease TTL at 8 s (the lab's AMF value), so P 5850 fits under TTL - 850.
+# seat lease TTL at 8 s (the lab's AMF value), so P 5850 fits under TTL - 850, and the
+# step-0 statement udsf.earlyAdoption.nfParserAcknowledged true.
 suite: LIM-265 option C keys
 templates:
   - templates/amf/deployment.yaml
@@ -19,6 +20,7 @@ values:
 set:
   amf.activeActive.leaseTtlSeconds: 8
   smf.activeActive.leaseTtlSeconds: 8
+  udsf.earlyAdoption.nfParserAcknowledged: true
 tests:
   - it: "U-OPTC-1 default: no serve bound, no replay switch on the AMF"
     template: templates/amf/deployment.yaml
@@ -179,3 +181,47 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "n2front.seatRevokedIsLost maybe: true or false"
+
+  - it: "U-OPTC-17 step 0: P without udsf.earlyAdoption.nfParserAcknowledged refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 5850
+      udsf.earlyAdoption.nfParserAcknowledged: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatServeMs 5850 needs udsf.earlyAdoption.nfParserAcknowledged true"
+
+  - it: "U-OPTC-18 P with this chart's Redis on appendfsync everysec refused"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.seatServeMs: 5850
+      udsf.redis.appendfsync: everysec
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.activeActive.seatServeMs 5850 needs udsf.redis.appendfsync always"
+
+  - it: "U-OPTC-19 R6: P with a node-local UDSF and no Cluster fallback refused"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 5850
+      global.sbi.nodeLocalServices: [udsf]
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      udsf.casOnJob.replicas: 2
+      udsf.clusterFallback: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "amf.activeActive.seatServeMs 5850 with a node-local UDSF needs its Cluster fallback"
+
+  - it: "U-OPTC-19b P with a node-local UDSF and its Cluster fallback rendered"
+    template: templates/amf/deployment.yaml
+    set:
+      amf.activeActive.seatServeMs: 5850
+      global.sbi.nodeLocalServices: [udsf]
+      udsf.replicas: 2
+      udsf.cmInRedis: true
+      udsf.casOnJob.replicas: 2
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "amf")].env
+          content: {name: AMF_UDSF_SEAT_SERVE_MS, value: "5850"}

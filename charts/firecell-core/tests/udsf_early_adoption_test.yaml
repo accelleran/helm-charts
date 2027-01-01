@@ -82,6 +82,7 @@ tests:
 
   - it: "U-EAC-7 enabled without the master guard refused"
     set:
+      udsf.earlyAdoption.nfParserAcknowledged: true
       udsf.earlyAdoption.enabled: true
       udsf.redis.durability: b
       udsf.redis.sentinel.writeFenceAcknowledged: true
@@ -91,6 +92,7 @@ tests:
 
   - it: "U-EAC-8 enabled with durability a refused"
     set:
+      udsf.earlyAdoption.nfParserAcknowledged: true
       udsf.earlyAdoption.enabled: true
       udsf.redis.sentinel.masterChangeGuardMs: 16500
     asserts:
@@ -99,6 +101,7 @@ tests:
 
   - it: "U-EAC-9 enabled with the guard and durability b: UDSF_EARLY_ADOPTION true"
     set:
+      udsf.earlyAdoption.nfParserAcknowledged: true
       udsf.earlyAdoption.enabled: true
       udsf.earlyAdoption.clockMs: 650
       udsf.redis.sentinel.masterChangeGuardMs: 16500
@@ -112,31 +115,68 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: UDSF_EARLY_CLOCK_MS, value: "650"}
 
-  - it: "U-EAC-10 enabled with AMF seats but no AMF serve bound refused (step 3 before 4)"
+  - it: "U-EAC-10 enabled with AMF and SMF seats but no AMF serve bound refused (step 3 before 4)"
+    values:
+      - ../examples/fc-ha-setup3.yaml
     set:
+      udsf.redis.persistence: null
       udsf.earlyAdoption.enabled: true
+      udsf.earlyAdoption.nfParserAcknowledged: true
       udsf.redis.sentinel.masterChangeGuardMs: 16500
       udsf.redis.durability: b
       udsf.redis.sentinel.writeFenceAcknowledged: true
-      amf.activeActive.enabled: true
-      amf.activeActive.preview: true
-      amf.activeActive.allowDirectSwitch: true
     asserts:
       - failedTemplate:
           errorPattern: "udsf.earlyAdoption.enabled needs amf.activeActive.seatServeMs on the AMF seats"
 
-  - it: "U-EAC-11 enabled with AMF seats and P 5850: rendered"
+  - it: "U-EAC-10b enabled with the AMF bound but no SMF serve bound refused"
+    values:
+      - ../examples/fc-ha-setup3.yaml
+    set:
+      udsf.redis.persistence: null
+      udsf.earlyAdoption.enabled: true
+      udsf.earlyAdoption.nfParserAcknowledged: true
+      udsf.redis.sentinel.masterChangeGuardMs: 16500
+      udsf.redis.durability: b
+      udsf.redis.sentinel.writeFenceAcknowledged: true
+      amf.activeActive.leaseTtlSeconds: 8
+      amf.activeActive.seatServeMs: 5850
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.enabled needs smf.activeActive.seatServeMs on the SMF seats"
+
+  - it: "U-EAC-11 enabled with AMF and SMF seats at P 5850: rendered"
+    values:
+      - ../examples/fc-ha-setup3.yaml
+    set:
+      udsf.redis.persistence: null
+      udsf.earlyAdoption.enabled: true
+      udsf.earlyAdoption.nfParserAcknowledged: true
+      udsf.redis.sentinel.masterChangeGuardMs: 16500
+      udsf.redis.durability: b
+      udsf.redis.sentinel.writeFenceAcknowledged: true
+      amf.activeActive.leaseTtlSeconds: 8
+      amf.activeActive.seatServeMs: 5850
+      smf.activeActive.leaseTtlSeconds: 8
+      smf.activeActive.seatServeMs: 5850
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_ADOPTION, value: "true"}
+
+  - it: "U-EAC-12 step 0: enabled without nfParserAcknowledged refused"
     set:
       udsf.earlyAdoption.enabled: true
       udsf.redis.sentinel.masterChangeGuardMs: 16500
       udsf.redis.durability: b
       udsf.redis.sentinel.writeFenceAcknowledged: true
-      amf.activeActive.enabled: true
-      amf.activeActive.preview: true
-      amf.activeActive.allowDirectSwitch: true
-      amf.activeActive.leaseTtlSeconds: 8
-      amf.activeActive.seatServeMs: 5850
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: UDSF_EARLY_ADOPTION, value: "true"}
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.enabled needs udsf.earlyAdoption.nfParserAcknowledged true"
+
+  - it: "U-EAC-13 nfParserAcknowledged must be a bool, and is not rendered"
+    set:
+      udsf.earlyAdoption.nfParserAcknowledged: "yes"
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.nfParserAcknowledged yes: true or false"

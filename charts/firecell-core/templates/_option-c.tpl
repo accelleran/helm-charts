@@ -22,7 +22,14 @@ Bounds (LLD §1.1, §2.7, COND-33):
   value at down-after 2000 (the measured F_r,max 4.47 s + I 0.5 + margin 0.85);
   below it every seat's gates close for about 5850 - P ms on any Redis failover;
 - SMF: not with an N4 seat address (LIM-256: the pause is off there, so the seat
-  would give up at P and a Redis failover would end SMF seats).
+  would give up at P and a Redis failover would end SMF seats);
+- step 0 (LLD §3.1): udsf.earlyAdoption.nfParserAcknowledged true, i.e. every AMF
+  and SMF image reads the seat lease owner header tail-tolerantly, since a lease
+  that stores serveMs makes the UDSF append servingInMs and revoked to it;
+- R6: with a node-local UDSF, the Cluster fallback Service (udsf.clusterFallback),
+  so a seat whose own node's UDSF is down keeps its renew streak;
+- this chart's Redis with appendfsync always (LLD §2.6 ii: a restart from the AOF
+  must not lose a granted renew).
 */ -}}
 {{- define "firecell-5gc.seatServeMs" -}}
 {{- $root := .root -}}
@@ -50,6 +57,15 @@ Bounds (LLD §1.1, §2.7, COND-33):
 {{- $s := include "firecell-5gc.udsfRedisSentinelSettings" $root | fromYaml -}}
 {{- if and (lt (int64 $p) 5850) (gt (int64 $s.downAfterMs) 1000) -}}
 {{- fail (printf "%s.activeActive.seatServeMs %s: below 5850 needs the Sentinel down-after-milliseconds at 1000 or less (today %v): at down-after 2000 every seat's gates would close for about %d ms on any Redis failover (COND-33, D-88)" $nf $p $s.downAfterMs (sub 5850 (int64 $p))) -}}
+{{- end -}}
+{{- if ne (toString $ea.nfParserAcknowledged) "true" -}}
+{{- fail (printf "%s.activeActive.seatServeMs %s needs udsf.earlyAdoption.nfParserAcknowledged true: every AMF and SMF image must read the seat lease owner header tail-tolerantly (LLD-LIM-265 step 0) before any lease stores serveMs" $nf $p) -}}
+{{- end -}}
+{{- if and $root.Values.udsf.enabled (eq (include "firecell-5gc.sbiNodeLocal" (dict "root" $root "nf" "udsf")) "Local") (not (include "firecell-5gc.udsfFallbackService" $root)) -}}
+{{- fail (printf "%s.activeActive.seatServeMs %s with a node-local UDSF needs its Cluster fallback (udsf.clusterFallback true, clients on this chart's UDSF): a seat whose own node's UDSF is down would lose its renew streak and its seat after P (LLD-LIM-265 §2.4 b, R6)" $nf $p) -}}
+{{- end -}}
+{{- if and $root.Values.udsf.enabled (ne (toString ($root.Values.udsf.redis.appendfsync | default "always")) "always") -}}
+{{- fail (printf "%s.activeActive.seatServeMs %s needs udsf.redis.appendfsync always: a Redis restart from its AOF must not lose a granted renew (LLD-LIM-265 §2.6 ii)" $nf $p) -}}
 {{- end -}}
 {{- if and (eq $nf "smf") (include "firecell-5gc.smfN4Seat" $root) -}}
 {{- fail (printf "smf.activeActive.seatServeMs %s with smf.activeActive.n4Seat: not supported (LIM-256: the LIM-254 pause is off with an N4 seat address, so the seat would give up at P and a Redis failover would end SMF seats)" $p) -}}
@@ -95,7 +111,15 @@ bound P > 0.
 {{- fail (printf "udsf.earlyAdoption.serveMsMax %v: a whole number of milliseconds 1850-14150 (UDSF_SERVE_MS_MAX: the largest serve bound an acquire may store)" $ea.serveMsMax) -}}
 {{- end -}}
 {{- end -}}
+{{- if not (kindIs "invalid" $ea.nfParserAcknowledged) -}}
+{{- if not (kindIs "bool" $ea.nfParserAcknowledged) -}}
+{{- fail (printf "udsf.earlyAdoption.nfParserAcknowledged %v: true or false" $ea.nfParserAcknowledged) -}}
+{{- end -}}
+{{- end -}}
 {{- if $on -}}
+{{- if ne (toString $ea.nfParserAcknowledged) "true" -}}
+{{- fail "udsf.earlyAdoption.enabled needs udsf.earlyAdoption.nfParserAcknowledged true: every AMF and SMF image must read the seat lease owner header tail-tolerantly (LLD-LIM-265 step 0)" -}}
+{{- end -}}
 {{- $redis := include "firecell-5gc.udsfRedisAddr" $root | fromYaml -}}
 {{- if ne $redis.mode "sentinel-sidecar" -}}
 {{- fail "udsf.earlyAdoption.enabled needs udsf.redis.mode sentinel-sidecar: the early adoption relies on the master guard after a Redis master change (LLD-LIM-265 §2.6)" -}}
