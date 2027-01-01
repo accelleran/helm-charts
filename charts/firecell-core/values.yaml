@@ -782,6 +782,21 @@ udsf:
     # CONFIG REWRITE, no roll), and its own W-4 change (one per release).
     # Unsetting it again leaves the copies as they are; set 0 to turn it off.
     # latencyMonitorThresholdMs: 100
+    # LIM-265 placement (D-87 addendum 2): Valkey replica-priority per copy,
+    # by ordinal (udsf-redis-0 first), each 1..1000. Sentinel promotes the
+    # reachable replica with the lowest non-zero value, so a lower value makes
+    # that copy the preferred primary; all stay promotable (0 is refused).
+    # The ordinal stays on its node only while its PVC is node-local (the
+    # cluster's default StorageClass, local-path on k3s): check which node
+    # each udsf-redis-<n> runs on before choosing. Unset: not rendered, the
+    # copies keep what they have (Valkey default 100). Set: written to
+    # udsf-redis-w4-state and set on every live copy by the
+    # udsf-redis-converge hook (CONFIG SET + CONFIG REWRITE, no roll; it fails
+    # if a copy is down), its own W-4 change (one per release). It does not
+    # move the primary: a planned switch (scripts/udsf-redis-switch.sh -t <n>)
+    # does. Unsetting it again leaves the copies as they are; set every entry
+    # to 100 to go back. A copy past the end of the list is not touched.
+    # replicaPriority: [100, 50, 100]
     # Revision of the agent scripts (the immutable ConfigMap
     # udsf-redis-agent-r<templateRevision>); a change is a planned Redis
     # roll and counts as the one change of its release.
