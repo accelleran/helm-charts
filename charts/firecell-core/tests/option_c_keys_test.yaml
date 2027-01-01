@@ -257,12 +257,21 @@ tests:
       - failedTemplate:
           errorPattern: "amf.activeActive.seatServeMs 5850 with global.sbi.oauth2 on: not supported yet \\(LIM-286"
 
-  - it: "U-OPTC-23 LIM-286: SMF P with OAuth2 on and no AMF P rendered (the AMF rules apply to the AMF only)"
+  - it: "U-OPTC-23 LIM-286: SMF P with OAuth2 on refused (the SMF drops P too)"
+    template: templates/smf/deployment.yaml
+    set:
+      smf.activeActive.seatServeMs: 5850
+      global.sbi.oauth2.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "smf.activeActive.seatServeMs 5850 with global.sbi.oauth2 on: not supported yet \\(LIM-286.*so the SMF drops P"
+
+  - it: "U-OPTC-24 LIM-286: SMF P needs no AMF SBI serve gate"
     template: templates/smf/deployment.yaml
     documentSelector: {path: kind, value: StatefulSet}
     set:
       smf.activeActive.seatServeMs: 5850
-      global.sbi.oauth2.enabled: true
+      amf.activeActive.sbiServeGate: false
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "smf")].env
