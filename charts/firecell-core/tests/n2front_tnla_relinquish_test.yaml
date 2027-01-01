@@ -1,0 +1,103 @@
+# LIM-268 (cn5g-n2-front#75): n2front.tnla.quietRereadMs, relinquish and relinquishGraceMs
+# render N2F_TNLA_QUIET_REREAD_MS, N2F_TNLA_RELINQUISH (1/0) and N2F_TNLA_RELINQUISH_GRACE_MS on
+# n2f, only with mode multi and only when set (unset: the n2f defaults 10000, off, 60000).
+# Base: examples/fc-ha-setup3.yaml (two endpoints).
+suite: N2 front multi-TNLA writer release (LIM-268)
+templates:
+  - templates/n2front/statefulset.yaml
+capabilities:
+  majorVersion: "1"
+  minorVersion: "35"
+values:
+  - ../examples/fc-ha-setup3.yaml
+tests:
+  - it: "U-LIM268-C1 multi, keys unset: none of the three rendered"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_RELINQUISH}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_QUIET_REREAD_MS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_RELINQUISH_GRACE_MS}
+          any: true
+
+  - it: "U-LIM268-C2 multi, relinquish true and both times: rendered on n2f only"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.relinquish: true
+      n2front.tnla.quietRereadMs: 15000
+      n2front.tnla.relinquishGraceMs: 90000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_RELINQUISH, value: "1"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_QUIET_REREAD_MS, value: "15000"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_RELINQUISH_GRACE_MS, value: "90000"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_TNLA_RELINQUISH}
+          any: true
+
+  - it: "U-LIM268-C3 relinquish false: rendered as 0 (explicitly off)"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.relinquish: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_RELINQUISH, value: "0"}
+
+  - it: "U-LIM268-C4 mode single: relinquish set renders nothing"
+    set:
+      n2front.tnla.relinquish: true
+      n2front.tnla.relinquishGraceMs: 90000
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_RELINQUISH}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_RELINQUISH_GRACE_MS}
+          any: true
+
+  - it: "U-LIM268-C5 relinquish quoted: refused"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.relinquish: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.relinquish true: true or false, unquoted"
+
+  - it: "U-LIM268-C6 relinquishGraceMs below 10000: refused"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.relinquishGraceMs: 5000
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.relinquishGraceMs 5000: a whole number 10000-3600000"
+
+  - it: "U-LIM268-C7 quietRereadMs above 600000: refused"
+    set:
+      n2front.tnla.mode: multi
+      n2front.seatWatch: true
+      n2front.tnla.quietRereadMs: 700000
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.quietRereadMs 700000: a whole number 1000-600000"
