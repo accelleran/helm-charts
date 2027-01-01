@@ -10,7 +10,8 @@ firecell-5gc.udsfRedisW4 emits the W-4 state as YAML (fromYaml):
   set (LIM-265; the same rule), and replicaPriority only when
   udsf.redis.replicaPriority is set (LIM-265 placement, D-87 addendum 2; the
   same rule): the list as given, comma-joined, and only when the live state
-  already shows layout statefulset (the hook applies it only then).
+  shows layout statefulset with the same instances (the hook then reaches
+  every copy). It is not counted in the one change per release.
 It is also the content of the udsf-redis-w4-state ConfigMap, which the next
 release compares against (one change per release).
 */ -}}
@@ -51,11 +52,15 @@ latencyMonitorThresholdMs: {{ $l | quote }}
 {{- end }}
 {{- $ps = append $ps $p }}
 {{- end }}
-{{- /* Recorded only once the live state shows layout statefulset: the converge
-       hook (the only thing that applies it) runs only then, so a first
-       StatefulSet release leaves it out and the next release applies it. */}}
+{{- /* Recorded only when the live state shows layout statefulset with the
+       instances this release asks for: the converge hook (the only thing that
+       applies it) then reaches every copy. Otherwise (a first StatefulSet
+       release, an instances change) it is left out, and the first release
+       after that applies it. Not a W-4 step: it is not counted in the one
+       change per release (a CONFIG SET of replica-priority moves no data). */}}
 {{- $lv := lookup "v1" "ConfigMap" .Values.global.namespace "udsf-redis-w4-state" }}
-{{- if and $lv $lv.data (eq (index $lv.data "layout" | default "") "statefulset") }}
+{{- $wantN := ternary "1" ($r.instances | toString) (kindIs "invalid" $r.instances) }}
+{{- if and $lv $lv.data (eq (index $lv.data "layout" | default "") "statefulset") (eq (index $lv.data "instances" | default "" | toString) $wantN) }}
 replicaPriority: {{ join "," $ps | quote }}
 {{- end }}
 {{- end }}
@@ -189,13 +194,13 @@ against the live udsf-redis-w4-state ConfigMap (W-4 §3 validation).
 {{- fail "udsf.redis.layout statefulset -> standalone is not a W-4 step: the standalone Redis would start empty and every UDSF record and lease would be lost. Stay on layout statefulset (instances 1, durability a is the non-HA state)" -}}
 {{- end -}}
 {{- $changed := list -}}
-{{- range $k := list "layout" "instances" "durability" "failover" "appendfsync" "templateRevision" "replDisklessSyncDelay" "latencyMonitorThresholdMs" "replicaPriority" -}}
+{{- range $k := list "layout" "instances" "durability" "failover" "appendfsync" "templateRevision" "replDisklessSyncDelay" "latencyMonitorThresholdMs" -}}
 {{- if ne (index $prev $k | default "" | toString) (index $w $k | default "" | toString) -}}
 {{- $changed = append $changed $k -}}
 {{- end -}}
 {{- end -}}
 {{- if gt (len $changed) 1 -}}
-{{- fail (printf "udsf.redis: this release changes %s; W-4 allows one of layout, instances, durability, failover, appendfsync, templateRevision, replDisklessSyncDelay, latencyMonitorThresholdMs and replicaPriority per release (LLD-REDIS-HA §9.7, W-4 §3). Split it into one release per step" (join ", " $changed)) -}}
+{{- fail (printf "udsf.redis: this release changes %s; W-4 allows one of layout, instances, durability, failover, appendfsync, templateRevision, replDisklessSyncDelay and latencyMonitorThresholdMs per release (LLD-REDIS-HA §9.7, W-4 §3). Split it into one release per step" (join ", " $changed)) -}}
 {{- end -}}
 {{- $steps := dict "a" 0 "b-redis" 1 "b" 2 -}}
 {{- $pd := index $prev "durability" | default "a" -}}

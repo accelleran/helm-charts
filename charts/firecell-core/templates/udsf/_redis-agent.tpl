@@ -161,9 +161,8 @@ redis-ready.sh: |
 {{- /* Seed redis.conf / sentinel.conf (first boot of a PVC only; later
        changes go through the converge hook). Param: root.
        FIXME(LIM-275): udsf.redis.replicaPriority is not in the seed (one
-       seed for every copy): a copy whose PVC is re-created, or one added
-       by an instances raise, starts at the Valkey default 100 until a
-       release changes replicaPriority again, so
+       seed for every copy): a copy whose PVC is re-created starts at the
+       Valkey default 100 until a release changes replicaPriority again, so
        the preferred primary can quietly lose its lower value. */ -}}
 {{- define "firecell-5gc.udsfRedisSeedFiles" -}}
 {{- $r := .Values.udsf.redis -}}
