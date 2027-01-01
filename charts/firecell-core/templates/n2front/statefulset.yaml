@@ -186,6 +186,7 @@ spec:
               value: {{ index $chk.tnla (index $k 0) | toString | quote }}
             {{- end }}
             {{- end }}
+            {{- include "firecell-5gc.n2frontNgcStoreEnv" $ | nindent 12 }}
             {{- end }}
             {{- end }}
             {{- if and (eq $c.name "sctp-holder") (not (kindIs "invalid" $n.holderStatsMs)) }}
@@ -325,7 +326,8 @@ spec:
               mountPath: /run/n2f
             {{- /* sctp-holder: client certificate for the UDSF. n2f: the MnS on 9091 serves mutual
                    TLS with the same files; without them it would stay cleartext. */}}
-            {{- if and $.Values.global.sbi.tls.enabled (or (eq $c.name "sctp-holder") $chk.mnsOn) }}
+            {{- /* n2f in multi-TNLA mode also reads them for the NG-C image store (N2F_NGC_UDSF_TLS_*). */}}
+            {{- if and $.Values.global.sbi.tls.enabled (or (eq $c.name "sctp-holder") $chk.mnsOn (eq $chk.tnla.mode "multi")) }}
             - name: sbi-tls
               mountPath: /etc/firecell/sbi-tls
               readOnly: true
