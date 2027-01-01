@@ -77,8 +77,10 @@ Bounds (LLD §1.1, §2.7, COND-33):
 {{- /*
 The UDSF early adoption env (udsf.earlyAdoption), one item per key that is set.
 enabled true is step 4 of the LLD and needs: the Sentinel sidecar with the master
-guard on, durability b, and every active-active seat NF of this chart with a serve
-bound P > 0.
+guard on, every grant acknowledged by a replica (WAIT and NF-wide durability, from
+udsf.redis.durability b on layout statefulset or udsf.redis.sentinel on a
+standalone sidecar), and every enabled active-active seat NF of this chart with a
+serve bound P > 0.
 */ -}}
 {{- define "firecell-5gc.udsfEarlyAdoptionEnv" -}}
 {{- $root := .root -}}
@@ -127,10 +129,13 @@ bound P > 0.
 {{- if not (gt (int64 ($root.Values.udsf.redis.sentinel.masterChangeGuardMs | default 0)) 0) -}}
 {{- fail "udsf.earlyAdoption.enabled needs udsf.redis.sentinel.masterChangeGuardMs above 0: a promoted copy may lack granted renews, so every adoption after a master change waits the guard window (LLD-LIM-265 §2.6)" -}}
 {{- end -}}
-{{- if ne ($root.Values.udsf.redis.durability | default "a") "b" -}}
-{{- fail "udsf.earlyAdoption.enabled needs udsf.redis.durability b: every grant acknowledged by a replica (WAIT), else an old master cut off from its replicas could still grant (LLD-LIM-265 §2.6)" -}}
+{{- /* The resolved client settings: layout statefulset takes them from
+       udsf.redis.durability, a standalone sentinel-sidecar from
+       udsf.redis.sentinel.waitMs and nfWideDurable. */ -}}
+{{- if or (le (int64 ($redis.waitMs | default 0)) 0) (ne (toString $redis.nfWideDurable) "true") -}}
+{{- fail (printf "udsf.earlyAdoption.enabled needs every lease grant acknowledged by a replica: UDSF_WAIT_MS above 0 and UDSF_NFWIDE_DURABLE true (layout statefulset: udsf.redis.durability b; a standalone sentinel-sidecar: udsf.redis.sentinel.waitMs and nfWideDurable), else an old master cut off from its replicas could still grant (LLD-LIM-265 §2.6; now waitMs %v, nfWideDurable %v)" $redis.waitMs $redis.nfWideDurable) -}}
 {{- end -}}
-{{- if and (include "firecell-5gc.amfAaWorkload" $root) (not (include "firecell-5gc.seatServeMs" (dict "root" $root "nf" "amf"))) -}}
+{{- if and $root.Values.amf.enabled (include "firecell-5gc.amfAaWorkload" $root) (not (include "firecell-5gc.seatServeMs" (dict "root" $root "nf" "amf"))) -}}
 {{- fail "udsf.earlyAdoption.enabled needs amf.activeActive.seatServeMs on the AMF seats (step 3 before step 4, LLD-LIM-265 §4)" -}}
 {{- end -}}
 {{- if and (include "firecell-5gc.smfAaWorkload" $root) (not (include "firecell-5gc.seatServeMs" (dict "root" $root "nf" "smf"))) -}}

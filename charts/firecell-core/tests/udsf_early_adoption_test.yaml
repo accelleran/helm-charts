@@ -97,7 +97,7 @@ tests:
       udsf.redis.sentinel.masterChangeGuardMs: 16500
     asserts:
       - failedTemplate:
-          errorPattern: "udsf.earlyAdoption.enabled needs udsf.redis.durability b"
+          errorPattern: "udsf.earlyAdoption.enabled needs every lease grant acknowledged by a replica: UDSF_WAIT_MS above 0 and UDSF_NFWIDE_DURABLE true .*now waitMs 0, nfWideDurable false"
 
   - it: "U-EAC-9 enabled with the guard and durability b: UDSF_EARLY_ADOPTION true"
     set:
@@ -180,3 +180,56 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "udsf.earlyAdoption.nfParserAcknowledged yes: true or false"
+
+  - it: "U-EAC-14 standalone sentinel-sidecar with WAIT and NF-wide durability: enabled rendered"
+    set:
+      udsf.redis.layout: standalone
+      udsf.redis.instances: null
+      udsf.redis.mode: sentinel-sidecar
+      udsf.redis.sentinel.writeFenceAcknowledged: true
+      udsf.redis.sentinel.instances: ["10.0.0.1:26379", "10.0.0.2:26379", "10.0.0.3:26379"]
+      udsf.redis.sentinel.waitMs: 200
+      udsf.redis.sentinel.nfWideDurable: true
+      udsf.redis.sentinel.masterChangeGuardMs: 16500
+      udsf.earlyAdoption.enabled: true
+      udsf.earlyAdoption.nfParserAcknowledged: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_ADOPTION, value: "true"}
+
+  - it: "U-EAC-15 standalone sentinel-sidecar with waitMs 0 refused, whatever udsf.redis.durability says"
+    set:
+      udsf.redis.layout: standalone
+      udsf.redis.instances: null
+      udsf.redis.mode: sentinel-sidecar
+      udsf.redis.sentinel.writeFenceAcknowledged: true
+      udsf.redis.sentinel.instances: ["10.0.0.1:26379", "10.0.0.2:26379", "10.0.0.3:26379"]
+      udsf.redis.sentinel.waitMs: 0
+      udsf.redis.sentinel.nfWideDurable: false
+      udsf.redis.durability: b
+      udsf.redis.sentinel.masterChangeGuardMs: 16500
+      udsf.earlyAdoption.enabled: true
+      udsf.earlyAdoption.nfParserAcknowledged: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "udsf.earlyAdoption.enabled needs every lease grant acknowledged by a replica"
+
+  - it: "U-EAC-16 a disabled AMF with leftover seat settings needs no serve bound"
+    values:
+      - ../examples/fc-ha-setup3.yaml
+    set:
+      udsf.redis.persistence: null
+      amf.enabled: false
+      n2front.enabled: false
+      udsf.earlyAdoption.enabled: true
+      udsf.earlyAdoption.nfParserAcknowledged: true
+      udsf.redis.sentinel.masterChangeGuardMs: 16500
+      udsf.redis.durability: b
+      udsf.redis.sentinel.writeFenceAcknowledged: true
+      smf.activeActive.leaseTtlSeconds: 8
+      smf.activeActive.seatServeMs: 5850
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UDSF_EARLY_ADOPTION, value: "true"}
