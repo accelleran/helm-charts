@@ -84,6 +84,9 @@ while getopts "n:p:w:d:t:yh" o; do
 done
 case "$pause_ms$wait_ms$hold_ms" in *[!0-9]*) echo "-p, -w and -d take whole milliseconds" >&2; exit 2 ;; esac
 case "$target" in *[!0-9]*) echo "-t takes a copy ordinal (udsf-redis-<n>)" >&2; exit 2 ;; esac
+# Step 3 must end inside the pause (with room for step 4): a replica wait
+# that outlasts the pause would let writes resume before the failover.
+[ "$wait_ms" -lt "$pause_ms" ] || { echo "-w ($wait_ms) must be below -p ($pause_ms)" >&2; exit 2; }
 
 log() { echo "$(date -u +%H:%M:%S.%3N) $*"; }
 die() { log "FAIL: $*"; exit 1; }
@@ -109,6 +112,12 @@ done
 o=$(( (p + 1) % n ))
 named="$(sc "$o" SENTINEL get-master-addr-by-name udsf | head -n 1 | tr -d '\r')"
 [ -n "$named" ] || die "the Sentinel on udsf-redis-$o does not monitor udsf (failover off?)"
+# The Sentinels must name the copy that is paused below, by its announce
+# address (RH-13): else the failover could promote a replica of another
+# master.
+pip="$(rc "$p" CONFIG GET replica-announce-ip | tr -d '\r' | sed -n 2p)"
+[ -n "$pip" ] || die "udsf-redis-$p: no replica-announce-ip, cannot match the Sentinel's master"
+[ "$named" = "$pip" ] || die "the Sentinel on udsf-redis-$o names $named, but the primary udsf-redis-$p announces $pip"
 log "primary udsf-redis-$p; the Sentinel on udsf-redis-$o names $named"
 
 # offsets <ordinal>: "<master offset> <online replicas> <online replicas at it>"
@@ -166,7 +175,8 @@ restore_prio() {
   return $rc
 }
 if [ -n "$target" ]; then
-  trap 'restore_prio' EXIT
+  # A failed restore fails the run (exit 1 when it would have been 0).
+  trap 'st=$?; restore_prio || { [ "$st" != 0 ] || st=1; }; exit "$st"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
   for i in "${!want[@]}"; do
@@ -229,6 +239,7 @@ while :; do
   [ $(( $(ms) - t0 )) -lt "$WAIT" ] || { log "FAIL: replicas not at offset $m ($at of $on); no switch"; exit 1; }
 done
 log "all $on online replica(s) at offset $m"
+[ $(( $(ms) - t0 )) -lt "$PAUSE" ] || { log "FAIL: the pause ended during the replica wait; no switch"; exit 1; }
 out=$(valkey-cli -p 26379 SENTINEL FAILOVER udsf 2>&1 | tr -d "\r")
 [ "$out" = OK ] || { log "FAIL: SENTINEL FAILOVER: $out; no switch"; exit 1; }
 log "SENTINEL FAILOVER udsf sent"
