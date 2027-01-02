@@ -134,3 +134,59 @@ tests:
       - contains:
           path: spec.template.spec.containers[?(@.name == "n2f")].env
           content: {name: N2F_TNLA_PEERS, value: "0=fd00::150,1=fd00::151"}
+
+  - it: "multi: gnbs rendered lower-cased as one comma list"
+    set:
+      n2front.tnla.mode: multi
+      n2front.tnla.gnbs: ["99F999-00000001-22", " x-0a0b "]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_GNBS, value: "99f999-00000001-22,x-0a0b"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sctp-holder")].env
+          content: {name: N2F_TNLA_GNBS}
+          any: true
+
+  - it: "multi: empty gnbs renders nothing (every gNB)"
+    set:
+      n2front.tnla.mode: multi
+      n2front.tnla.gnbs: []
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_GNBS}
+          any: true
+
+  - it: "single ignores gnbs"
+    set:
+      n2front.tnla.gnbs: ["99f999-00000001-22"]
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "n2f")].env
+          content: {name: N2F_TNLA_GNBS}
+          any: true
+
+  - it: "refused: a gnbs entry that is no gNB key"
+    set:
+      n2front.tnla.mode: multi
+      n2front.tnla.gnbs: ["gnb-411"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.gnbs\\[0\\] \"gnb-411\": a gNB as the front names it"
+
+  - it: "refused: a gnbs entry given twice"
+    set:
+      n2front.tnla.mode: multi
+      n2front.tnla.gnbs: ["99f999-00000001-22", "99F999-00000001-22"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "given twice"
+
+  - it: "refused: gnbs that is not a list"
+    set:
+      n2front.tnla.mode: multi
+      n2front.tnla.gnbs: "99f999-00000001-22"
+    asserts:
+      - failedTemplate:
+          errorPattern: "n2front.tnla.gnbs .*: a list of gNBs"

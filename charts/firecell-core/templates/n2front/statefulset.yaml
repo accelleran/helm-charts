@@ -186,6 +186,33 @@ spec:
               value: {{ index $chk.tnla (index $k 0) | toString | quote }}
             {{- end }}
             {{- end }}
+            {{- if hasKey $chk.tnla "gnbs" }}
+            # n2front.tnla.gnbs: only these gNBs are advertised the peers; the others stay single-TNLA.
+            - name: N2F_TNLA_GNBS
+              value: {{ $chk.tnla.gnbs | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if $chk.seatWatch }}
+            # LIM-124 (n2front.seatWatch): the logic polls the AMF seat leases (GET
+            # oai/leases?kind=amf every 500 ms) on the holder's UDSF; a seat whose lease is not
+            # held is not live, and its UEs go to the adopter seat instead of being held for it.
+            # N2F_SEAT_UDSF_* turn on that poll only (not the NG-C image store, not the TNLA view).
+            - name: N2F_SEAT_UDSF_URI
+              value: {{ printf "%s://%s:%v" (ternary "https" "http" $.Values.global.sbi.tls.enabled) ($.Values.udsf.host | default $.Values.udsf.serviceName | default "oai-udsf") ($.Values.udsf.sbiPort | default 8080) | quote }}
+            {{- if $.Values.global.sbi.tls.enabled }}
+            - name: N2F_SEAT_UDSF_TLS_CA
+              value: /etc/firecell/sbi-tls/ca.crt
+            {{- if $.Values.global.sbi.tls.requireClientCert }}
+            - name: N2F_SEAT_UDSF_TLS_CERT
+              value: /etc/firecell/sbi-tls/tls.crt
+            - name: N2F_SEAT_UDSF_TLS_KEY
+              value: /etc/firecell/sbi-tls/tls.key
+            {{- end }}
+            {{- end }}
+            {{- with $n.udsfRpcTimeoutMs }}
+            - name: N2F_SEAT_UDSF_RPC_TIMEOUT_MS
+              value: {{ include "firecell-5gc.wholeNumber" . | quote }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- if and (eq $c.name "sctp-holder") (not (kindIs "invalid" $n.holderStatsMs)) }}
@@ -203,6 +230,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+            {{- if eq $chk.internalBind "podIp" }}
+            # LIM-126: the internal associations to the seats bound to the pod address only
+            # (after POD_IP: $(VAR) expands only a variable defined earlier in the list).
+            - name: N2F_INTERNAL_LOCAL_ADDRS
+              value: "$(POD_IP)"
+            {{- end }}
             - name: N2F_MNS
               value: {{ ternary "1" "0" $chk.mnsOn | quote }}
             {{- end }}
@@ -219,6 +252,12 @@ spec:
                   fieldPath: metadata.uid
             - name: N2F_UDSF_URI
               value: {{ printf "%s://%s:%v" (ternary "https" "http" $.Values.global.sbi.tls.enabled) ($.Values.udsf.host | default $.Values.udsf.serviceName | default "oai-udsf") ($.Values.udsf.sbiPort | default 8080) | quote }}
+            {{- with include "firecell-5gc.udsfFallbackUri" $ }}
+            # LIM-146: asked only when the node-local UDSF gives no usable answer (a UDSF roll
+            # on this node), so the leases outlive it (cn5g-n2-front N2F_UDSF_FALLBACK_URI).
+            - name: N2F_UDSF_FALLBACK_URI
+              value: {{ . | quote }}
+            {{- end }}
             {{- if $.Values.global.sbi.tls.enabled }}
             - name: N2F_UDSF_TLS_CA
               value: /etc/firecell/sbi-tls/ca.crt
@@ -324,8 +363,9 @@ spec:
             - name: run-n2f
               mountPath: /run/n2f
             {{- /* sctp-holder: client certificate for the UDSF. n2f: the MnS on 9091 serves mutual
-                   TLS with the same files; without them it would stay cleartext. */}}
-            {{- if and $.Values.global.sbi.tls.enabled (or (eq $c.name "sctp-holder") $chk.mnsOn) }}
+                   TLS with the same files; without them it would stay cleartext. Its seat lease
+                   poll reads the same files too (n2front.seatWatch, LIM-124). */}}
+            {{- if and $.Values.global.sbi.tls.enabled (or (eq $c.name "sctp-holder") $chk.mnsOn (and (eq $c.name "n2f") $chk.seatWatch)) }}
             - name: sbi-tls
               mountPath: /etc/firecell/sbi-tls
               readOnly: true

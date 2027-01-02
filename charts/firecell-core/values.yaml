@@ -141,6 +141,17 @@ global:
     # nrf (AMF-NRF-DEADBACKEND-F1) needs nrf.activeActive with 2 or more replicas; every NF
     # and the NMS (NRF MnS) then call the NRF replica on their own node.
     # nodeLocalServices: [ausf, udm, udsf, eir, nrf]
+    # LIM-94: how those Services keep a call on the caller's node. Local (default): only the
+    # copy on that node (internalTrafficPolicy Local), so while it is not Ready (a rolling
+    # update: ~4 s for the UDSF on fc-ha) calls from that node fail. PreferSameNode: the copy on
+    # that node, another node's while it has none (trafficDistribution PreferSameNode,
+    # Kubernetes 1.35 or later, refused below; with helm template pass --kube-version).
+    # PreferSameNode needs the service proxy to implement it: Cilium only with kube-proxy
+    # replacement AND loadBalancer.serviceTopology=true (default false; false on fc-ha). Without
+    # that it is inert and worse than Local: the Service behaves as Cluster, so after a node
+    # loss calls go to the lost node's pods for ~16 s. Check cilium#48348 (terminating
+    # backends dropped with service topology) on the cluster's Cilium version first.
+    # nodeLocalTraffic: PreferSameNode
     tls:
       enabled: true
       # Mutual TLS: a client must present a certificate the CA verifies. verifyPeer: the NFs verify
@@ -282,15 +293,21 @@ ha:
     # a whole number of seconds, or never (no seconds: never evicted). Appended to
     # global.tolerations (a key already there is left alone) unless the workload sets
     # tolerations itself (<nf>.tolerations, even []). Classes: fenced = lease-fenced
-    # two-copy workloads (AMF, SMF and NSSF warm standby, AMF/SMF seats, NRF with 2 or
-    # more active-active replicas); stateless = single copies without a fence (AUSF,
-    # UDM, UDR, PCF, NEF, EIR, UDSF front, single NRF/NSSF/AMF/SMF, ext-dn, ACS agent);
-    # nodeBound = tied to one node (the hostNetwork IMS pods). A workload's own class:
-    # <nf>.ha.nodeLossClass (fenced, stateless or nodeBound; for the IMS pods also
-    # ims.ha.nodeLossClass). Suggested with R7 node timings: fenced 30, stateless 10,
-    # nodeBound never (examples/values-ha-spread.yaml).
+    # two-copy workloads (AMF, SMF and NSSF warm standby, NRF with 2 or more
+    # active-active replicas); seat = the AMF and SMF seat StatefulSets
+    # (amf/smf.activeActive): a StatefulSet pod on a lost node is not replaced until
+    # the node answers again or the pod is force-deleted, so an eviction moves nothing
+    # and only restarts the seat when the node comes back, a second seat loss after
+    # the heal (LIM-152); the UDSF seat lease is the failover; stateless = single
+    # copies without a fence (AUSF, UDM, UDR, PCF, NEF, EIR, UDSF front, single
+    # NRF/NSSF/AMF/SMF, ext-dn, ACS agent); nodeBound = tied to one node (the
+    # hostNetwork IMS pods). A workload's own class: <nf>.ha.nodeLossClass (fenced,
+    # seat, stateless or nodeBound; for the IMS pods also ims.ha.nodeLossClass).
+    # Suggested with R7 node timings: fenced 30, seat never, stateless 10, nodeBound
+    # never (examples/values-ha-spread.yaml).
     tolerationSeconds:
       fenced: null
+      # seat: null
       stateless: null
       nodeBound: null
 
@@ -584,8 +601,15 @@ database:
 # --- UDSF (Unstructured Data Storage Function) + Redis backing store ---
 udsf:
   enabled: true
+  # -- LIM-146: with udsf in global.sbi.nodeLocalServices, also render Service `serviceName`-cluster (internalTrafficPolicy Cluster) and point the lease fallback of the N2 front (N2F_UDSF_FALLBACK_URI, cn5g-n2-front#64) and of the AMF and SMF (UDSF_LEASE_FALLBACK_URI, cn5g-common-src#233) at it, so a UDSF roll on their node does not end their leases. They ask it only when the node-local UDSF does not answer; an image without the fallback ignores the variable. With SBI TLS the name is added to the UDSF certificate (one re-issue, same CA). false: neither.
+  clusterFallback: true
   # -- LLD-REDIS-HA §9.5 (RH-24): the number of UDSF replicas (Deployment `serviceName`), 1-8. Above 1: needs `cmInRedis` (the replicas share the ProvMnS CM overlay through Redis, C-10), is refused with udsf.fcaps.intentMode pvc (one ReadWriteOnce claim), renders PodDisruptionBudget `serviceName` (`pdb.minAvailable`) and rolls with maxSurge 0 / maxUnavailable 1. udsf.casOnJob.replicas must not be below it. ha.placement.mode spread needs 2 or more (AD-557): with one replica, the loss of its node leaves no UDSF endpoint.
   replicas: 1
+  # -- minReadySeconds of the UDSF Deployment (seconds, 0 or more). Unset: not rendered (Kubernetes 0). With 2 replicas
+  # and maxUnavailable 1, a replacement counts as available as soon as it is Ready, so the roll can take the other copy
+  # down before the new one serves; on fc-ha both copies were unready for about 0.67 s (N-1,
+  # UDSF-DEPLOYMENT-ROLL-OVERLAP). A few seconds keeps one copy serving throughout.
+  # minReadySeconds: 5
   pdb:
     # -- LLD-REDIS-HA §9.5: minAvailable of the UDSF PodDisruptionBudget, rendered only with udsf.replicas 2 or more.
     minAvailable: 1
@@ -698,10 +722,25 @@ udsf:
     # rules 2/2a (fast restart from the own AOF), the automatic cold start
     # (rules 3, 5-7; use coldStart.force) and the §8.5 planned moves are not
     # in stage 0, so every restart of the primary, a roll included, is a
-    # failover (write gap about 1.5-6.6 s).
+    # failover (write gap about 1.5-6.6 s). A planned switch of the primary:
+    # scripts/udsf-redis-switch.sh (CLIENT PAUSE WRITE, replicas at the
+    # primary's offset, then SENTINEL FAILOVER), not a bare SENTINEL FAILOVER,
+    # which can drop acknowledged writes (LIM-154).
     failover: false
     # always (D-a, LLD-11) or everysec (RH-6). everysec needs failover true.
     appendfsync: always
+    # LIM-153: Valkey repl-diskless-sync-delay in seconds on every copy. Unset:
+    # not rendered, the Valkey default (5 s) stays. With Sentinel failover a
+    # new primary waits this long before it starts the full sync of its first
+    # replica, and with durability b (min-replicas-to-write 1, the UDSF
+    # sidecar's good-replica check) no UDSF can write until that replica is
+    # online: 5.1 s on fc-ha (D-71 RF-1). 0 starts the sync at once (the
+    # 12 MB set took 35 ms). Layout statefulset only: written to the seed
+    # redis.conf and udsf-redis-w4-state, set on every live copy by the
+    # udsf-redis-converge hook (CONFIG SET + CONFIG REWRITE, no roll), and
+    # its own W-4 change (one per release). Unsetting it again leaves the
+    # copies as they are; set 5 to go back.
+    # replDisklessSyncDelay: 0
     # Revision of the agent scripts (the immutable ConfigMap
     # udsf-redis-agent-r<templateRevision>); a change is a planned Redis
     # roll and counts as the one change of its release.
@@ -1663,6 +1702,106 @@ amf:
     adoptionGraceMs: null
     # -- AMF_AA_REGUTI on every seat (A-G4, amf_reguti_strategy.hpp): none (today: an adopted UE keeps the lost seat's GUTI), cuc (a CONFIGURATION UPDATE COMMAND with a new GUTI after adoption and a new GUTI in every mobility and periodic Accept) or nextRegistration (no CUC; the new GUTI at the next registration). Empty: not rendered, the AMF default none.
     reguti: ""
+    # LIM-104: AMF_AA_LIVE_TRANSFER and AMF_AA_SEAT_SERVICE (= headlessServiceName)
+    # on every seat, rendered only when this key is set (unset: nothing rendered,
+    # the AMF default off). on: an IDLE UE that wakes at a seat while another live
+    # seat owns it, or re-identifies there with its SUCI, is handed over by the
+    # owner seat (cooperative transfer, LLD-L3 §3.5 path 2) instead of waiting for
+    # the 14 s park cap; off, false: as unset. Needs an AMF image with it
+    # (accelleran/cn5g-amf#391); an older image ignores it. With SBI TLS the AMF
+    # certificate then also carries every seat name. LIM-114: with
+    # global.sbi.tls.source certManager, set the key only after the AMF Certificate
+    # (sbi-tls-amf) is Ready with the seat names, or run `kubectl rollout restart
+    # statefulset/<statefulSetName>` once it is: the seats roll at once, and a seat
+    # that starts before the re-issue keeps the old certificate until it restarts.
+    # liveOwnerTransfer: on
+    # LIM-96: AMF_AA_SBI_ADOPT on every seat, rendered only when this key is set
+    # (unset: nothing rendered, the AMF default off). on: an N1N2 Message Transfer
+    # for an IDLE UE whose seat is lost is answered 503 and the UE adopted by the seat
+    # that got it (instead of paging from an unowned copy); the SMF re-asks after its
+    # paging.failure_holdoff_ms (30 s by default), so that UE's downlink waits at least
+    # that long. off, false: as unset. Needs an AMF image with it
+    # (accelleran/cn5g-amf#394); an older image ignores it.
+    # sbiAdopt: on
+    # LIM-117 / LIM-104 L5: authenticate the seat-to-seat routes (AMF_AA_SEAT_AUTH
+    # on every seat), rendered only when enabled is true (unset or false: nothing
+    # rendered, the AMF default off). Every seat-route request then carries an HMAC
+    # credential keyed by a Secret mounted into each seat as files (0400, no
+    # subPath), and a request without a valid one is refused with 403. The key is
+    # never in values: secretName names a site Secret (keys current, currentKid,
+    # optional previous, previousKid; a key of at least 32 bytes, an id of
+    # [A-Za-z0-9_-]); empty: the chart generates oai-amf-aa-seat-auth once and keeps
+    # it across upgrades. Rotation in three steps: the new key into previous, wait
+    # for every seat; swap it into current and the old one into previous, wait
+    # again; drop previous. The AMF nodes' clocks must agree within 2 s (a request
+    # stamped more than 2 s ahead of the receiving seat's clock, or more than 30 s
+    # behind it, is refused, counted in AMF.AA.SeatAuthStale): keep them NTP-synced
+    # before enabling. Enabling rolls the seats; during that roll a seat
+    # without the key refuses a seat with it (403, the asker parks). Needs an AMF
+    # image with it (accelleran/cn5g-amf#397); an older image ignores it.
+    # seatAuth:
+    #   enabled: true
+    #   secretName: ""
+    # LIM-115: AMF_AA_SBI_FORWARD on every seat, rendered only when this key is set
+    # (unset: nothing rendered, the AMF default off). on: an N1N2 Message Transfer
+    # for an IDLE UE owned by another live seat is forwarded to that seat over the
+    # authenticated seat route and the owner's answer relayed, instead of paging
+    # from a copy on the seat that got it. It takes effect only with sbiAdopt on
+    # and seatAuth.enabled true; otherwise the AMF logs a warning and reads it as
+    # off. A seat whose forwards keep failing is paused for 60 s (today's path
+    # meanwhile). on also adds the seat names to the AMF certificate and renders
+    # AMF_AA_SEAT_SERVICE, as liveOwnerTransfer does (the seats call each other):
+    # with global.sbi.tls.source certManager, set it only after the AMF Certificate
+    # (sbi-tls-amf) is Ready with the seat names, or restart the seats once it is
+    # (as for liveOwnerTransfer above). off, false: as unset. Needs an AMF image
+    # with it (accelleran/cn5g-amf#398); an older image ignores it.
+    # sbiForward: on
+    # LIM-112: AMF_AA_PENDING_DL_CARRY on every seat, rendered only when this key is
+    # set (unset: nothing rendered, the AMF default off). on: a live owner transfer
+    # also carries the pending downlink of the UE (the SMF's N1N2 failure
+    # notification URI and the N1 SM of N1N2 transfers buffered while paging), so
+    # the new owner sends that N1 SM after the UE's Service Request and sends the
+    # SMF the N1N2 failure notification when the UE does not activate the session
+    # within 30 s. It takes effect only with liveOwnerTransfer on; otherwise the
+    # AMF logs a warning and reads it as off. off, false: as unset. Needs an AMF
+    # image with it (accelleran/cn5g-amf#399); an older image ignores it.
+    # pendingDlCarry: on
+    # LIM-108: AMF_AA_CONNECTED_TRANSFER on every seat, rendered only when this
+    # key is set (unset: nothing rendered, the AMF default off). on: a UE that is
+    # CM-CONNECTED at its owner seat and comes back on a new NG connection at
+    # another seat (e.g. after a radio link failure) is given to that seat, and
+    # the owner releases its old NG connection (UE Context Release Command,
+    # cause "Release due to CN-detected mobility") instead of answering BUSY.
+    # The new owner deactivates the old sessions the UE does not resume. It
+    # takes effect only with liveOwnerTransfer on and seatAuth.enabled true;
+    # otherwise the AMF logs a warning and reads it as off. off, false: as
+    # unset. Needs an AMF image with it (accelleran/cn5g-amf#400); an older
+    # image ignores it.
+    # connectedTransfer: on
+    # LIM-97: AMF_AA_ID_BLOCKS on every seat, rendered only when this key is set
+    # (unset: nothing rendered, the AMF default off). on: each seat takes its AMF UE
+    # NGAP IDs from blocks it reserves in its UDSF seat record (idHwm.amf-ngap), so a
+    # returning seat never gives a new UE the ID of a UE a peer adopted from it; no
+    # new UE on a seat until its first block is confirmed after a start. off, false:
+    # as unset (the in-memory counter). Needs an AMF image with it
+    # (accelleran/cn5g-amf#393); an older image ignores it. Turning it off again
+    # reopens LIM-97 for IDs given while it is off.
+    # idBlocks: on
+    # LIM-125: AMF_AA_PARK_RECHECK_MARGIN_MS on every seat, rendered only when this key
+    # is set: the margin after the UDSF adoption grace before a parked request re-reads,
+    # 50..1000 ms, default 1000 (unset: nothing rendered). Another value fails the render.
+    # parkRecheckMarginMs: 150
+    # LIM-128: AMF_AA_SBI_SERVE_GATE on every seat, rendered only when this key is set
+    # (unset: nothing rendered, the AMF default off). on: the seat's outgoing SBI
+    # requests that carry UE state (Nsmf, Nudm, Nausf, Npcf, ...; not the NRF and
+    # OAuth2) leave only while its serve gate is open: lease token held, no demotion,
+    # lease deadline not passed, not stopping (the same gate as its N2 sends). From
+    # the stop on, and before the seat releases its lease, a released seat then
+    # sends nothing for a UE another seat adopts (for example no Nsmf
+    # ReleaseSMContext from an implicit deregistration). A gated request is answered
+    # locally and never resent. off, false: as unset. Needs an AMF image with it; an
+    # older image ignores it.
+    # sbiServeGate: on
     # -- AD-337b: the site of the AMF and SMF seat leases (amf.<site>.seat-<n>, smf.<site>.seat-<n>), NF_SITE on the seats, 1-32 characters a-z, 0-9 and -. Empty: site0, the NFs' default. With the N2 front on, n2front.site must equal it. Changing it renames the seat leases, and nothing adopts the old lease's records yet: a renamed AMF seat restores none of them; a renamed SMF seat keeps its sessions in memory but cannot write their records until the old lease's expiry plus the adoption grace, after which only a write carrying the record's generation (If-Match) takes a record over (any other write gets 428), and an SMF that restores only its own records skips them. Drain the AMF and SMF seats first. Upgrade: a release with the front on and n2front.site other than site0 but no amf.activeActive.site now fails to render (that config never worked: the front looked for seat leases the AMF never took, n2f-seat-leases-missing); drain the seats, then set both keys to the same value.
     site: ""
     # -- AD-152: AMF_AA_SEAT0_INSTANCE_ID for every seat, written only when set. FIXME(L3-A1): read by the AMF identity PR (not yet).
@@ -1675,10 +1814,20 @@ amf:
     statefulSetName: oai-amf-aa
     # -- AD-130: the headless Service of the per-seat AMF StatefulSet, used for the default seat addresses. AD-152: rendered with `enabled` (clusterIP None, publishNotReadyAddresses false, SCTP 38412 and the SBI ports); must differ from `oai-amf` and from `amf.headlessN2.serviceName`. publishNotReadyAddresses true (AD-199-upd): the N2 front re-resolves a seat at every reconnect, and a draining, not-Ready seat must stay reachable until its drain ends. It cannot be changed later for the same `statefulSetName` (a StatefulSet's serviceName is immutable, so `helm upgrade` fails).
     headlessServiceName: oai-amf-aa
-    # -- AD-152 L1, AD-202: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-amf, or the seat StatefulSet) still exists: in one apply the old AMF pod runs its grace period next to the starting seats, all matching the AMF Services. The make-before-break migration (R-1) is not built yet; until then use a maintenance window (`amf.enabled: false` first, which stops the AMF service and does not meet R-1) or this switch. `helm rollback` skips the check.
+    # -- AD-152 L1, AD-202: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-amf, or the seat StatefulSet) still exists: in one apply the old AMF pod runs its grace period next to the starting seats, all matching the AMF Services. The make-before-break migration (R-1) is not built yet; until then use a maintenance window (`amf.enabled: false` first, which stops the AMF service and does not meet R-1) or this switch. `helm rollback` skips the check. With it on and the warm standby on, the warm-standby pods' required anti-affinity skips the seat pods (label statefulset.kubernetes.io/pod-name, LIM-103), so neither kind keeps the other's new pods Pending at the switch; this rolls the warm pair once. For the switch to the seats, apply it with `enabled` still off first, so the old warm-standby pods already carry that term.
     allowDirectSwitch: false
     # -- AD-130: the cluster DNS domain of the default seat addresses.
     clusterDomain: cluster.local
+    # LIM-156: on renders SMF_AMF_SERVICE_API_ROOT (http://oai-amf:8080) and
+    # SMF_AMF_SEAT_API_ROOTS (http://<statefulSetName>-<n>.<headlessServiceName>:8080, one per
+    # seat) on oai-smf. After a seat's node is lost, the oai-amf Service keeps its endpoint
+    # ready until the node is NotReady (about 40 s), so about half of the SMF's connects
+    # (N1N2MessageTransfer, SM context status) went to the lost seat; the SMF now resends a
+    # request that never reached the AMF to a seat it can reach (cn5g-smf#425; an older SMF
+    # image ignores both). Needs `enabled`, 2 or more seats and smf.enabled; refused with
+    # smf.hostNetwork and with global.sbi.tls.enabled (the AMF certificate does not hold the
+    # seat names here). Unset, off, false: nothing rendered.
+    # smfSeatRouting: on
   # N2D-1, lease-gated N2 address on the AMF pod
   # (CONTRACT-N2-ADDRESS-LEASE-GATED.md, items CH-1 to CH-11).
   # The gNB reaches the AMF at one address that lives on the AMF pod, on a
@@ -1840,6 +1989,8 @@ n2front:
   udsfRpcTimeoutMs: null
   # -- N2-10a (accelleran/cn5g-n2-front#34): N2F_HOLDER_STATS_MS, the period at which sctp-holder writes holder-stats.json into the shared /run/n2f (read by n2f for its PM and holder alarms), 1000-60000. Empty: the holder default (5000).
   holderStatsMs: null
+  # seatWatch: true   # LIM-124: N2F_SEAT_UDSF_URI (the holder's UDSF, with its TLS files and udsfRpcTimeoutMs) on the n2f container only: the logic polls the AMF seat leases amf.<site>.seat-N every 500 ms, and a seat whose lease is not held is not live, so its UEs (an INITIAL UE MESSAGE with its AMF Pointer, held uplinks) go to the adopter seat instead of being held for it and dropped. Front-wide (every gNB of the front). A fresh lease list without a single seat lease of the site marks every seat not live (alarm n2f-seat-leases-missing). Needs an n2f image with N2F_SEAT_UDSF_URI. Unset or false: not rendered, no lease view, every seat counts as live (today).
+  # internalBind: podIp   # LIM-126: N2F_INTERNAL_LOCAL_ADDRS=$(POD_IP) on the n2f container: each internal association to a seat is bound to the pod address, so its INIT lists neither the Multus addresses nor the address under the role lease, and a seat heartbeat cannot go to an address it reaches only through a NAT. Needs an n2f image with N2F_INTERNAL_LOCAL_ADDRS (an older one ignores it). Unset or off: not rendered, unbound (today).
   mns:
     # -- N2-10a: N2F_MNS. The FCAPS MnS of the front (ManagedElement=1, VsFirecellN2FrontEndpoint; read-only ProvMnS, alarms, PM) on 9091/TCP of the n2f container, in Kubernetes only on POD_IP (AD-286), behind the headless Service n2-front and, with network policies on, NetworkPolicy n2-front-mns. false: N2F_MNS=0, no port. n2-front has no writable CM in this release; FCAPS_CM_DATASTORE points into the pod's emptyDir and holds nothing.
     enabled: true
@@ -1882,6 +2033,7 @@ n2front:
     weight: null
     # -- (int) N2F_TNLA_RETRY_MS, 1000-600000: the no-answer timer of an advertisement and the first retry of a peer the gNB failed to set up. Empty: not rendered, the n2f default 30000. Only with mode multi.
     retryMs: null
+    # gnbs: ["99f999-00000001-22"]   # N2F_TNLA_GNBS, only with mode multi: only these gNBs are advertised the other endpoints (as the front names an NG-C instance, <PLMN hex>-<gNB ID hex, 8 digits>[-<bits>] or x-<hex>: the key in the front log and the NG-C image record ID), at most 1024, case-insensitive. Every other gNB stays single-TNLA (e.g. one whose image does not send RAN CONFIGURATION UPDATE first on an added TNLA). Unset or empty: not rendered, every gNB.
   # -- (int) AD-375: N2F_RCU_PROBE on n2f, the number 0 or 1 (a quoted value is refused). 1: a joining AMF seat gets the RAN CONFIGURATION UPDATE probe first, which needs an AMF with accelleran/cn5g-amf#274; 0: the NG SETUP REQUEST replay first, for an AMF without it. Empty: not rendered, the n2f default (1).
   rcuProbe: null
   # -- (int) AD-375: N2F_PROBE_VERIFY on n2f, the number 0 or 1 (a quoted value is refused). 1: a seat that joins by the RCU probe is admitted only once its AMF CONFIGURATION UPDATE names its GUAMI; set it once the AMF images send that update on every RCU bind (A-6b). It has no effect with rcuProbe 0, where no seat joins by the probe. Empty: not rendered, the n2f default (0).
@@ -2104,6 +2256,40 @@ smf:
     # Another value fails the render. Only used with UPF pair mode (SMF_UPF_CONTINUITY
     # pair); SMF images without the strategy ignore it.
     orphan: keep
+    # Promoted-copy take-over (SMF_UPF_PAIR_PROMOTED_TAKEOVER, accelleran/cn5g-smf#398):
+    # when a seat adopted a dead seat's session and the member holding the dead seat's
+    # copy is promoted before that copy is deleted, the adopting seat takes the copy
+    # over (re-key with its CP F-SEID, then the session set up again with its rules)
+    # instead of leaving it under the dead seat's CP F-SEID.
+    # - "off" (default, also when unset): nothing rendered, today's SMF.
+    # - "on": renders SMF_UPF_PAIR_PROMOTED_TAKEOVER=on. Turn it on only after every
+    #   SMF seat runs an image with the take-over. Quote the value.
+    # Another value fails the render. SMF images without the take-over ignore it.
+    # promotedTakeover: "off"
+    # Restore verify (SMF_UPF_PAIR_RESTORE_VERIFY, accelleran/cn5g-smf#399): after a
+    # restore (a new SMF holder, or a seat adoption) a mirror copy recorded as in sync
+    # is not trusted: at a promotion the session is held and re-installed on the new
+    # active with the record's rules (one short interruption) instead of redirected to
+    # a copy whose rules are unknown; a re-installation that fails releases the PDU
+    # session with 5GSM #39.
+    # - "off" (default, also when unset): nothing rendered, today's SMF.
+    # - "on": renders SMF_UPF_PAIR_RESTORE_VERIFY=on. Turn it on only after every SMF
+    #   seat runs an image with the restore verify. Quote the value.
+    # Another value fails the render. SMF images without it ignore it.
+    # restoreVerify: "off"
+    # Seat claims (SMF_UPF_PAIR_SEAT_CLAIM, accelleran/cn5g-smf#402, LIM-101/102): an SMF
+    # seat that took over a dead seat's sessions claims that seat in its mirror
+    # heartbeats once SYNC_DONE covers the adopted sessions, so that a UPF pair member
+    # with upf.ha.seat_expiry_claim=required leaves the dead seat out of its in-sync
+    # answer only while a live seat claims it. Effective only with SMF seats (A-A) and
+    # syncDone: sessions.
+    # - "off" (default, also when unset): nothing rendered, today's SMF.
+    # - "sync_done": renders SMF_UPF_PAIR_SEAT_CLAIM=sync_done. Quote the value.
+    # Roll order: on in every SMF seat before the UPF knob is set to required; the UPF
+    # knob back to ignored before this goes off or an SMF seat is rolled back. Do not
+    # set the UPF knob to required before claims survive an SMF restart (LIM-122).
+    # Another value fails the render. SMF images without it ignore it.
+    # seatClaim: "off"
   # GTP-U Error Indication reports from the UPF (accelleran/cn5g-smf#300,
   # SMF_ERROR_INDICATION_REPORT, STALE-RETURN-F1): what the SMF does with a PFCP Session
   # Report of type ERIR (a gNB answered DL data with a GTP-U Error Indication, e.g. after a
@@ -2166,6 +2352,10 @@ smf:
     upfHoldS: null
     # -- (int) accelleran/cn5g-smf#311: SMF_AA_SEAT_LEASE_TTL_S, the seat lease TTL in seconds (3-15); a lost seat becomes adoptable after TTL + the UDSF's adoption grace. Empty: not rendered (the SMF default 15 s).
     leaseTtlSeconds: null
+    # LIM-125: SMF_AA_PARK_RECHECK_MARGIN_MS on every seat, rendered only when this key
+    # is set: the margin after the UDSF adoption grace before a parked request re-reads,
+    # 50..1000 ms, default 1000 (unset: nothing rendered). Another value fails the render.
+    # parkRecheckMarginMs: 150
     # -- (int) accelleran/cn5g-smf#311: SMF_UDSF_ADOPTION_GRACE_MS on every seat, the UDSF's UDSF_ADOPTION_GRACE_MS (2000-60000), which the SMF cannot read from the UDSF and uses for its park hold cap (TTL + G + 1 s). Empty: this chart's UDSF value on a Sentinel or statefulset Redis layout (udsf.redis.sentinel.adoptionGraceMs), else not rendered (the SMF default 2000, the cn5g-udsf default). Required when udsf.host names another UDSF (not this chart's UDSF Service): that UDSF's UDSF_ADOPTION_GRACE_MS; the render fails without it. Same rule as amf.activeActive.adoptionGraceMs.
     adoptionGraceMs: null
     # -- AD-214: SMF_AA_DRAIN_TIMEOUT_S, the bound of a seat's drain (S-D6), 1-3600 s. The preStop hook waits at most this + 5 s.
@@ -2174,7 +2364,7 @@ smf:
     terminationGracePeriodSeconds: ""
     # -- AD-214: the site asserts that SMF → UPF N4 traffic from the pod network is not masqueraded (the UPF N4 subnet is excluded from SNAT; galaxy change, AD-204). Needed for more than one seat without Multus: each seat's CP F-SEID must be the source address of its own PFCP association (AD-190-upd), or the UPF deletes the sessions moved to it at the drain.
     n4NoMasquerade: false
-    # -- AD-214: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-smf or its pods, or the seat StatefulSet or its pods) still exists. The make-before-break migration to seat 0 (§3.8) is not built yet; until then use a maintenance window (`smf.enabled: false` first, which stops the SMF service and does not meet R-1) or this switch. `helm rollback` skips the check.
+    # -- AD-214: allow turning `enabled` on or off in one release (preview). By default the render fails while the other kind (Deployment oai-smf or its pods, or the seat StatefulSet or its pods) still exists. The make-before-break migration to seat 0 (§3.8) is not built yet; until then use a maintenance window (`smf.enabled: false` first, which stops the SMF service and does not meet R-1) or this switch. `helm rollback` skips the check. With it on and the warm standby on, the warm-standby pods' required anti-affinity skips the seat pods (label statefulset.kubernetes.io/pod-name, LIM-103), so neither kind keeps the other's new pods Pending at the switch; this rolls the warm pair once. For the switch to the seats, apply it with `enabled` still off first, so the old warm-standby pods already carry that term.
     allowDirectSwitch: false
   fcaps:
     enabled: true
@@ -2430,7 +2620,9 @@ upf:
   # held sessions keep forwarding with their last rules; they go back to the SMF when it returns,
   # or to another SMF that takes them over, and what is left at the end of the time is deleted.
   # Empty: not written (the UPF default 0: the sessions are deleted when the heartbeat fails).
-  # Above 0 it needs `smfs`: the UPF sends heartbeats only on the associations it opened.
+  # Above 0 it needs `smfs` on an item without HA: such a UPF sends heartbeats only on the
+  # associations it opened. An HA item (upf.instances[].ha) also heartbeats the associations
+  # the SMF opened, so it holds with `smfs` empty (LIM-100).
   # Needs a UPF image that reads the key; an older UPF ignores it without a warning and holds
   # nothing. An instance's own `smfUnreachableHoldS` replaces this value for that instance.
   smfUnreachableHoldS: ""
@@ -2660,11 +2852,42 @@ upf:
         misses: 3
       smfSilenceHoldS: 300
       mirrorLeaseMs: 1000
+      # upf.ha.standby_gap_resync_s (cn5g-upf#233, LIM-78/LIM-79): a STANDBY that heard
+      # no SMF seat's mirror heartbeat for longer than its leases plus this many seconds
+      # resyncs from empty when a seat is back (not eligible until SYNC_DONE). 0 = off,
+      # at most 3600. Unset (the default) renders nothing: the UPF default is 0 (off), and
+      # a UPF without #233 refuses the key at start, so set it only with such an image.
+      # upf.instances[].ha.upf.standbyGapResyncS wins, so each member can change in its
+      # own roll step.
+      # standbyGapResyncS: 5
+      # upf.ha.seat_expiry_s of each pair member (G2, accelleran/cn5g-upf#239): a dead
+      # SMF seat whose mirror lease and PFCP association have both been gone this many
+      # seconds, and of which the member holds no mirror copy, stops keeping the member
+      # out of in sync while another seat counts. Not set: no key rendered, the UPF's
+      # default 0 (off). 0 to 3600; keep it at or above 21 (the SMF adoption bound: seat
+      # TTL + UDSF adoption grace + 1 s), or the UPF warns at start (LIM-101). Needs a
+      # UPF image with #239: an older one refuses the unknown key at start. A member held
+      # by ha.pin or ha.takeoverPin keeps its pin's config text, so the key has no effect
+      # there until the pin is removed (LIM-86). upf.instances[].ha.upf.seatExpiryS wins
+      # for that member, so each member can switch in its own roll step with its own
+      # image. Example (2 SMF seats with the pair):
+      #   seatExpiryS: 30
+      # upf.ha.seat_expiry_claim of each pair member (LIM-101/102 Stage 2,
+      # accelleran/cn5g-upf#246): "ignored" (the UPF default) or "required". With
+      # required, a dead SMF seat is left out of in sync (seatExpiryS above) only while
+      # another live SMF seat claims it as taken over in its mirror heartbeat. Not set:
+      # no key rendered. Needs a UPF image with #246 (an older one refuses the unknown
+      # key at start) and seatExpiryS above 0. Set required only with SMF images that
+      # send the claim list (smf.upfPair.seatClaim) and after they keep their claims
+      # across a restart (COND-26, LIM-122); turn it back to ignored before an SMF
+      # rollback. upf.instances[].ha.upf.seatExpiryClaim wins for that member. Example:
+      #   seatExpiryClaim: required
       # support_features.smf_unreachable_hold_s of every HA item that sets no
       # smfUnreachableHoldS of its own (empty: upf.smfUnreachableHoldS, as for items
       # without HA). Keep it above the time the SMF holder needs to move to the other
-      # server, so the UPF does not drop its sessions during that move. Above 0 it needs
-      # smfs on the item (see upf.smfUnreachableHoldS).
+      # server, so the UPF does not drop its sessions during that move. An HA item holds
+      # with smfs empty (it heartbeats the associations the SMF opened). A pair member must
+      # keep smfs empty when the SMF runs more than one seat (smf.activeActive; LIM-100).
       smfUnreachableHoldS: ""
       # TEIDs of a takeover item's two pods: shared (default) gives both [1, 2^32-1];
       # halves gives the primary pod [1, 2^31-1] and the takeover pod [2^31, 2^32-1]
@@ -2822,7 +3045,8 @@ upf:
   #     # The SMFs this UPF opens its PFCP associations to; replaces upf.smfs
   #     # (see there). Needs registerNf "no".
   #     smfs: ["10.x.x.z"]
-  #     # Replaces upf.smfUnreachableHoldS (see there). Above 0 needs smfs.
+  #     # Replaces upf.smfUnreachableHoldS (see there). Above 0 needs smfs, unless the
+  #     # item has ha (an HA item holds with smfs empty).
   #     smfUnreachableHoldS: 1800
   #     # FCAPS for this instance: enabled replaces upf.fcaps.enabled (MnS env,
   #     # port, intent ConfigMap mount, Service port mns); every other fcaps

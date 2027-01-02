@@ -15,6 +15,15 @@ metadata:
     tier: udsf
 spec:
   replicas: {{ $udsfReplicas }}
+  {{- if not (kindIs "invalid" .Values.udsf.minReadySeconds) }}
+  {{- $mrs := include "firecell-5gc.wholeNumber" .Values.udsf.minReadySeconds }}
+  {{- if or (eq $mrs "") (lt (int64 (default "-1" $mrs)) 0) }}
+  {{- fail (printf "udsf.minReadySeconds is %v: use a whole number of seconds, 0 or more" .Values.udsf.minReadySeconds) }}
+  {{- end }}
+  # UDSF-DEPLOYMENT-ROLL-OVERLAP (N-1): a replacement counts as available only after
+  # this long Ready, so the roll takes the next copy down only then.
+  minReadySeconds: {{ $mrs }}
+  {{- end }}
   selector:
     matchLabels:
       app: {{ .Values.udsf.serviceName }}
