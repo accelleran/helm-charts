@@ -202,7 +202,10 @@ t0=$(ms)
 log() { echo "+$(( $(ms) - t0 )) ms $*"; }
 r() { i=$1; shift; valkey-cli -h "$PRE$i$SUF" -p 6379 "$@" 2>&1 | tr -d "\r"; }
 paused=0
-trap "[ \$paused = 1 ] && r $P CLIENT UNPAUSE >/dev/null" EXIT INT TERM
+# The EXIT trap unpauses; INT and TERM exit (130) through it, so an
+# interrupted run never goes on to SENTINEL FAILOVER with writes unpaused.
+trap "[ \$paused = 1 ] && r $P CLIENT UNPAUSE >/dev/null" EXIT
+trap "exit 130" INT TERM
 out=$(r "$P" CLIENT PAUSE "$PAUSE" WRITE)
 [ "$out" = OK ] || { log "FAIL: CLIENT PAUSE: $out"; exit 1; }
 paused=1
@@ -248,7 +251,7 @@ addr=$(r "$new" CONFIG GET replica-announce-ip | sed -n 2p)
 out=$(r "$P" REPLICAOF "$addr" 6379)
 [ "$out" = OK ] || log "WARN: udsf-redis-$P REPLICAOF: $out"
 while [ "$(r "$P" ROLE | head -n 1)" = master ]; do
-  [ $(( $(ms) - t0 )) -lt "$PAUSE" ] || { log "WARN: udsf-redis-$P still role master at the end of the pause"; break; }
+  [ $(( $(ms) - t0 )) -lt "$PAUSE" ] || { log "FAIL: udsf-redis-$P still role master at the end of the pause; it takes writes again when unpaused and Sentinel demotes it later: not a clean switch"; exit 1; }
 done
 log "udsf-redis-$P role: $(r "$P" ROLE | head -n 1)"
 # -d: keep the writes paused a little longer, so the UDSF sidecars mark the
