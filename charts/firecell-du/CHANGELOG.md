@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.3.0](https://github.com/accelleran/helm-charts/compare/firecell-du-0.2.2...firecell-du-0.3.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **firecell-du:** with o1.enabled the upgrade restarts the DU, and kubectl port-forward to port 830 stops working: use the Service. With a ran image after 0.2.0, NETCONF stays off until o1.netconf.existingSecret names a Secret, or o1.netconf.requireSecret is false (labs only). For the order of the upgrade see the README of firecell-nms, section 4.
+
+### Features
+
+* **firecell-du:** Take the o1 netconf login from a secret ([1f4f409](https://github.com/accelleran/helm-charts/commit/1f4f40930f6b9e6107a7337f4b8985be03cab889))
+* **firecell-nms:** Own service account for the control plane, the only reader of the SNMP keys ([1eeec2e](https://github.com/accelleran/helm-charts/commit/1eeec2e1030749da91f0637a26c6d895c220cc8c))
+
+
+### Bug Fixes
+
+* **firecell-du,firecell-cu:** Keep O1 reachable while the DU or CU-UP is not ready ([fe01a71](https://github.com/accelleran/helm-charts/commit/fe01a718b4d0e97d64c01400cce0b92cefcd5905))
+* **firecell-du,firecell-cu:** Probe the DU and the CU-UP for service, with a liveness probe ([e907920](https://github.com/accelleran/helm-charts/commit/e9079204ebc90bdb455ee2f053675626810a11d6))
+* **firecell-du,firecell-cu:** Refuse an O1 state directory that another component on the node uses ([4d8dabc](https://github.com/accelleran/helm-charts/commit/4d8dabc36cb787b70554f16d763ba45afd3008eb))
+* **firecell-du,firecell-cu:** Salt the o1 login checksum, stricter listen address ([ac26a92](https://github.com/accelleran/helm-charts/commit/ac26a925e9e5989b99b57384f1b5a58e551290d2))
+* **firecell-du:** A clear error for a non-map extraConfig.ru_ofh, power-model tests ([948f1ac](https://github.com/accelleran/helm-charts/commit/948f1ac1280d080d69d810efb19c6b8a63a88fde))
+* **firecell-du:** Count cpus.ealLcores as CPUs of the DU ([67716c0](https://github.com/accelleran/helm-charts/commit/67716c05cdb35c584558027fb6e4cc715564be00))
+* **firecell-du:** Count only the DU's own F1-C association in the O2-off probe ([bb3c648](https://github.com/accelleran/helm-charts/commit/bb3c64872fc131f1909440665d5d04a93b30f540))
+* **firecell-du:** Probe the F1-C association when O2 is off ([0c7a121](https://github.com/accelleran/helm-charts/commit/0c7a1218a177361cfc6d497e1070cd8d89f275cf))
+* **firecell-du:** Refuse a pre-flight that may check another node than the DU's ([d9a7a90](https://github.com/accelleran/helm-charts/commit/d9a7a90be6da87e0d8a5b8cdef3b63bc69627f98))
+* **firecell-du:** Render iq_scaling only when no dBFS power key is set (FCRD-537) ([734092e](https://github.com/accelleran/helm-charts/commit/734092e20c858d1982cf19d3608514b2196909e7))
+* **firecell-du:** Salt the checksum of the chart's M-plane password ([ae4bcee](https://github.com/accelleran/helm-charts/commit/ae4bcee8b3e6fa68b0bfe85f8fcab432e21ad119))
+* Remove an O1 password that is no longer set from the chart-made Secret ([9a67446](https://github.com/accelleran/helm-charts/commit/9a674462ebe04f06ba5ecc8d69b0475b5f641976))
+
 ## [0.2.2](https://github.com/accelleran/helm-charts/compare/firecell-du-0.2.1...firecell-du-0.2.2) (2026-11-30)
 
 
